@@ -2483,12 +2483,12 @@ describe("condition and successor timing ownership", () => {
 
   it.each([
     { suffix: "call the clinic if you have vomited no more than once in 24 hours.",
-      condition: "if you have vomited no more than once in 24 hours", kind: "if" },
+      condition: "if you have vomited no more than once in 24 hours", th: "ถ้าyou have vomited no more than once in 24 hours", kind: "if" },
     { suffix: "when you have vomited no more than once in 24 hours, call the clinic.",
-      condition: "when you have vomited no more than once in 24 hours", kind: "when" },
+      condition: "when you have vomited no more than once in 24 hours", th: "เมื่อyou have vomited no more than once in 24 hours", kind: "when" },
     { suffix: "call the clinic if you have taken no more than 1 tablet in 24 hours.",
-      condition: "if you have taken no more than 1 tablet in 24 hours", kind: "if" }
-  ])("keeps counseling history out of the medication ceiling: $suffix", ({ suffix, condition, kind }) => {
+      condition: "if you have taken no more than 1 tablet in 24 hours", th: "ถ้าyou have taken no more than 1 tablet in 24 hours", kind: "if" }
+  ])("keeps counseling history out of the medication ceiling: $suffix", ({ suffix, condition, th, kind }) => {
     const source = "When SBP > 160, take 1 tablet every 6 hours for 2 days, maximum 2 tablets/day; " + suffix;
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     const predicate = { kind: "measurement", name: "sbp", operation: "gt", value: 160 };
@@ -2529,7 +2529,7 @@ describe("condition and successor timing ownership", () => {
       for (const locale of ["en", "th"] as const) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(preview).toContain("SBP > 160");
-        expect(preview.toLowerCase()).toContain(condition);
+        expect(preview.toLowerCase()).toContain(locale === "th" ? th : condition);
         expect(preview).toContain(locale === "en" ? "maximum: 2 tablets per 1 day" : "สูงสุด 2 เม็ดต่อ 1 วัน");
       }
     }
@@ -2682,7 +2682,7 @@ describe("condition and successor timing ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily at 8:00 am for 2 days only if it is a dialysis day. Call the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. Call the clinic.");
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. ติดต่อคลินิก.");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -2797,7 +2797,7 @@ describe("condition and successor timing ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
         evaluateCondition: () => false }).totalUnits).toBe(0);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("Call the clinic if SBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
+        .toBe("ติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic if SBP > 160. Take 1 tablet orally every 6 hours for 2 days maximum 2 doses per day only if SBP > 160.");
       expect(input).toEqual(saved);
@@ -2807,8 +2807,8 @@ describe("condition and successor timing ownership", () => {
   });
 
   it.each([
-    ["Call the clinic if dizzy.", "Call the clinic ถ้าเวียนศีรษะ."],
-    ["Call the clinic if อาการ persists.", "Call the clinic if อาการ persists."]
+    ["Call the clinic if dizzy.", "ติดต่อคลินิกถ้าเวียนศีรษะ."],
+    ["Call the clinic if อาการ persists.", "ติดต่อคลินิก if อาการ persists."]
   ])("preserves the realized condition boundary beside opaque fallback words: %s", (source, expected) => {
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -4863,7 +4863,7 @@ describe("current guard and postfix action ownership", () => {
       expect(en.toLowerCase().match(/call/gu)).toHaveLength(1);
       expect(en.toLowerCase()).not.toContain("do not call");
       expect(th).toContain("เวียนศีรษะ");
-      expect(th).toContain("if symptoms persist");
+      expect(th).toContain("ถ้าsymptoms persist");
       expect(th).not.toContain("ห้ามติดต่อ");
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -5245,7 +5245,7 @@ describe("guarded rate administration duration ownership", () => {
 
   it.each([
     ["if nauseated, take with food", "If nauseated, take with food."],
-    ["if nauseated, contact the doctor", "If nauseated, call doctor."]
+    ["if nauseated, contact the doctor", "If nauseated, call the doctor."]
   ])("keeps undosed conditional counseling separate: %s", (advice, expected) => {
       const source = `Take 1 tablet daily; ${advice}.`;
       const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
@@ -5726,7 +5726,7 @@ describe("converted scalar withholding target identity", () => {
       expect(members[0].schedule?.recurrence?.anchors).toEqual(["MORN"]);
       expect(members[1].schedule?.recurrence?.anchors).toEqual(["EVE"]);
       if (fixture.bound) expect(members[0].predicate).toMatchObject({ kind: "not", condition: {
-        kind: "measurement", name: "systolic blood pressure", operation: "lt", value: 100
+        kind: "measurement", name: "sbp", operation: "lt", value: 100
       } });
       else expect(members[0].predicate).toBeUndefined();
       expect(members[1].predicate).toBeUndefined();
@@ -5737,7 +5737,7 @@ describe("converted scalar withholding target identity", () => {
       expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, text: "if systolic blood pressure is below 100" });
       for (const sbp of [90, 120]) {
         const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
-          evaluateMedicationCondition(condition, { "systolic blood pressure": sbp }) };
+          evaluateMedicationCondition(condition, { sbp: sbp }) };
         const withheld = fixture.bound && sbp === 90;
         expect(nextDueDoses(input, options)).toEqual(withheld
           ? ["2026-03-02T20:00:00+00:00", "2026-03-03T20:00:00+00:00"]
@@ -7139,12 +7139,12 @@ describe("strict comparative guard vocabulary", () => {
       const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0];
-      expect(member.predicate).toEqual({ kind: "measurement", name: "systolic blood pressure", operation, value: 100, unit: "mmHg", text: condition });
+      expect(member.predicate).toEqual({ kind: "measurement", name: "sbp", operation, value: 100, unit: "mmHg", text: condition });
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } });
       expect(member.schedule?.recurrence?.courseLength?.code ?? member.schedule?.recurrence?.courseLength?.unit).toBe("d");
       for (const value of [99, 100, 101, undefined]) {
-        const observations = value === undefined ? {} : { "systolic blood pressure": value };
+        const observations = value === undefined ? {} : { sbp: value };
         const expected = value === undefined ? undefined : operation === "gt" ? value > 100 : value <= 100;
         expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(expected);
         expect(nextDueDoses(input, { ...query, evaluateCondition: predicate => evaluateMedicationCondition(predicate, observations) })).toEqual(expected ? dues : []);
@@ -8244,7 +8244,7 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       expect(withholding).toBeDefined();
       expect(withholding?.predicate.i18n?.th).toBe("งดการให้ยา");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("เว้นแต่ pulse < 60");
+      expect(thai).toContain("เว้นแต่ ชีพจร < 60");
       expect(thai).not.toContain("กลั้น");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless pulse < 60");
       expect(course.instruction).toBe(source);

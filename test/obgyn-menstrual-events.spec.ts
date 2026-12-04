@@ -122,7 +122,10 @@ describe("scoped menstrual events", () => {
       expect(predicate).toMatchObject({ text: "the dressing is saturated", coding });
       expect(source.slice(predicate?.span?.start, predicate?.span?.end)).toBe("the dressing is saturated");
     }
-    expect(parseSig(source).meta.canonical.clauses[0].instructionGraph?.relations?.[0].condition).toBeUndefined();
+    const opaque = parseSig(source).meta.canonical.clauses[0].instructionGraph?.relations?.[0].condition;
+    expect(opaque).toMatchObject({ role: AdviceArgumentRole.Condition, text: "the dressing is saturated" });
+    expect(opaque && !("operator" in opaque) ? opaque.coding : undefined).toBeUndefined();
+    expect(opaque && !("operator" in opaque) ? opaque.conceptId : undefined).toBeUndefined();
   });
 
   it.each([

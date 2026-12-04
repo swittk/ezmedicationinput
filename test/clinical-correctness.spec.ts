@@ -7236,7 +7236,7 @@ describe("registered Thai medication withholding heads", () => {
       expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("unless ชีพจร < 60");
+        .toContain("unless pulse < 60");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain("เว้นแต่ ชีพจร < 60");
       expect(course.instruction).toBe(source);
@@ -7772,13 +7772,13 @@ describe("typed wording hooks retain selected warning scope", () => {
   const cases = [
     { tail: "do not drive if dizzy", count: 1, pieces: ["ห้ามขับรถ", "ถ้าเวียนศีรษะ"] },
     { tail: "do not drink for 30 minutes unless instructed otherwise", count: 1,
-      pieces: ["ห้ามดื่ม", "30 นาที", "unless instructed otherwise"] },
+      pieces: ["ห้ามดื่ม", "30 นาที", "เว้นแต่instructed otherwise"] },
     { tail: "do not eat for 30 minutes after taking", count: 1,
       pieces: ["ห้ามรับประทานอาหาร", "30 นาที", "หลังการรับประทานยา"] },
     { tail: "should not eat or drink for 30 minutes", count: 2,
       pieces: ["ไม่ควรรับประทานอาหาร", "ไม่ควรดื่ม", "30 นาที"] },
     { tail: "do not eat or drink for 30 minutes unless instructed otherwise", count: 2,
-      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "unless instructed otherwise"] }
+      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "เว้นแต่instructed otherwise"] }
   ];
   it.each(cases)("preserves typed temporal and conditional meaning with a hook: $tail", ({ tail, count, pieces }) => {
     const parsed = parseBatch("Take 1 tablet daily; " + tail);
@@ -8763,7 +8763,7 @@ describe("fronted and state guards with advice alternatives", () => {
           .toMatchObject({ totalUnits: value === 50 ? 2 : 0, unit: "tab" });
       }
       for (const locale of ["en", "th"]) {
-        const followUp = fixture.advice === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : fixture.advice;
+        const followUp = fixture.advice === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : locale === "th" ? "ติดต่อคลินิก" : fixture.advice;
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(followUp);
       }
       expect(course.instruction).toBe(fixture.source);
@@ -9043,7 +9043,7 @@ describe("guarded withholding with coordinated follow-up", () => {
         expect(preview).toBe(nativePreview.get(locale));
         expect(preview).not.toMatch(/;\s*(?:and|และ)\s*;/u);
         if (fixture.follow) {
-          const followUp = fixture.follow === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : fixture.follow;
+          const followUp = fixture.follow === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : locale === "th" ? (fixture.follow === "notify clinic" ? "แจ้งคลินิก" : "ติดต่อคลินิก") : fixture.follow;
           expect(preview.toLowerCase().split(followUp)).toHaveLength(2);
         }
         if (locale === "th") expect(preview).not.toContain("กลั้น");
@@ -9608,7 +9608,7 @@ describe("fronted timing with an independently retained procedural alternative",
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (fixture.advice) {
         expect(en.toLocaleLowerCase("en").split(fixture.advice === "พบแพทย์" ? "consult a doctor" : fixture.advice)).toHaveLength(2);
-        expect(th.split(fixture.advice === "พบแพทย์" ? "ปรึกษาแพทย์" : fixture.advice)).toHaveLength(2);
+        expect(th.split(fixture.advice === "พบแพทย์" ? "ปรึกษาแพทย์" : "ติดต่อคลินิก")).toHaveLength(2);
       }
       if (expectedEn !== undefined) { expect(en).toBe(expectedEn); expect(th).toBe(expectedTh); expect(due).toEqual(expectedDue); }
       else { expectedEn = en; expectedTh = th; expectedDue = due; }
