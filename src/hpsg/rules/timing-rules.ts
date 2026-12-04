@@ -1470,14 +1470,20 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   // other relation/event combinations retain the existing typed productions.
   if (relation && index + 3 < context.limit &&
       coordinationConnectorKind(normalizeTokenLower(context.tokens[index + 1])) === "disjunction") {
-    const following = context.tokens[index + 2];
+    const followingQuantity = eventOffsetQuantityAt(context, index + 2);
+    const followingIndex = followingQuantity?.next ?? index + 2;
+    const following = context.tokens[followingIndex];
     const followingRelation = following && mealRelationFromToken(normalizeTokenLower(following));
     if (followingRelation) {
-      const expression = eventExpressionPartsAt(context, index + 3);
+      const expression = eventExpressionPartsAt(context, followingIndex + 1);
       const event = relatedEventTimingExpression(expression.parts, followingRelation);
-      const end = event ? index + 3 + event.length : undefined;
+      const end = event ? followingIndex + 1 + event.length : undefined;
       const tokens = end === undefined ? undefined : tokensAvailable(context, index, end - index);
       if (tokens?.length) {
+        // A measured alternative shares this event nominal with the left
+        // relation. Preserve the complete choice without selecting either
+        // offset as a definite administration schedule.
+        if (followingQuantity) return { start: index, end: end!, alternative: true };
         const span = { start: last.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
         const frame = getProceduralFrames(context).find(candidate =>
           candidate.span.start <= span.start && span.end <= candidate.span.end);
@@ -2198,6 +2204,7 @@ function measuredEventOffsetSign(
   const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
   if (relation !== "before" && relation !== "after") return undefined;
   const qualified = qualifiedEventAdviceAt(context, relationIndex);
+  if (qualified?.alternative && qualified.start < relationIndex) return undefined;
   if (qualified?.start === relationIndex) return authoredEventOffset(context,
     context.tokens.slice(start, qualified.end), "hpsg.lex.instruction.eventOffset.qualifiedNominal");
 

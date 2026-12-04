@@ -693,6 +693,11 @@ function argumentFromParts(
   if (coordinated) return coordinated;
   const adviceNominal = resolveAdviceNominalArgument(canonical, text);
   if (adviceNominal) return adviceNominal;
+  // A coordinator can join activity daughters, but is not an unresolved
+  // activity itself. Complete configured/typed nominals above retain priority.
+  if ((preferredRole === AdviceArgumentRole.Activity || preferredRole === AdviceArgumentRole.Result) &&
+      canonicalParts.length > 0 && canonicalParts.every(part => ACTION_COORDINATION_CONNECTORS.has(part)))
+    return undefined;
   const allPartsCanonical = parts
     .slice(start, endExclusive)
     .every((part) => Boolean(part.canonical));
