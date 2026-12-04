@@ -2,6 +2,7 @@ import source from "./instruction-action-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { codingSystemWithSnomedDefault } from "./snomed";
+import { isMedicationDosageFormConcept } from "./instruction-concept-terminology";
 import {
   AdviceArgument,
   AdviceArgumentRole,
@@ -51,7 +52,8 @@ export function medicationInstructionActionTypedWithholdingTarget(
   for (const argument of args) {
     if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
       continue;
-    if (argument.conceptId === "medication-dose" || argument.conceptId === "product") medication = true;
+    if (argument.conceptId === "medication-dose" || argument.conceptId === "product" ||
+        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
     else if (argument.conceptId) return false;
   }
   if (medication) return true;

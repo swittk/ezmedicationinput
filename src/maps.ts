@@ -508,7 +508,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["arm", "แขน"],
       definition: {
-        coding: { code: "40983000", display: "Upper arm structure" },
+        coding: { code: "53120007", display: "Upper limb structure" },
         text: "arm",
         i18n: { th: "แขน" },
         routeHint: RouteCode["Topical route"]
@@ -517,7 +517,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["left arm", "แขนซ้าย"],
       definition: {
-        coding: { code: "368208006", display: "Left upper arm structure" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_LEFT_QUALIFIER_CODE), display: "Left upper limb" },
         text: "left arm",
         i18n: { th: "แขนซ้าย" },
         routeHint: RouteCode["Topical route"]
@@ -526,7 +526,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["right arm", "แขนขวา"],
       definition: {
-        coding: { code: "368209003", display: "Right upper arm" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_RIGHT_QUALIFIER_CODE), display: "Right upper limb" },
         text: "right arm",
         i18n: { th: "แขนขวา" },
         routeHint: RouteCode["Topical route"]
@@ -573,8 +573,13 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both arms", "bilateral arms"],
-      definition: { coding: { code: "69273007", display: "Both arms" },
+      definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both upper limbs" },
         text: "both arms", i18n: { th: "แขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["both upper arms", "bilateral upper arms", "ต้นแขนทั้งสองข้าง"],
+      definition: { coding: { code: "69273007", display: "Both upper arms" },
+        text: "both upper arms", i18n: { th: "ต้นแขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["shoulder", "shoulders"],
@@ -631,27 +636,27 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["leg", "lower leg", "ขา"],
+      names: ["leg", "ขา"],
       definition: {
-        coding: { code: "362793004", display: "Entire lower leg, from knee to ankle" },
+        coding: { code: "61685007", display: "Lower limb structure" },
         text: "leg",
         i18n: { th: "ขา" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["left leg", "left lower leg", "ขาซ้าย"],
+      names: ["left leg", "ขาซ้าย"],
       definition: {
-        coding: { code: "213384005", display: "Entire left lower leg" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_LEFT_QUALIFIER_CODE), display: "Left lower limb" },
         text: "left leg",
         i18n: { th: "ขาซ้าย" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["right leg", "right lower leg", "ขาขวา"],
+      names: ["right leg", "ขาขวา"],
       definition: {
-        coding: { code: "213289002", display: "Entire right lower leg" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_RIGHT_QUALIFIER_CODE), display: "Right lower limb" },
         text: "right leg",
         i18n: { th: "ขาขวา" },
         routeHint: RouteCode["Topical route"]
@@ -659,8 +664,28 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both legs", "bilateral legs", "legs"],
-      definition: { coding: { code: "40927001", display: "Both legs" },
+      definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both lower limbs" },
         text: "both legs", i18n: { th: "ขาทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["lower leg", "ขาท่อนล่าง"],
+      definition: { coding: { code: "362793004", display: "Entire lower leg, from knee to ankle" },
+        text: "lower leg", i18n: { th: "ขาท่อนล่าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["left lower leg", "ขาท่อนล่างซ้าย"],
+      definition: { coding: { code: "213384005", display: "Entire left lower leg" },
+        text: "left lower leg", i18n: { th: "ขาท่อนล่างซ้าย" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["right lower leg", "ขาท่อนล่างขวา"],
+      definition: { coding: { code: "213289002", display: "Entire right lower leg" },
+        text: "right lower leg", i18n: { th: "ขาท่อนล่างขวา" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["both lower legs", "ขาท่อนล่างทั้งสองข้าง", "bilateral lower legs", "lower legs"],
+      definition: { coding: { code: "40927001", display: "Both lower legs" },
+        text: "both lower legs", i18n: { th: "ขาท่อนล่างทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["calf", "น่อง"],

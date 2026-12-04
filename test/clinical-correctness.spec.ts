@@ -5821,7 +5821,7 @@ describe("independent wash phase ownership", () => {
       expect(course.stages[0].administrations[0].method?.text?.toLowerCase()).toContain("wash");
       expect(course.stages[0].administrations[0].target?.coding?.[0]?.code).toBe("41695006");
       expect(course.stages[1].administrations[0].target?.coding?.[0]?.code)
-        .toBe(site === "the scalp" ? "41695006" : "368208006");
+        .toBe(site === "the scalp" ? "41695006" : "53120007:272741003=7771000");
       expect(course.stages[1].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "mL" });
       expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 8, eventClock: { HS: "22:00" }, frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } }))
@@ -6882,7 +6882,7 @@ describe("procedural adjuncts beside inherited cadence", () => {
   it.each([
     { source: "1 drop OD q2h for 7 days then QID, then wash hands", unit: "drop", site: "1290032005", frequency: 4, total: 92 },
     { source: "Instill 1 drop OD q2h for 7 days then QID, then wash hands", unit: "drop", site: "1290032005", frequency: 4, total: 92 },
-    { source: "1 pump to left arm BID for 7 days then daily, then wash hands", unit: "pump", site: "368208006", frequency: 1, total: 16 },
+    { source: "1 pump to left arm BID for 7 days then daily, then wash hands", unit: "pump", site: "53120007:272741003=7771000", frequency: 1, total: 16 },
     { source: "1 drop OD QID for 7 days then BID and wash hands", unit: "drop", site: "1290032005", frequency: 2, total: 32 },
     { source: "1 หยด ตาขวา วันละ 4 ครั้ง 7 วัน แล้ววันละ 2 ครั้ง แล้วล้างมือ", unit: "drop", site: "1290032005", frequency: 2, total: 32 }
   ])("retains the medication in its cadence-only successor: $source", fixture => {
@@ -6928,7 +6928,7 @@ describe("typed dose-led events after procedural heads", () => {
   const fixtures = [
     { procedure: "Shake well", relation: "before", verb: "instilling", dose: "1 drop OD BID", unit: "drop", value: 1, frequency: 2, site: "1290032005", route: "54485002", action: "shake" },
     { procedure: "Rinse mouth", relation: "after", verb: "inhaling", dose: "2 puffs BID", unit: "puff", value: 2, frequency: 2, site: undefined, route: "447694001", action: "rinse" },
-    { procedure: "Dry hands", relation: "after", verb: "applying", dose: "1 pump to left arm daily", unit: "pump", value: 1, frequency: 1, site: "368208006", route: undefined, explicitRoute: "6064005", action: "dry" },
+    { procedure: "Dry hands", relation: "after", verb: "applying", dose: "1 pump to left arm daily", unit: "pump", value: 1, frequency: 1, site: "53120007:272741003=7771000", route: undefined, explicitRoute: "6064005", action: "dry" },
     { procedure: "Wash hands thoroughly", relation: "before", verb: "instilling", dose: "1 drop OD BID", unit: "drop", value: 1, frequency: 2, site: "1290032005", route: "54485002", action: "wash" },
     { procedure: "Wash hands with soap and water", relation: "before", verb: "instilling", dose: "1 drop OD BID", unit: "drop", value: 1, frequency: 2, site: "1290032005", route: "54485002", action: "wash" },
     { procedure: "Wash your hands", relation: "before", verb: "instilling", dose: "1 drop OD BID", unit: "drop", value: 1, frequency: 2, site: "1290032005", route: "54485002", action: "wash" }
@@ -7384,7 +7384,7 @@ describe("complete anatomical modifiers beside dose heads", () => {
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
-      expect(row.site?.coding?.[0]?.code).toBe("368208006");
+      expect(row.site?.coding?.[0]?.code).toBe("53120007:272741003=7771000");
       expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
       const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
       expect(parseInstructionGraphExtension(component.extension)?.actions.some(action => action.predicate.lemma === predicate)).toBe(true);

@@ -1,6 +1,7 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
+import { getDoseUnitKind } from '../unit-lexicon';
 import { withMedicationSourceI18n } from '../locale-detection';
 import {
   selectHpsgCoordinationScopeConstruction,
@@ -1467,6 +1468,7 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
   selected.methodVerb = state.methodVerb;
   selected.productFormKey = state.productFormKey;
+  selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
   selected.warnings = [...state.warnings];
   return selected;
 }
@@ -1606,6 +1608,22 @@ function partitionConditionTargetStates(
           bodySiteSelectionIncludes(whole, target.site)) {
         const members = bilateralBodySiteTargets(whole);
         if (members?.some(site => matchesConditionTarget({ ...state.primaryClause, site }, target))) {
+          const dose = state.primaryClause.dose;
+          const unitKind = getDoseUnitKind(dose?.unitIdentity ?? dose?.unit);
+          if (unitKind === "metric" || unitKind === "biologic_unit") {
+            // The paired site owns one measured total. A selected side has no
+            // authored share; keep the total and its typed unresolved selector.
+            const donorClinical = states[donorIndex].primaryClause.clinicalAdjuncts;
+            const sourceTarget = donorClinical?.conditionTarget ?? owner;
+            const clinical = state.primaryClause.clinicalAdjuncts ??
+              (state.primaryClause.clinicalAdjuncts = {});
+            clinical.conditionTarget = {
+              ...sourceTarget,
+              condition: sourceTarget.condition ?? donorClinical?.condition,
+              allocationUnresolved: true
+            };
+            continue;
+          }
           state.primaryClause.administrationTargetGroup = {
             coordination: "conjunction", sourceText: whole.text ?? state.input,
             range: whole.range, targets: members
@@ -1764,7 +1782,7 @@ export function scopeMedicationConditionTargets(
         delete clinical.condition;
         delete clinical.calendarDayCondition;
       }
-      delete clinical.conditionTarget;
+      if (!clinical.conditionTarget?.allocationUnresolved) delete clinical.conditionTarget;
       continue;
     }
     if (unresolved) {
@@ -1806,7 +1824,7 @@ export function scopeMedicationConditionTargets(
       delete clinical.condition;
       delete clinical.calendarDayCondition;
     }
-    delete clinical.conditionTarget;
+    if (!clinical.conditionTarget?.allocationUnresolved) delete clinical.conditionTarget;
     for (const binding of bindings) {
       const excludedWeekdays = binding.target.excludedWeekdays;
       const excludedDates = binding.target.excludedDates;

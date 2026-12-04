@@ -111,12 +111,12 @@ const RELATIVE_SITE_CASES: readonly RelativeSiteCase[] = [
   },
   {
     input: "apply 1 mL to left arm where affected", dose: 1,
-    site: "left arm", siteCode: "368208006",
+    site: "left arm", siteCode: "53120007:272741003=7771000",
     restrictionSource: "where affected", predicate: "affected"
   },
   {
     input: "apply 1 mL to right arm where irritated", dose: 1,
-    site: "right arm", siteCode: "368209003",
+    site: "right arm", siteCode: "53120007:272741003=24028007",
     restrictionSource: "where irritated", predicate: "irritat"
   },
   {
@@ -559,7 +559,7 @@ describe("topical and cosmetic clinician dogfood", () => {
         input.includes("skin") ? "181469002" :
           input.includes("face") ? "89545001" :
             input.includes("left forearm") ? "66480008" :
-              input.includes("right arm") ? "368209003" :
+              input.includes("right arm") ? "53120007:272741003=24028007" :
                 input.includes("neck") ? "45048000" : "41695006"
       );
       expectTypedSiteRestriction(clause?.site, input, restrictionSource, predicate);

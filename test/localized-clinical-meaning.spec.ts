@@ -2334,7 +2334,8 @@ describe("registered articles in located PRN anatomy", () => {
   it.each([
     ["pain at the left knee", "22253000:363698007=82169009", "ปวดที่เข่าซ้าย"],
     ["pain at the left knee only", "22253000:363698007=82169009", "ปวดที่เข่าซ้ายเท่านั้น"],
-    ["itch on the right arm", "418363000:363698007=368209003", "คันที่แขนขวา"]
+    ["itch on the right arm", "418363000:363698007=(53120007:272741003=24028007)", "คันที่แขนขวา"],
+    ["itch on the right upper arm", "418363000:363698007=368209003", "คันที่ต้นแขนขวา"]
   ])("translates the complete typed wire wording %s", (text, code, thai) => {
     const source = wire({ ...oral, asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] });
     const saved = JSON.stringify(source);
@@ -3268,7 +3269,7 @@ describe("selected PRN indication extent and administration sites", () => {
     const options = fixture.options(source), saved = JSON.stringify(options), parsed = parseSig(source, options);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
-      expect(row.site).toMatchObject({ text: "right arm", coding: [{ system: SNOMED, code: "368209003" }] });
+      expect(row.site).toMatchObject({ text: "right arm", coding: [{ system: SNOMED, code: "53120007:272741003=24028007" }] });
       expect(row.asNeededFor?.[0]).toMatchObject({ text: phrase, coding: [selected.coding] });
       const en = normalized(input, "en");
       expect(en).toContain("right arm"); expect(en).toContain(phrase);
@@ -3695,7 +3696,7 @@ describe("selected Thai nominal modifier ownership", () => {
 
 describe("dose-led events beside complete procedural sites", () => {
   const eye = { unit: "drop", value: 1, frequency: 2, route: RouteCode["Ophthalmic route"], site: "1290032005" };
-  const pump = { unit: "pump", value: 1, frequency: 1, route: undefined, site: "368208006" };
+  const pump = { unit: "pump", value: 1, frequency: 1, route: undefined, site: "53120007:272741003=7771000" };
   const hand = { procedure: "wash", procedureSite: "85562004", english: /wash (?:the )?hands?\b/giu, thai: "ล้างมือ" };
   const skin = { procedure: "clean", procedureSite: "181469002", english: /clean (?:the )?skin\b/giu, thai: "ทำความสะอาดผิวหนัง" };
   it.each([
@@ -3841,9 +3842,9 @@ describe("dose-led events beside complete procedural sites", () => {
 
 describe("qualified anatomy beside stock Thai primitive translations", () => {
   it.each([
-    { site: "left upper arm", code: "40983000", stock: "แขน", expected: "ต้นแขนซ้าย" },
-    { site: "right upper arm", code: "40983000", stock: "แขน", expected: "ต้นแขนขวา" },
-    { site: "each upper arm", code: "40983000", stock: "แขน", expected: "แต่ละต้นแขน" },
+    { site: "left upper arm", code: "40983000", stock: "ต้นแขน", expected: "ต้นแขนซ้าย" },
+    { site: "right upper arm", code: "40983000", stock: "ต้นแขน", expected: "ต้นแขนขวา" },
+    { site: "each upper arm", code: "40983000", stock: "ต้นแขน", expected: "แต่ละต้นแขน" },
     { site: "both thighs", code: "68367000", stock: "ต้นขา", expected: "ต้นขาทั้งสองข้าง" },
     { site: "each eye", code: "81745000", stock: "ตา", expected: "ตาทั้งสองข้าง" },
     { site: "each eye", code: "81745001", stock: "ตา", expected: "ตาทั้งสองข้าง" },

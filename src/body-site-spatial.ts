@@ -93,16 +93,20 @@ function sameSpatialCoding(left: FhirCoding | undefined, right: FhirCoding | und
 
 /** Exact typed relation equality shared by unification and realization.
  * Coding display/translation annotations do not change the relation; authored
- * relation, target and source text still have to agree completely. */
+ * relation, target and source text still have to agree completely. Rendering
+ * may supply its neutral target resolver to prove equivalent retained labels. */
 export function sameBodySiteSpatialRelation(
-  left: BodySiteSpatialRelation | undefined, right: BodySiteSpatialRelation | undefined
+  left: BodySiteSpatialRelation | undefined, right: BodySiteSpatialRelation | undefined,
+  resolveTarget?: (relation: BodySiteSpatialRelation) => string | undefined
 ): boolean {
   if (!left || !right) return left === right;
   return left.relationText === right.relationText &&
     sameSpatialCoding(left.relationCoding, right.relationCoding) &&
     (left.targetText ?? "") === (right.targetText ?? "") &&
     sameSpatialCoding(left.targetCoding, right.targetCoding) &&
-    (left.sourceText ?? "") === (right.sourceText ?? "");
+    (left.sourceText ?? "") === (right.sourceText ?? "") &&
+    (left.targetConcept?.text === right.targetConcept?.text ||
+      resolveTarget !== undefined && resolveTarget(left) === resolveTarget(right));
 }
 
 export function cloneBodySiteSpatialRelation(

@@ -265,7 +265,7 @@ describe("typed site coordination Thai realization", () => {
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
       .toEqual([0.5, 0.5]);
     const strictR5 = toFhirR5Dosages(toDosageDetails(parsed.items.map(item => item.fhir)));
-    expect(strictR5.map(row => row.site?.coding?.[0]?.code)).toEqual(["69273007", "40927001"]);
+    expect(strictR5.map(row => row.site?.coding?.[0]?.code)).toEqual(["53120007:272741003=51440002", "61685007:272741003=51440002"]);
     expect(strictR5.map(row => formatSig(row, "long", { locale: "th" })))
       .toEqual(th);
   });
@@ -353,7 +353,7 @@ describe("Thai site-anchor lexical ambiguity", () => {
     expect(signs?.some(sign => sign.type === "site-sign" &&
       sign.tokens.some(token => token.lower === "แขน"))).toBe(true);
     const dosage = parseSig(source).fhir;
-    expect(dosage.site?.coding?.[0]?.code).toBe("40983000");
+    expect(dosage.site?.coding?.[0]?.code).toBe("53120007");
     expect(getBodySiteText("302538001")).toBe("entire upper arm");
     expect(dosage.timing?.repeat?.frequency).toBe(2);
   });
@@ -789,13 +789,13 @@ describe("reviewd548 precise site identity and modifiers", () => {
     }
   });
   it.each([
-    ["40983000", "upper arm", "arm"],
-    ["368208006", "left upper arm", "left arm"],
-    ["368209003", "right upper arm", "right arm"]
-  ])("uses the exact code-only label for %s and retains its surface alias", (code, label, alias) => {
+    ["40983000", "upper arm", "arm", "53120007"],
+    ["368208006", "left upper arm", "left arm", "53120007:272741003=7771000"],
+    ["368209003", "right upper arm", "right arm", "53120007:272741003=24028007"]
+  ])("keeps the exact code-only label for %s distinct from broader arm wording", (code, label, alias, aliasCode) => {
     expect(bodySitePublic.getBodySiteText(code)).toBe(label);
     const lookup = bodySitePublic.lookupBodySite(alias)!;
-    expect(lookup.coding?.code).toBe(code);
+    expect(lookup.coding?.code).toBe(aliasCode);
     expect(lookup.text).toBe(alias);
     const row = { site: { coding: [{ system: snomed, code }] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }] };
     const course = bodySitePublic.importCanonicalCourse(row);

@@ -1084,6 +1084,7 @@ function resolveQualifiedBodySite(
     // supplies exact ranges through the same shared constructor.
     const predicate = resolveBodySiteRestrictionPredicate(targetText);
     const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
+    const lexical = predicate.lemma ? SITE_RESTRICTION_PREDICATES_BY_LEMMA.get(predicate.lemma) : undefined;
     const restriction = formBodySiteRestriction(predicate, undefined, lookupCanonical.slice(match.start + 1));
     const relative = realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
     // Existing qualifier consumers receive a view of the shared predicate,
@@ -1092,7 +1093,7 @@ function resolveQualifiedBodySite(
       kind: "symptom", relation: match.relation, text: targetText,
       canonical: predicate.lemma ?? targetText,
       coding: symptom?.coding ? { ...symptom.coding } : undefined,
-      i18n: { en: relative.slice(realization.surface.length).trim(),
+      i18n: { en: predicate.focusText ?? predicate.text, ...(lexical?.i18n ?? {}),
         ...(symptom?.i18n ?? {}), ...(symptom?.conditionI18n ?? {}) }
     };
     return {

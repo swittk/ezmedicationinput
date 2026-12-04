@@ -1,4 +1,5 @@
 import { getDoseUnitKind } from "./unit-lexicon";
+import { getPrimitiveTranslation } from "./fhir-translations";
 import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
@@ -48,6 +49,16 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, {
   /** Registered administration wording can share a selector while retaining distinct anatomy. */
   selectionEquivalentToBroader?: true;
 }>> = {
+  "40983000": { broader: "53120007" }, // Upper arm -> upper limb.
+  "362793004": { broader: "61685007" }, // Lower leg -> lower limb.
+  "66480008": { broader: "14975008", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left forearm -> forearm.
+  "64262003": { broader: "14975008", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right forearm -> forearm.
+  "5951000": { broader: "8205005", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left wrist -> wrist.
+  "9736006": { broader: "8205005", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right wrist -> wrist.
+  "287679003": { broader: "29836001", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left hip -> hip.
+  "287579007": { broader: "29836001", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right hip -> hip.
+  "85151006": { broader: "85562004", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left hand -> hand.
+  "78791008": { broader: "85562004", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right hand -> hand.
   // The stock otic terminology uses ear/inside ear for the canal administration region.
   "181178004": { broader: "117590005", selectionEquivalentToBroader: true }, // External auditory canal -> ear-related structure.
   "368148009": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left elbow -> elbow.
@@ -440,7 +451,9 @@ export function resolveBodySiteTargetText(
 
 /** Realization may use a retained equivalent Coding's label without changing
  * the selected anatomical identity or materializing text into its wire carrier. */
-export function resolveBodySiteSpatialTargetText(relation: BodySiteSpatialRelation): string | undefined {
+export function resolveBodySiteSpatialTargetText(
+  relation: BodySiteSpatialRelation, locale?: string
+): string | undefined {
   let targetText = relation.targetText;
   const conceptText = relation.targetConcept?.text;
   if (targetText && conceptText && targetText !== conceptText) {
@@ -457,11 +470,24 @@ export function resolveBodySiteSpatialTargetText(relation: BodySiteSpatialRelati
         targetText = conceptText;
     }
   }
-  return (targetText !== undefined && relation.targetCoding
+  const targetOrCoding = (targetText !== undefined && relation.targetCoding
     ? resolveBodySiteTargetText({ text: targetText, coding: relation.targetCoding })
     : targetText) ?? relation.targetCoding?.display ??
-    resolveBodySiteTargetText({ coding: relation.targetCoding }) ?? relation.targetConcept?.text ??
+    resolveBodySiteTargetText({ coding: relation.targetCoding });
+  const resolved = targetOrCoding ?? conceptText ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
+  // A translation labels its own selected primitive, never a different
+  // independently authored target or a coding-conflicting source label.
+  const selectedConcept = resolved === conceptText &&
+    (targetText === conceptText || targetOrCoding === undefined);
+  if (locale && (resolved === targetText || selectedConcept)) {
+    const translated = (resolved === targetText && targetText === relation.targetText
+      ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
+      (selectedConcept
+        ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
+    if (translated !== undefined) return translated;
+  }
+  return resolved;
 }
 
 export function buildBodySiteAdministrationTargetCountExtension(

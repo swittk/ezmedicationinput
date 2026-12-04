@@ -2691,7 +2691,7 @@ describe("parseSig core scenarios", () => {
       end: input.toLowerCase().indexOf("left arm") + "left arm".length
     });
     const suggestionCodes = lookup?.suggestions.map((suggestion) => suggestion.coding.code);
-    expect(suggestionCodes).toContain("368208006");
+    expect(suggestionCodes).toContain("53120007:272741003=7771000");
   });
 
   it("codes additional anatomy like penis with SNOMED", () => {
@@ -2962,8 +2962,8 @@ describe("parseSig core scenarios", () => {
       { sig: "apply to หูซ้าย", site: "left ear", code: "89644007", display: "Left ear", route: SNOMEDCTRouteCodes["Otic route"] },
       { sig: "apply to หูขวา", site: "right ear", code: "25577004", display: "Right ear", route: SNOMEDCTRouteCodes["Otic route"] },
       { sig: "apply to หูสองข้าง", site: "both ears", code: "34338003", display: "Both ears", route: SNOMEDCTRouteCodes["Otic route"] },
-      { sig: "apply to แขน", site: "arm", code: "40983000", display: "Upper arm structure", route: SNOMEDCTRouteCodes["Topical route"] },
-      { sig: "apply to ขา", site: "leg", code: "362793004", display: "Entire lower leg, from knee to ankle", route: SNOMEDCTRouteCodes["Topical route"] },
+      { sig: "apply to แขน", site: "arm", code: "53120007", display: "Upper limb structure", route: SNOMEDCTRouteCodes["Topical route"] },
+      { sig: "apply to ขา", site: "leg", code: "61685007", display: "Lower limb structure", route: SNOMEDCTRouteCodes["Topical route"] },
       { sig: "apply to เท้าซ้าย", site: "left foot", code: "22335008", display: "Left foot", route: SNOMEDCTRouteCodes["Topical route"] },
       { sig: "apply to เท้าขวา", site: "right foot", code: "7769000", display: "Right foot", route: SNOMEDCTRouteCodes["Topical route"] },
       { sig: "apply to คอ", site: "neck", code: "45048000", display: "Neck", route: SNOMEDCTRouteCodes["Topical route"] },

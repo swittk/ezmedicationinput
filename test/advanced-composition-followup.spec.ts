@@ -454,7 +454,7 @@ describe("advanced compositional follow-up", () => {
     ],
     ["apply 1 mL to scalp where affected", undefined, "41695006", "where affected", "affected"],
     ["apply 1 mL to skin where there is rash", undefined, "181469002", "where there is rash", "rash"],
-    ["apply 2 mL to right arm where irritated", undefined, "368209003", "where irritated", "irritat"],
+    ["apply 2 mL to right arm where irritated", undefined, "53120007:272741003=24028007", "where irritated", "irritat"],
     ["apply 1 mL to face where there is acne", undefined, "89545001", "where there is acne", "acne"],
     [
       "apply 1 mL to moob where affected",

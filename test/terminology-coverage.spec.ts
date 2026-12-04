@@ -870,9 +870,11 @@ describe("review65 anatomical selection and spatial carriers", () => {
     { one: "knee", many: "knees", parent: "72696002", both: "36701003", left: "82169009", right: "6757004" },
     { one: "ankle", many: "ankles", parent: "344001", both: "69948000", left: "51636004", right: "6685009" },
     { one: "eyebrow", many: "eyebrows", parent: "392262008", both: "392262008:272741003=51440002", left: "722011002", right: "722012009" },
-    { one: "leg", many: "legs", parent: "362793004", both: "40927001", left: "213384005", right: "213289002" },
+    { one: "leg", many: "legs", parent: "61685007", both: "61685007:272741003=51440002", left: "61685007:272741003=7771000", right: "61685007:272741003=24028007" },
+    { one: "lower leg", many: "lower legs", parent: "362793004", both: "40927001", left: "213384005", right: "213289002" },
     { one: "breast", many: "breasts", parent: "76752008", both: "63762007", left: "80248007", right: "73056007" },
-    { one: "arm", many: "arms", parent: "40983000", both: "69273007", left: "368208006", right: "368209003" }
+    { one: "arm", many: "arms", parent: "53120007", both: "53120007:272741003=51440002", left: "53120007:272741003=7771000", right: "53120007:272741003=24028007" },
+    { one: "upper arm", many: "upper arms", parent: "40983000", both: "69273007", left: "368208006", right: "368209003" }
   ];
   for (const family of pairedSites) for (const side of ["left", "right"] as const) it.each([
     { postTarget: false, postMember: false }, { postTarget: true, postMember: false },
@@ -982,8 +984,8 @@ describe("review65 anatomical selection and spatial carriers", () => {
     const beforeOptions = JSON.stringify(options);
     const source = "Apply to both arms daily; skip the " + side + "-arm dose on Fridays";
     const parsed = parsePublicSig(source, options);
-    for (const site of ["arm", "upper arm"])
-      expect(parsePublicSig("Apply to " + site + " daily").fhir[0].site?.coding?.[0].code).toBe("40983000");
+    for (const [site, expected] of [["arm", "53120007"], ["upper arm", "40983000"]])
+      expect(parsePublicSig("Apply to " + site + " daily").fhir[0].site?.coding?.[0].code).toBe(expected);
     expect(getBodySiteCode("entire upper arm")?.code).toBe("302538001");
     for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
       const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
