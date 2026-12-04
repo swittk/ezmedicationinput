@@ -16,7 +16,7 @@ import type {
 } from "./course";
 import { hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
-import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
   routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
@@ -236,6 +236,7 @@ export function administrationFromClause(
     recurrence!.courseLengthRange = undefined;
   }
   const timingCoding = timingCodingFromSig(s?.timingCode, s);
+  const targetCount = clause.site?.administrationTargetCount ?? getBodySiteAdministrationTargetCount(clause.site);
   const target = clause.site
     ? {
         text: clause.site.text,
@@ -287,7 +288,7 @@ export function administrationFromClause(
         }
       : undefined,
     target,
-    targetCount: clause.site?.administrationTargetCount ?? getBodySiteAdministrationTargetCount(clause.site),
+    targetCount,
     route: clause.route
       ? { text: clause.route.text, ...(clause.route.code ? { coding: [{ code: clause.route.code }] } : {}) }
       : undefined,
@@ -305,6 +306,9 @@ export function administrationFromClause(
     ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
   });
+  const doseAllocation = doseAllocationForTargets(
+    clause.dose?.unitIdentity ?? clause.dose?.unit, targetCount, clause.dose?.allocation);
+  if (doseAllocation !== undefined) administration.doseAllocation = doseAllocation;
   if (clause.clinicalAdjuncts?.conditionTarget?.allocationUnresolved) {
     administration.conditionAllocationUnresolved = true;
     administration.conditionTarget = clause.clinicalAdjuncts.conditionTarget;
@@ -691,6 +695,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     unit: getDoseQuantityUnit(value.range.low?.value !== undefined ? value.range.low : value.range.high) ||
       getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined};
   else result.dose=undefined;
+  if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){
     const schedule:NonNullable<CanonicalSigClause["schedule"]>=base?.schedule?Object.assign({},base.schedule):{};
     schedule.count=r?.count;schedule.countMax=r?.countMax;

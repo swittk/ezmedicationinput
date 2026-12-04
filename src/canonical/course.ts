@@ -223,6 +223,10 @@ export interface CanonicalAdministration {
   onsetReference?: "previous-phase-next-day" | "previous-phase-end" | "treatment-day-start";
   asNeeded?: boolean;
   targetCount?: number;
+  /** Counted amounts may be totals or amounts for each anatomical target.
+   * Native omission retains the established discrete per-target convention;
+   * independent wire imports explicitly own their total quantity. */
+  doseAllocation?: "total" | "per-target";
   target?: CanonicalConcept;
   siteReference?: CanonicalReference;
   siteSpatialRelation?: BodySiteSpatialRelation;

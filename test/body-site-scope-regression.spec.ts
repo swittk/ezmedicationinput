@@ -1,3 +1,4 @@
+import { canonicalToFhir } from "../src/fhir";
 import { realizeInstructionAction } from "../src/instruction-graph";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, hasRegisteredAdviceWording } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
@@ -5,7 +6,7 @@ import {
   parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, evaluateMedicationCondition,
   getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
-  parseInstructionActions, AdviceArgumentRole
+  parseInstructionActions, AdviceArgumentRole, FhirPeriodUnit, type FhirDosage
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { buildBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
@@ -343,5 +344,135 @@ describe("EC existing registered provider capabilities", () => {
       registerAdviceLocaleAdapter({ ...advice, locale });
       registerInstructionActionLocaleAdapter({ ...action, locale });
     }
+  });
+});
+
+
+describe("EC O10 explicit dose allocation", () => {
+  const allocationUrl = "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation";
+  const order = "2026-12-04T08:00:00Z";
+  const query = { orderedAt: order, from: order, timeZone: "UTC", limit: 12 };
+  const oneDay = (input: Parameters<typeof importCanonicalCourse>[0], from = order) =>
+    calculateTotalUnits({ ...query, from, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits;
+  const views = (input: Parameters<typeof importCanonicalCourse>[0]) => {
+    const course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+    return [input, course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const heels = { text: "both heels", coding: [{ system: snomed, code: "362804005" }],
+    extension: [{ url: "urn:clinic:site-note", valueString: "Retain both heels" }] };
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] };
+  it.each(["pump", "g"])("keeps an independent %s quantity as one total across both heels", unit => {
+    const row: FhirDosage = { site: heels, doseAndRate: [{ doseQuantity: { value: 1, unit } }],
+      timing: { repeat: daily } };
+    for (const input of views(row)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.targetCount).toBe(2);
+      expect(member.doseAllocation).toBe("total");
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
+      expect(oneDay(input)).toBe(1);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("both heels");
+      expect(en).not.toContain("per administration target");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ส้นเท้าทั้งสองข้าง");
+      expect(th).not.toContain("แต่ละจุด");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].site).toEqual(heels);
+  });
+  it.each([false, true])("retains a range's total versus explicit per-target allocation %s", perTarget => {
+    const marker = { url: allocationUrl, valueCode: "per-target",
+      extension: [{ url: "urn:clinic:allocation-note", valueString: "Authored per site" }] };
+    const row: FhirDosage = { site: heels,
+      doseAndRate: [{ doseRange: { low: { value: 1, unit: "pump" }, high: { value: 2, unit: "pump" } } }],
+      timing: { repeat: daily }, ...(perTarget ? { modifierExtension: [marker] } : {}) };
+    for (const input of views(row)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.targetCount).toBe(2);
+      expect(member.doseAllocation).toBe(perTarget ? "per-target" : "total");
+      expect(member.amounts?.[0].range).toMatchObject({ low: { value: 1 }, high: { value: 2 } });
+      expect(oneDay(input)).toBe(perTarget ? 4 : 2);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (perTarget) expect(text).toContain("per administration target");
+      else expect(text).not.toContain("per administration target");
+      const output = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      if (perTarget) expect(output.modifierExtension).toContainEqual(marker);
+    }
+  });
+  it("distinguishes the original bare-wire eye total from parsed each-eye meaning", () => {
+    const source = "หยอดตา 2 ข้าง ข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง";
+    const parsed = parseSig(source, { locale: "th" });
+    expect(parsed.fhir[0].text).toBe(source);
+    const site = { coding: [{ system: snomed, code: "40638003", display: "Structure of both eyes" }] };
+    const dose = { route: { coding: [{ system: snomed, code: "54485002" }] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      timing: { repeat: { frequency: 1, period: 15, periodUnit: FhirPeriodUnit.Minute, count: 8 } } };
+    const raw: FhirDosage = { ...dose, site };
+    const rawR6 = { step: [{ component: [{ ...dose, site: { concept: site } }] }] };
+    for (const [perTarget, inputs] of [
+      [true, [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]],
+      [false, [raw, rawR6]]
+    ] as const) for (const input of inputs) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.targetCount).toBe(2);
+      expect(member.doseAllocation).toBe(perTarget ? "per-target" : "total");
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      for (const [from, expectedCount] of [[order, 8], ["2026-12-04T08:15:00Z", 7], ["2026-12-04T10:00:00Z", 0]] as const) {
+        expect(nextDueDoses(input, { ...query, from })).toHaveLength(expectedCount);
+        expect(oneDay(input, from)).toBe(expectedCount * (perTarget ? 2 : 1));
+      }
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      // Preserve the established normalized both-eyes wording; the authored
+      // each-eye instruction stays in source and the allocation fact owns math.
+      expect(text).toContain("ตาทั้งสองข้าง");
+      expect(text).not.toContain("ข้างละ");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains each-target allocation beside an independently authored timing modifier", () => {
+    const parsed = parseSig("หยอดตา 2 ข้าง ข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง", { locale: "th" });
+    const original = parsed.meta.canonical.clauses[0];
+    const clause = { ...original, schedule: { ...original.schedule, administrationOffsetMinutes: 15 } };
+    const before = fresh(clause), row = canonicalToFhir(clause);
+    const member = importCanonicalCourse(row).stages[0].administrations[0];
+    expect(member.targetCount).toBe(2);
+    expect(member.doseAllocation).toBe("per-target");
+    expect(member.delayMinutes).toBe(15);
+    expect(row.modifierExtension).toEqual(expect.arrayContaining([
+      { url: allocationUrl, valueCode: "per-target" },
+      expect.objectContaining({ valueQuantity: expect.objectContaining({ value: 15, code: "min" }) })
+    ]));
+    expect(clause).toEqual(before);
+  });
+  it.each([false, true])("uses allocation for rolling-cap admission as well as supply %s", perTarget => {
+    const row: FhirDosage = { site: { text: "both eyes", coding: [{ system: snomed, code: "40638003" }] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00", "20:00:00"] } },
+      maxDosePerPeriod: [{ numerator: { value: 2, unit: "drop" }, denominator: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" } }],
+      ...(perTarget ? { modifierExtension: [{ url: allocationUrl, valueCode: "per-target" }] } : {}) };
+    for (const input of views(row)) {
+      expect(nextDueDoses(input, { ...query, limit: 2 }).map(Date.parse)).toEqual([
+        Date.parse(order), Date.parse(perTarget ? "2026-12-05T08:00:00Z" : "2026-12-04T20:00:00Z")
+      ]);
+      expect(oneDay(input)).toBe(2);
+    }
+  });
+});
+
+
+describe("EC coded spatial identity followthrough", () => {
+  it("ignores equivalent Coding display wording while retaining authored target distinctions", () => {
+    const relation = (display: string, version?: string, system = snomed) => {
+      const coding = { system, code: "1290031003", display, ...(version ? { version } : {}) };
+      return { relationText: "around", targetCoding: coding, targetConcept: { coding: [coding] } };
+    };
+    const first = relation("left eye");
+    expect(sameBodySiteSpatialRelation(first, relation("Left ocular structure"), resolveBodySiteSpatialTargetText)).toBe(true);
+    expect(sameBodySiteSpatialRelation(first, relation("left eye", "2026"), resolveBodySiteSpatialTargetText)).toBe(false);
+    expect(sameBodySiteSpatialRelation(first, relation("left eye", undefined, "urn:clinic:site"), resolveBodySiteSpatialTargetText)).toBe(false);
+    expect(sameBodySiteSpatialRelation(
+      { ...first, targetText: "upper left eyelid", targetConcept: { ...first.targetConcept, text: "upper left eyelid" } },
+      { ...first, targetText: "lower left eyelid", targetConcept: { ...first.targetConcept, text: "lower left eyelid" } },
+      resolveBodySiteSpatialTargetText)).toBe(false);
   });
 });

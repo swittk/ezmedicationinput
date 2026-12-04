@@ -13,6 +13,7 @@ import {
   BodySiteDefinition,
   BodySiteSpatialRelation,
   CanonicalSiteExpr,
+  CanonicalDoseExpr,
   FhirR6CodeableConcept,
   FhirCoding,
   FhirR6Coding,
@@ -129,9 +130,23 @@ export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "c
 }
 
 /** Discrete doses distribute across paired targets; metric amounts are totals. */
-export function doseUnitUsesTargetScope(unit: string | undefined): boolean {
+export function doseUnitUsesTargetScope(
+  unit: string | undefined, allocation?: CanonicalDoseExpr["allocation"]
+): boolean {
+  if (allocation === "total") return false;
   const kind = getDoseUnitKind(unit);
   return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
+}
+
+/** Resolve the existing discrete/metric policy only for a typed dose/site
+ * composition. An imported explicit allocation always owns its meaning. */
+export function doseAllocationForTargets(
+  unit: string | undefined, targetCount: number | undefined,
+  allocation?: CanonicalDoseExpr["allocation"]
+): CanonicalDoseExpr["allocation"] {
+  if (allocation !== undefined) return allocation;
+  if (targetCount === undefined || targetCount <= 1) return undefined;
+  return doseUnitUsesTargetScope(unit) ? "per-target" : "total";
 }
 
 /** Count qualifiers for the location actually selected by a renderer. The
@@ -141,12 +156,13 @@ export function bodySiteTargetScope(
   count: number | undefined,
   resolvedSite: Pick<ResolvedBodySitePhrase, "coding" | "definition"> | undefined,
   unit: string | undefined,
-  perTargetWording: boolean
+  perTargetWording: boolean,
+  allocation?: CanonicalDoseExpr["allocation"]
 ): { count?: number; perTarget: boolean } | undefined {
   if (count === undefined || count <= 1) return undefined;
   const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
   const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
-  const perTarget = !perTargetWording && count !== intrinsicCount && doseUnitUsesTargetScope(unit);
+  const perTarget = !perTargetWording && count !== intrinsicCount && doseUnitUsesTargetScope(unit, allocation);
   const explicitCount = count !== definitionCount ? count : undefined;
   return explicitCount !== undefined || perTarget ? { count: explicitCount, perTarget } : undefined;
 }

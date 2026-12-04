@@ -1430,14 +1430,17 @@ describe("registered anatomy selection and multiplicity", () => {
     expect(bodySiteSelectionIncludes(site("34338003", 3), site("181178004", 2))).toBe(false);
   });
 
+  // These independent wire rows state an administration total. Anatomical
+  // multiplicity, including its explicit count extension, does not assert
+  // per-target dose allocation.
   it.each([
-    { text: "both heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 4 },
-    { text: "heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 4 },
-    { text: "both soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 4 },
-    { text: "soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 4 },
+    { text: "both heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 2 },
+    { text: "heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 2 },
+    { text: "both soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 2 },
+    { text: "soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 2 },
     { text: undefined, code: "362804005", explicit: undefined, count: undefined, unit: "patch", total: 2 },
     { text: "heel", code: "362804005", explicit: undefined, count: undefined, unit: "patch", total: 2 },
-    { text: "both heels", code: "362804005", explicit: 3, count: 3, unit: "patch", total: 6 },
+    { text: "both heels", code: "362804005", explicit: 3, count: 3, unit: "patch", total: 2 },
     { text: "both heels", code: "362804005", explicit: undefined, count: 2, unit: "g", total: 2 }
   ])("retains target multiplicity for $text / $unit with explicit count $explicit", fixture => {
     const note = { url: "urn:clinic:site-note", valueString: "Keep the selected anatomy" };

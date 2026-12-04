@@ -21,6 +21,7 @@ import { administrationHasAmountFacts } from "../canonical/course";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   administrationToR5,
+  writeAdministrationDoseAllocation,
   stageMetadataToWire,
   courseMetadataToWire,
   safetyToWire,
@@ -415,10 +416,15 @@ export function projectNativeR5Course(
           ...(sourceSite !== undefined ? { sourceHasStructuredSite: sourceSite } : {}),
           ...(originalRow ? { textFingerprint: getDosageSourceTextFingerprint(originalRow) } : {}) };
       }
-      const strict: EzDosage =
+      let strict: EzDosage =
         suppliedRows?.[rowIndex] ??
         administrationToR5(a, stageIndex + 1, options, freshlyCompiled ? a.syntax : undefined,
           a.sourceMember !== undefined && cycleMembers?.has(a.sourceMember));
+      if (suppliedRows?.[rowIndex] &&
+          (a.doseAllocation !== undefined || (a.targetCount ?? 1) > 1)) {
+        strict = Object.assign({}, strict);
+        writeAdministrationDoseAllocation(strict, a);
+      }
       const retainedSequence = strict.extension?.find(
         (e) => e.url === DOSAGE_RETAINED_R5_SEQUENCE_URL
       );

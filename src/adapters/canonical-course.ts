@@ -141,6 +141,7 @@ import {
   TIMING_SHARED_COUNT_EXTENSION_URL,
   ADMINISTRATION_OFFSET_EXTENSION_URL,
   CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
+  DOSAGE_DOSE_ALLOCATION_EXTENSION_URL,
   buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
   ANCHORED_COURSE_DURATION_EXTENSION_URL,
   CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
@@ -156,12 +157,13 @@ import {
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
-import { getStandardDoseUnitCoding } from "../maps";
+import { getStandardDoseUnitCoding, getDoseQuantityUnit } from "../maps";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame } from "../types";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   getBodySiteAdministrationTargetCount,
+  doseAllocationForTargets,
   buildBodySiteAdministrationTargetCountExtension,
   BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL,
 } from "../body-site-target";
@@ -685,6 +687,7 @@ function baseAdministration(
     cycleMarker: FhirR6Extension | undefined,
     delayMarker: FhirR6Extension | undefined;
   let conditionTarget: CanonicalAdministration["conditionTarget"];
+  let doseAllocation: CanonicalAdministration["doseAllocation"];
   // Classify modifiers once. Specialized codecs see only their own retained
   // field rather than repeatedly traversing the whole imported marker list.
   for (const e of raw.modifierExtension ?? [])
@@ -741,6 +744,9 @@ function baseAdministration(
         break;
       case CYCLE_DAY_ELIGIBILITY_EXTENSION_URL:
         if (!cycleMarker) cycleMarker = e;
+        break;
+      case DOSAGE_DOSE_ALLOCATION_EXTENSION_URL:
+        if (doseAllocation === undefined) doseAllocation = e.valueCode === "per-target" ? "per-target" : "total";
         break;
       case CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL:
         conditionTarget ??= conditionAllocationTargetFromExtension(e);
@@ -855,6 +861,8 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (doseAllocation !== undefined || (output.targetCount ?? 1) > 1)
+    output.doseAllocation = doseAllocation ?? "total";
   if (conditionTarget) {
     output.conditionAllocationUnresolved = true;
     output.conditionTarget = conditionTarget;
@@ -1624,6 +1632,26 @@ export function periodMaximumToR5(amount: CanonicalMeasure, period: CanonicalMea
     numerator: generalQuantityForR5(amount), denominator: simpleQuantityForR5(period) };
 }
 
+/** Both direct wire projection and supplied parser rows carry this native
+ * dose fact. The anatomical count marker is deliberately not allocation proof. */
+export function writeAdministrationDoseAllocation(
+  output: FhirDosage | FhirR6Dosage, administration: CanonicalAdministration
+): void {
+  if (administration.doseAllocation === undefined && (administration.targetCount ?? 1) <= 1) return;
+  const amount = administration.amounts?.[0];
+  const quantity = amount?.quantity ?? amount?.range?.high ?? amount?.range?.low;
+  const allocation = doseAllocationForTargets(getDoseQuantityUnit(quantity, false),
+    administration.targetCount, administration.doseAllocation);
+  if (allocation === undefined) return;
+  const markers = output.modifierExtension;
+  const original = markers?.find(marker => marker.url === DOSAGE_DOSE_ALLOCATION_EXTENSION_URL);
+  if (original?.valueCode === allocation || !original && allocation === "total") return;
+  const marker = { ...original, url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: allocation };
+  output.modifierExtension = original
+    ? markers!.map(value => value === original ? marker : value)
+    : [...(markers ?? []), marker];
+}
+
 /** Write the requested external shape directly from clinical facts. The
  * common vocabulary/source work is shared; no output version is the input to
  * another version's serializer. Target-specific choices are made as written. */
@@ -2057,6 +2085,7 @@ function administrationToWire(
         : undefined
     );
   }
+  writeAdministrationDoseAllocation(output as FhirDosage | FhirR6Dosage, a);
   if (a.conditionAllocationUnresolved) {
     const modifiers = output.modifierExtension as FhirR6Extension[] | undefined;
     if (!modifiers?.some(item => conditionAllocationTargetFromExtension(item)))

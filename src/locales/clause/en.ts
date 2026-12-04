@@ -819,7 +819,7 @@ function bodySiteTargetScopeSuffix(
   const count = clause.site?.administrationTargetCount;
   if (count === undefined || count <= 1) return "";
   const scope = bodySiteTargetScope(count, resolvedSite,
-    clause.dose?.unitIdentity ?? clause.dose?.unit, perTargetNoun);
+    clause.dose?.unitIdentity ?? clause.dose?.unit, perTargetNoun, clause.dose?.allocation);
   if (scope?.count !== undefined)
     return " (" + (scope.perTarget ? "per administration target; " : "") + words.applicationSites(scope.count) + ")";
   return scope?.perTarget ? " (per administration target)" : "";
@@ -879,7 +879,7 @@ function formatSite(
   if (isVaginalRoute && (lower === "vagina" || lower === "vaginal")) {
     return undefined;
   }
-  const perTargetDose = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
+  const perTargetDose = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit, clause.dose?.allocation);
   const perTargetNoun = perTargetDose ? resolvedSite?.definition?.perTargetText : undefined;
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");

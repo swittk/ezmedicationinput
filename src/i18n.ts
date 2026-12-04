@@ -1186,7 +1186,7 @@ function formatDoseThaiPerTarget(dose: CanonicalDoseExpr | undefined): string | 
 }
 
 function perTargetSiteThai(clause: CanonicalSigClause): string | undefined {
-  if (!doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)) return undefined;
+  if (!doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit, clause.dose?.allocation)) return undefined;
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   if (!text) return undefined;
   const resolved = resolveBodySitePhrase(text);
@@ -1668,7 +1668,7 @@ function formatSiteThai(
   const countedSite = spatialTarget ? resolveBodySitePhrase(spatialTarget) : resolvedSite;
   const scope = count !== undefined && count > 1
     ? bodySiteTargetScope(count, countedSite,
-      clause.dose?.unitIdentity ?? clause.dose?.unit, Boolean(perTarget)) : undefined;
+      clause.dose?.unitIdentity ?? clause.dose?.unit, Boolean(perTarget), clause.dose?.allocation) : undefined;
   const scoped = scope?.count !== undefined
     ? translated + " (" + (scope.perTarget ? "แต่ละจุด; " : "") + words.applicationSites(scope.count) + ")"
     : scope?.perTarget ? translated + " (แต่ละจุด)" : translated;

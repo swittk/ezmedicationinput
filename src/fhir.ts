@@ -20,7 +20,7 @@ import { realizeInstructionAction, generateInstructionAdviceTranslations, instru
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
-  getBodySiteAdministrationTargetCount, resolveBodySiteTargetText
+  getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, doseAllocationForTargets
 } from "./body-site-target";
 import {
   selectPreferredSiteCoding,
@@ -66,6 +66,7 @@ import {
   CanonicalDosePeriodMaximumExpr,
   CanonicalOccurrenceCapExpr,
   CanonicalDoseRange,
+  CanonicalDoseExpr,
   CanonicalSigClause,
   CanonicalScheduleExpr,
   CanonicalPrnReasonExpr,
@@ -660,6 +661,17 @@ export const TIMING_OCCURRENCE_CAP_EXTENSION_URL = "urn:ezmedicationinput:Struct
 export const TIMING_SHARED_COUNT_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count";
 export const TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-event-calendar-source";
 export const PRN_TRIGGER_PHASE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-prn-trigger-phase";
+/** Explicit counted per-target allocation; anatomical cardinality alone is not this fact. */
+export const DOSAGE_DOSE_ALLOCATION_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation";
+
+export function getDosageDoseAllocation(
+  dosage: { modifierExtension?: FhirR6Extension[] }
+): CanonicalDoseExpr["allocation"] {
+  const value = dosage.modifierExtension?.find(marker => marker.url === DOSAGE_DOSE_ALLOCATION_EXTENSION_URL)?.valueCode;
+  return value === "per-target" || value === "total" ? value : undefined;
+}
+
 export const BODY_SITE_RESTRICTION_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction";
 
 /** An explicitly authored vehicle volume, independent of active dose or rate. */
@@ -1581,6 +1593,12 @@ export function serializeCanonicalContext(
         }
         : undefined
     });
+    if (doseAllocationForTargets(clause.dose?.unitIdentity ?? clause.dose?.unit,
+      siteTargetCount, clause.dose?.allocation) === "per-target") {
+      dosage.modifierExtension = [...(dosage.modifierExtension ?? []), {
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target"
+      }];
+    }
     const siteTargetCountExtension =
       siteTargetCount !== undefined && siteTargetCount !== inferredSiteTargetCount
         ? buildBodySiteAdministrationTargetCountExtension(siteTargetCount)
@@ -2084,7 +2102,10 @@ export function canonicalToFhir(
   const warnings = independentGraphWarningAdvice(clause.instructionGraph, clause.additionalInstructions);
   if (warnings) dosage.additionalInstruction = [...(dosage.additionalInstruction ?? []), ...warnings];
   const schedule = clause.schedule;
-  Object.assign(dosage, serializeCanonicalSchedule(schedule, options, clause.clinicalQuantity, clause.prn?.enabled));
+  const scheduleFields = serializeCanonicalSchedule(schedule, options, clause.clinicalQuantity, clause.prn?.enabled);
+  if (dosage.modifierExtension && scheduleFields.modifierExtension)
+    scheduleFields.modifierExtension = [...dosage.modifierExtension, ...scheduleFields.modifierExtension];
+  Object.assign(dosage, scheduleFields);
   if (schedule?.countMax !== undefined && dosage.timing?.repeat)
     dosage.timing.repeat = withTimingCountMinimum(dosage.timing.repeat);
   if (schedule?.administrationDurationMax !== undefined && dosage.timing?.repeat)
@@ -2515,6 +2536,11 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     };
   }
 
+  if (clause.dose) {
+    const allocation = getDosageDoseAllocation(dosage);
+    if (allocation !== undefined || (clause.site?.administrationTargetCount ?? 1) > 1)
+      clause.dose.allocation = allocation ?? "total";
+  }
   const carrierQuantity = clinicalCarrierQuantityFromFhir(dosage);
   if (carrierQuantity) {
     clause.clinicalQuantity = carrierQuantity;

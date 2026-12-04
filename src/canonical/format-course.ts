@@ -987,7 +987,8 @@ function formatCanonicalBaseNative(
   const labelled = (a.amounts?.length ?? 0) > 1 || hasAmountRole(primary?.role);
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.
-  const targetScope: SigDoseScope | undefined = a.targetCount !== undefined && a.targetCount > 1 &&
+  const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
+    a.targetCount !== undefined && a.targetCount > 1 &&
     a.amounts?.length && (labelled || !clause.dose) ? {
       targetCount: a.targetCount,
       site: resolveBodySitePhrase(clause.site?.text ?? clause.site?.coding?.display ?? "")?.definition

@@ -260,7 +260,7 @@ function getAdministrationTargetMultiplier(
   dosage: CanonicalAdministration,
   context: MedicationContext | undefined
 ): number {
-  if (dosage.targetCount === undefined || dosage.targetCount === 1) return 1;
+  if (dosage.doseAllocation === "total" || dosage.targetCount === undefined || dosage.targetCount === 1) return 1;
   const amount = dosage.amounts?.[0];
   const high = amount?.range?.high;
   const doseUnit = getDoseQuantityUnit(amount?.quantity ??

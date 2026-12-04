@@ -111,6 +111,8 @@ export function sameBodySiteSpatialRelation(
     sameSpatialCoding(left.targetCoding, right.targetCoding) &&
     (left.sourceText ?? "") === (right.sourceText ?? "") &&
     (left.targetConcept?.text !== undefined && left.targetConcept.text === right.targetConcept?.text ||
+      Boolean(left.targetCoding?.code) && left.targetConcept?.text === undefined &&
+        right.targetConcept?.text === undefined ||
       (resolveTarget !== undefined
         ? resolveTarget(left) === resolveTarget(right)
         : spatialTargetLabel(left) === spatialTargetLabel(right)));
