@@ -459,6 +459,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueInteger("fromActionIndex", relation.fromActionIndex));
     add(relationNested, valueInteger("toActionIndex", relation.toActionIndex));
     add(relationNested, valueString("text", relation.text));
+    if (relation.condition) relationNested.push({ ...buildArgumentExtension(relation.condition), url: "condition" });
     if (relation.span) {
       add(relationNested, valueInteger("spanStart", relation.span.start));
       add(relationNested, valueInteger("spanEnd", relation.span.end));
@@ -920,6 +921,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let coding:FhirExtension|undefined,kind:FhirExtension|undefined,to:FhirExtension|undefined,from:FhirExtension|undefined,
     start:FhirExtension|undefined,end:FhirExtension|undefined,text:FhirExtension|undefined;
   let sourceExtensions:FhirExtension[]|undefined;
+  let condition: AdviceArgument | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -946,6 +948,12 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
       break;
+    case "condition": {
+      const predicate = condition ? undefined : parseArgumentExtension(field);
+      if (predicate?.role === AdviceArgumentRole.Condition) condition = predicate;
+      else (sourceExtensions ??= []).push(field);
+      break;
+    }
     default:(sourceExtensions??=[]).push(field);break;
   }
   const value=coding?.valueCoding;
@@ -953,6 +961,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   if(!relation||to?.valueInteger===undefined)return undefined;
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
+    ...(condition ? { condition } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};

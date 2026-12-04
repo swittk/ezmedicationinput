@@ -757,6 +757,21 @@
       ]
     },
     {
+      "code": "resume-insertion",
+      "semanticClass": "course",
+      "display": "Resume insertion",
+      "i18n": { "th": "เหน็บยาต่อ" },
+      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ"],
+      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ"] },
+      "semanticComponents": [
+        { "role": "operation", "coding": { "system": "http://hl7.org/fhir/uv/cpg/CodeSystem/cpg-activity-type-cs", "code": "resume-activity", "display": "Resume an activity currently on hold" } },
+        { "role": "operation", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert - dosing instruction imperative" } }
+      ],
+      "procedural": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity"
+    },
+    {
       "code": "stop",
       "coding": {"system": "http://snomed.info/sct", "code": "421286000", "display": "Discontinue"},
       "semanticClass": "stop",

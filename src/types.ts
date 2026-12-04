@@ -1203,6 +1203,7 @@ export enum AdviceArgumentRole {
   Amount = "amount",
   Duration = "duration",
   Time = "time",
+  Condition = "condition",
   Free = "free"
 }
 
@@ -1662,6 +1663,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   code: string;
   role: AdviceArgumentRole;
+  /** The registered activity can itself close an instruction predicate. */
+  conditionEvent?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed
@@ -2223,6 +2226,8 @@ export interface CanonicalInstructionRelation {
   fromActionIndex?: number;
   toActionIndex: number;
   text?: string;
+  /** A complete registered predicate selected for this instruction scope. */
+  condition?: AdviceArgument;
   span?: TextRange;
 }
 
@@ -2372,7 +2377,7 @@ export interface CanonicalSigClause {
   prn?: CanonicalPrnExpr;
   clinicalAdjuncts?: CanonicalClinicalAdjuncts;
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
-  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange }>;
+  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange; condition?: AdviceArgument }>;
   patientInstruction?: string;
   /** Explicit wording supplied on the FHIR patientInstruction primitive. */
   patientInstructionI18n?: Record<string, string>;

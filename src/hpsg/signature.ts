@@ -2,6 +2,7 @@ import type { HpsgSigSegment } from "./segmenter";
 import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
+  AdviceArgument,
   AdviceFrame,
   AdviceRelation,
   CanonicalDoseRange,
@@ -183,6 +184,7 @@ export interface HpsgConditionFeature {
   relation: AdviceRelation;
   text: string;
   fullText: string;
+  predicate?: AdviceArgument;
   sourceStart: number;
   sourceEnd: number;
   targetStart: number;

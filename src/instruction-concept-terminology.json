@@ -24,6 +24,25 @@
       ]
     },
     {
+      "code": "menstruation-present",
+      "role": "condition",
+      "display": "menstrual bleeding is present",
+      "i18n": { "th": "มีประจำเดือน" },
+      "aliases": ["menstrual bleeding is present", "menstrual bleeding present", "menstruation is present", "มีประจำเดือน"],
+      "coding": { "system": "http://snomed.info/sct", "code": "289894009", "display": "Menstrual bleeding present (finding)" }
+    },
+    {
+      "code": "insertion-start",
+      "role": "activity",
+      "display": "starting insertion",
+      "i18n": { "th": "เริ่มเหน็บยา" },
+      "aliases": ["starting insertion", "starting to insert the medication", "เริ่มเหน็บยา", "เริ่มสอดยา"],
+      "components": [
+        { "role": "head", "text": "insertion", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert" } },
+        { "role": "qualifier", "text": "start" }
+      ]
+    },
+    {
       "code": "menstruation-end",
       "role": "activity",
       "conditionEvent": true,

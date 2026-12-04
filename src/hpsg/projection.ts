@@ -594,7 +594,8 @@ export function projectHpsgSignToState(
         scopes.push({
           kind: condition.relation,
           span: { start: condition.sourceStart, end: condition.sourceEnd },
-          target
+          target,
+          ...(condition.predicate ? { condition: condition.predicate } : {})
         });
       }
     }

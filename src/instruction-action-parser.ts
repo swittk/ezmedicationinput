@@ -105,8 +105,7 @@ import {
   mapIntervalUnit
 } from "./hpsg/timing-lexicon";
 import {
-  cloneMedicationInstructionConceptComponents,
-  medicationInstructionConceptCodings,
+  argumentFromConceptDefinition,
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   isMedicationDosageFormConcept,
@@ -449,24 +448,6 @@ function internalArgument(
 ): AdviceArgument | undefined {
   const definition = resolveMedicationInstructionConcept(canonical, options);
   return definition && argumentFromConceptDefinition(definition, sourceText);
-}
-
-function argumentFromConceptDefinition(
-  definition: MedicationInstructionConceptDefinition,
-  sourceText: string
-): AdviceArgument {
-  const codings = medicationInstructionConceptCodings(definition);
-  const preferredCoding = codings[0];
-  return {
-    role: definition.role,
-    text: sourceText,
-    normalized: definition.display,
-    conceptId: definition.code,
-    ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
-    coding: preferredCoding,
-    codings,
-    i18n: { en: definition.display, ...(definition.i18n ?? {}) }
-  };
 }
 
 function semanticArgumentBounds(
@@ -2774,12 +2755,21 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     : c.relIndex >= 0
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
-  let activity = activityStart !== undefined && activityStart < c.segmentEnd
-    ? knownTemporalActivity(c.parts, activityStart, c.segmentEnd, c.input, c.options) ??
-      argumentFromParts(c.parts, activityStart, c.segmentEnd, c.input, AdviceArgumentRole.Activity, c.options)
-    : undefined;
+  // A complete registered event closes before the next temporal governor.
+  // Keep the existing full extent for unresolved or internally modified activities.
+  let activityEnd = c.segmentEnd;
+  let activity: AdviceArgument | undefined;
+  if (activityStart !== undefined && activityStart < c.segmentEnd) {
+    if (activityStart === c.relIndex + 1 && c.relationTargetEnd < c.segmentEnd &&
+        relationHasGrammarFeature(actionArgumentRelation(key(c.parts[c.relationTargetEnd])), "activityFallback")) {
+      activity = knownTemporalActivity(c.parts, activityStart, c.relationTargetEnd, c.input, c.options);
+      if (activity) activityEnd = c.relationTargetEnd;
+    }
+    activity ??= knownTemporalActivity(c.parts, activityStart, activityEnd, c.input, c.options) ??
+      argumentFromParts(c.parts, activityStart, activityEnd, c.input, AdviceArgumentRole.Activity, c.options);
+  }
   if (activity && activityStart !== undefined) {
-    const bounds = semanticArgumentBounds(c.parts, activityStart, c.segmentEnd);
+    const bounds = semanticArgumentBounds(c.parts, activityStart, activityEnd);
     activity = {
       ...activity,
       span: {
@@ -2790,7 +2780,8 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // The selected temporal governor belongs to the Activity; local Time
     // remains independently governed, including an unmarked immediacy modifier.
     if (activity.role === AdviceArgumentRole.Activity &&
-        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
+        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After ||
+          c.relation === AdviceRelation.Until && activity.conceptId)) {
       activity.relation = c.relation;
       // Only Stop licenses a bare adjacent measure as an event offset.
       // Other precautions keep their elapsed Duration and Activity separate.

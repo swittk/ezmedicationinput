@@ -15,7 +15,7 @@ import {
   parseMedicationDateListAt
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
-import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
@@ -1180,6 +1180,20 @@ function conditionTokens(
   );
 }
 
+/** Close a registered predicate within the already selected condition daughter. */
+function registeredInstructionPredicate(context: HpsgClauseContext, start: number, end: number) {
+  const { input } = context.state;
+  while (start < end && /\s/u.test(input[start])) start++;
+  while (end > start && /[\s,.;!?]/u.test(input[end - 1])) end--;
+  if (start >= end) return undefined;
+  const text = input.slice(start, end);
+  const concept = resolveMedicationInstructionConcept(text, context.options);
+  if (!concept?.conditionEvent && concept?.role !== AdviceArgumentRole.Condition) return undefined;
+  const argument = argumentFromConceptDefinition(concept, text);
+  argument.role = AdviceArgumentRole.Condition;
+  argument.span = { start, end };
+  return argument;
+}
 
 /** The selected guard already owns its complete Boolean predicate and any
  * independent-limit boundary; the condition consumer retains that extent. */
@@ -1302,7 +1316,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
       const condition: HpsgConditionFeature = {
         relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd: conditionEnd,
-        targetStart, targetEnd, safety, frames: program
+        targetStart, targetEnd, safety, frames: program,
+        predicate: registeredInstructionPredicate(context, markerEnd, conditionEnd)
       };
       const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
       return [lexicalSign({
@@ -1348,7 +1363,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
     const condition: HpsgConditionFeature = {
       relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
-      targetStart, targetEnd: previous.span.end, safety, frames: program
+      targetStart, targetEnd: previous.span.end, safety, frames: program,
+      predicate: registeredInstructionPredicate(context, markerEnd, sourceEnd)
     };
     const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
     return [lexicalSign({

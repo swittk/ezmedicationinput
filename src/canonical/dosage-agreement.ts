@@ -16,7 +16,7 @@ import {
 } from "../timing-summary";
 import { AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import type {
-  AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -268,6 +268,15 @@ function wordingAgrees(
     getPrimitiveTranslation(rightElement, wording.primaryLocale) === left));
 }
 
+function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument): boolean {
+  return left.relation === right.relation && left.administrationTargetCount === right.administrationTargetCount &&
+    left.conceptId === right.conceptId &&
+    preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
+    equalStructuredValues(left.components, right.components) &&
+    sameMeasure(left.quantity, right.quantity) && equalStructuredValues(left.quantity?.range, right.quantity?.range) &&
+    (left.conceptId || left.coding?.code || left.quantity ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
+}
+
 function sameFrame(left: AdviceFrame | undefined, right: AdviceFrame | undefined): boolean {
   return equivalent(left, right, (a, b) => a.predicate.lemma === b.predicate.lemma &&
     a.predicate.semanticClass === b.predicate.semanticClass && a.force === b.force &&
@@ -276,13 +285,7 @@ function sameFrame(left: AdviceFrame | undefined, right: AdviceFrame | undefined
     preservesAdviceCoding(a.coding, b.coding) && preservesAdviceCoding(b.coding, a.coding) &&
     ordered<FhirCoding>((x, y) => preservesAdviceCoding(x, y) && preservesAdviceCoding(y, x))(a.predicate.codings, b.predicate.codings) &&
     equalStructuredValues(a.predicate.semanticComponents, b.predicate.semanticComponents) &&
-    correspondingAdviceArguments(a.args, b.args, (x, y) => x.relation === y.relation &&
-      x.administrationTargetCount === y.administrationTargetCount && x.conceptId === y.conceptId &&
-      preservesAdviceCoding(x.coding, y.coding) && preservesAdviceCoding(y.coding, x.coding) &&
-      equalStructuredValues(x.components, y.components) &&
-      sameMeasure(x.quantity, y.quantity) && equalStructuredValues(x.quantity?.range, y.quantity?.range) &&
-      (x.conceptId || x.coding?.code || x.quantity ? true : (x.normalized ?? x.text) === (y.normalized ?? y.text))
-    ));
+    correspondingAdviceArguments(a.args, b.args, sameArgumentMeaning));
 }
 
 /** An exact stock warning may be expressed by more than one registered action form. */
@@ -430,10 +433,14 @@ export function administrationDifference(
 
   const before = adviceEvidence(left), after = adviceEvidence(right);
   const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
-  const relations = (graph: typeof leftGraph) =>
-    graph?.relations?.map(({ kind, fromActionIndex, toActionIndex }) => ({ kind, fromActionIndex, toActionIndex }));
   if (!ordered(sameFrame)(before.actions, after.actions) ||
-      !equalStructuredValues(relations(leftGraph), relations(rightGraph)))
+      !equivalent(leftGraph?.relations, rightGraph?.relations, (left, right) =>
+        left.length === right.length && left.every((relation, index) => {
+          const other = right[index];
+          return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
+            relation.toActionIndex === other.toActionIndex &&
+            equivalent(relation.condition, other.condition, sameArgumentMeaning);
+        })))
     return { path: `${path}.instructionGraph`, primary: leftGraph, other: rightGraph, reason: "different-meaning" };
 
   const patientPath = `${path}.patientInstruction`;

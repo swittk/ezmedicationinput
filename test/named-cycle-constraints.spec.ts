@@ -167,7 +167,8 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
     expect(clause.clinicalAdjuncts?.condition).toMatchObject({ kind: "state", expected: true, finding: bleedingFinding });
     if (source === withStop) {
       expect(clause.instructionGraph?.relations).toContainEqual(expect.objectContaining({
-        kind: "when", text: "เมื่อเลือดประจำเดือนหยุด"
+        kind: "when", text: "เมื่อเลือดประจำเดือนหยุด",
+        condition: expect.objectContaining({ role: "condition", conceptId: "menstruation-end", text: "เลือดประจำเดือนหยุด" })
       }));
     }
     const strict = toFhirR5Dosages(parsed.fhir, parsed.course);

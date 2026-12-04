@@ -977,6 +977,7 @@ function conditionRelationsFromHpsgScopes(
         kind: scope.kind,
         toActionIndex: target,
         text,
+        ...(scope.condition ? { condition: scope.condition } : {}),
         span: { ...scope.span }
       });
     }
@@ -1177,9 +1178,9 @@ function scopeAdviceCodingFrames(
   const scoped = frames.slice();
   for (const relation of relations) {
     const frame = scoped[relation.toActionIndex];
-    const body = conditionRelationBody(relation.text ?? "", relation.kind);
+    const body = relation.condition?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
     scoped[relation.toActionIndex] = { ...frame, relation: relation.kind,
-      args: body ? [...frame.args, { role: AdviceArgumentRole.Free, text: body,
+      args: body ? [...frame.args, { ...(relation.condition ?? { role: AdviceArgumentRole.Free, text: body }),
         relation: relation.kind, span: relation.span }] : frame.args };
   }
   return scoped;
@@ -2699,10 +2700,13 @@ function localizeConditionRelationText(
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   if (sourceLanguage === targetLanguage) return text;
+  const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
+  const predicate = relation.condition && localizedValue(relation.condition.i18n, targetLocale);
+  if (predicate) return targetAdapter.joinConditionLead(
+    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, predicate);
   const rawBody = conditionRelationBody(text, relation.kind);
   if (!rawBody) return undefined;
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
-  const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   const parsed = sourceAdapter.parseConditionPersistence(rawBody);
   const definition = resolveSymptomDefinition(parsed.body);
   let body: string | undefined;
