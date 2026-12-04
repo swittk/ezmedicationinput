@@ -507,14 +507,12 @@ export function terminalAdministrationDelay(clause: CanonicalSigClause): number 
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/** Product identity belongs to the selected lexical route, not method wording. */
+/** Repeated administrations retain their selected route and product identities. */
 const conflictingRepeatProduct = (facts: BoundaryFacts): boolean => {
-  const right = facts.right;
-  if (!right.productFormKey) return false;
-  const left = facts.left;
-  if (left.productFormKey && left.productFormKey !== right.productFormKey) return true;
+  const left = facts.left, right = facts.right;
   const leftRoute = left.clause.route?.code, rightRoute = right.clause.route?.code;
-  return leftRoute !== undefined && rightRoute !== undefined && leftRoute !== rightRoute;
+  if (leftRoute !== undefined && rightRoute !== undefined && leftRoute !== rightRoute) return true;
+  return Boolean(right.productFormKey && left.productFormKey && left.productFormKey !== right.productFormKey);
 };
 
 const REPEAT_EVENT_DAUGHTERS = [

@@ -700,6 +700,11 @@ function mergeCycleConstraints(left: CycleConstraint, right: CycleConstraint): C
   const primary = leftOrdinal || !rightOrdinal && (!left.dayOneEvent || right.dayOneEvent) ? left : right;
   return {
     ...primary,
+    // A composed cycle keeps both authored qualifiers. A containing source
+    // already retains its smaller daughter without duplicating that wording.
+    sourceText: left.sourceText.includes(right.sourceText) ? left.sourceText
+      : right.sourceText.includes(left.sourceText) ? right.sourceText
+      : left.sourceText + " " + right.sourceText,
     days: left.days.length ? left.days : right.days,
     startDay: left.startDay ?? right.startDay,
     maxTreatmentDays: left.maxTreatmentDays ?? right.maxTreatmentDays,
