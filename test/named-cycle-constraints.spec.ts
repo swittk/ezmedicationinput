@@ -4,6 +4,7 @@ import { getCycleDayConstraint } from "../src/fhir";
 
 const cycleConcept = { system: "https://www.nlm.nih.gov/mesh", code: "D008597" };
 const dayOneEvent = { system: "http://snomed.info/sct", code: "769564007" };
+const bleedingFinding = { system: "http://snomed.info/sct", code: "386692008" };
 const fresh = <T>(wire: T): T => JSON.parse(JSON.stringify(wire));
 const normalized = (wire: Parameters<typeof formatSig>[0], locale: string) =>
   formatSig(wire, "long", { locale, realizationMode: "normalized" });
@@ -148,5 +149,85 @@ describe("authored named-cycle day-one definitions", () => {
     expect(combineMultilingualDosages({ en: fresh(withEnglish.fhir), th: fresh(parseSig(thai).fhirNext) }))
       .toMatchObject({ ok: false, conflicts: [{ path: "stages[0].administrations[0].cycleDays",
         primary: { dayOneEvent } }] });
+  });
+});
+
+describe("explicit treatment eligibility and named-cycle caps", () => {
+  const english = "Take 2 tablets orally three times daily only during heavy menstrual bleeding, for no more than 5 days per menstrual cycle.";
+  const thai = "รับประทาน 2 เม็ด วันละ 3 ครั้ง เฉพาะช่วงที่มีเลือดประจำเดือนออกมาก ไม่เกิน 5 วันต่อรอบเดือน.";
+  const withStop = "Take 2 tablets orally three times daily. ใช้เฉพาะวันที่มีประจำเดือนมามาก หยุดยาเมื่อเลือดประจำเดือนหยุด ห้ามรับประทานเกิน 5 วันต่อรอบเดือน.";
+
+  it.each([english, thai, withStop])("preserves the coded guard and independent cap: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose).toMatchObject({ value: 2, unit: "tab" });
+    expect(clause.schedule).toMatchObject({ frequency: 3, cycleDayConstraint: { cycleConcept, maxTreatmentDays: 5 } });
+    expect(clause.prn?.enabled).not.toBe(true);
+    expect(clause.clinicalAdjuncts?.condition).toMatchObject({ kind: "state", expected: true, finding: bleedingFinding });
+    if (source === withStop) {
+      expect(clause.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+        kind: "when", text: "เมื่อเลือดประจำเดือนหยุด"
+      }));
+    }
+    const strict = toFhirR5Dosages(parsed.fhir, parsed.course);
+    for (const wire of [fresh(strict), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(wire);
+      expect(course.stages[0].administrations[0].predicate)
+        .toMatchObject({ kind: "state", expected: true, finding: bleedingFinding });
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhirNext.step[0].component[0].condition?.[0]).toMatchObject({
+        details: { coding: [bleedingFinding] }, operation: "eq", valueBoolean: true
+      });
+      expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject({ maxTreatmentDays: 5 });
+      expect(normalized(wire, "en")).toContain("only if heavy menstrual bleeding");
+      expect(normalized(wire, "en")).toContain("For no more than 5 days per menstrual cycle");
+      expect(normalized(wire, "th")).toContain("เฉพาะเมื่อ ประจำเดือนออกมาก");
+    }
+  });
+
+  it("agrees on a coded eligibility finding across strict R5 and R6 inputs", () => {
+    const primary = parseSig(english);
+    const result = combineMultilingualDosages({
+      en: fresh(toFhirR5Dosages(primary.fhir, primary.course)),
+      th: fresh(parseSig(thai).fhirNext)
+    });
+    expect(result.ok, result.ok ? undefined : JSON.stringify(result.conflicts)).toBe(true);
+  });
+
+  it("retains coded findings inside a coordinated eligibility guard", () => {
+    const parsed = parseSig("Take 2 tablets daily only during heavy menstrual bleeding or vaginal bleeding.");
+    const expected = { kind: "any", conditions: [
+      { kind: "state", expected: true, finding: bleedingFinding },
+      { kind: "state", expected: true, finding: { system: bleedingFinding.system, code: "289530006" } }
+    ] };
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition).toMatchObject(expected);
+    const strict = toFhirR5Dosages(parsed.fhir, parsed.course);
+    for (const wire of [fresh(strict), fresh(parsed.fhirNext)]) {
+      expect(importCanonicalCourse(wire).stages[0].administrations[0].predicate).toMatchObject(expected);
+    }
+  });
+
+  it("preserves ordinary symptom PRN as an indication", () => {
+    const parsed = parseSig("Take 2 tablets orally three times daily as needed for heavy menstrual bleeding.");
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.clinicalAdjuncts?.condition).toBeUndefined();
+    expect(parsed.fhirNext.step[0].component[0]).toMatchObject({
+      asNeeded: true, asNeededFor: [{ coding: [bleedingFinding] }]
+    });
+  });
+
+  it("keeps a clinician-registered finding through both wire formats", () => {
+    const finding = { system: "urn:example:clinic-findings", code: "symptom-a", display: "Dizziness" };
+    const parsed = parseSig("Take 1 tablet daily only during dizziness.", {
+      symptomMap: { dizziness: { text: "Dizziness", coding: finding } }
+    });
+    const strict = toFhirR5Dosages(parsed.fhir, parsed.course);
+    for (const wire of [fresh(strict), fresh(parsed.fhirNext)]) {
+      const imported = importCanonicalCourse(wire);
+      expect(imported.stages[0].administrations[0].predicate).toMatchObject({ kind: "state", finding });
+      expect(projectCanonicalCourse(imported).fhirNext.step[0].component[0].condition?.[0])
+        .toMatchObject({ details: { coding: [finding] } });
+    }
   });
 });

@@ -17,7 +17,7 @@ import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
-import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
+import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
@@ -34,12 +34,21 @@ function attachFrontedOpaqueConditions(
   if (!spans?.length) return;
   const { input, tokens } = context.state;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(input));
-  let tokenIndex = 0, frameIndex = 0, floor = 0;
+  const cycles = cycleSchedulesForContext(context);
+  let tokenIndex = 0, frameIndex = 0, cycleIndex = 0, floor = 0;
   let expanded: OpaqueSpans | undefined;
   for (let index = 0; index < spans.length; index++) {
     const span = spans[index];
     while (frameIndex < frames.length && frames[frameIndex].span.end <= span.start) {
       floor = Math.max(floor, frames[frameIndex++].span.end);
+    }
+    while (cycleIndex < cycles.length && cycles[cycleIndex].start < span.start) cycleIndex++;
+    const cycle = cycles[cycleIndex];
+    if (cycle?.start === span.start && cycle.end === span.end && cycle.maxTreatmentDays !== undefined) {
+      // The complete schedule daughter owns this source beside the procedure.
+      expanded ??= spans.slice(0, index);
+      floor = span.end;
+      continue;
     }
     let head: HpsgClauseContext["tokens"][number] | undefined;
     while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < span.start) {
@@ -56,12 +65,12 @@ function attachFrontedOpaqueConditions(
     }
     if (head && hasFrontedInstructionCondition(input, tokens, head, span.start, lexicon)) {
       const attached = { ...span, start: head.sourceStart, text: input.slice(head.sourceStart, span.end) };
-      (expanded ??= spans.slice())[index] = attached;
+      (expanded ??= spans.slice(0, index)).push(attached);
       (program.frontedConditionSpans ??= []).push(attached);
-    }
+    } else expanded?.push(span);
     floor = span.end;
   }
-  if (expanded) program.opaqueSpans = expanded;
+  if (expanded) program.opaqueSpans = expanded.length ? expanded : undefined;
 }
 
 /**

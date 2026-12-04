@@ -99,7 +99,12 @@ function unmodeledConditions(a: CanonicalAdministration) {
   const source = a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
   return (source ?? []).filter(condition => {
     const native = getDosageCondition({ condition: [condition] });
-    return native?.kind === "text" || condition.details?.coding?.length || condition.modifierExtension?.length;
+    const details = condition.details;
+    if (native?.kind === "text" || condition.modifierExtension?.length) return true;
+    if (!details?.coding?.length) return false;
+    return native?.kind !== "state" || details.coding.length !== 1 ||
+      !equalStructuredValues(details.coding[0], native.finding) ||
+      Object.keys(details).some(key => key !== "text" && key !== "coding");
   });
 }
 

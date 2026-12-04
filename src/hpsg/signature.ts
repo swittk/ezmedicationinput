@@ -212,6 +212,7 @@ export interface HpsgGuardFeature {
   expression?: HpsgGuardExpression;
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
+  intervalEligibility?: true;
   licensesBareIf?: true;
 }
 

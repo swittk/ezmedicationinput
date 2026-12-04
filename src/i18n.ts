@@ -60,7 +60,7 @@ import {
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
 import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -119,7 +119,13 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       );
     }
     case "state": {
-      return condition.expected ? condition.name : words.notPrefix + condition.name;
+      const finding = condition.finding;
+      const definition = finding && words.conditionFindingName &&
+        findSymptomDefinitionByCoding(finding.system, finding.code);
+      const name = definition
+        ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text) ?? condition.name
+        : condition.name;
+      return condition.expected ? name : words.notPrefix + name;
     }
     case "text":
       return condition.text;

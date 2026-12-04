@@ -672,7 +672,8 @@ export interface EzDoseAndRate extends FhirDoseAndRate {
  */
 export type MedicationCondition =
   | { kind: "measurement"; name: string; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
-  | { kind: "state"; name: string; text: string; expected: boolean }
+  | { kind: "state"; name: string; text: string; expected: boolean;
+      finding?: { system: string; code: string; version?: string; display?: string } }
   | { kind: "text"; text: string }
   | { kind: "not"; condition: MedicationCondition }
   | { kind: "all" | "any"; conditions: MedicationCondition[] };

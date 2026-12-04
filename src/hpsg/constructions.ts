@@ -2,7 +2,8 @@ import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
-  medicationGuardClauseBoundary, medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures
+  medicationGuardClauseBoundary, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima,
+  type MedicationConditionLexicalFeatures, type MedicationGuardLeadLexeme
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
@@ -669,12 +670,23 @@ function bindGuardMeasurementHead(value: HpsgGuardExpression, head?: GuardHead):
 }
 
 /** Project a completed predicate constituent without further surface analysis. */
-function guardPredicateValue(value: HpsgGuardExpression): MedicationCondition {
+function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardConstituentContext): MedicationCondition {
   switch (value.kind) {
-    case "predicate": return value.value;
+    case "predicate": {
+      const predicate = value.value;
+      if (eligibility && predicate.kind === "state") {
+        const options = eligibility.options;
+        const coding = resolveSymptomDefinition(predicate.name, options?.prnReasonMap, options?.symptomMap)?.coding;
+        if (coding?.system && coding.code) {
+          const { system, code, version, display } = coding;
+          return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
+        }
+      }
+      return predicate;
+    }
     case "measurement-complement": return { kind: "text", text: value.text };
-    case "negation": return { kind: "not", condition: guardPredicateValue(value.operand) };
-    case "coordination": return { kind: value.operator, conditions: value.parts.map(guardPredicateValue) };
+    case "negation": return { kind: "not", condition: guardPredicateValue(value.operand, eligibility) };
+    case "coordination": return { kind: value.operator, conditions: value.parts.map(part => guardPredicateValue(part, eligibility)) };
   }
 }
 /** Whole-day invariance is a compositional predicate type, not a text test. */
@@ -783,7 +795,7 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
   combine(context, left, right) {
     const marker = left.synsem.cont.guard?.marker, predicate = right.synsem.cont.guard;
     if (!marker || !predicate?.expression) return undefined;
-    const positive = guardPredicateValue(predicate.expression);
+    const positive = guardPredicateValue(predicate.expression, left.synsem.cont.guard?.intervalEligibility ? context : undefined);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
     // Explicit coordinated guard heads have already scoped each exception.
@@ -1037,7 +1049,7 @@ function parseMedicationGuardAt(
   options: ParseOptions | undefined, scope: Parameters<typeof parseMedicationGuard>[4], searchFrom: number
 ): ParsedMedicationGuard | Pick<ParsedMedicationGuard, "markerEnd"> | undefined {
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source));
-  let lead = scope ? { start: scope.start, end: scope.markerEnd,
+  let lead: MedicationGuardLeadLexeme | undefined = scope ? { start: scope.start, end: scope.markerEnd,
     marker: scope.relation === AdviceRelation.Unless ? "unless" as const : "if" as const }
     : medicationGuardLeadLexeme(source.slice(searchFrom), withholdingConsequent, lexicon);
   if (!lead) return undefined;
@@ -1206,7 +1218,9 @@ function parseMedicationGuardAt(
   const markerTokens = tokens.filter(token => token.sourceStart < lead.end && lead.start < token.sourceEnd);
   if (!markerTokens.length) return { markerEnd: lead.end };
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
-    synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
+    synsem: { head: {}, valence: {}, cont: { guard: {
+      marker: lead.marker, ...(lead.intervalEligibility ? { intervalEligibility: true as const } : {})
+    } } }, score: 1 });
   const prefix = source.slice(0, lead.start).trim();
   let scopedGuard: HpsgSign | undefined;
   let administrationStart: number | undefined;
@@ -1302,12 +1316,32 @@ function parseMedicationGuardAt(
   }
   if (scope?.end === undefined && !scopedGuard && !fronted) {
     end = Math.min(unscopedEnd, lead.end + medicationGuardClauseBoundary(tail));
+    if (lead.intervalEligibility) for (const cap of namedCycleTreatmentMaxima(source, lexicon.calendar.cycle, lead.end, end)) {
+      end = cap.start;
+      break;
+    }
     const boundaryIndex = tokens.findIndex(token => token.sourceStart >= end);
     const lexicalContext = { tokens, options, limit: boundaryIndex < 0 ? tokens.length : boundaryIndex };
     for (let index = 0; index < lexicalContext.limit; index++) {
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;
+      if (lead.intervalEligibility && token.sourceStart > lead.end) {
+        const action = actionMatchAt(tokens, index, options)?.definition;
+        if (action?.procedural && !action.definesDose) {
+          // A complete coded finding can close before an independent action.
+          const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker,
+            range: { start: lead.start, end: token.sourceStart } };
+          const predicate = guardPredicateConstituent(context, tokens, lead.end, token.sourceStart);
+          const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+          const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
+          if (condition?.kind === "state" && condition.finding) {
+            end = token.sourceStart;
+            scopedGuard = guard;
+            break;
+          }
+        }
+      }
       const maximumHead = maximumCountLeadAt(lexicalContext, index);
       if (!maximumHead) continue;
       const maximum = maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??

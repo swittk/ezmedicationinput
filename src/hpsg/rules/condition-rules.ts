@@ -27,7 +27,7 @@ import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
+import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -1191,6 +1191,13 @@ function postfixConditionEnd(
   const predicateEnd = guard?.start === first.sourceStart ? guard.end : first.sourceStart;
   let end = guard && guard.start <= first.sourceStart && first.sourceStart < guard.markerEnd
     ? guard.alternative?.start ?? context.state.input.length : context.state.input.length;
+  for (const cycle of cycleSchedulesForContext(context)) {
+    if (cycle.start >= end) break;
+    if (cycle.start > predicateEnd && cycle.maxTreatmentDays !== undefined) {
+      end = cycle.start;
+      break;
+    }
+  }
   // A postfix predicate ends before the next coordinated action clause.
   // The selected action and existing connector tokens own this boundary;
   // an activity inside an already admitted predicate remains inside it.

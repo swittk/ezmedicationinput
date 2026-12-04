@@ -89,6 +89,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       tokenCue: singleConditionMatch(features.tokenCue),
       sourceCue: singleConditionMatch(features.sourceCue),
       guardLead: singleConditionMatch(features.guardLead),
+      intervalEligibilityLead: features.intervalEligibilityLead && singleConditionMatch(features.intervalEligibilityLead),
       numericGuard: singleConditionMatch(features.numericGuard),
       contextDayGuard: singleConditionMatch(features.contextDayGuard),
       contextDayNominal: singleConditionMatch(features.contextDayNominal),
@@ -289,6 +290,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
       dayHeads: new Set(lexicalSource.calendarExclusionDayHeads)
     },
     guardLead: GUARD_LEAD,
+    intervalEligibilityLead: /^(?:only\s+(?:during|when)\b|เฉพาะ(?:ช่วงที่|ในช่วงที่|วันที่))/iu,
     numericGuard: NUMERIC_IF_GUARD,
     contextDayGuard: CONTEXT_DAY_IF_GUARD,
     contextDayNominal: CONTEXT_DAY_NOMINAL,

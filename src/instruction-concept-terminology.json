@@ -24,6 +24,31 @@
       ]
     },
     {
+      "code": "menstruation-end",
+      "role": "activity",
+      "conditionEvent": true,
+      "display": "menstruation ends",
+      "i18n": { "th": "ประจำเดือนหมด" },
+      "aliases": [
+        "menstruation ends",
+        "menses ends",
+        "the menstrual period ends",
+        "menstrual bleeding stops",
+        "ประจำเดือนหมด",
+        "ประจำเดือนหยุด",
+        "เลือดประจำเดือนหยุด"
+      ],
+      "coding": {
+        "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+        "code": "menstruation-end",
+        "display": "menstruation ends"
+      },
+      "components": [
+        { "role": "head", "text": "menstruation", "coding": { "system": "https://www.nlm.nih.gov/mesh", "code": "D008598", "display": "Menstruation" } },
+        { "role": "qualifier", "text": "end", "coding": { "system": "http://snomed.info/sct", "code": "261782000", "display": "End (qualifier value)" } }
+      ]
+    },
+    {
       "code": "doctor",
       "coding": {"system": "http://snomed.info/sct", "code": "158965000", "display": "Medical practitioner"},
       "role": "object",

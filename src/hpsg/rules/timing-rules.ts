@@ -1,5 +1,5 @@
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
-import { medicationConditionLexicalFeatures } from "../../medication-condition";
+import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
@@ -4256,20 +4256,14 @@ export function recognizeCycles(
   const result = recurringCycles(input, tokens, options);
   const cycle = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input)).calendar.cycle;
   if (!cycle.cue.test(input)) return result;
-  const maximum = cycle.treatmentMaximum;
-  if (maximum?.cue.test(input) && cycle.identifyNamedCycle) {
-    const pattern = new RegExp(maximum.frame, "giu");
-    for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
-      const days = Number(match[1]);
-      const named = cycle.identifyNamedCycle(match[2]);
-      const definition = named && resolveMedicationInstructionConcept(named.conceptId, options);
-      const cycleConcept = definition && medicationInstructionConceptCodings(definition)[0];
-      if (!cycleConcept || !Number.isInteger(days) || days < 1 || days > 366) continue;
-      const start = match.index;
-      result.push({ kind: "calendar-days", start, end: start + match[0].length, sourceText: match[0],
-        days: [], cycles: 1, events: [], cycleConcept, maxTreatmentDays: days,
-        error: "missing-or-unresolved-cycle-anchor" });
-    }
+  for (const maximum of namedCycleTreatmentMaxima(input, cycle)) {
+    const definition = resolveMedicationInstructionConcept(maximum.conceptId, options);
+    const cycleConcept = definition && medicationInstructionConceptCodings(definition)[0];
+    if (!cycleConcept) continue;
+    const { start, end, days } = maximum;
+    result.push({ kind: "calendar-days", start, end, sourceText: input.slice(start, end),
+      days: [], cycles: 1, events: [], cycleConcept, maxTreatmentDays: days,
+      error: "missing-or-unresolved-cycle-anchor" });
   }
   const pattern = new RegExp(cycle.frame, 'giu');
   const dayParts = cycle.dayPart && new RegExp(cycle.dayPart, "giu");
@@ -4342,10 +4336,14 @@ export function recognizeCycles(
   }
   return result.sort((left, right) => left.start - right.start || right.end - left.end);
 }
-const CYCLES_BY_CONTEXT = new WeakMap<HpsgClauseContext, CycleSchedule[]>();
-function contextCycles(context: HpsgClauseContext): CycleSchedule[] {
+type CycleClauseContext = Pick<HpsgClauseContext, "state" | "options">;
+const CYCLES_BY_CONTEXT = new WeakMap<CycleClauseContext, CycleSchedule[]>();
+export function cycleSchedulesForContext(context: CycleClauseContext): readonly CycleSchedule[] {
   let list = CYCLES_BY_CONTEXT.get(context);
-  if (!list) { list = recognizeCycles(context.state.input, context.options, context.tokens); CYCLES_BY_CONTEXT.set(context, list); }
+  if (!list) {
+    list = recognizeCycles(context.state.input, context.options, context.state.tokens);
+    CYCLES_BY_CONTEXT.set(context, list);
+  }
   return list;
 }
 /** Finite cycles emit exact events; recurring active/rest cycles emit their
@@ -4353,7 +4351,7 @@ function contextCycles(context: HpsgClauseContext): CycleSchedule[] {
 export function cycleScheduleRule() {
   return lexicalRule('hpsg.lex.schedule.finiteCycle', (context, start) => {
     const first = context.tokens[start];
-    const cycle = contextCycles(context).find(c => c.start === first?.sourceStart);
+    const cycle = cycleSchedulesForContext(context).find(c => c.start === first?.sourceStart);
     if (!cycle) return [];
     const tokens = context.tokens.slice(start).filter(t => t.sourceStart < cycle.end);
     if (!tokens.length || tokens[tokens.length - 1].sourceEnd > cycle.end) return [];

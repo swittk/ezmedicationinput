@@ -167,7 +167,12 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
     switch (a.kind) {
       case "measurement": return b.kind === a.kind && a.name === b.name && a.operation === b.operation &&
         sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit });
-      case "state": return b.kind === a.kind && a.name === b.name && a.expected === b.expected;
+      case "state": {
+        if (b.kind !== a.kind || b.expected !== a.expected) return false;
+        return a.finding || b.finding
+          ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
+          : a.name === b.name;
+      }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition);
       case "all":
       case "any": return b.kind === a.kind && ordered(sameCondition)(a.conditions, b.conditions);
