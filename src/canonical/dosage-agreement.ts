@@ -1172,8 +1172,10 @@ function sameStructuralData(left: unknown, right: unknown, policy: Readonly<Dosa
     return true;
   }
   const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
+  // Whole-field null stays literal saved data; only companion array slots pad as null.
   const pairedClocks = scope === StructuralScope.Repeat && policy.ordering !== "preserve" &&
-    (Array.isArray(a._timeOfDay) || Array.isArray(b._timeOfDay));
+    (Array.isArray(a._timeOfDay) || Array.isArray(b._timeOfDay)) &&
+    a.timeOfDay !== null && b.timeOfDay !== null && a._timeOfDay !== null && b._timeOfDay !== null;
   if (pairedClocks && !sameAnnotatedClockItems(a, b, policy))
     return structuralMismatch(diagnostics, diagnostics ? path ? path + ".timeOfDay" : "timeOfDay" : "", a, b);
   for (const child in a) {
