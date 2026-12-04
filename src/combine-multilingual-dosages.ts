@@ -91,6 +91,21 @@ interface Wording {
   locale?: string;
 }
 
+/** A row's string wording can supply a course's markdown header. Keep its
+ * annotations with the translated primitive when changing that context. */
+function markdownTranslation(annotation: FhirR6Extension): FhirR6Extension {
+  if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) return annotation;
+  let changed = false;
+  const extension = annotation.extension?.map(child => {
+    if (child.url !== "content" || child.valueString === undefined) return child;
+    changed = true;
+    const { valueString, _valueString, ...metadata } = child;
+    return { ...metadata, valueMarkdown: valueString,
+      ...(_valueString !== undefined ? { _valueMarkdown: _valueString } : {}) };
+  });
+  return changed ? { ...annotation, extension } : annotation;
+}
+
 function composeWording(
   primary: Wording, other: Wording, path: string, conflicts: MultilingualDosageConflict[],
   primaryLocale: string, otherLocale: string, type: "string" | "markdown" = "string"
@@ -100,10 +115,15 @@ function composeWording(
   const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
   const base = original.element;
   let element = base;
+  if (type === "markdown" && base?.extension) {
+    const extension = base.extension.map(markdownTranslation);
+    if (extension.some((annotation, index) => annotation !== base.extension![index]))
+      element = { ...base, extension };
+  }
   const id = base?.id ?? incoming.element?.id;
-  const extension = addExtensions(base?.extension, incoming.element?.extension, textExtensions);
-  if (extension !== base?.extension || id !== base?.id)
-    element = { ...base, ...(id !== undefined ? { id } : {}), ...(extension ? { extension } : {}) };
+  const extension = addExtensions(element?.extension, incoming.element?.extension, textExtensions);
+  if (extension !== element?.extension || id !== element?.id)
+    element = { ...element, ...(id !== undefined ? { id } : {}), ...(extension ? { extension } : {}) };
   const translations = getPrimitiveTranslations(element) ?? {};
   const addVariant = (locale: string, value: string, annotation?: FhirR6Extension) => {
     const previous = (locale === originalTag ? original.value : undefined) ?? translations[locale];
@@ -112,8 +132,19 @@ function composeWording(
         primary: previous, other: value, reason: "different-translation" });
     } else if (previous === undefined) {
       translations[locale] = value;
-      element = annotation ? { ...element, extension: [...(element?.extension ?? []), annotation] } :
+      element = annotation ? { ...element, extension: [...(element?.extension ?? []),
+        type === "markdown" ? markdownTranslation(annotation) : annotation] } :
         withPrimitiveTranslation(element, locale, value, type);
+    } else if (annotation?.id !== undefined) {
+      // The retained translation owns its ID; a matching annotation can fill
+      // an absent ID without adding a duplicate or replacing a primary ID.
+      const index = element?.extension?.findIndex(item => item.url === FHIR_TRANSLATION_EXTENSION_URL &&
+        getTranslationParts(item).locale === locale && item.id === undefined) ?? -1;
+      if (index >= 0) {
+        const extension = element!.extension!.slice();
+        extension[index] = { ...extension[index], id: annotation.id };
+        element = { ...element, extension };
+      }
     }
   };
   for (const annotation of incoming.element?.extension ?? []) {
@@ -123,7 +154,8 @@ function composeWording(
   }
   if (incoming.value && incoming.locale && incoming.value !== original.value)
     addVariant(normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale, incoming.value);
-  if (originalTag && original.value && element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL))
+  if (originalTag && original.value && (original !== primary ||
+      element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL)))
     element = withPrimitiveLanguage(element, originalTag);
   return { value: original.value, element };
 }
@@ -203,9 +235,15 @@ function combinePair(before: Source, after: Source, current: CanonicalCourse, pa
   const header = (source: Source, clinicalCourse: CanonicalCourse): Wording => {
     const only = clinicalCourse.stages.length === 1 && clinicalCourse.stages[0].administrations.length === 1
       ? clinicalCourse.stages[0].administrations[0] : undefined;
-    return { value: clinicalCourse.instruction ?? only?.text, locale: source.locale,
-      element: (clinicalCourse.instruction !== undefined ? clinicalCourse.provenance?.data._renderedInstruction :
-        only?.provenance?.data._text) as FhirR6PrimitiveElement | undefined };
+    const value = clinicalCourse.instruction ?? only?.text;
+    const headerElement = clinicalCourse.provenance?.data._renderedInstruction;
+    // A fresh single R5 row supplies its text as the imported course header,
+    // while the text companion remains on that same administration.
+    const rowElement = clinicalCourse.instruction === undefined ||
+      clinicalCourse.provenance?.format === "r5" && value === only?.text
+      ? only?.provenance?.data._text : undefined;
+    return { value, locale: source.locale,
+      element: (headerElement ?? rowElement) as FhirR6PrimitiveElement | undefined };
   };
   const rendered = composeWording(header(before, current), header(after, right), "instruction",
     conflicts, before.locale, after.locale, "markdown");
