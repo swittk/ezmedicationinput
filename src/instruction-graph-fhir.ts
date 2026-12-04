@@ -463,6 +463,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueString("text", relation.text));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
+    add(relationNested, valueBoolean("targetBindingComplete", relation.targetBindingComplete));
     if (relation.span) {
       add(relationNested, valueInteger("spanStart", relation.span.start));
       add(relationNested, valueInteger("spanEnd", relation.span.end));
@@ -960,6 +961,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let sourceExtensions:FhirExtension[]|undefined;
   let condition: CanonicalInstructionCondition | undefined;
   let conditionTiming: AdviceArgument | undefined;
+  let targetBindingComplete: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -986,6 +988,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
       break;
+    case "targetBindingComplete":
+      targetBindingComplete ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
     case "conditionTiming": {
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
       if (argument?.role === AdviceArgumentRole.Activity && argument.relation) conditionTiming = argument;
@@ -1007,6 +1013,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
     ...(condition ? { condition } : {}),
     ...(conditionTiming ? { conditionTiming } : {}),
+    ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};

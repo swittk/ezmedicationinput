@@ -1808,6 +1808,18 @@ export function scopeMedicationConditionTargets(
       if (!clinical.conditionTarget?.allocationUnresolved) delete clinical.conditionTarget;
       continue;
     }
+    if (!unresolved && bindings.length) {
+      const graph = donor.primaryClause.instructionGraph;
+      // Bind the proof to the selected condition/action relation, not every
+      // action sharing its graph. Partial nominal matches never gain this proof.
+      for (const relation of graph?.relations ?? []) {
+        const span = relation.span;
+        if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
+            !clinical.localRanges?.some(range => range.start <= span.start && span.end <= range.end)) continue;
+        if (graph!.actions[relation.toActionIndex]?.predicate.semanticClass === 'withhold-administration')
+          relation.targetBindingComplete = true;
+      }
+    }
     if (unresolved) {
       const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
       if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);

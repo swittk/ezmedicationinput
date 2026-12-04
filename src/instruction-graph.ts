@@ -2770,13 +2770,14 @@ function canonicalWithholdingOccurrence(
     if (relation.fromActionIndex !== undefined) return undefined;
     incoming.push(relation);
   }
-  // The source condition grammar refines HOLD only after proving its
-  // medication nominal. Regimen partitioning carries that selected action
-  // and its inverse guard to the affected administration, including on wire.
+  // The source condition grammar identifies a medication nominal, but the
+  // regimen binder must prove the whole nominal, not just its matched subset.
+  // That action-scoped proof follows the incoming condition through wire.
   const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
   if ((!frame.args.length || selectedMedicationTarget) && clinical.condition && incoming.length && incoming.every(relation => {
+    if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && primaryConditionOwnsSource(clinical.condition!,

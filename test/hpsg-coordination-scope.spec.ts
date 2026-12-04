@@ -7310,6 +7310,12 @@ describe("review b109 condition selection and provider connectors", () => {
     expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("08:00:00"))?.predicate)
       .toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
     expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"))?.predicate).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en" })).toContain("noon");
+      expect(JSON.stringify(input)).toBe(before);
+    }
     expect(parsed.input).toBe(source);
   });
 

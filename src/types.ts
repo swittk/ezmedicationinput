@@ -2247,6 +2247,9 @@ export interface CanonicalInstructionRelation {
   condition?: CanonicalInstructionCondition;
   /** Temporal adjunct of the complete predicate, separate from its action. */
   conditionTiming?: AdviceArgument;
+  /** The regimen target binder proved the complete medication nominal on this
+   * conditional action. An absent/false value cannot authorize its suppression. */
+  targetBindingComplete?: boolean;
   span?: TextRange;
 }
 
