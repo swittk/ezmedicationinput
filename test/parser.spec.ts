@@ -4318,7 +4318,7 @@ describe("internationalization", () => {
     it("translates ear site variants without leaving English route text", () => {
       const cases: Array<{ sig: string; expectedSite: string }> = [
         { sig: "1 drop left ear once daily", expectedSite: "หูซ้าย" },
-        { sig: "1 drop both ears QID", expectedSite: "หูทั้งสองข้าง" }
+        { sig: "1 drop both ears QID", expectedSite: "หูข้างละ" }
       ];
 
       for (const { sig, expectedSite } of cases) {

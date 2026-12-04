@@ -7071,7 +7071,7 @@ it.each([
 describe("normalized R5 previews with structured calendar restrictions", () => {
   it.each([
     { source: "Instill 1 drop in both eyes at 08:00 and 20:00; skip the drops in both eyes on Fridays.",
-      start: "หยอดตาทั้งสองข้าง", detail: "ยกเว้นวันศุกร์", unit: "drop", friday: 0, saturday: 4,
+      start: "หยอดตาข้างละ", detail: "ยกเว้นวันศุกร์", unit: "drop", friday: 0, saturday: 4,
       due: ["2026-01-10T08:00:00+00:00", "2026-01-10T20:00:00+00:00"] },
     { source: "Take 1 tablet daily at 08:00 except on Fridays.",
       start: "รับประทาน", detail: "ยกเว้นวันศุกร์", unit: "tab", friday: 0, saturday: 1,
