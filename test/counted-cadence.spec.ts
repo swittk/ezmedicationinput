@@ -349,4 +349,49 @@ describe("counted registered event phrases", () => {
     }
     expect(countFrequencyNominalAt({ tokens: lexInput("1 or 2 times every a morning meal") }, 0)).toBeUndefined();
   });
+
+  it.each([
+    { count: "once", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: undefined },
+    { count: "once", event: "morning", expected: EventTiming.Morning, frequencyMax: undefined },
+    { count: "1 or 2 times", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: 2 }
+  ])("composes a counted alternate-day cadence with $event ($count)", ({ count, event, expected, frequencyMax }) => {
+    const cadence = count + " every other " + event;
+    const source = "Take 1 tablet " + cadence;
+    const parsed = parseSig(source);
+    const before = JSON.stringify(parsed);
+    expect.soft(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(cadence), end: source.length, text: cadence }]
+    }));
+    for (const input of views(parsed)) {
+      const inputBefore = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 2, periodUnit: "d", anchors: [expected]
+      });
+      expect(members[0].schedule?.recurrence?.frequencyMax).toBe(frequencyMax);
+      expect(members[0].schedule?.recurrence?.count).toBeUndefined();
+      expect(members[0].asNeeded).toBeFalsy();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(inputBefore);
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it("keeps an alternate-day counted event within available token bounds", () => {
+    const tokens = lexInput("once every other morning meal");
+    const meal = tokens.findIndex(token => token.original === "meal");
+    expect(meal).toBeGreaterThan(0);
+    for (const context of [
+      { tokens, limit: meal },
+      { tokens, state: { consumed: new Set([tokens[meal].index]) } }
+    ]) {
+      expect(countFrequencyNominalAt(context, 0)).toMatchObject({
+        end: meal, schedule: { frequency: 1, period: 2, periodUnit: "d", when: [EventTiming.Morning] }
+      });
+    }
+  });
 });

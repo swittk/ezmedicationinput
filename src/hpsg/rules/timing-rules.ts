@@ -932,7 +932,15 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
-  if (interval) return interval;
+  if (interval) {
+    // Keep the interval's period while completing its registered event daughter.
+    const event = interval.schedule.when?.length === 1 && quantityTokenAvailable(context, interval.end)
+      ? eventComplementAt(context, interval.end - 1) : undefined;
+    return event && event.end > interval.end ? {
+      ...interval, end: event.end,
+      schedule: { ...interval.schedule, when: [event.when] }
+    } : interval;
+  }
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
   return {
