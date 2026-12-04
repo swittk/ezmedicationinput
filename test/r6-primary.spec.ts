@@ -2015,6 +2015,48 @@ describe("public batch displays preserve ordinary R5 stage ordering", () => {
     }
   });
 
+  it.each([
+    ["Take 1 tablet after breakfast and lunch, then half a tablet at bedtime.",
+      "Take 1 tablet orally after breakfast and after lunch. Take 0.5 tablets orally at bedtime.",
+      "รับประทานครั้งละ 1 เม็ด หลังอาหารเช้า และ หลังอาหารกลางวัน. รับประทานครั้งละ 0.5 เม็ด ก่อนนอน.",
+      [1, 0.5]],
+    ["instill 1 drop in left eye and 2 drops in right eye twice daily",
+      "Instill 1 drop twice daily in the left eye. Instill 2 drops twice daily in the right eye.",
+      "หยอดตาซ้าย ครั้งละ 1 หยด วันละ 2 ครั้ง. หยอดตาขวา ครั้งละ 2 หยด วันละ 2 ครั้ง.",
+      [1, 2]]
+  ] as const)("joins complete R5 long sentences without an extra comma: %s", (source, english, thai, amounts) => {
+    const parsed = parseSig(source);
+    const dosages = JSON.parse(JSON.stringify(parsed.fhir)) as EzDosage[];
+    const before = JSON.stringify(dosages);
+    expect(dosages.map(dosage => dosage.doseAndRate?.[0]?.doseQuantity?.value)).toEqual(amounts);
+    for (const [locale, expected] of [["en", english], ["th", thai]] as const) {
+      expect(formatSigBatch(dosages, "long", { locale })).toBe(expected);
+      expect(formatSig(dosages, "long", { locale })).toBe(expected);
+      const separate = dosages.map(dosage => formatSig(dosage, "long", { locale }));
+      expect(formatSigBatch(dosages, "long", { locale, separator: " | " })).toBe(separate.join(" | "));
+      expect(formatSigBatch(dosages, "short", { locale })).toBe(
+        dosages.map(dosage => formatSig(dosage, "short", { locale })).join(", "));
+    }
+    expect(JSON.stringify(dosages)).toBe(before);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
+  it("preserves callback fragments and their full context in an R5 batch", () => {
+    const dosages = [row(1, 1, "08:00:00"), row(1, 0.5, "20:00:00")];
+    const before = JSON.stringify(dosages);
+    const defaults = dosages.map(dosage => formatSig(dosage, "long"));
+    let calls = 0;
+    const text = formatSigBatch(dosages, "long", { i18n: { formatLong: context => {
+      expect(context.defaultText).toBe(defaults[calls]);
+      expect(context.formatDefault("long")).toBe(defaults[calls]);
+      calls++;
+      return `Dose ${context.clause.dose?.value}`;
+    } } });
+    expect(text).toBe("Dose 1, Dose 0.5");
+    expect(calls).toBe(2);
+    expect(JSON.stringify(dosages)).toBe(before);
+  });
+
   it("does not turn simultaneous or unsequenced administrations into a taper", () => {
     for (const sequence of [undefined, 1]) {
       const dosages = [row(sequence, 1, "08:00:00"), row(sequence, 0.5, "20:00:00")];

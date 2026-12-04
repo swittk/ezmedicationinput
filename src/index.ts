@@ -1350,8 +1350,15 @@ export function formatSigBatch(
       defaultFormatOptions(options, hasCourse ? undefined : separator));
   }
   const text:string[]=[];
-  for(const dosage of dosages){const value=formatSig(dosage,style,options);if(value.trim())text.push(value);}
-  return text.join(separator);
+  let completeSentences=style==="long"&&options?.separator===undefined;
+  for(const dosage of dosages){
+    const value=formatSig(dosage,style,options),trimmed=value.trim();
+    if(!trimmed)continue;
+    text.push(value);
+    if(completeSentences&&!/[.!?]$/.test(trimmed))completeSentences=false;
+  }
+  // Keep each row's wording intact, including custom fragments and punctuation.
+  return text.join(completeSentences ? " " : separator);
 }
 
 // Retain the native renderer's presentation decision on its immutable result.

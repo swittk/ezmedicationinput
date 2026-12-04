@@ -1034,8 +1034,8 @@ export interface FormatOptions {
 
 export interface FormatBatchOptions extends FormatOptions {
   /**
-   * String inserted between formatted clauses. Defaults to ", " so output can
-   * be fed back into `parseSig` as a multi-clause instruction.
+   * String inserted between formatted clauses. For ordinary same-stage rows,
+   * defaults to a space between complete long sentences, otherwise ", ".
    */
   separator?: string;
 }
