@@ -1190,6 +1190,10 @@ function appendSourceLessRateRanges(
 
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
+  // Primitive companions can declare unknown counts/cadence. The native
+  // importer owns that distinction; compact clauses cannot retain it.
+  const repeat = dosage.timing?.repeat;
+  if (repeat?._frequency || repeat?._frequencyMax || repeat?._count || repeat?._countMax) return true;
   if (dosage.extension?.some(extension => extension.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)) return true;
   if (dosage.timing?.modifierExtension?.some(extension => extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets"))) return true;

@@ -750,7 +750,8 @@ export function formatNativeCanonicalClause(
   if (shared) {
     const rendered = formatNativeCanonicalClause({ ...clause,
       schedule: { ...clause.schedule, sharedCount: undefined }
-    }, style, localization, options, authoredPrimary, deferredDirections);
+    }, style, localization, options, authoredPrimary, deferredDirections,
+        sharedCountAlreadyDisplayed, administrationTimingNote);
     return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
   const native = resolveNativeClauseRendering(localization);
@@ -769,7 +770,8 @@ export function formatNativeCanonicalClause(
           ? clause.additionalInstructions?.filter(instruction => instruction.text?.trim() !== retainedQualifier)
           : clause.additionalInstructions,
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
-      }, style, localization, options, authoredPrimary, deferredDirections);
+      }, style, localization, options, authoredPrimary, deferredDirections,
+        sharedCountAlreadyDisplayed, administrationTimingNote);
       let qualifier = sourceQualifier;
       if (!qualifier) {
         let days = "";
@@ -792,9 +794,10 @@ export function formatNativeCanonicalClause(
     const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
     // Elapsed displacement is relative to each resolved instant. A preview
     // has no execution date or zone with which to substitute a wall clock.
+    const note = offset === 0 ? administrationTimingNote : administrationTimingNote
+      ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
     return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed,
-      offset === 0 ? undefined : native.timing.offset(offset));
+      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined

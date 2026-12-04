@@ -10899,11 +10899,29 @@ describe("review934 unknown recurrence count", () => {
       expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
         countUnresolved: true, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day
       });
+      for (const style of ["short", "long"] as const) {
+        expect(formatCanonicalCourse(course, style, { locale: "en" }))
+          .toContain("Timing requires review: unspecified administrations");
+        expect(formatCanonicalCourse(course, style, { locale: "th" }))
+          .toContain("ต้องตรวจสอบช่วงเวลา");
+      }
       const projected = projectCanonicalCourse(course);
       expect(projected.fhir[0].timing?.repeat).toEqual(row.timing!.repeat);
       expect(projected.fhirNext.step[0].component[0].timing?.repeat).toEqual(row.timing!.repeat);
     }
     expect(JSON.stringify(row)).toBe(before);
+  });
+  it.each([0, 5])("retains unknown-count wording beside an elapsed administration offset of %s minutes", offset => {
+    const native = importCanonicalCourse(rowWith({ _count: unknown }));
+    const course: CanonicalCourse = { ...native, stages: native.stages.map(stage => ({ ...stage,
+      administrations: stage.administrations.map(member => ({ ...member, delayMinutes: offset }))
+    })) };
+    for (const style of ["short", "long"] as const) {
+      const text = formatCanonicalCourse(course, style, { locale: "en" });
+      expect(text).toContain("Timing requires review: unspecified administrations");
+      if (offset) expect(text).toMatch(/5 min/u);
+    }
+    expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?._count).toEqual(unknown);
   });
   it("keeps omitted and numerically bounded counts distinct from an unknown finite count", () => {
     for (const counts of [{}, { count: 2, _count: unknown }, { countMax: 2, _count: unknown }]) {
@@ -10912,7 +10930,9 @@ describe("review934 unknown recurrence count", () => {
       expect(recurrence?.countUnresolved).toBeUndefined();
       expect(recurrence?.count).toBe(row.timing!.repeat!.count);
       expect(recurrence?.countMax).toBe(row.timing!.repeat!.countMax);
+      expect(formatSig(row, "long", { locale: "en" })).not.toContain("Timing requires review");
     }
+    expect(formatSig(rowWith({}), "long", { locale: "en" })).toBe("Use 1 tablet once daily.");
   });
 });
 
@@ -11048,7 +11068,14 @@ describe("EC review explicit unknown frequency", () => {
       try { calculateTotalUnits({ dosage: view, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }); }
       catch (error) { failure = error; }
       expect(failure).toMatchObject({ name: "MedicationQuantityCalculationError", code: "frequency-unresolved" });
-      expect(() => formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).not.toThrow();
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(view, style, { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain("Timing requires review: unspecified administrations per 1 day");
+        expect(text).not.toContain("Q1D");
+        expect(text).not.toContain("daily");
+      }
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ต้องตรวจสอบช่วงเวลา");
       expect(JSON.stringify(view)).toBe(beforeView);
     }
     expect(JSON.stringify(input)).toBe(before);

@@ -6705,6 +6705,29 @@ describe("reviewd1 independent track cycles", () => {
 describe("calendar-conditioned dated replacement continuity", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
+  it("previews the authored calendar opening separately from the predecessor's nominal duration", () => {
+    const parsed = parseSig("Take 1 tablet daily at 08:00 for 10 days, then starting 5 January 2027 take 2 tablets daily at 20:00 for 3 days only if it is a dialysis day");
+    const native = parsed.meta.canonical.course!;
+    const course: CanonicalCourse = { ...native, stages: native.stages.map((step, index) => index ? step : {
+      ...step, end: { anchor: "treatment-start", displacement: { value: 10, unit: "d" } }
+    }) };
+    const projected = projectCanonicalCourse(course);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-06T00:00:00Z", timeZone: "UTC",
+      evaluateCondition: (_condition: unknown, at: string) => at.slice(0, 10) >= "2027-01-06" };
+    for (const dosage of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(dosage);
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("5 Jan 2027");
+      expect(text).toContain("dialysis day");
+      expect(text).not.toContain("From 10 days after treatment start onward");
+      expect(text).not.toContain("From treatment start until 10 days after treatment start");
+      expect(nextDueDoses(dosage, { ...query, limit: 3 })).toEqual([
+        "2027-01-06T08:00:00+00:00", "2027-01-06T20:00:00+00:00", "2027-01-07T20:00:00+00:00"
+      ]);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
   it.each([undefined, "2027-01-09"])("keeps an open predecessor when no successor day is admitted (%s)", firstDay => {
     const parsed = parseSig("Take 1 tablet daily at 08:00, then starting 5 January 2027 take 2 tablets daily at 20:00 for 3 days only if it is a dialysis day");
     const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-05T00:00:00Z", timeZone: "UTC",

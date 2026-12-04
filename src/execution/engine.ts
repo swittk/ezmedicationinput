@@ -6253,6 +6253,7 @@ function usesClockWindowCadence(repeat: CanonicalRecurrence): boolean {
     (usesIntervalCadence(repeat) || positiveInteger(repeat.frequency) !== undefined &&
       (repeat.period === 1 && repeat.periodUnit === DurationUnit.Day ||
        repeat.periodUnit === DurationUnit.Week && positiveInteger(repeat.period) !== undefined ||
+       weekdayWholeWeekPeriod(repeat, Boolean(repeat.dayOfWeek?.length)) !== undefined ||
        normalizedCalendarInterval(repeat.period, repeat.periodUnit)?.months !== undefined));
 }
 function isWakingHoursInterval(repeat: CanonicalRecurrence | undefined): boolean {
@@ -6309,6 +6310,7 @@ function generateWakingHoursIntervalSeries(
     ? addLocalDays(startOfLocalDay(orderedAt, timeZone), -1, timeZone) : null;
   const calendarCadence = normalizedCalendarInterval(repeat.period, repeat.periodUnit);
   if (repeat.periodUnit === DurationUnit.Week && positiveInteger(repeat.period) !== undefined ||
+      weekdayWholeWeekPeriod(repeat, enforceDayFilter) !== undefined ||
       calendarCadence?.months !== undefined) {
     // Calendar windows offer their opening clock to the existing period allowance.
     // Subday intervals below still restart within each daily window.

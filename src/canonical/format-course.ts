@@ -176,6 +176,18 @@ function formatCourseTimeQuantity(
   const label = (unit ? words.timeUnit(unit, quantity.value) : undefined) ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
+function formatRecurrencePeriod(
+  repeat: NonNullable<NonNullable<CanonicalAdministration["schedule"]>["recurrence"]>,
+  words: CourseLanguage
+): string | undefined {
+  const unit = repeat.periodUnit;
+  if (!unit) return undefined;
+  const quantity = (value: number) => formatCourseTimeQuantity({ value, code: unit, unit }, words);
+  return repeat.period !== undefined
+    ? repeat.periodMax !== undefined ? repeat.period + "–" + quantity(repeat.periodMax) : quantity(repeat.period)
+    : repeat.periodMax !== undefined ? words.upTo(quantity(repeat.periodMax)) : undefined;
+}
+
 /** Compare a signed temporal position, not the nonnegative distance before an event. */
 function relativeTimeLimit(point: string, comparator: "<" | "<=" | ">" | ">=", words: CourseLanguage): string {
   return words.relativeTimeLimit?.(point, comparator) ?? `${comparator} (${point})`;
@@ -618,7 +630,10 @@ function previewCourseWindows(
     // unresolved here. Neither can license a nominal course-wide no-dose window.
     const datedStart = !step.start && members.some(member => {
       const selected = member.choice ? { ...member, choice: undefined } : member;
-      return administrationHasDatedStart(selected) || administrationHasDatedSelectedStart(selected);
+      // A calendar condition defers admission, not the authored opening.
+      const structural = selected.calendarPredicate
+        ? { ...selected, predicate: undefined, calendarPredicate: undefined } : selected;
+      return administrationHasDatedStart(structural) || administrationHasDatedSelectedStart(structural);
     });
     if (datedStart && included > 0) {
       // A calendar replacement can precede the nominal relative end. Without
@@ -738,7 +753,8 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
   const timing = a.schedule;
   if (timing?.explicitEvents?.length || timing?.code) return true;
   const r = timing?.recurrence;
-  return !!r && (r.count !== undefined || r.countMax !== undefined || !!r.sharedCount || r.frequency !== undefined ||
+  return !!r && (r.count !== undefined || r.countMax !== undefined || r.countUnresolved || !!r.sharedCount ||
+    r.frequency !== undefined || r.frequencyUnresolved ||
     r.frequencyMax !== undefined || r.period !== undefined || r.periodMax !== undefined || !!r.periodUnit ||
     r.occurrenceDuration !== undefined || r.occurrenceDurationMax !== undefined || !!r.occurrenceDurationUnit || !!r.occurrenceDurationRange ||
     !!r.courseLength || !!r.courseLengthRange || !!r.calendarWindow || !!r.dayOfWeek?.length ||
@@ -1009,8 +1025,27 @@ function formatCanonicalBaseNative(
   const authoredDelay = authoredQualifiers ? displayClause.schedule?.administrationOffsetMinutes : undefined;
   if (authoredDelay !== undefined) displayClause = { ...displayClause,
     schedule: { ...displayClause.schedule, administrationOffsetMinutes: undefined } };
+  const repeat = source.schedule?.recurrence;
+  let administrationTimingNote: string | undefined;
+  if (repeat?.frequencyUnresolved) {
+    // The native unknown fact qualifies the known period; it cannot license
+    // the omitted-frequency default. Independent clocks/events/codes retain
+    // their wording, and the authored period remains visible in the note.
+    administrationTimingNote = words.reviewTiming(
+      words.administrations(words.unspecified, formatRecurrencePeriod(repeat, words)));
+    if (displayClause.schedule) displayClause = { ...displayClause, schedule: {
+      ...displayClause.schedule, frequency: undefined, frequencyMax: undefined,
+      period: undefined, periodMax: undefined, periodUnit: undefined
+    } };
+  }
+  if (repeat?.countUnresolved) {
+    const countNote = words.reviewTiming(words.administrations(words.unspecified));
+    administrationTimingNote = administrationTimingNote
+      ? joinGeneratedClauses([administrationTimingNote, countNote]) : countNote;
+  }
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
-    style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed);
+    style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
+    administrationTimingNote);
   // Earlier source-only returns do not claim that the selected graph was shown.
   if (sharedInstructions && !sharedInstructions.alreadyRendered)
     sharedInstructions.rendered = true;
@@ -1457,36 +1492,7 @@ export function formatCanonicalCourse(
           let deferredDirections: { text?: string; current?: string } | undefined = component.text ? {} : undefined;
           const expressions: string[] = [];
           if (hasOffsets && repeat) {
-            const periodUnit = repeat.periodUnit;
-            const period =
-              periodUnit && repeat.period !== undefined
-                ? repeat.periodMax !== undefined
-                  ? `${repeat.period}–${formatCourseTimeQuantity(
-                      {
-                        value: repeat.periodMax,
-                        code: periodUnit,
-                        unit: periodUnit,
-                      },
-                      words
-                    )}`
-                  : formatCourseTimeQuantity(
-                      {
-                        value: repeat.period,
-                        code: periodUnit,
-                        unit: periodUnit,
-                      },
-                      words
-                    )
-                : periodUnit && repeat.periodMax !== undefined
-                ? words.upTo(formatCourseTimeQuantity(
-                    {
-                      value: repeat.periodMax,
-                      code: periodUnit,
-                      unit: periodUnit,
-                    },
-                    words
-                  ))
-                : undefined;
+            const period = formatRecurrencePeriod(repeat, words);
             const frequency =
               repeat.frequency !== undefined
                 ? repeat.frequencyMax !== undefined

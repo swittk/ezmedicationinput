@@ -8926,6 +8926,27 @@ describe("a8e review calendar frequency across clock windows", () => {
     expect(input).toEqual(before);
   });
 
+  it.each([1, 2])("uses the same weekday clock-window allowance for a seven-day period (%s per period)", frequency => {
+    const row = weekly();
+    row.timing!.repeat!.frequency = frequency;
+    row.timing!.repeat!.period = 7;
+    row.timing!.repeat!.periodUnit = Unit.Day;
+    const days = frequency === 1 ? ["2027-01-04", "2027-01-11"] : ["2027-01-04", "2027-01-07", "2027-01-11"];
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      expect(nextDueDoses(input, { ...query, limit: 3 }))
+        .toEqual(days.map(day => day + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: frequency, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2027-01-04T08:00:00Z",
+        durationValue: 2, durationUnit: Unit.Hour })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ frequency, period: 7, periodUnit: Unit.Day,
+          clockWindow: { start: "08:00:00", end: "10:00:00", endInclusive: false } });
+      expect(input).toEqual(before);
+    }
+  });
+
   it("infers only one prior weekly administration before a late finite-count query", () => {
     const row = weekly(); row.timing!.repeat!.count = 2;
     for (const form of forms) {
