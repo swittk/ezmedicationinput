@@ -193,7 +193,9 @@ or pass `undefined` as the content to clear one exact locale.
 `compareDosages` uses the same complete clinical agreement traversal as
 `combineMultilingualDosages`. It accepts native courses or administrations,
 parsed results, R5/EzDosage rows or ordered arrays, and R6 instructions. Existing
-native courses are reused and wire inputs are imported once. The comparison
+native courses are reused and wire inputs are imported once. The boolean helper uses that same kernel with diagnostic collection disabled;
+Structural/Permissive same-reference calls exit immediately and direct saved-data
+comparison does not construct diagnostic paths. The comparison
 does not parse source prose, project the input to another FHIR version, schedule
 doses, or mutate caller data.
 

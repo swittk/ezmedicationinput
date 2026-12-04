@@ -98,22 +98,48 @@ export interface DosageComparisonResult {
 interface ComparisonState {
   policy: DosageComparisonPolicy;
   options: DosageComparisonOptions;
-  uncertainties: DosageDifference[];
+  diagnostics?: DosageDifference[];
+  uncertainty: boolean;
+  usesPaths: boolean;
 }
 
-const CLINICAL_POLICY: Readonly<DosageComparisonPolicy> = {
+const CLINICAL_POLICY: Readonly<DosageComparisonPolicy> = Object.freeze({
   units: "registered", missingUnits: "indeterminate", unknownUnits: "indeterminate",
   unknownContent: "indeterminate", ordering: "clinical", narrative: "clinical",
   generatedIds: "ignore", emptyValues: "absent"
-};
-const STRUCTURAL_POLICY: Readonly<DosageComparisonPolicy> = {
+});
+const STRUCTURAL_POLICY: Readonly<DosageComparisonPolicy> = Object.freeze({
   units: "exact", missingUnits: "exact", unknownUnits: "exact", unknownContent: "exact",
   ordering: "preserve", narrative: "preserve", generatedIds: "preserve", emptyValues: "preserve"
-};
+});
+
+const PERMISSIVE_POLICY: Readonly<DosageComparisonPolicy> = Object.freeze({
+  ...STRUCTURAL_POLICY, generatedIds: "ignore", emptyValues: "absent", ordering: "multiset"
+});
+const DEFAULT_COMPARISON_OPTIONS: Readonly<DosageComparisonOptions> = Object.freeze({});
+const NO_PAIRED_TEXT: ReadonlySet<string> = new Set<string>();
+const DIFFERENT_STATUS: DosageDifference = { path: "", primary: undefined, other: undefined, reason: "different-meaning" };
+const INDETERMINATE_STATUS: DosageDifference = { path: "", primary: undefined, other: undefined, reason: "ambiguous-alignment" };
+
+/** Boolean comparison carries only status; paths are built for diagnostics or an explicit wording association. */
+function comparisonPath(state: ComparisonState | undefined, parent: string, field?: string, index?: number): string {
+  if (state && !state.usesPaths) return "";
+  const path = field === undefined ? parent : parent ? parent + "." + field : field;
+  return index === undefined ? path : path + "[" + index + "]";
+}
+
+function differenceAt(state: ComparisonState | undefined, path: string, primary: unknown, other: unknown,
+  reason: DosageDifference["reason"] = "different-meaning"): DosageDifference {
+  if (state && !state.diagnostics) return reason === "different-meaning" ? DIFFERENT_STATUS : INDETERMINATE_STATUS;
+  return { path, primary, other, reason };
+}
 
 function uncertain(state: ComparisonState | undefined, path: string, primary: unknown, other: unknown,
   reason: DosageDifference["reason"]): boolean {
-  state?.uncertainties.push({ path, primary, other, reason });
+  if (state) {
+    state.uncertainty = true;
+    state.diagnostics?.push({ path, primary, other, reason });
+  }
   return true;
 }
 
@@ -139,6 +165,9 @@ function sameSet<T>(left: readonly T[] | undefined, right: readonly T[] | undefi
 function sameMultiset<T>(left: readonly T[] | undefined, right: readonly T[] | undefined): boolean {
   const a = empty(left), b = empty(right);
   if (a.length !== b.length) return false;
+  let sameOrder = true;
+  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) { sameOrder = false; break; }
+  if (sameOrder) return true;
   const counts = new Map<T, number>();
   for (const value of a) counts.set(value, (counts.get(value) ?? 0) + 1);
   for (const value of b) {
@@ -155,13 +184,13 @@ function sameOrderedPolicy<T>(left: readonly T[] | undefined, right: readonly T[
 }
 
 function firstDifference<T extends object>(
-  left: T, right: T, path: string, rules: FieldRules<T> = {}
+  left: T, right: T, path: string, rules: FieldRules<T> = {}, state?: ComparisonState
 ): DosageDifference | undefined {
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)] as (keyof T)[])) {
     const compare = rules[key];
     if (compare === false || (typeof compare === "function" ? compare(left[key], right[key]) :
       equalStructuredValues(left[key], right[key]))) continue;
-    return { path: path ? `${path}.${String(key)}` : String(key), primary: left[key], other: right[key], reason: "different-meaning" };
+    return differenceAt(state, comparisonPath(state, path, key as string), left[key], right[key]);
   }
   return undefined;
 }
@@ -249,7 +278,7 @@ function sameRange(left: CanonicalRange | undefined, right: CanonicalRange | und
   state?: ComparisonState, path = "range", duration = false): boolean {
   const compare = duration ? sameDuration : sameMeasure;
   return equivalent(left, right, (a, b) =>
-    compare(a.low, b.low, state, path + ".low") && compare(a.high, b.high, state, path + ".high"));
+    compare(a.low, b.low, state, comparisonPath(state, path, "low")) && compare(a.high, b.high, state, comparisonPath(state, path, "high")));
 }
 
 function sameDurationRange(left: CanonicalRange | undefined, right: CanonicalRange | undefined,
@@ -260,24 +289,24 @@ function sameDurationRange(left: CanonicalRange | undefined, right: CanonicalRan
 function sameAmount(left: CanonicalAmount | undefined, right: CanonicalAmount | undefined,
   state?: ComparisonState, path = "amount"): boolean {
   return equivalent(left, right, (a, b) => !firstDifference(a, b, path, {
-    provenance: false, quantity: (x, y) => sameMeasure(x, y, state, path + ".quantity"),
-    range: (x, y) => sameRange(x, y, state, path + ".range"),
-    rate: (x, y) => sameMeasure(x, y, state, path + ".rate"),
-    rateRange: (x, y) => sameRange(x, y, state, path + ".rateRange"),
+    provenance: false, quantity: (x, y) => sameMeasure(x, y, state, comparisonPath(state, path, "quantity")),
+    range: (x, y) => sameRange(x, y, state, comparisonPath(state, path, "range")),
+    rate: (x, y) => sameMeasure(x, y, state, comparisonPath(state, path, "rate")),
+    rateRange: (x, y) => sameRange(x, y, state, comparisonPath(state, path, "rateRange")),
     role: sameConcept, rateRatio: (before, after) => equivalent(before, after,
-      (x, y) => sameMeasure(x.numerator, y.numerator, state, path + ".rateRatio.numerator") &&
-        sameMeasure(x.denominator, y.denominator, state, path + ".rateRatio.denominator"))
-  }));
+      (x, y) => sameMeasure(x.numerator, y.numerator, state, comparisonPath(state, path, "rateRatio.numerator")) &&
+        sameMeasure(x.denominator, y.denominator, state, comparisonPath(state, path, "rateRatio.denominator")))
+  }, state));
 }
 
 function sameLimit(left: CanonicalDoseLimit | undefined, right: CanonicalDoseLimit | undefined,
   state?: ComparisonState, path = "limit"): boolean {
   return equivalent(left, right, (a, b) => !firstDifference(a, b, path, {
-    provenance: false, amount: (x, y) => sameMeasure(x, y, state, path + ".amount"),
-    period: (x, y) => sameDuration(x, y, state, path + ".period"),
+    provenance: false, amount: (x, y) => sameMeasure(x, y, state, comparisonPath(state, path, "amount")),
+    period: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "period")),
     text: (before, after) => before === after || (before === undefined || after === undefined) &&
       (a.amount?.value !== undefined && b.amount?.value !== undefined)
-  }));
+  }, state));
 }
 
 function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | undefined,
@@ -285,8 +314,8 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
   return !firstDifference(left ?? {}, right ?? {}, path, {
     maximaDeclared: (a, b) => Boolean(a) === Boolean(b),
     requiresReview: (a, b) => Boolean(a) === Boolean(b),
-    limits: ordered((a, b) => sameLimit(a, b, state, path + ".limits"))
-  });
+    limits: ordered((a, b) => sameLimit(a, b, state, comparisonPath(state, path, "limits")))
+  }, state);
 }
 
 function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBoundary | undefined,
@@ -300,13 +329,13 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
         state?.policy.unknownContent === "indeterminate")
       return uncertain(state, path, a, b, "unresolved-context");
     return !firstDifference(a, b, path, {
-      provenance: false, displacement: (x, y) => sameDuration(x, y, state, path + ".displacement"),
-      displacementRange: (x, y) => sameDurationRange(x, y, state, path + ".displacementRange"),
+      provenance: false, displacement: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "displacement")),
+      displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
       anchor: resolved ? false : undefined, contextCode: resolved ? false : sameConcept,
       contextReference: resolved ? false : undefined, contextDefinition: resolved ? false : undefined,
       contextPath: resolved ? false : undefined,
       description: (x, y) => x === y || resolved || (a.anchor !== "unresolved" && a.anchor !== "coded-event")
-    });
+    }, state);
   });
 }
 
@@ -325,9 +354,9 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
           : a.name === b.name;
       }
-      case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, path + ".not");
+      case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
       case "all":
-      case "any": return b.kind === a.kind && ordered<MedicationCondition>((x, y) => sameCondition(x, y, state, path + ".conditions"))(a.conditions, b.conditions);
+      case "any": return b.kind === a.kind && ordered<MedicationCondition>((x, y) => sameCondition(x, y, state, comparisonPath(state, path, "conditions")))(a.conditions, b.conditions);
       case "text": return b.kind === a.kind && a.text === b.text;
     }
   });
@@ -384,8 +413,8 @@ function sameTimingCode(left: CanonicalTiming, right: CanonicalTiming): boolean 
 function recurrenceDifference(left: CanonicalRecurrence, right: CanonicalRecurrence, path: string, state?: ComparisonState): DosageDifference | undefined {
   const unknownCount = Boolean(state && (left.countUnresolved || right.countUnresolved));
   const unknownFrequency = Boolean(state && (left.frequencyUnresolved || right.frequencyUnresolved));
-  if (unknownCount) uncertain(state, path + ".count", left.count, right.count, "unknown-value");
-  if (unknownFrequency) uncertain(state, path + ".frequency", left.frequency, right.frequency, "unknown-value");
+  if (unknownCount) uncertain(state, comparisonPath(state, path, "count"), left.count, right.count, "unknown-value");
+  if (unknownFrequency) uncertain(state, comparisonPath(state, path, "frequency"), left.frequency, right.frequency, "unknown-value");
   return firstDifference(left, right, path, {
     provenance: false,
     count: unknownCount ? false : undefined, countMax: unknownCount ? false : undefined,
@@ -395,25 +424,25 @@ function recurrenceDifference(left: CanonicalRecurrence, right: CanonicalRecurre
       left.period !== undefined && right.period !== undefined,
     frequencyWithinDay: (a, b) => Boolean(a) === Boolean(b),
     sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax),
-    courseLength: (a, b) => sameDuration(a, b, state, path + ".courseLength"),
-    courseLengthRange: (a, b) => sameDurationRange(a, b, state, path + ".courseLengthRange"),
-    occurrenceDurationRange: (a, b) => sameDurationRange(a, b, state, path + ".occurrenceDurationRange"),
-    startOffset: (a, b) => sameDuration(a, b, state, path + ".startOffset"),
-    endOffset: (a, b) => sameDuration(a, b, state, path + ".endOffset"),
+    courseLength: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "courseLength")),
+    courseLengthRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "courseLengthRange")),
+    occurrenceDurationRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "occurrenceDurationRange")),
+    startOffset: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "startOffset")),
+    endOffset: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "endOffset")),
     clocks: (a, b) => sameOrderedPolicy(a, b, state), anchors: (a, b) => sameOrderedPolicy(a, b, state),
     monthDays: (a, b) => sameOrderedPolicy(a, b, state), dayOfWeek: (a, b) => sameOrderedPolicy(a, b, state),
     activityTiming: ordered((a, b) => equivalent(a, b, (x, y) => x.relation === y.relation &&
       sameConcept({ text: x.activity.text, coding: x.activity.coding && [x.activity.coding] },
         { text: y.activity.text, coding: y.activity.coding && [y.activity.coding] }) &&
       x.offset === y.offset && x.offsetMin === y.offsetMin && x.offsetMax === y.offsetMax))
-  });
+  }, state);
 }
 
 function timingDifference(left: CanonicalTiming, right: CanonicalTiming, path: string, state?: ComparisonState): DosageDifference | undefined {
-  return recurrenceDifference(left.recurrence ?? {}, right.recurrence ?? {}, `${path}.recurrence`, state) ??
+  return recurrenceDifference(left.recurrence ?? {}, right.recurrence ?? {}, comparisonPath(state, path, "recurrence"), state) ??
     firstDifference(left, right, path, {
       provenance: false, recurrence: false, explicitEvents: (a, b) => sameOrderedPolicy(a, b, state), code: () => sameTimingCode(left, right)
-    });
+    }, state);
 }
 
 export interface WordingAgreement {
@@ -439,8 +468,8 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
     if (!a.range || !b.range || a.value !== b.value) return false;
     const endpoint = (value: number | undefined, unit: string | undefined): CanonicalMeasure | undefined =>
       value === undefined ? undefined : { value, unit };
-    return sameMeasure(endpoint(a.range.low, a.unit), endpoint(b.range.low, b.unit), state, path + ".range.low") &&
-      sameMeasure(endpoint(a.range.high, a.unit), endpoint(b.range.high, b.unit), state, path + ".range.high");
+    return sameMeasure(endpoint(a.range.low, a.unit), endpoint(b.range.low, b.unit), state, comparisonPath(state, path, "range.low")) &&
+      sameMeasure(endpoint(a.range.high, a.unit), endpoint(b.range.high, b.unit), state, comparisonPath(state, path, "range.high"));
   });
 }
 
@@ -449,7 +478,7 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     left.conceptId === right.conceptId &&
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
-    sameArgumentQuantity(left.quantity, right.quantity, state, path + ".quantity") &&
+    sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
     (left.conceptId || left.coding?.code || left.quantity ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
 
@@ -461,7 +490,7 @@ function sameFrame(left: AdviceFrame | undefined, right: AdviceFrame | undefined
     preservesAdviceCoding(a.coding, b.coding) && preservesAdviceCoding(b.coding, a.coding) &&
     ordered<FhirCoding>((x, y) => preservesAdviceCoding(x, y) && preservesAdviceCoding(y, x))(a.predicate.codings, b.predicate.codings) &&
     equalStructuredValues(a.predicate.semanticComponents, b.predicate.semanticComponents) &&
-    correspondingAdviceArguments(a.args, b.args, (x, y) => sameArgumentMeaning(x, y, state, path + ".args")));
+    correspondingAdviceArguments(a.args, b.args, (x, y) => sameArgumentMeaning(x, y, state, comparisonPath(state, path, "args"))));
 }
 
 /** An exact stock warning may be expressed by more than one registered action form. */
@@ -529,28 +558,29 @@ export function prnUsesStockWording(row: CanonicalConcept, registered = symptomT
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,
   wording: WordingAgreement): DosageDifference | undefined {
+  const state = wording.comparison;
   const primary = prnReasons(left), other = prnReasons(right);
-  if (primary.length !== other.length) return { path, primary, other, reason: "different-meaning" };
+  if (primary.length !== other.length) return differenceAt(state, path, primary, other);
   const leftRows = left.provenance?.data.asNeededFor as FhirCodeableConcept[] | undefined;
   const rightRows = right.provenance?.data.asNeededFor as FhirCodeableConcept[] | undefined;
   for (let index = 0; index < primary.length; index++) {
-    const a = primary[index], b = other[index], slot = `${path}[${index}]`;
+    const a = primary[index], b = other[index], slot = comparisonPath(state, path, undefined, index);
     if (a.triggerPhase !== b.triggerPhase)
-      return { path: `${slot}.triggerPhase`, primary: a.triggerPhase, other: b.triggerPhase, reason: "different-meaning" };
+      return differenceAt(state, comparisonPath(state, slot, "triggerPhase"), a.triggerPhase, b.triggerPhase);
     const aRow = leftRows?.[index] ?? { text: a.text, coding: a.coding && [a.coding] };
     const bRow = rightRows?.[index] ?? { text: b.text, coding: b.coding && [b.coding] };
     if (!sameSet(identities(aRow), identities(bRow)) || !sameSpatial(a.spatialRelation, b.spatialRelation))
-      return { path, primary, other, reason: "different-meaning" };
+      return differenceAt(state, path, primary, other);
     if (a.text === b.text) continue;
     const aLabel = symptomTextCoding(a.text), bLabel = symptomTextCoding(b.text);
     const aStock = prnUsesStockWording(aRow, aLabel), bStock = prnUsesStockWording(bRow, bLabel);
     if (aLabel?.code && bLabel?.code && codedIdentity(aLabel) !== codedIdentity(bLabel))
-      return { path: slot, primary: a.text, other: b.text, reason: "different-meaning" };
+      return differenceAt(state, slot, a.text, b.text);
     if (aStock && bStock) continue;
     if (!a.text || !b.text || aStock !== bStock)
-      return { path: slot, primary: a.text, other: b.text, reason: "different-meaning" };
+      return differenceAt(state, slot, a.text, b.text);
     if (!wordingAgrees(a.text, b.text, slot, wording, aRow._text, bRow._text))
-      return { path: slot, primary: a.text, other: b.text, reason: "unpaired-text" };
+      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
   }
   return undefined;
 }
@@ -584,7 +614,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
         left.operands.length !== right.operands.length) return false;
     for (let index = 0; index < left.operands.length; index++)
-      if (!sameInstructionCondition(left.operands[index], right.operands[index], state, `${path}.operands[${index}]`)) return false;
+      if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;
   }
   return left.aspect === right.aspect && sameArgumentMeaning(left, right, state, path);
@@ -603,83 +633,84 @@ export function administrationDifference(
     asNeeded: (a, b) => Boolean(a) === Boolean(b),
     choiceIssue: (a, b) => Boolean(a) === Boolean(b),
     phaseOriginIssue: (a, b) => Boolean(a) === Boolean(b),
-    amounts: ordered((a, b) => sameAmount(a, b, state, path + ".amounts")),
-    carrierVolume: (a, b) => sameMeasure(a, b, state, path + ".carrierVolume"), target: sameSite, route: sameConcept,
+    amounts: ordered((a, b) => sameAmount(a, b, state, comparisonPath(state, path, "amounts"))),
+    carrierVolume: (a, b) => sameMeasure(a, b, state, comparisonPath(state, path, "carrierVolume")), target: sameSite, route: sameConcept,
     method: () => sameMethod(left, right), siteSpatialRelation: sameSpatial,
-    predicate: (a, b) => sameCondition(a, b, state, path + ".predicate"),
-    calendarPredicate: (a, b) => sameCondition(a, b, state, path + ".calendarPredicate"),
-    safety: (a, b) => sameSafety(a, b, state, path + ".safety"),
-    limits: ordered((a, b) => sameLimit(a, b, state, path + ".limits")),
+    predicate: (a, b) => sameCondition(a, b, state, comparisonPath(state, path, "predicate")),
+    calendarPredicate: (a, b) => sameCondition(a, b, state, comparisonPath(state, path, "calendarPredicate")),
+    safety: (a, b) => sameSafety(a, b, state, comparisonPath(state, path, "safety")),
+    limits: ordered((a, b) => sameLimit(a, b, state, comparisonPath(state, path, "limits"))),
     cycleDays: sameCycleDays,
     excludedDates: (a, b) => sameOrderedPolicy(a, b, state), excludedWeekdays: (a, b) => sameOrderedPolicy(a, b, state),
-    phaseStart: (a, b) => sameBoundary(a, b, state, path + ".phaseStart"),
-    phaseEnd: (a, b) => sameBoundary(a, b, state, path + ".phaseEnd"),
-    phaseOrigin: (a, b) => sameDuration(a, b, state, path + ".phaseOrigin"),
+    phaseStart: (a, b) => sameBoundary(a, b, state, comparisonPath(state, path, "phaseStart")),
+    phaseEnd: (a, b) => sameBoundary(a, b, state, comparisonPath(state, path, "phaseEnd")),
+    phaseOrigin: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "phaseOrigin")),
     siteReference: (a, b) => equivalent(a, b, (x, y) => x.reference === y.reference && x.type === y.type &&
       equalStructuredValues(x.identifier, y.identifier) && (x.reference || x.identifier ? true : x.display === y.display)),
-    anchoredLength: (a, b) => equivalent(a, b, (x, y) => sameDuration(x.quantity, y.quantity, state, path + ".anchoredLength.quantity") &&
-        sameDurationRange(x.range, y.range, state, path + ".anchoredLength.range"))
-  }) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, `${path}.schedule`, state);
+    anchoredLength: (a, b) => equivalent(a, b, (x, y) => sameDuration(x.quantity, y.quantity, state, comparisonPath(state, path, "anchoredLength.quantity")) &&
+        sameDurationRange(x.range, y.range, state, comparisonPath(state, path, "anchoredLength.range")))
+  }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state);
   if (difference) return difference;
   const restrictions = (a: CanonicalAdministration) => a.syntax?.site?.restrictions?.map(({ relation, predicate }) =>
     ({ relation, form: predicate.form, lemma: predicate.lemma, focus: predicate.focusText ?? predicate.text }));
   if (!equalStructuredValues(restrictions(left), restrictions(right)))
-    return { path: `${path}.target.restrictions`, primary: restrictions(left), other: restrictions(right),
-      reason: "different-meaning" };
-  const prn = prnDifference(left, right, `${path}.asNeededFor`, wording);
+    return differenceAt(state, comparisonPath(state, path, "target.restrictions"),
+      state && !state.diagnostics ? undefined : restrictions(left), state && !state.diagnostics ? undefined : restrictions(right));
+  const prn = prnDifference(left, right, comparisonPath(state, path, "asNeededFor"), wording);
   if (prn) return prn;
 
   const before = adviceEvidence(left), after = adviceEvidence(right);
   const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
-  if (!ordered<AdviceFrame>((a, b) => sameFrame(a, b, state, path + ".instructionGraph.actions"))(before.actions, after.actions) ||
+  if (!ordered<AdviceFrame>((a, b) => sameFrame(a, b, state, comparisonPath(state, path, "instructionGraph.actions")))(before.actions, after.actions) ||
       !equivalent(leftGraph?.relations, rightGraph?.relations, (left, right) =>
         left.length === right.length && left.every((relation, index) => {
           const other = right[index];
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
-            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state, path + ".instructionGraph.condition")) &&
-            equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, path + ".instructionGraph.conditionTiming"));
+            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state, comparisonPath(state, path, "instructionGraph.condition"))) &&
+            equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, comparisonPath(state, path, "instructionGraph.conditionTiming")));
         })))
-    return { path: `${path}.instructionGraph`, primary: leftGraph, other: rightGraph, reason: "different-meaning" };
+    return differenceAt(state, comparisonPath(state, path, "instructionGraph"), leftGraph, rightGraph);
 
-  const patientPath = `${path}.patientInstruction`;
+  const patientPath = comparisonPath(state, path, "patientInstruction");
   if (!wordingAgrees(before.patient, after.patient, patientPath, wording,
     left.provenance?.data._patientInstruction as FhirCodeableConcept["_text"],
     right.provenance?.data._patientInstruction as FhirCodeableConcept["_text"]))
-    return { path: patientPath, primary: before.patient, other: after.patient,
-      reason: before.patient && after.patient ? "unpaired-text" : "different-meaning" };
+    return differenceAt(state, patientPath, before.patient, after.patient,
+      before.patient && after.patient ? "unpaired-text" : "different-meaning");
 
   const beforeRows = (left.additionalInstructions ?? []).map((row, index) => ({ row: row as FhirCodeableConcept, index }))
     .filter(item => !before.extraRows.has(item.index));
   const afterRows = (right.additionalInstructions ?? []).map((row, index) => ({ row: row as FhirCodeableConcept, index }))
     .filter(item => !after.extraRows.has(item.index));
-  const rowsPath = `${path}.additionalInstructions`;
+  const rowsPath = comparisonPath(state, path, "additionalInstructions");
   if (beforeRows.length !== afterRows.length)
-    return { path: rowsPath, primary: beforeRows.map(item => item.row), other: afterRows.map(item => item.row), reason: "different-meaning" };
+    return differenceAt(state, rowsPath, state && !state.diagnostics ? undefined : beforeRows.map(item => item.row),
+      state && !state.diagnostics ? undefined : afterRows.map(item => item.row));
   for (let i = 0; i < beforeRows.length; i++) {
     const { row: a, index } = beforeRows[i], { row: b, index: otherIndex } = afterRows[i];
     const rowPath = `${rowsPath}[${index}]`;
     if (!sameSet(identities(a), identities(b)) || !ordered<AdviceFrame>((x, y) => sameFrame(x, y, state, rowPath))(
       adviceFrames(left.syntax?.additionalInstructions?.[index], a),
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
-      return { path: rowPath, primary: a, other: b, reason: "different-meaning" };
+      return differenceAt(state, rowPath, a, b);
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
-      return { path: rowPath, primary: a.text, other: b.text, reason: "unpaired-text" };
+      return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
   return undefined;
 }
 
 export function stageDifference(left: CanonicalStage, right: CanonicalStage, path: string, state?: ComparisonState): DosageDifference | undefined {
   const unknownCount = Boolean(state && (left.countUnresolved || right.countUnresolved));
-  if (unknownCount) uncertain(state, path + ".count", left.count, right.count, "unknown-value");
+  if (unknownCount) uncertain(state, comparisonPath(state, path, "count"), left.count, right.count, "unknown-value");
   return firstDifference(left, right, path, {
     administrations: false, provenance: false, countUnresolved: unknownCount ? false : undefined,
-    start: (a, b) => sameBoundary(a, b, state, path + ".start"),
-    end: (a, b) => sameBoundary(a, b, state, path + ".end"),
-    safety: (a, b) => sameSafety(a, b, state, path + ".safety"),
+    start: (a, b) => sameBoundary(a, b, state, comparisonPath(state, path, "start")),
+    end: (a, b) => sameBoundary(a, b, state, comparisonPath(state, path, "end")),
+    safety: (a, b) => sameSafety(a, b, state, comparisonPath(state, path, "safety")),
     count: unknownCount ? false : (a, b) => (a ?? 1) === (b ?? 1)
-  });
+  }, state);
 }
 
 export function courseDifference(left: CanonicalCourse, right: CanonicalCourse, state?: ComparisonState): DosageDifference | undefined {
@@ -691,7 +722,7 @@ export function courseDifference(left: CanonicalCourse, right: CanonicalCourse, 
     kind: false, stages: false, provenance: false, trackCycles: false,
     safety: (a, b) => sameSafety(a, b, state, "safety"),
     cycleInterval: (a, b) => sameDuration(a, b, state, "cycleInterval")
-  });
+  }, state);
 }
 
 export function memberSiteIdentity(a: CanonicalAdministration): string | undefined {
@@ -754,7 +785,7 @@ function opaqueDifference(left: unknown, right: unknown, path: string, state: Co
     uncertain(state, path, left, right, "unknown-content");
     return undefined;
   }
-  return equalStructuredValues(left, right) ? undefined : { path, primary: left, other: right, reason: "different-meaning" };
+  return equalStructuredValues(left, right) ? undefined : differenceAt(state, path, left, right);
 }
 
 /** Retained clinical extensions stay at their owning field; no wire projection or JSON copy is needed. */
@@ -764,7 +795,7 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
   if (Array.isArray(left) || Array.isArray(right)) {
     const a = Array.isArray(left) ? left : [], b = Array.isArray(right) ? right : [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const difference = retainedMetadataDifference(a[i], b[i], `${path}[${i}]`, state);
+      const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state);
       if (difference) return difference;
     }
     return undefined;
@@ -773,9 +804,9 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
   const b = right && typeof right === "object" ? right as Record<string, unknown> : {};
   const compare = (key: string): DosageDifference | undefined => {
     if (children?.has(key) || key === "i18n") return undefined;
-    const slot = path ? `${path}.${key}` : key;
+    const slot = comparisonPath(state, path, key);
     if (key === "id") return state.policy.generatedIds === "preserve" && a[key] !== b[key]
-      ? { path: slot, primary: a[key], other: b[key], reason: "different-meaning" } : undefined;
+      ? differenceAt(state, slot, a[key], b[key]) : undefined;
     if (key === "extension" || key === "modifierExtension") {
       const unknown = (value: unknown) => (Array.isArray(value) ? value as FhirR6Extension[] : [])
         .filter(entry => !clinicalExtensions.has(entry.url));
@@ -808,12 +839,12 @@ function compareModifiers(
   const primary = opaqueModifiers(left, state) ?? [], other = opaqueModifiers(right, state) ?? [];
   if (state?.policy.unknownContent === "ignore") return undefined;
   if (state?.policy.unknownContent === "indeterminate" && (primary.length || other.length)) {
-    uncertain(state, path + "modifierExtension", primary, other, "unknown-content");
+    uncertain(state, comparisonPath(state, path, "modifierExtension"), primary, other, "unknown-content");
     return undefined;
   }
   if (!equalStructuredValues(primary, other))
-    return { path: path + "modifierExtension", primary, other,
-      reason: state ? "different-meaning" : "uncompared-modifier" };
+    return differenceAt(state, comparisonPath(state, path, "modifierExtension"), primary, other,
+      state ? "different-meaning" : "uncompared-modifier");
   return undefined;
 }
 
@@ -876,26 +907,24 @@ function sameBindings(
     const a = pair.left.sourceMember, b = pair.right.sourceMember;
     if (a === undefined && b === undefined) continue;
     if (a === undefined || b === undefined || !bindIdentity(members, reverse, a, b))
-      return { path: pair.path + ".sourceMember", primary: a, other: b, reason: "ambiguous-alignment" };
+      return differenceAt(state, comparisonPath(state, pair.path, "sourceMember"), a, b, "ambiguous-alignment");
   }
   for (const pair of pairs) {
     const a = pair.left, b = pair.right;
     const primary = a.phasePredecessors?.map(member => members.get(member));
     if (!equalStructuredValues(primary, b.phasePredecessors))
-      return { path: pair.path + ".phasePredecessors", primary: a.phasePredecessors,
-        other: b.phasePredecessors, reason: "different-meaning" };
+      return differenceAt(state, comparisonPath(state, pair.path, "phasePredecessors"), a.phasePredecessors, b.phasePredecessors);
     const allowance = a.schedule?.recurrence?.sharedCount, otherAllowance = b.schedule?.recurrence?.sharedCount;
     if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
-      return { path: pair.path + ".schedule.recurrence.sharedCount", primary: allowance, other: otherAllowance,
-        reason: "different-meaning" };
+      return differenceAt(state, comparisonPath(state, pair.path, "schedule.recurrence.sharedCount"), allowance, otherAllowance);
     if (!a.choice && !b.choice) continue;
     const x = a.choice, y = b.choice;
     if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
-      return { path: pair.path + ".choice", primary: x, other: y, reason: "different-meaning" };
+      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
     let group = branches.get(x.groupId);
     if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
     if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
-      return { path: pair.path + ".choice", primary: x, other: y, reason: "different-meaning" };
+      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
   }
   const tracks = before.trackCycles ?? [], other = after.trackCycles ?? [];
   const byMember = new Map(other.map(track => [track.members[0], track]));
@@ -906,7 +935,7 @@ function sameBindings(
     if (unknownCount) uncertain(state, "trackCycles.count", track.count, target!.count, "unknown-value");
     return !target || !equalStructuredValues(ids, target.members) || !sameDuration(track.interval, target.interval, state, "trackCycles.interval") ||
       !unknownCount && (track.count !== target.count || track.countUnresolved !== target.countUnresolved);
-  })) return { path: "trackCycles", primary: tracks, other, reason: "different-meaning" };
+  })) return differenceAt(state, "trackCycles", tracks, other);
   return undefined;
 }
 
@@ -915,21 +944,29 @@ export function agreeCanonicalCourses(
   left: CanonicalCourse, right: CanonicalCourse, wording: WordingAgreement
 ): { pairs: DosageMemberPair[]; difference?: DosageDifference } {
   const pairs: DosageMemberPair[] = [];
+  const difference = canonicalCourseDifference(left, right, wording, pairs);
+  return { pairs, difference };
+}
+
+/** The same traversal returns status only for the public boolean path. */
+function canonicalCourseDifference(
+  left: CanonicalCourse, right: CanonicalCourse, wording: WordingAgreement, pairs: DosageMemberPair[]
+): DosageDifference | undefined {
   const state = wording.comparison;
   const headerConflict = courseDifference(left, right, state) ?? (state
     ? retainedMetadataDifference(left.provenance?.data, right.provenance?.data, "", state, COURSE_WIRE_FIELDS, HEADER_CHILDREN)
     : compareModifiers(left.provenance?.data, right.provenance?.data, ""));
-  if (headerConflict) return { difference: headerConflict, pairs };
+  if (headerConflict) return headerConflict;
   if (left.stages.length !== right.stages.length)
-    return { pairs, difference: { path: "stages.length", primary: left.stages.length, other: right.stages.length, reason: "different-meaning" } };
+    return differenceAt(state, "stages.length", left.stages.length, right.stages.length);
 
   let hasTypedAdministration = false;
   for (let i = 0; i < left.stages.length; i++) {
-    const a = left.stages[i], b = right.stages[i], path = `stages[${i}]`;
+    const a = left.stages[i], b = right.stages[i], path = comparisonPath(state, "", "stages", i);
     const difference = stageDifference(a, b, path, state) ?? (state
       ? retainedMetadataDifference(a.provenance, b.provenance, path, state, STAGE_WIRE_FIELDS, STAGE_CHILDREN)
-      : compareModifiers(a.provenance, b.provenance, path + "."));
-    if (difference) return { difference, pairs };
+      : compareModifiers(a.provenance, b.provenance, path));
+    if (difference) return difference;
     const aligned = state?.policy.ordering === "preserve"
       ? a.administrations.length === b.administrations.length ? b.administrations : undefined
       : alignMembers(a.administrations, b.administrations, memberSiteIdentity) ??
@@ -939,27 +976,30 @@ export function agreeCanonicalCourses(
       });
     if (!aligned) {
       if (a.administrations.length !== b.administrations.length)
-        return { pairs, difference: { path: path + ".administrations.length", primary: a.administrations.length,
-          other: b.administrations.length, reason: "different-meaning" } };
-      const mismatch = a.administrations.map((member, index) => administrationDifference(member, b.administrations[index],
-        `${path}.administrations[${index}]`, wording)).find(Boolean);
-      if (mismatch) return { difference: mismatch, pairs };
-      return { pairs, difference: { path: path + ".administrations", primary: a.administrations.map(memberSiteIdentity),
-        other: b.administrations.map(memberSiteIdentity), reason: "ambiguous-alignment" } };
+        return differenceAt(state, comparisonPath(state, path, "administrations.length"),
+          a.administrations.length, b.administrations.length);
+      for (let index = 0; index < a.administrations.length; index++) {
+        const mismatch = administrationDifference(a.administrations[index], b.administrations[index],
+          comparisonPath(state, path, "administrations", index), wording);
+        if (mismatch) return mismatch;
+      }
+      return differenceAt(state, comparisonPath(state, path, "administrations"),
+        state && !state.diagnostics ? undefined : a.administrations.map(memberSiteIdentity),
+        state && !state.diagnostics ? undefined : b.administrations.map(memberSiteIdentity), "ambiguous-alignment");
     }
     for (let j = 0; j < aligned.length; j++) {
-      const first = a.administrations[j], translated = aligned[j], memberPath = `${path}.administrations[${j}]`;
+      const first = a.administrations[j], translated = aligned[j];
+      const memberPath = comparisonPath(state, path, "administrations", j);
       const conflict = administrationDifference(first, translated, memberPath, wording) ?? (state
         ? retainedMetadataDifference(first.provenance?.data, translated.provenance?.data, memberPath, state, ADMINISTRATION_WIRE_FIELDS)
-        : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath + ".") ??
-          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, memberPath + ".schedule."));
-      if (conflict) return { difference: conflict, pairs };
+        : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath) ??
+          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")));
+      if (conflict) return conflict;
       const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
       if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
-        uncertain(state, memberPath + ".condition", primaryConditions, otherConditions, "unknown-content");
+        uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
       else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
-        return { pairs, difference: { path: memberPath + ".condition", primary: primaryConditions, other: otherConditions,
-          reason: "different-meaning" } };
+        return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
       if (state && (first.contextIssue || translated.contextIssue))
         uncertain(state, memberPath, first, translated, "unknown-value");
       hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||
@@ -969,10 +1009,8 @@ export function agreeCanonicalCourses(
     }
   }
   if (!hasTypedAdministration)
-    return { pairs, difference: { path: "stages", primary: left.instruction, other: right.instruction, reason: "ambiguous-alignment" } };
-  const dependency = sameBindings(pairs, left, right, state);
-  if (dependency) return { difference: dependency, pairs };
-  return { pairs };
+    return differenceAt(state, "stages", left.instruction, right.instruction, "ambiguous-alignment");
+  return sameBindings(pairs, left, right, state);
 }
 
 function suppliedDosageData(input: DosageComparisonInput): unknown {
@@ -999,52 +1037,126 @@ function comparisonCourse(input: DosageComparisonInput): CanonicalCourse {
   return importCanonicalCourse(input as Parameters<typeof importCanonicalCourse>[0]);
 }
 
-function clinicalSetPath(path: string): boolean {
-  return /(?:^|\.)timing\.(?:event|repeat\.(?:dayOfWeek|when|timeOfDay))$/.test(path) ||
-    /(?:^|\.)schedule\.(?:explicitEvents|recurrence\.(?:clocks|anchors|dayOfWeek|monthDays))$/.test(path);
+/** Scope comes from the supplied dosage owner, never from a nested metadata suffix. */
+enum StructuralScope { Other, Row, Rows, Instruction, Steps, Step, Components, DoseEntries, DoseEntry }
+
+function suppliedStructuralScope(value: unknown): StructuralScope {
+  if (Array.isArray(value)) return StructuralScope.Rows;
+  if (!value || typeof value !== "object" || "kind" in value) return StructuralScope.Other;
+  return "step" in value || "renderedInstruction" in value ? StructuralScope.Instruction : StructuralScope.Row;
 }
 
-function generatedElementId(path: string, owner: Record<string, unknown>): boolean {
-  return path === "" && !("step" in owner) && !("kind" in owner) || /^\[\d+\]$/.test(path) ||
-    /(?:^|\.)doseAndRate\[\d+\]$/.test(path) || /(?:^|\.)step\[\d+\]\.component\[\d+\]$/.test(path);
+function structuralChildScope(scope: StructuralScope, key: string): StructuralScope {
+  if (scope === StructuralScope.Row && key === "doseAndRate") return StructuralScope.DoseEntries;
+  if (scope === StructuralScope.Instruction && key === "step") return StructuralScope.Steps;
+  if (scope === StructuralScope.Step && key === "component") return StructuralScope.Components;
+  return StructuralScope.Other;
 }
 
-/** Compare the retained plain data directly, without a normalized clone or sorted arrays. */
-function structuralDifference(left: unknown, right: unknown, path: string, policy: DosageComparisonPolicy): DosageDifference | undefined {
-  if (left === right) return undefined;
-  const absent = (value: unknown) => value === undefined || policy.emptyValues === "absent" && Array.isArray(value) && value.length === 0;
-  if (policy.emptyValues === "absent" && absent(left) && absent(right)) return undefined;
-  const difference = (): DosageDifference => ({ path, primary: left, other: right, reason: "different-meaning" });
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return difference();
+function structuralItemScope(scope: StructuralScope, item: unknown): StructuralScope {
+  if (scope === StructuralScope.Rows || scope === StructuralScope.Components)
+    return item && typeof item === "object" && !("kind" in item) ? StructuralScope.Row : StructuralScope.Other;
+  if (scope === StructuralScope.Steps) return StructuralScope.Step;
+  if (scope === StructuralScope.DoseEntries) return StructuralScope.DoseEntry;
+  return StructuralScope.Other;
+}
+
+function temporalCollection(key: string, parent: string, grandparent: string): boolean {
+  return parent === "timing" && key === "event" ||
+    grandparent === "timing" && parent === "repeat" && (key === "dayOfWeek" || key === "when" || key === "timeOfDay") ||
+    parent === "schedule" && key === "explicitEvents" ||
+    grandparent === "schedule" && parent === "recurrence" &&
+      (key === "clocks" || key === "anchors" || key === "dayOfWeek" || key === "monthDays");
+}
+
+function ignoredStructuralKey(key: string, scope: StructuralScope, policy: Readonly<DosageComparisonPolicy>): boolean {
+  return policy.generatedIds === "ignore" && key === "id" &&
+      (scope === StructuralScope.Row || scope === StructuralScope.DoseEntry) ||
+    policy.narrative === "ignore" && (scope === StructuralScope.Instruction && key === "renderedInstruction" ||
+      scope === StructuralScope.Row && (key === "text" || key === "patientInstruction"));
+}
+
+function absentStructuralValue(value: unknown): boolean {
+  return value === undefined || Array.isArray(value) && value.length === 0;
+}
+
+function structuralMismatch(diagnostics: DosageDifference[] | undefined, path: string, primary: unknown, other: unknown): false {
+  if (diagnostics) diagnostics.push({ path, primary, other, reason: "different-meaning" });
+  return false;
+}
+
+/** One direct saved-data walker: no normalized copy, path construction, or diagnostic allocation for boolean calls. */
+function sameStructuralData(left: unknown, right: unknown, policy: Readonly<DosageComparisonPolicy>,
+  diagnostics: DosageDifference[] | undefined, path: string, scope: StructuralScope,
+  key = "", parent = "", setLike = false): boolean {
+  if (left === right) return true;
+  const normalizeAbsent = policy.emptyValues === "absent";
+  if (normalizeAbsent && absentStructuralValue(left) && absentStructuralValue(right)) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
+    return structuralMismatch(diagnostics, path, left, right);
   if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) return difference();
-    if (policy.ordering !== "preserve" && clinicalSetPath(path)) {
-      return (policy.ordering === "multiset" ? sameMultiset(left, right) : sameSet(left, right)) ? undefined : difference();
-    }
-    if (left.length !== right.length) return difference();
+    if (!Array.isArray(left) || !Array.isArray(right)) return structuralMismatch(diagnostics, path, left, right);
+    if (policy.ordering !== "preserve" && setLike)
+      return (policy.ordering === "multiset" ? sameMultiset(left, right) : sameSet(left, right)) ||
+        structuralMismatch(diagnostics, path, left, right);
+    if (left.length !== right.length) return structuralMismatch(diagnostics, path, left, right);
     for (let index = 0; index < left.length; index++) {
-      const found = structuralDifference(left[index], right[index], `${path}[${index}]`, policy);
-      if (found) return found;
+      if (!sameStructuralData(left[index], right[index], policy, diagnostics,
+        diagnostics ? path + "[" + index + "]" : "", structuralItemScope(scope, left[index]), key, parent))
+        return false;
     }
-    return undefined;
+    return true;
   }
   const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
-  const ignoreKey = (key: string) =>
-    policy.generatedIds === "ignore" && key === "id" && generatedElementId(path, a) ||
-    policy.narrative === "ignore" && (key === "renderedInstruction" ||
-      generatedElementId(path, a) && (key === "text" || key === "patientInstruction"));
-  const ignoreAbsent = (value: unknown) => policy.emptyValues === "absent" && absent(value);
-  for (const key of Object.keys(a)) {
-    if (ignoreKey(key) || ignoreAbsent(a[key]) && ignoreAbsent(b[key])) continue;
-    const child = path ? `${path}.${key}` : key;
-    if (!Object.prototype.hasOwnProperty.call(b, key))
-      return { path: child, primary: a[key], other: undefined, reason: "different-meaning" };
-    const found = structuralDifference(a[key], b[key], child, policy);
-    if (found) return found;
+  for (const child in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, child) || ignoredStructuralKey(child, scope, policy) ||
+        normalizeAbsent && absentStructuralValue(a[child]) && absentStructuralValue(b[child])) continue;
+    const childPath = diagnostics ? path ? path + "." + child : child : "";
+    if (!Object.prototype.hasOwnProperty.call(b, child))
+      return structuralMismatch(diagnostics, childPath, a[child], undefined);
+    if (!sameStructuralData(a[child], b[child], policy, diagnostics, childPath,
+      structuralChildScope(scope, child), child, key, temporalCollection(child, key, parent))) return false;
   }
-  for (const key of Object.keys(b)) if (!ignoreKey(key) && !ignoreAbsent(b[key]) && !Object.prototype.hasOwnProperty.call(a, key))
-    return { path: path ? `${path}.${key}` : key, primary: undefined, other: b[key], reason: "different-meaning" };
-  return undefined;
+  for (const child in b) {
+    if (!Object.prototype.hasOwnProperty.call(b, child) || ignoredStructuralKey(child, scope, policy) ||
+        normalizeAbsent && absentStructuralValue(b[child]) || Object.prototype.hasOwnProperty.call(a, child)) continue;
+    return structuralMismatch(diagnostics, diagnostics ? path ? path + "." + child : child : "", undefined, b[child]);
+  }
+  return true;
+}
+
+function comparisonStatus(primary: DosageComparisonInput, other: DosageComparisonInput,
+  options: DosageComparisonOptions | undefined, diagnostics?: DosageDifference[]): DosageComparisonResult["status"] {
+  const config = options ?? DEFAULT_COMPARISON_OPTIONS;
+  const mode = config.mode ?? "clinical";
+  const structural = mode === "structural" || mode === "permissive";
+  if (structural && primary === other) return "equivalent";
+  const defaults = mode === "permissive" ? PERMISSIVE_POLICY : structural ? STRUCTURAL_POLICY : CLINICAL_POLICY;
+  const policy = config.policy ? { ...defaults, ...config.policy } : defaults;
+  if (structural) {
+    const left = suppliedDosageData(primary), right = suppliedDosageData(other);
+    return sameStructuralData(left, right, policy, diagnostics, "", suppliedStructuralScope(left)) ? "equivalent" : "different";
+  }
+  const state: ComparisonState = {
+    policy, options: config, diagnostics, uncertainty: false,
+    usesPaths: Boolean(diagnostics || config.pairedText?.length)
+  };
+  let left: CanonicalCourse, right: CanonicalCourse;
+  try { left = comparisonCourse(primary); right = primary === other ? left : comparisonCourse(other); }
+  catch {
+    if (diagnostics) diagnostics.push({ path: "", primary, other, reason: "input" });
+    return "indeterminate";
+  }
+  const difference = canonicalCourseDifference(left, right, {
+    primaryLocale: config.primaryLocale ?? "", otherLocale: config.otherLocale ?? "",
+    pairedText: config.pairedText?.length ? new Set(config.pairedText) : NO_PAIRED_TEXT,
+    comparison: state
+  }, []);
+  if (difference) {
+    if (diagnostics) diagnostics.unshift(difference);
+    return difference.reason === "different-meaning" ? "different" : "indeterminate";
+  }
+  return state.uncertainty ? "indeterminate" : "equivalent";
 }
 
 /**
@@ -1053,40 +1165,16 @@ function structuralDifference(left: unknown, right: unknown, path: string, polic
  * Structural and Permissive compare the supplied wire/native representation, retaining row order.
  */
 export function compareDosages(
-  primary: DosageComparisonInput, other: DosageComparisonInput, options: DosageComparisonOptions = {}
+  primary: DosageComparisonInput, other: DosageComparisonInput, options?: DosageComparisonOptions
 ): DosageComparisonResult {
-  const mode = options.mode ?? "clinical";
-  const structural = mode === "structural" || mode === "permissive";
-  const policy: DosageComparisonPolicy = {
-    ...(structural ? STRUCTURAL_POLICY : CLINICAL_POLICY),
-    ...(mode === "permissive" ? { generatedIds: "ignore" as const, emptyValues: "absent" as const, ordering: "multiset" as const } : {}),
-    ...options.policy
-  };
-  if (structural) {
-    const difference = structuralDifference(suppliedDosageData(primary), suppliedDosageData(other), "", policy);
-    return { status: difference ? "different" : "equivalent", differences: difference ? [difference] : [] };
-  }
-  const state: ComparisonState = { policy, options, uncertainties: [] };
-  let left: CanonicalCourse, right: CanonicalCourse;
-  try { left = comparisonCourse(primary); right = comparisonCourse(other); }
-  catch {
-    return { status: "indeterminate", differences: [{ path: "", primary, other, reason: "input" }] };
-  }
-  const agreement = agreeCanonicalCourses(left, right, {
-    primaryLocale: options.primaryLocale ?? "", otherLocale: options.otherLocale ?? "",
-    pairedText: new Set(options.pairedText), comparison: state
-  });
-  const difference = agreement.difference;
-  if (difference) {
-    const indeterminate = difference.reason !== "different-meaning";
-    return { status: indeterminate ? "indeterminate" : "different", differences: [difference, ...state.uncertainties] };
-  }
-  return { status: state.uncertainties.length ? "indeterminate" : "equivalent", differences: state.uncertainties };
+  const differences: DosageDifference[] = [];
+  const status = comparisonStatus(primary, other, options, differences);
+  return { status, differences };
 }
 
-/** True only when the selected policy establishes equivalence, never for an indeterminate pair. */
+/** The same status kernel with diagnostics disabled; indeterminate is always false. */
 export function areDosagesEquivalent(
   primary: DosageComparisonInput, other: DosageComparisonInput, options?: DosageComparisonOptions
 ): boolean {
-  return compareDosages(primary, other, options).status === "equivalent";
+  return comparisonStatus(primary, other, options) === "equivalent";
 }

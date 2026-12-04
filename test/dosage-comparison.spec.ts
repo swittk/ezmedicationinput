@@ -119,9 +119,9 @@ describe("public dosage comparison", () => {
     const left = { ...dose(), patientInstruction: "Use the blue cup" };
     const right = { ...dose(), patientInstruction: "ใช้แก้วสีฟ้า" };
     expectResult(left, right, "indeterminate");
-    expect(compareDosages(left, right, {
-      primaryLocale: "en", otherLocale: "th", pairedText: ["stages[0].administrations[0].patientInstruction"]
-    }).status).toBe("equivalent");
+    const pairing = { primaryLocale: "en", otherLocale: "th", pairedText: ["stages[0].administrations[0].patientInstruction"] };
+    expect(compareDosages(left, right, pairing).status).toBe("equivalent");
+    expect(areDosagesEquivalent(left, right, pairing)).toBe(true);
     expect(compareDosages(left, right, { mode: "custom", policy: { narrative: "ignore" } }).status).toBe("equivalent");
   });
 
@@ -175,6 +175,22 @@ describe("public dosage comparison", () => {
     expect(compareDosages([dose(1), dose(2)], [dose(2), dose(1)], { mode: "permissive" }).status).toBe("different");
   });
 
+  it("scopes legacy ID exclusions to supplied rows and direct dose entries", () => {
+    const supplied: FhirDosage = { ...dose(), id: "row-a",
+      doseAndRate: [{ id: "direct-a", doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [{ url: "https://example.org/retained-dosage", valueDosage: {
+        id: "nested-row", doseAndRate: [{ id: "nested-a", doseQuantity: { value: 1, unit: "tab" } }]
+      } }] };
+    const direct = fresh(supplied);
+    direct.id = "row-b"; direct.doseAndRate![0].id = "direct-b";
+    expect(compareDosages(supplied, direct, { mode: "permissive" }).status).toBe("equivalent");
+    expect(areDosagesEquivalent(supplied, direct, { mode: "permissive" })).toBe(true);
+    const nested = fresh(direct);
+    nested.extension![0].valueDosage!.doseAndRate![0].id = "nested-b";
+    expect(compareDosages(supplied, nested, { mode: "permissive" }).status).toBe("different");
+    expect(areDosagesEquivalent(supplied, nested, { mode: "permissive" })).toBe(false);
+  });
+
   it("retains independent choice and predecessor bindings while ignoring generated names", () => {
     const left = importCanonicalCourse([dose(1), dose(2)]);
     left.stages[0].administrations.forEach((member, index) => {
@@ -203,6 +219,7 @@ describe("public dosage comparison", () => {
     right.stages[0].start = { anchor: "unresolved", description: "ครั้งที่เกี่ยวข้อง", displacement: { value: 1, unit: "d" } };
     expectResult(left, right, "indeterminate");
     expect(compareDosages(left, right, { resolveAnchor: () => "session-123" }).status).toBe("equivalent");
+    expect(areDosagesEquivalent(left, right, { resolveAnchor: () => "session-123" })).toBe(true);
     expect(compareDosages(left, right, { resolveAnchor: (_, side) => side }).status).toBe("different");
     right.stages[0].start.displacement!.value = 2;
     expect(compareDosages(left, right, { resolveAnchor: () => "session-123" }).status).toBe("different");
