@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parseSig, parseInstructionActions, formatSig, toDosageDetails, suggestSig,
   getSuggestLocaleAdapter, registerSuggestLocaleAdapter, registerSigLocalization,
-  RouteCode, AdviceArgumentRole, AdviceRelation, type FhirDosage } from "../src/index";
+  RouteCode, AdviceArgumentRole, AdviceRelation, importCanonicalCourse, projectCanonicalCourse, type FhirDosage } from "../src/index";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { buildInstructionGraph, realizeInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { lexInput } from "../src/lexer/lex";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
+import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
+import { buildTranslationPrimitiveElement } from "../src/fhir-translations";
 
 describe("review934 locale and procedural meaning", () => {
   it("keeps a compact following dose separate from a clock and preserves ordinary fractions", () => {
@@ -108,5 +110,31 @@ describe("review934 locale and procedural meaning", () => {
     expect(preview.toLowerCase()).toContain("with spacer");
     expect(preview.toLowerCase()).toContain("wash the spacer weekly");
     expect(row).toEqual(before);
+  });
+});
+
+describe("review934 spatial target rendering", () => {
+  it("uses the selected primitive translation in public native, R5 and R6 previews", () => {
+    const targetConcept = { text: "talon gauche", _text: buildTranslationPrimitiveElement({
+      en: "left heel", "en-GB": "British heel wording", th: "ส้นเท้าซ้าย"
+    }) };
+    const input = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      site: { extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "above", targetText: targetConcept.text, targetConcept
+      })!] }
+    };
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(course);
+    for (const form of [input, course, JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      expect(formatSig(form, "long", { locale: "en", realizationMode: "normalized" })).toContain("left heel");
+      expect(formatSig(form, "long", { locale: "en-GB", realizationMode: "normalized" })).toContain("left heel");
+      expect(formatSig(form, "long", { locale: "en-GB", i18n: { locale: "en-GB", inherit: "en" },
+        realizationMode: "normalized" })).toContain("British heel wording");
+      expect(formatSig(form, "long", { locale: "th", realizationMode: "normalized" })).toContain("ส้นเท้าซ้าย");
+    }
+    expect(projected.fhir[0].site).toEqual(input.site);
+    expect(JSON.stringify(input)).toBe(before);
   });
 });

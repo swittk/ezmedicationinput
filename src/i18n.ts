@@ -1706,7 +1706,7 @@ const THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES: Record<string, string> = {
 function translateSpatialTargetThai(
   relation: BodySiteSpatialRelation
 ): string | undefined {
-  const targetText = resolveBodySiteSpatialTargetText(relation);
+  const targetText = resolveBodySiteSpatialTargetText(relation, "th");
   const normalizedTarget = normalizeBodySiteKey(targetText ?? "");
   const override = THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES[normalizedTarget];
   return override ?? translateSiteThai(
@@ -2028,7 +2028,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: Tha
   }
   if (!text) return text;
   if (reason.spatialRelation && sharedSite?.spatialRelation &&
-      sameBodySiteSpatialRelation(reason.spatialRelation, sharedSite.spatialRelation)) return text;
+      sameBodySiteSpatialRelation(reason.spatialRelation, sharedSite.spatialRelation, resolveBodySiteSpatialTargetText)) return text;
   const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
   if (spatial) {
     return text.includes(spatial) ? text : text + spatial;

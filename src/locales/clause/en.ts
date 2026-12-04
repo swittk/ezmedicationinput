@@ -700,10 +700,10 @@ interface RenderedSpatialSite extends RenderedBodySite {
 
 function renderSpatialSiteEnglish(
   relation: BodySiteSpatialRelation | undefined,
-  grammar: RouteGrammar
+  grammar: RouteGrammar, locale = "en"
 ): RenderedSpatialSite | undefined {
   if (!relation) return undefined;
-  const rawTarget = resolveBodySiteSpatialTargetText(relation);
+  const rawTarget = resolveBodySiteSpatialTargetText(relation, locale);
   if (!rawTarget) {
     return relation.sourceText ? { text: relation.sourceText } : undefined;
   }
@@ -747,7 +747,7 @@ function realizeGeneratedPrnReasonEnglish(
       !localizedValue(reason.i18n, locale) && !localizedValue(getPrnReasonTextFallbackI18n(reason), locale)) {
     const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
     const site = wording.spatialRelation
-      ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR)?.text
+      ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR, locale)?.text
       : "at " + wording.site.displayText;
     if (head && site) composed = head.charAt(0).toLowerCase() + head.slice(1) + " " + site;
   }
@@ -761,12 +761,12 @@ function realizeGeneratedPrnReasonEnglish(
   if (!text) return undefined;
   const spatial = reason.spatialRelation;
   if (spatial && continuingSite?.spatialRelation &&
-      sameBodySiteSpatialRelation(spatial, continuingSite.spatialRelation)) return text;
-  let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR)?.text;
+      sameBodySiteSpatialRelation(spatial, continuingSite.spatialRelation, resolveBodySiteSpatialTargetText)) return text;
+  let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR, locale)?.text;
   if (!site && spatial) {
     const relation = resolveActionRelationSurface(spatial.relationText);
     if (relation && relationHasSemanticClass(relation, "locative")) {
-      const target = resolveBodySiteSpatialTargetText(spatial);
+      const target = resolveBodySiteSpatialTargetText(spatial, locale);
       const surface = spatial.relationText.toLowerCase();
       const lead = (getAdviceRelationDefinition(relation)?.actionSurfaces.indexOf(surface) ?? -1) !== -1
         ? surface : localizeAdviceRelation(relation, "en");
@@ -829,12 +829,12 @@ function formatSite(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
   directObject = false,
-  words: CourseLanguage = ENGLISH_COURSE
+  words: CourseLanguage = ENGLISH_COURSE, locale = "en"
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
-  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar);
+  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);
   const targetText = renderedSpatialSite?.targetText;
   const spatialSite = renderedSpatialSite?.text;
   const visibleSite = (resolvedSite?.englishObjectText ?? resolvedSite?.displayText ?? text)?.toLowerCase();
@@ -887,7 +887,7 @@ function formatSite(
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
   const renderedResolvedSpatialSite = renderSpatialSiteEnglish(
-    resolvedSite?.spatialRelation, grammar);
+    resolvedSite?.spatialRelation, grammar, locale);
   const resolvedSpatialSite = renderedResolvedSpatialSite?.text;
   const spatialIncluded = spatialSite && (resolvedSpatialSite?.toLowerCase() === spatialSite.toLowerCase() ||
     lower.includes(spatialSite.toLowerCase()) ||
@@ -1078,7 +1078,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (routeText) {
     parts.push(routeText);
   }
-  const renderedSite = clause.site ? formatSite(clause, resolveRouteGrammar(clause), false, words) : undefined;
+  const renderedSite = clause.site ? formatSite(clause, resolveRouteGrammar(clause), false, words, locale) : undefined;
   const sitePart = renderedSite?.text;
   if (sitePart) parts.push(sitePart);
   if (schedule.frequencyWithinDay && frequencyDisplay(schedule, true)?.mode === "treatment-day-count") {
@@ -1259,7 +1259,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     integratedThinLayer ? "a thin layer" :
     !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
-  const renderedSite = formatSite(clause, grammar, directSiteObject, words);
+  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale);
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
   let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)

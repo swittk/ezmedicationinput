@@ -132,6 +132,10 @@ describe("retained spatial target meaning", () => {
       expect(text).toContain("left foot");
       if (target === "left heel") expect(text).toContain("left heel");
       else expect(text.split("left foot")).toHaveLength(2);
+      const thai = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("เหนือเท้าซ้าย");
+      if (target === "left heel") expect(thai).toContain("ส้นเท้าซ้าย");
+      else expect(thai.split("เท้าซ้าย")).toHaveLength(2);
     }
     expect(projected.fhir[0].site).toEqual(input.site);
     expect(projected.fhir[0].asNeededFor).toEqual(input.asNeededFor);
