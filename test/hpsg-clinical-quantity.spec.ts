@@ -9149,15 +9149,21 @@ describe("metadata-only infusion denominator system", () => {
 describe("review934 elapsed administration composition", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-05T00:00:00Z", timeZone: "UTC", limit: 3 };
-  it.each(["starting", "on"])("keeps the calendar meaning of an infusion %s a date", relation => {
-    const source = "Infuse 500 mL over 2 hours at 08:00 " + relation + " December 5, 2026";
+  it.each([
+    { relation: "starting", cadence: "" },
+    { relation: "on", cadence: "" },
+    { relation: "starting", cadence: " daily" },
+  ])("keeps finite runs separate from independently recurring START schedules ($relation$cadence)", ({ relation, cadence }) => {
+    const source = "Infuse 500 mL over 2 hours at 08:00 " + relation + " December 5, 2026" + cadence;
     const parsed = parsePublicSig(source);
-    expect(parsed.meta.canonical.clauses[0].schedule?.count).toBe(relation === "on" ? 1 : undefined);
-    const expected = (relation === "on" ? [5] : [5, 6, 7]).map(day => `2026-12-0${day}T08:00:00+00:00`);
-    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    expect(parsed.meta.canonical.clauses[0].schedule?.count).toBe(cadence ? undefined : 1);
+    const expected = (cadence ? [5, 6, 7] : [5]).map(day => `2026-12-0${day}T08:00:00+00:00`);
+    for (const dosage of [parsed, parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage);
       expect(nextDueDoses(dosage, query)).toEqual(expected);
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: relation === "on" ? 500 : 1500, unit: "mL" });
+        .toMatchObject({ totalUnits: cadence ? 1500 : 500, unit: "mL" });
+      expect(JSON.stringify(dosage)).toBe(before);
     }
     expect(parsed.input).toBe(source);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
