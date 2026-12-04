@@ -71,6 +71,8 @@ export const THAI_COURSE: CourseLanguage = {
   maxAdministrationLabel: "สูงสุดต่อครั้ง: ",
   maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
   maxPeriodLabel: "สูงสุด ",
+  limitPeriod: (value, period, style) =>
+    style === "short" ? value + " / " + period : value + "ต่อ " + period,
   maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",
@@ -128,8 +130,6 @@ export const THAI_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const THAI_CLAUSE_TIMING = {
-  limitPeriod: (value: string, period: string, style: "short" | "long") =>
-    style === "short" ? value + " / " + period : value + "ต่อ " + period,
   sharedAdministration: (body: string, total?: string) => `ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน${total ? " และ" + total + "รวมทั้งชุด" : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,

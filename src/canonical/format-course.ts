@@ -744,7 +744,7 @@ export function formatDoseLimits(
     if (limit.period) {
       const period = limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
         getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
-      rendered += native.timing.limitPeriod(labelled, period, style);
+      rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
     } else {
       rendered += labelled;
       if (limit.scope === "period") rendered += " (" + words.dosingPeriod(words.unspecified) + ")";

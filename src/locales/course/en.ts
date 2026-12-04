@@ -74,6 +74,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
   maxAdministrationLabel: "maximum per administration: ",
   maxLifetimeLabel: "maximum lifetime: ",
   maxPeriodLabel: "maximum: ",
+  limitPeriod: (value, period, style) =>
+    style === "short" ? value + " / " + period : value + " per " + period,
   maxDosageLabel: "maximum per dosage: ",
   courseLimitsLabel: "Across this course: ",
   stageLimitsLabel: "Within this stage: ",
@@ -125,8 +127,6 @@ export const ENGLISH_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const ENGLISH_CLAUSE_TIMING = {
-  limitPeriod: (value: string, period: string, style: "short" | "long") =>
-    style === "short" ? value + " / " + period : value + " per " + period,
   sharedAdministration: (body: string, total?: string) => `Schedule sharing its limits${total ? " and a total of " + total : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,

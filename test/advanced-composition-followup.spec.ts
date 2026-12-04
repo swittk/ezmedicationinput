@@ -3566,20 +3566,32 @@ describe("source-less limit wording retains value and ownership", () => {
   });
 
   it("keeps the new scope labels and counts behind the existing locale facet", () => {
+    const courseWords: typeof ENGLISH_COURSE = { ...ENGLISH_COURSE,
+      courseLimitsLabel: "Cours: ", stageLimitsLabel: "Étape: ",
+      maxPeriodLabel: "Plafond: ", administrations: value => value + " prises",
+      timeUnit: (unit, value) => unit === "d" ? value === 1 ? "jour" : "jours" : ENGLISH_COURSE.timeUnit(unit, value),
+      limitPeriod: (value, period, style) => style === "short" ? value + " / " + period : "Par " + period + ": " + value,
+    };
     registerSigLocalization({
       locale: "limit-family",
       formatLong: () => "Dose locale.",
-      course: { ...ENGLISH_COURSE,
-        courseLimitsLabel: "Cours: ", stageLimitsLabel: "Étape: ",
-        maxPeriodLabel: "Plafond: ", administrations: (value) => value + " prises",
-      },
+      course: courseWords,
     });
     const course = courseFromR6({
       safety: { doseLimit: [{ scope: "period", valueInteger: 2, period: daily }] },
       step: [{ component: [tablet] }],
     });
     expect(formatCanonicalCourse(course, "long", { locale: "limit-family" }))
-      .toContain("Cours: Plafond: 2 prises per 1 day");
+      .toContain("Cours: Par 1 jour: Plafond: 2 prises");
+    expect(formatCanonicalCourse(course, "short", { locale: "limit-family" }))
+      .toContain("Cours: Plafond: 2 prises / 1 jour");
+    expect(formatCanonicalCourse(course, "long", { locale: "limit-family", i18n: {
+      course: { ...courseWords, limitPeriod: undefined },
+    } })).toContain("Cours: Plafond: 2 prises / 1 jour");
+    expect(formatCanonicalCourse(course, "long", { locale: "limit-family", i18n: { inherit: "en" } }))
+      .toContain("Across this course: maximum: 2 administrations per 1 day");
+    expect(formatCanonicalCourse(course, "long", { locale: "limit-family", i18n: { inherit: "th" } }))
+      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อ 1 วัน");
     expect(formatCanonicalCourse(course, "long", { locale: "th" }))
       .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อ 1 วัน");
     const quantityCourse = courseFromR6({
@@ -3589,7 +3601,7 @@ describe("source-less limit wording retains value and ownership", () => {
     const original = JSON.stringify(quantityCourse);
     expect(formatCanonicalCourse(quantityCourse, "long", { locale: "limit-family", i18n: {
       formatDose: dose => typeof dose === "string" ? dose : String(dose.value) + " clinic tablets",
-    } })).toContain("Cours: Plafond: 8 clinic tablets per 1 day");
+    } })).toContain("Cours: Par 1 jour: Plafond: 8 clinic tablets");
     const missingPeriod = cloneStructuredValue(quantityCourse);
     delete missingPeriod.safety!.limits![0].period;
     expect(formatCanonicalCourse(missingPeriod, "long", { locale: "en" }))

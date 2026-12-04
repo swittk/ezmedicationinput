@@ -193,6 +193,8 @@ export interface CourseLanguage {
   readonly maxAdministrationLabel: string;
   readonly maxLifetimeLabel: string;
   readonly maxPeriodLabel: string;
+  /** Compose the localized limit and period in the language pack's word order. */
+  limitPeriod?(value: string, period: string, style: "short" | "long"): string;
   readonly maxDosageLabel: string;
   readonly courseLimitsLabel: string;
   readonly stageLimitsLabel: string;
