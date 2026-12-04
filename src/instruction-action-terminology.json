@@ -2806,6 +2806,37 @@
           }
         }
       ]
+    },
+    {
+      "code": "be-medication-adverse-effect",
+      "semanticClass": "medical_advice",
+      "display": "Have side effects from the medication",
+      "i18n": {
+        "th": "เป็นผลข้างเคียงของยา"
+      },
+      "aliases": [
+        "be a side effect of the medication",
+        "be a side effect of medication",
+        "be a medication side effect",
+        "have side effects from the medication",
+        "เป็นผลข้างเคียงของยา",
+        "เป็นผลข้างเคียงของการใช้ยา"
+      ],
+      "procedural": true,
+      "adviceClauseHead": true,
+      "defaultForce": "warning",
+      "argumentParser": "default",
+      "realizer": "default",
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "62014003",
+            "display": "Adverse reaction to drug"
+          }
+        }
+      ]
     }
   ]
 }

@@ -2408,6 +2408,28 @@
           "th": "อุจจาระดำ"
         }
       }
+    },
+    {
+      "names": [
+        "breast tenderness",
+        "tenderness of breast",
+        "tender breasts"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "55222007",
+          "display": "Tenderness of breast"
+        },
+        "text": "Breast tenderness",
+        "aliases": [
+          "คัดตึงเต้านม",
+          "เจ็บตึงเต้านม"
+        ],
+        "i18n": {
+          "th": "คัดตึงเต้านม"
+        }
+      }
     }
   ]
 }

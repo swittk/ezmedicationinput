@@ -1856,6 +1856,62 @@
           "text": "continues"
         }
       ]
+    },
+    {
+      "code": "spotting-unspecified-site",
+      "role": "condition",
+      "display": "spotting",
+      "i18n": {
+        "th": "มีเลือดออกกะปริดกะปรอย"
+      },
+      "aliases": [
+        "spotting",
+        "มีเลือดออกกะปริดกะปรอย",
+        "เลือดออกกะปริดกะปรอย"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "bleeding",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "131148009",
+            "display": "Bleeding"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "spotting"
+        }
+      ]
+    },
+    {
+      "code": "abnormally-heavy-bleeding",
+      "role": "condition",
+      "display": "abnormally heavy bleeding",
+      "i18n": {
+        "th": "มีเลือดออกมากผิดปกติ"
+      },
+      "aliases": [
+        "abnormally heavy bleeding",
+        "มีเลือดออกมากผิดปกติ",
+        "เลือดออกมากผิดปกติ"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "bleeding",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "131148009",
+            "display": "Bleeding"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "abnormally heavy"
+        }
+      ]
     }
   ]
 }
