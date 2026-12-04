@@ -4,7 +4,7 @@ import {
   getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
-import type { FhirCoding, FhirDosage, FhirR6DosageInstruction, MultilingualDosageInput } from "../src";
+import type { FhirCoding, FhirDosage, FhirR6DosageInstruction, FhirR6PrimitiveElement, MultilingualDosageInput } from "../src";
 import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, PRN_TRIGGER_PHASE_EXTENSION_URL } from "../src/fhir";
 
 const SNOMED = "http://snomed.info/sct";
@@ -406,6 +406,102 @@ describe("combineMultilingualDosages", () => {
     expect(output.fhirNext._renderedInstruction?.extension).toContainEqual(annotatedTranslation);
     expect(supply(output.fhirNext, 1).totalUnits).toBe(2);
     expect(en.timing?.extension).toBeUndefined();
+  });
+});
+
+
+describe("review15 multilingual header metadata", () => {
+  const translationUrl = "http://hl7.org/fhir/StructureDefinition/translation";
+  const french = "Prendre un comprimé deux fois par jour.";
+  const spanish = "Tomar un comprimido dos veces al día.";
+  const annotation = (locale: string, value: string, id?: string) => ({
+    ...(id !== undefined ? { id } : {}),
+    url: translationUrl,
+    extension: [
+      { id: locale + "-lang", url: "lang", valueCode: locale },
+      { id: locale + "-content", url: "content", valueString: value,
+        _valueString: { id: locale + "-value", extension: [
+          { url: "https://example.org/fhir/StructureDefinition/translation-source", valueString: "provided" }
+        ] } }
+    ]
+  });
+  const translations = (element: FhirR6PrimitiveElement | undefined, locale: string) =>
+    element?.extension?.filter(item => item.url === translationUrl &&
+      item.extension?.some(part => part.url === "lang" && part.valueCode === locale)) ?? [];
+
+  it("promotes carried and incoming row translations to annotated markdown only on the course header", () => {
+    const carried = annotation("es", spanish, "carried-es"), incoming = annotation("fr", french, "incoming-fr");
+    const note = { url: "https://example.org/fhir/StructureDefinition/text-note", valueString: "keep" };
+    const en: FhirDosage = { ...tablet(), text: simpleEnglish, _text: { id: "primary-text", extension: [carried, note] } };
+    const th: FhirDosage = { ...tablet(), text: simpleThai, _text: { extension: [incoming] } };
+    const before = JSON.stringify({ en, th });
+    const output = success(combineMultilingualDosages({ en, th }));
+    expect(output.fhirNext.renderedInstruction).toBe(simpleEnglish);
+    expect(output.fhirNext._renderedInstruction?.id).toBe("primary-text");
+    expect(output.fhirNext._renderedInstruction?.extension).toContainEqual(note);
+    for (const [locale, value, supplied] of [["es", spanish, carried], ["fr", french, incoming]] as const) {
+      const [header] = translations(output.fhirNext._renderedInstruction, locale);
+      expect(header.id).toBe(supplied.id);
+      expect(header.extension?.find(part => part.url === "lang")).toEqual(supplied.extension[0]);
+      expect(header.extension?.find(part => part.url === "content")).toEqual({
+        id: locale + "-content", url: "content", valueMarkdown: value,
+        _valueMarkdown: { id: locale + "-value", extension: [
+          { url: "https://example.org/fhir/StructureDefinition/translation-source", valueString: "provided" }
+        ] }
+      });
+      for (const row of [output.fhir[0], output.fhirNext.step![0].component[0]]) {
+        expect(translations(row._text, locale)).toEqual([supplied]);
+      }
+    }
+    expect(supply(output.fhir, 1)).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(supply(output.fhirNext, 1)).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(JSON.stringify({ en, th })).toBe(before);
+  });
+
+  it.each([false, true])("marks an adopted Thai header before a later locale is merged (third=%s)", third => {
+    const en = tablet();
+    const th: FhirR6DosageInstruction = { renderedInstruction: simpleThai, step: [{ component: [tablet()] }] };
+    const fr: FhirR6DosageInstruction = { renderedInstruction: french, step: [{ component: [tablet()] }] };
+    const inputs: Record<string, MultilingualDosageInput> = { en, th };
+    if (third) inputs.fr = fr;
+    const before = JSON.stringify(inputs);
+    const output = success(combineMultilingualDosages(inputs));
+    expect(output.primaryLocale).toBe("en");
+    expect(output.fhirNext.renderedInstruction).toBe(simpleThai);
+    expect(getPrimitiveLanguage(output.fhirNext._renderedInstruction)).toBe("th");
+    expect(getPrimitiveTranslation(output.fhirNext._renderedInstruction, "fr")).toBe(third ? french : undefined);
+    expect(projectCanonicalCourse(importCanonicalCourse(output.fhir)).fhirNext._renderedInstruction)
+      .toEqual(output.fhirNext._renderedInstruction);
+    expect(supply(output.fhirNext, 1).totalUnits).toBe(2);
+    expect(JSON.stringify(inputs)).toBe(before);
+  });
+
+  it.each([undefined, "primary-fr"])("retains a matching translation ID with primary precedence (%s)", primaryId => {
+    const en: FhirDosage = { ...tablet(), text: simpleEnglish,
+      _text: { extension: [annotation("fr", french, primaryId)] } };
+    const th: FhirDosage = { ...tablet(), text: simpleThai,
+      _text: { extension: [annotation("fr", french, "incoming-fr")] } };
+    const before = JSON.stringify({ en, th });
+    const output = success(combineMultilingualDosages({ en, th }));
+    for (const element of [output.fhirNext._renderedInstruction, output.fhir[0]._text,
+      output.fhirNext.step![0].component[0]._text]) {
+      const matches = translations(element, "fr");
+      expect(matches).toHaveLength(1);
+      expect(matches[0].id).toBe(primaryId ?? "incoming-fr");
+      expect(getPrimitiveTranslation(element, "fr")).toBe(french);
+    }
+    expect(JSON.stringify({ en, th })).toBe(before);
+  });
+
+  it("still reports different wording for the same translation locale", () => {
+    const en = { ...tablet(), text: simpleEnglish, _text: { extension: [annotation("fr", french)] } };
+    const th = { ...tablet(), text: simpleThai,
+      _text: { extension: [annotation("fr", "Autre instruction.", "incoming-fr")] } };
+    expect(combineMultilingualDosages({ en, th })).toMatchObject({
+      ok: false, conflicts: expect.arrayContaining([expect.objectContaining({
+        path: "instruction[fr]", reason: "different-translation", primary: french, other: "Autre instruction."
+      })])
+    });
   });
 });
 

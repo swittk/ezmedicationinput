@@ -1120,7 +1120,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (!noun) return undefined;
     const minimum=condition.quantity?.comparator===">=";
     const consecutive=condition.components?.some(part=>part.role==="qualifier"&&part.text==="consecutive");
-    return "you miss "+(minimum?"at least ":"")+count+(consecutive?" consecutive ":" ")+noun+(count!==1||minimum?"s":"");
+    return "you miss "+(minimum?"at least ":"")+count+(consecutive?" consecutive ":" ")+noun+(count!==1?"s":"");
   },
   joinConditionOperands(operator, operands) {
     if (operator === "not") return "not (" + operands[0] + ")";

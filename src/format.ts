@@ -764,8 +764,10 @@ export function formatNativeCanonicalClause(
     const event = cycle.dayOneEvent;
     const dayOne = event?.code && getMedicationInstructionConcept(event.code, event.system);
     const dayOneSource = cycle.dayOneSourceText?.trim();
-    const dayOneText = (dayOne && words.cycleDayOneDefinition?.(
-      localizedValue(dayOne.i18n, localization?.locale ?? "en") ?? dayOne.display)) || dayOneSource;
+    const dayOneLabel = dayOne
+      ? localizedValue(dayOne.i18n, localization?.locale ?? "en") ?? dayOne.display
+      : event?.display?.trim();
+    const dayOneText = (dayOneLabel && words.cycleDayOneDefinition?.(dayOneLabel)) || dayOneSource;
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&

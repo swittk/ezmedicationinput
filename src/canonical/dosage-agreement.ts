@@ -999,7 +999,13 @@ function canonicalCourseDifference(
         ? retainedMetadataDifference(first.provenance?.data, translated.provenance?.data, memberPath, state, ADMINISTRATION_WIRE_FIELDS)
         : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath) ??
           compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")));
-      if (conflict) return conflict;
+      if (conflict) {
+        if (!state || conflict.reason === "different-meaning") return conflict;
+        // Unpaired wording leaves this member uncertain, but cannot hide a
+        // definite difference in another independently aligned member or stage.
+        state.uncertainty = true;
+        state.diagnostics?.push(conflict);
+      }
       const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
       if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
         uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
@@ -1106,6 +1112,43 @@ function structuralMismatch(diagnostics: DosageDifference[] | undefined, path: s
   return false;
 }
 
+/** A primitive annotation belongs to its clock value, including omitted null companions. */
+function sameAnnotatedClockItems(
+  left: Record<string, unknown>, right: Record<string, unknown>, policy: Readonly<DosageComparisonPolicy>
+): boolean {
+  const a = left.timeOfDay as readonly unknown[] | undefined;
+  const b = right.timeOfDay as readonly unknown[] | undefined;
+  const annotationsA = left._timeOfDay as readonly unknown[] | undefined;
+  const annotationsB = right._timeOfDay as readonly unknown[] | undefined;
+  const lengthA = Math.max(a?.length ?? 0, annotationsA?.length ?? 0);
+  const lengthB = Math.max(b?.length ?? 0, annotationsB?.length ?? 0);
+  const sameItem = (i: number, j: number): boolean =>
+    (a?.[i] ?? null) === (b?.[j] ?? null) &&
+    sameStructuralData(annotationsA?.[i] ?? null, annotationsB?.[j] ?? null,
+      policy, undefined, "", StructuralScope.Other);
+  let sameOrder = lengthA === lengthB;
+  if (sameOrder) for (let i = 0; i < lengthA; i++) {
+    if (!sameItem(i, i)) { sameOrder = false; break; }
+  }
+  if (sameOrder) return true;
+  if (policy.ordering === "multiset" && lengthA !== lengthB) return false;
+  // Reuse the selected ordering policy without constructing paired objects.
+  // Annotation contents keep ordinary ordered metadata comparison.
+  const used = policy.ordering === "multiset" ? new Set<number>() : undefined;
+  for (let i = 0; i < lengthA; i++) {
+    let match = -1;
+    for (let j = 0; j < lengthB; j++) if (!used?.has(j) && sameItem(i, j)) { match = j; break; }
+    if (match < 0) return false;
+    used?.add(match);
+  }
+  if (!used) for (let j = 0; j < lengthB; j++) {
+    let match = false;
+    for (let i = 0; i < lengthA; i++) if (sameItem(i, j)) { match = true; break; }
+    if (!match) return false;
+  }
+  return true;
+}
+
 /** One direct saved-data walker: no normalized copy, path construction, or diagnostic allocation for boolean calls. */
 function sameStructuralData(left: unknown, right: unknown, policy: Readonly<DosageComparisonPolicy>,
   diagnostics: DosageDifference[] | undefined, path: string, scope: StructuralScope,
@@ -1129,7 +1172,12 @@ function sameStructuralData(left: unknown, right: unknown, policy: Readonly<Dosa
     return true;
   }
   const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
+  const pairedClocks = scope === StructuralScope.Repeat && policy.ordering !== "preserve" &&
+    (Array.isArray(a._timeOfDay) || Array.isArray(b._timeOfDay));
+  if (pairedClocks && !sameAnnotatedClockItems(a, b, policy))
+    return structuralMismatch(diagnostics, diagnostics ? path ? path + ".timeOfDay" : "timeOfDay" : "", a, b);
   for (const child in a) {
+    if (pairedClocks && (child === "timeOfDay" || child === "_timeOfDay")) continue;
     if (!Object.prototype.hasOwnProperty.call(a, child) || ignoredStructuralKey(child, scope, policy) ||
         normalizeAbsent && absentStructuralValue(a[child]) && absentStructuralValue(b[child])) continue;
     const childPath = diagnostics ? path ? path + "." + child : child : "";
@@ -1139,6 +1187,7 @@ function sameStructuralData(left: unknown, right: unknown, policy: Readonly<Dosa
       structuralChildScope(scope, child), temporalCollection(scope, child))) return false;
   }
   for (const child in b) {
+    if (pairedClocks && (child === "timeOfDay" || child === "_timeOfDay")) continue;
     if (!Object.prototype.hasOwnProperty.call(b, child) || ignoredStructuralKey(child, scope, policy) ||
         normalizeAbsent && absentStructuralValue(b[child]) || Object.prototype.hasOwnProperty.call(a, child)) continue;
     return structuralMismatch(diagnostics, diagnostics ? path ? path + "." + child : child : "", undefined, b[child]);
