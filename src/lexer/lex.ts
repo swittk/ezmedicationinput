@@ -381,16 +381,17 @@ function clockOperandBeforeNumericFold(
 
 /** The same typed head/list context licenses a preserved atom and a compact list. */
 function hasClockListContext(
-  preceding: readonly LexToken[], input: string, locale: string, separator?: LexToken, allowList = true
+  preceding: readonly LexToken[], input: string, locale: string, separator?: LexToken, allowList = true,
+  precedingCount = preceding.length
 ): boolean {
-  const previous = separator ?? preceding[preceding.length - 1];
+  const previous = separator ?? preceding[precedingCount - 1];
   if (!previous) return false;
   const head = CLOCK_LEAD_TOKENS.has(previous.canonical ?? previous.lower) ||
     isClockListSeparator(previous.canonical ?? previous.lower) ? previous :
     boundedLocaleToken(previous, input, locale);
   const key = head?.canonical ?? head?.lower;
   if (key && CLOCK_LEAD_TOKENS.has(key)) return true;
-  const clockIndex = preceding.length - (separator ? 1 : 2);
+  const clockIndex = precedingCount - (separator ? 1 : 2);
   const previousClock = preceding[clockIndex];
   if (!allowList || !key || !isClockListSeparator(key) || !previousClock) return false;
   if (parseClockToken(previousClock)) return true;
@@ -558,6 +559,17 @@ function compactMixedRangeParts(
   return { tokens, nextIndex };
 }
 
+/** Read the existing two-token clock without consuming its adjacent meridiem. */
+function clockWithFollowingMeridiem(
+  token: LexToken | undefined, surface: SurfaceToken | undefined, input: string, locale: string
+): ReturnType<typeof parseClockToken> {
+  if (!token || !isSurfaceText(surface)) return undefined;
+  const meridiem = buildToken(surface.original, [surface], input);
+  const clock = parseClockToken(token, meridiem) ??
+    parseClockToken(token, boundedLocaleToken(meridiem, input, locale));
+  return clock?.tokens.length === 2 ? clock : undefined;
+}
+
 function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -613,9 +625,11 @@ function tryNumericSlashToken(
           hasAdjacentDoseUnit(surfaces, index + 2, input, locale, options));
       const rawClock = quantity ? undefined : parseClockToken(token);
       const clockToken = quantity ? undefined : rawClock ? token : boundedLocaleToken(token, input, locale);
-      const clock = rawClock ?? parseClockToken(clockToken);
+      let clock = rawClock ?? parseClockToken(clockToken);
+      if (!quantity && !clock)
+        clock = clockWithFollowingMeridiem(clockToken, surfaces[index + 2], input, locale);
       if (!quantity && !clock) return undefined;
-      if (clock && clockToken?.kind === LexKind.TimeLike) explicitClockCount++;
+      if (clock && (clock.tokens.length === 2 || clockToken?.kind === LexKind.TimeLike)) explicitClockCount++;
       else onlyExplicitClocks = false;
     }
     for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
@@ -645,11 +659,9 @@ function tryNumericSlashToken(
         if (precedingClock?.tokens.length === 2) {
           clock = precedingClock;
           adjacentMeridiem = leadingMeridiem = true;
-        } else if (operand === parts.length - 1 && isSurfaceText(slash)) {
-          const following = buildToken(slash.original, [slash], input);
-          const followingClock = parseClockToken(clockToken, following) ??
-            parseClockToken(clockToken, boundedLocaleToken(following, input, locale));
-          if (followingClock?.tokens.length === 2) {
+        } else if (operand === parts.length - 1) {
+          const followingClock = clockWithFollowingMeridiem(clockToken, slash, input, locale);
+          if (followingClock) {
             clock = followingClock;
             adjacentMeridiem = true;
           }
@@ -667,9 +679,10 @@ function tryNumericSlashToken(
     }
     // Two complete clock spellings license their own list. Bare numbers still
     // need the existing clock context so dose fractions retain their owner.
-    if (parts[0] && !hasClockListContext(preceding, input, locale) &&
-        !(leadingMeridiem && hasClockListContext(preceding.slice(0, -1), input, locale)) &&
-        !(onlyExplicitClocks && explicitClockCount >= 2)) return undefined;
+    if (parts[0] && !(onlyExplicitClocks && explicitClockCount >= 2) &&
+        !hasClockListContext(preceding, input, locale) &&
+        !(leadingMeridiem && hasClockListContext(preceding, input, locale, undefined, true, preceding.length - 1)))
+      return undefined;
     return { tokens, nextIndex: index + 1 };
   }
 
