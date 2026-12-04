@@ -211,8 +211,6 @@ import {
   ParseOptions,
   ParseResult,
   CanonicalSigClause,
-  CanonicalScheduleExpr,
-  CanonicalSiteExpr,
   TextRange
 } from "./types";
 export {
@@ -773,17 +771,51 @@ function retainComposedMembers<T>(values: readonly T[], absorbed: ReadonlySet<nu
   return values.filter((_value, index) => !absorbed.has(index));
 }
 
+interface CanonicalMemberProjection {
+  clauses: CanonicalSigClause[];
+  choice?: CanonicalAdministration["choice"];
+}
+
+/** Expand typed sites and event alternatives once, before either course owner. */
+function projectCanonicalMembers(
+  state: ParserState,
+  choice?: CanonicalAdministration["choice"],
+  sourceMember = 0
+): CanonicalMemberProjection[] {
+  const targets = administrationTargetProjections(state.clauses);
+  const alternatives = state.primaryClause.schedule?.eventAlternatives;
+  const projections: CanonicalMemberProjection[] = [];
+  for (let index = 0; index < (alternatives?.length || 1); index++) {
+    const alternative = alternatives?.[index];
+    // Lexical daughters share dose and cadence; native choice membership owns
+    // their exclusive selection and its unchanged R5/R6 representation.
+    const membership = alternative ? {
+      groupId: choice?.groupId ?? `event-choice-${sourceMember + 1}`,
+      branchId: `${choice?.branchId ?? "branch"}-${index + 1}`
+    } : choice;
+    for (const target of targets) {
+      const clauses = projectAdministrationTargetClauses(state.clauses, target);
+      projections.push({
+        clauses: alternative ? clauses.map(clause => clause.schedule?.eventAlternatives
+          ? { ...clause, schedule: { ...clause.schedule, eventAlternatives: undefined, ...alternative } }
+          : clause) : clauses,
+        choice: membership
+      });
+    }
+  }
+  return projections;
+}
+
 /**
- * Parallel-course construction consumes projected canonical HPSG members,
- * never already-lowered FHIR. Site conjunctions are expanded only through
- * the typed administration-target group, with a matching typed regimen graph.
+ * Parallel-course construction consumes the same projected canonical HPSG
+ * members as standalone results, with a matching expanded regimen graph.
  */
 function prepareCanonicalParallel(
   states: readonly ParserState[],
   segments: HpsgSigSegment[],
   plan: BoundaryPlan,
   graph: ReturnType<typeof buildRegimenGraph>,
-  choices?: readonly CanonicalAdministration["choice"][]
+  projections: readonly (readonly CanonicalMemberProjection[])[]
 ) {
   if (graph.phases.length < 2 || !plan.relations.some(edge => edge.kind === 'independent') ||
       !graph.sequences.length && !graph.phases.some(phase => phase.repeatCycle)) {
@@ -791,24 +823,23 @@ function prepareCanonicalParallel(
   }
   const clauses: CanonicalSigClause[] = [];
   const projectedSegments: HpsgSigSegment[] = [];
-  const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
+  const projectedChoices: Array<CanonicalAdministration["choice"]> = [];
   let memberStarts: Array<ParserState["relativePhaseStart"]> | undefined;
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
     const state = states[index];
-    const targets = administrationTargetProjections(state.clauses);
-    counts.push(targets.length);
-    for (const target of targets) {
+    const members = projections[index];
+    counts.push(members.length);
+    for (const member of members) {
       if (state.relativePhaseStart) (memberStarts ??= [])[clauses.length] = state.relativePhaseStart;
-      clauses.push(getPrimaryClause(
-        projectAdministrationTargetClauses(state.clauses, target), state.input
-      ));
+      clauses.push(getPrimaryClause(member.clauses, state.input));
       projectedSegments.push(segments[index]);
-      projectedChoices?.push(choices![index]);
+      projectedChoices.push(member.choice);
     }
   }
   return buildCanonicalParallelRegimen(
-    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices, memberStarts
+    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts),
+    projectedChoices.some(choice => choice) ? projectedChoices : undefined, memberStarts
   );
 }
 
@@ -950,7 +981,9 @@ function finishParsedBatch(
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
-  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, alternativeChoices);
+  const memberProjections = outputStates.map((state, index) =>
+    projectCanonicalMembers(state, alternativeChoices?.[index], index));
+  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, memberProjections);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
   const rawResults: ParseResult[] = [];
@@ -958,7 +991,7 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, alternativeChoices?.[index], index);
+      !hasParallel, memberProjections[index]);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -974,7 +1007,7 @@ function finishParsedBatch(
     : canonicalParallel.kind === "unresolved" && canonicalParallel.tracks
       ? courseFromPartialParallel(canonicalParallel, rawResults.map(result => result.longText), input, nativeDefaultText)
       : undefined;
-  if (parallel && alternativeChoices) {
+  if (parallel) {
     for (const stage of parallel.stages) for (const administration of stage.administrations) {
       const member = administration.sourceMember;
       if (member === undefined) continue;
@@ -1039,7 +1072,8 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         range: shiftedRange
       };
     });
-    const projected = buildParseResults(state, options, phaseSequences[index], true, alternativeChoices?.[index], index);
+    const projected = buildParseResults(state, options, phaseSequences[index], true,
+      projectCanonicalMembers(state, alternativeChoices?.[index], index));
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
       rebaseParseResult(result, input, segment.start, shiftedSpans);
@@ -1782,16 +1816,12 @@ function buildNormalizedMetaFromClause(
 function buildParseResult(
   state: ReturnType<typeof parseClauseState>,
   options?: ParseOptions,
-  projectedTarget?: CanonicalSiteExpr,
+  projection?: CanonicalMemberProjection,
   sequence?: number,
-  compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"],
-  eventAlternative?: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number]
+  compileStandaloneAdministration = true
 ): ParseResult {
-  const targets = projectAdministrationTargetClauses(state.clauses, projectedTarget);
-  const canonicalClauses = eventAlternative ? targets.map(clause => clause.schedule?.eventAlternatives
-    ? { ...clause, schedule: { ...clause.schedule, eventAlternatives: undefined, ...eventAlternative } }
-    : clause) : targets;
+  const canonicalClauses = projection?.clauses ?? state.clauses.slice();
+  const choice = projection?.choice;
   const clause = getPrimaryClause(canonicalClauses, state.input);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   const graphUnderstoodSpans: TextRange[] = [];
@@ -1983,21 +2013,10 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"],
-  sourceMember = 0
+  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state)
 ): ParseResult[] {
-  const targets = administrationTargetProjections(state.clauses);
-  const alternatives = state.primaryClause.schedule?.eventAlternatives;
-  if (!alternatives?.length) return targets.map(target =>
-    buildParseResult(state, options, target, sequence, compileStandaloneAdministration, choice));
-  // The lexical daughters share dose and cadence, but remain mutually exclusive.
-  // Existing native choice membership owns selection and both wire codecs.
-  const results: ParseResult[] = [];
-  for (let index = 0; index < alternatives.length; index++) for (const target of targets)
-    results.push(buildParseResult(state, options, target, sequence, compileStandaloneAdministration,
-      { groupId: choice?.groupId ?? `event-choice-${sourceMember + 1}`,
-        branchId: `${choice?.branchId ?? "branch"}-${index + 1}` }, alternatives[index]));
-  return results;
+  return projections.map(projection =>
+    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
 }
 
 function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {

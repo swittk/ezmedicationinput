@@ -1,7 +1,7 @@
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import type { MedicationCondition } from "../src/types";
 import { describe, expect, it, vi } from "vitest";
-import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, evaluateMedicationCondition, toDosageDetails, toFhirR5Dosages, formatSig, formatParseBatch } from "../src/index";
+import { parseSig as parsePublicSig, nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, evaluateMedicationCondition, toDosageDetails, toFhirR5Dosages, formatSig, formatParseBatch } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { TIMING_EVENT_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount } from "../src/dosage-course";
@@ -8746,6 +8746,52 @@ describe("selected alternatives retain common successor dependencies", () => {
         expect(JSON.stringify(input)).toBe(before);
       }
     }
+  });
+  it("requires the measured meal choice in a parallel course", () => {
+    const source = "1 tab po tid; take 1 hour before or 2 hours after meals for 1 day, then take 2 tablets orally at 10:00 once" + independent;
+    const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);
+    // Branch expansion shifts later members without joining their independent track.
+    expect(parsed.meta.canonical!.course!.stages.map(stage =>
+      stage.administrations.map(member => member.sourceMember))).toEqual([[0, 1, 3], [2, 3], [2]]);
+    const options = { ...query, eventClock: { CM: "09:00", CD: "13:00", CV: "19:00" }, limit: 10 };
+    for (const input of [parsed.meta.canonical!.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.map(stage => [stage.start?.displacement?.value ?? 0, stage.end?.displacement?.value]))
+        .toEqual([[0, 1], [1, 2], [2, undefined]]);
+      expect(() => nextDueDoses(input, options))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      expect(() => nextDueDosesDetailed(input, options))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const branches = members.filter(member => member.choice);
+      expect(branches).toHaveLength(2);
+      expect(branches.map(member => member.schedule?.recurrence)).toMatchObject([
+        { frequency: 3, period: 1, periodUnit: "d", anchors: ["AC"], offset: 60 },
+        { frequency: 3, period: 1, periodUnit: "d", anchors: ["PC"], offset: 120 }
+      ]);
+      expect(new Set(branches.map(member => member.choice!.groupId)).size).toBe(1);
+      expect(new Set(branches.map(member => member.choice!.branchId)).size).toBe(2);
+      for (const [index, member] of branches.entries()) {
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        const choice = member.choice!;
+        const selected = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = [at(1, "07:00"),
+          ...(index ? ["11:00", "15:00", "21:00"] : ["08:00", "12:00", "18:00"]).map(clock => at(1, clock)),
+          at(2, "07:00"), at(2, "10:00")];
+        expect(nextDueDoses(input, selected)).toEqual(expected);
+        const detailed = nextDueDosesDetailed(input, selected);
+        expect(detailed.map(dose => dose.time)).toEqual(expected);
+        expect(detailed.map(dose => dose.administration.amounts?.[0]?.quantity))
+          .toMatchObject([{ value: 1, unit: "drop" }, { value: 1, unit: "tab" },
+            { value: 1, unit: "tab" }, { value: 1, unit: "tab" },
+            { value: 1, unit: "drop" }, { value: 2, unit: "tab" }]);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 });
 
