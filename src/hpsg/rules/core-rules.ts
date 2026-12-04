@@ -20,7 +20,7 @@ import { resolveMedicationInstructionAction } from "../../instruction-action-ter
 import { isInstructionConditionActivity } from "../../instruction-action-parser";
 import { isFirstAdministrationReference, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
-import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt } from "../procedural-context";
+import { getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, localAdministrationDurationSpan } from "../procedural-context";
 import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
@@ -297,6 +297,28 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
   });
 }
 
+function selectedMethodDurationIndices(
+  context: HpsgClauseContext, start: number, headStart: number,
+  definition: NonNullable<ReturnType<typeof resolveMedicationAdministrationMethod>>
+): number[] | undefined {
+  const program = getProceduralActionProgram(context);
+  const frame = program.frames.find(candidate =>
+    candidate.span.start === headStart && candidate.predicate.lemma === definition.code);
+  const range = frame && localAdministrationDurationSpan(frame, definition, program);
+  if (!range) return undefined;
+  let index = start;
+  while (index < context.limit && context.tokens[index].sourceStart < range.start) index++;
+  if (index >= context.limit || context.tokens[index].sourceStart !== range.start) return undefined;
+  const indices: number[] = [];
+  for (; index < context.limit; index++) {
+    const token = context.tokens[index];
+    if (token.sourceEnd > range.end || context.state.consumed.has(token.index)) return undefined;
+    indices.push(token.index);
+    if (token.sourceEnd === range.end) return indices;
+  }
+  return undefined;
+}
+
 export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.method", (context, start) => {
     const single = tokensAvailable(context, start, 1);
@@ -327,26 +349,35 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         : verbRouteHint
           ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
           : getRouteMeaning(token);
-    return [
-      lexicalSign({
-        type: "method-sign",
-        rule: "hpsg.lex.method",
-        tokens,
-        synsem: {
-          head: {
-            method: {
-              verb,
-              headClass,
-              coding: cloneMethodCoding(methodDefinition.administrationMethod)
-            },
-            route: route ? { code: route.code, text: route.text } : undefined
+    const sign = lexicalSign({
+      type: "method-sign",
+      rule: "hpsg.lex.method",
+      tokens,
+      synsem: {
+        head: {
+          method: {
+            verb,
+            headClass,
+            coding: cloneMethodCoding(methodDefinition.administrationMethod)
           },
-          valence: {},
-          cont: { clauseKind: "administration" }
+          route: route ? { code: route.code, text: route.text } : undefined
         },
-        score: 10
-      })
-    ];
+        valence: {},
+        cont: { clauseKind: "administration" }
+      },
+      score: 10
+    });
+    // This valence has already selected an action-local Duration. Give its
+    // exact source coverage to the administering method while leaving the
+    // dose and any interleaved recurrence to their own signs.
+    if (methodDefinition.procedural && methodDefinition.argumentParser === "amount-duration" && headClass === "administration") {
+      const tokenIndices = selectedMethodDurationIndices(context, start + tokens.length, first.sourceStart, methodDefinition);
+      if (tokenIndices) {
+        sign.consumedTokenIndices = [...sign.consumedTokenIndices, ...tokenIndices];
+        sign.evidence.push({ rule: "hpsg.lex.method.elapsedArgument", lexicalCategory: "instruction", tokenIndices });
+      }
+    }
+    return [sign];
   });
 }
 

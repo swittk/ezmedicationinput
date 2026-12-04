@@ -19,7 +19,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -689,18 +689,20 @@ function instructionStartIsLicensed(
   const token = tokensAvailable(context, start, 1)?.pop();
   const lower = token ? normalizeTokenLower(token) : "";
   if (siteModifierHasSign(context, start)) return false;
-  const frames = getProceduralFrames(context);
-  const ownedByProcedure = Boolean(token && frames.some((frame) =>
-    frame.span.start === token.sourceStart && token.sourceEnd <= frame.span.end &&
-    (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
+  const program = getProceduralActionProgram(context);
+  const { frames } = program;
+  const ownedByProcedure = Boolean(token && frames.some(frame => {
+    if (frame.span.start !== token.sourceStart || token.sourceEnd > frame.span.end) return false;
+    const definition = frameActionDefinition(frame, context.options);
+    if (localAdministrationDurationSpan(frame, definition, program)) return true;
+    return (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
       finiteTreatmentPauseAt(context, frame, start) !== undefined) &&
-    (isProceduralInstructionFrame(context, frame) ||
+      (isProceduralInstructionFrame(context, frame) ||
       // Workflow verbs can still own a complete *quantified* Duration.
       // Their partial generic heads must not compete with that full typed
       // constituent. Unquantified ordinary advice keeps its old pathway.
-      (WORKFLOW_START_WORDS.has(frame.predicate.lemma) &&
-        frameActionDefinition(frame, context.options)?.procedural === true))
-  ));
+      WORKFLOW_START_WORDS.has(frame.predicate.lemma) && definition?.procedural === true);
+  }));
   // A procedural quantity constituent owns its action head and duration.
   // Generic fallback must not take only that head/lead while an ambiguous
   // number-word is analyzed separately as medication timing. Ordinary advice

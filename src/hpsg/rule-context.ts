@@ -159,13 +159,18 @@ export function isPunctuation(lower: string): boolean {
   return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";
 }
 
-/** An interval origin cannot displace an explicitly introduced runtime. */
-export function treatmentStartOriginAt(context: HpsgClauseContext, start: number, durationStart: number): boolean {
-  const introducer = context.tokens[durationStart - 1];
-  if (introducer && INFUSION_DURATION_LEADS.has(normalizeTokenLower(introducer))) return false;
+/** Registered, immediate treatment origin following a temporal quantity. */
+export function immediateTreatmentOriginAt(context: QuantityLexicalContext, start: number): boolean {
   const members = tokensAvailable(context, start, 2);
   return !!members && NEXT_DAY_START_LEADS.has(normalizeTokenLower(members[0])) &&
     EVENT_TIMING_TOKENS[normalizeTokenLower(members[1])] === EventTiming.Immediate;
+}
+
+/** An interval origin cannot displace an explicitly introduced runtime. */
+export function treatmentStartOriginAt(context: HpsgClauseContext, start: number, durationStart: number): boolean {
+  const introducer = context.tokens[durationStart - 1];
+  return !(introducer && INFUSION_DURATION_LEADS.has(normalizeTokenLower(introducer))) &&
+    immediateTreatmentOriginAt(context, start);
 }
 
 /** Infusion quantities and runtime lookahead share the same elapsed nominal. */

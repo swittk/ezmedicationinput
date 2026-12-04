@@ -25,6 +25,7 @@ import {
   maximumDosePerPeriodAt,
   maximumCountLeadAt,
   clinicalDurationAt,
+  immediateTreatmentOriginAt,
   activityEventNominalAt,
   medicationAmountAt,
   compoundDoseUnitAt,
@@ -66,6 +67,7 @@ import {
   AS_NEEDED_LEAD_PHRASES,
   COMPOUND_DOSE_UNITS,
   CONNECTORS,
+  COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
   DOSE_TARGET_EVENT_MEMBERS,
@@ -1245,7 +1247,7 @@ function durationArgumentAt(
   endExclusive: number,
   input: string,
   offset: number,
-  shortProcedure = false
+  shortProcedure?: { courseAdmissibleMixedUnits?: true }
 ): AdviceArgument | undefined {
   const unitForSurface = shortProcedure ? shortProcedureDurationUnit : durationUnitFromKey;
   const following = followingCourseDurationHeaderAt(parts, start);
@@ -1276,6 +1278,10 @@ function durationArgumentAt(
   if (measured) {
     const range = measured.range;
     const mixedUnits = range && range.low?.unit !== range.high?.unit;
+    if (shortProcedure && mixedUnits && range.low?.unit && range.high?.unit &&
+        COURSE_DURATION_UNITS.has(range.low.unit) && COURSE_DURATION_UNITS.has(range.high.unit)) {
+      shortProcedure.courseAdmissibleMixedUnits = true;
+    }
     const quantity: AdviceArgument["quantity"] = mixedUnits ? undefined : range
       ? { range: { low: range.low?.value, high: range.high?.value }, unit: measured.unit }
       : { value: measured.value, unit: measured.unit,
@@ -1398,10 +1404,11 @@ function parseDurationArgument(
 function partIndexAfterAbsoluteSourceEnd(
   parts: Lexeme[],
   sourceEnd: number,
-  offset: number
+  offset: number,
+  start = 0
 ): number | undefined {
   const relative = sourceEnd - offset;
-  for (let index = 0; index < parts.length; index += 1) {
+  for (let index = start; index < parts.length; index += 1) {
     if (parts[index].sourceEnd === relative) return index + 1;
   }
   return undefined;
@@ -2849,6 +2856,14 @@ const ACTION_ARGUMENT_PARSERS: Record<MedicationInstructionActionArgumentParser,
   "duration-activity": DURATION_ACTIVITY_ARGUMENT_PARSER,
   activity: ACTIVITY_ARGUMENT_PARSER
 };
+interface SelectedElapsedArguments {
+  duration: AdviceArgument;
+  activity?: AdviceArgument;
+}
+
+type MeasuredTemporalReference = TextRange & { timing?: TextRange };
+type InterleavedCadence = TextRange & { meal?: TextRange; measuredReference?: MeasuredTemporalReference };
+
 function buildActionFrame(
   parts: Lexeme[],
   segmentStart: number,
@@ -2861,7 +2876,7 @@ function buildActionFrame(
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
   authoredBoundStart?: number,
-  selectedDuration?: AdviceArgument
+  selectedElapsed?: SelectedElapsedArguments
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -2939,7 +2954,8 @@ function buildActionFrame(
   // Resolve the typed event daughter once, before deciding which complement
   // owns a quantity. WITH breakfast is temporal; WITH 200 mL water owns its
   // own amount. The default argument parser reuses this same daughter.
-  const duration = selectedDuration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
+  const selectedActivity = selectedElapsed?.activity;
+  const duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
   // The selected Duration keeps its own registered governor even when a later
   // event or an earlier material complement owns the frame-level relation.
   if (duration?.span) {
@@ -2951,7 +2967,7 @@ function buildActionFrame(
   }
   const nominalAccompanimentValence = definition.argumentParser === "amount-duration" ||
     definition.argumentParser === "site-relation";
-  const relationTimes = (directObjectValence || nominalAccompanimentValence) &&
+  const relationTimes = selectedActivity ? [selectedActivity] : (directObjectValence || nominalAccompanimentValence) &&
     relIndex >= 0 && !conditionalTail && relationHasGrammarFeature(relation, "timeComplement")
     ? timeArgumentsFromParts(parts, relIndex + 1, semanticEnd, input, offset, relation, relationTargetEnd, options,
         definition.argumentParser === "site-relation") : undefined;
@@ -3079,7 +3095,7 @@ function buildActionFrame(
   // A choice is one complete Time daughter even when it spans two overt
   // temporal relations. Its covered relation cannot add another clock.
   const selectedTimeSpan = relationTimes?.length === 1 ? relationTimes[0].span : undefined;
-  const nextTimes = relationTimes && (relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
+  const nextTimes = relationTimes && (selectedActivity || relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
       offset + parts[temporalIndex].sourceStart >= selectedTimeSpan.start &&
       offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
@@ -3092,11 +3108,13 @@ function buildActionFrame(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
-    const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
-    const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
-    for (const time of nextTimes) pushArgument(args, { ...time,
-      span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
-    });
+    if (!selectedActivity) {
+      const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
+      const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
+      for (const time of nextTimes) pushArgument(args, { ...time,
+        span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
+      });
+    }
   } else if (courseCompanion?.conceptId &&
       (relationHasSemanticClass(temporalRelation, "accompaniment") ||
         courseCompanion.role === AdviceArgumentRole.MealState &&
@@ -3986,59 +4004,112 @@ function actionTailIsRegimenModifier(
   return actionHasResolvedSiteBefore(parts, actionStart, index, options);
 }
 
-type InterleavedCadence = TextRange & { meal?: TextRange; measuredReference?: TextRange };
+function relatedEventAfter(
+  parts: Lexeme[], index: number, relation: "before" | "after" | "with"
+) {
+  return relatedEventTimingExpression(
+    parts.slice(index + 1, index + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), relation);
+}
 
-/** A bare quantified action can supply the temporal event for a measured
- * procedure. An independently qualified action continues in its own scope. */
+function shortProcedureDurationAt(
+  parts: Lexeme[], start: number, input: string, offset: number
+): { duration: AdviceArgument; end: number; courseAdmissibleMixedUnits?: true } | undefined {
+  const selected: { courseAdmissibleMixedUnits?: true } = {};
+  const duration = durationArgumentAt(parts, start, parts.length, input, offset, selected);
+  if (!duration?.span) return undefined;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset, start);
+  return end === undefined ? undefined : { ...selected, duration, end };
+}
+
+function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOptions): boolean {
+  const next = parts[index];
+  if (!next || /^[,;.!?]$/u.test(next.original)) return true;
+  const surface = key(next);
+  return ACTION_SEQUENCE_MARKERS.has(surface) ||
+    isExplicitPrnClauseLead(parts, index) ||
+    relationHasGrammarFeature(actionArgumentRelation(surface), "conditionalTail") ||
+    ACTION_COORDINATION_CONNECTORS.has(surface) &&
+      Boolean(ACTION_SEQUENCE_MARKERS.has(key(parts[index + 1])) || actionMatchAt(parts, index + 1, options));
+}
+
+/** A quantified action can supply the temporal event for a measured
+ * procedure. Its complete timing, if present, stays with that reference. */
 function measuredTemporalReferenceAt(
   parts: Lexeme[], index: number, relation: AdviceRelation | undefined, offset: number, options?: ParseOptions
-): TextRange | undefined {
+): MeasuredTemporalReference | undefined {
   if (relation !== AdviceRelation.After && relation !== AdviceRelation.Before) return undefined;
   const start = index + 1;
   const action = actionMatchAt(parts, start, options);
   if (!action?.definition.acceptsAmount || !definitionCanRepresentPrimaryAdministration(action.definition)) return undefined;
-  const end = explicitDoseLexicalEnd(parts, start + action.length, options);
+  const doseEnd = explicitDoseLexicalEnd(parts, start + action.length, options);
+  if (doseEnd === undefined) return undefined;
+  const tail = parts[doseEnd];
+  if (!tail || /^[;.!?]$/u.test(tail.original)) return rangeFor(parts, start, doseEnd, offset);
+  // An inflected or dual-use activity head licenses a qualified reference.
+  // An independent imperative retains its ordinary regimen ownership.
+  if (!actionActivityForm(parts, start, start + action.length, action.definition, options)) return undefined;
+  let end = cadenceNominalEnd({ tokens: parts, options }, doseEnd);
+  if (end === undefined) {
+    const timeStart = EVENT_PREPOSITIONS.has(key(tail)) ? doseEnd + 1 : doseEnd;
+    const event = eventTimingExpressionAt(parts, timeStart);
+    if (event) end = timeStart + event.length;
+  }
   if (end === undefined || parts[end] && !/^[;.!?]$/u.test(parts[end].original)) return undefined;
-  return rangeFor(parts, start, end, offset);
+  return { ...rangeFor(parts, start, end, offset), timing: rangeFor(parts, doseEnd, end, offset) };
 }
 
-/** The Amount–Duration valence can contain an independent cadence before its
- * governed elapsed daughter. Keep that cadence available to the regimen. */
 function elapsedAfterCadence(
-  parts: Lexeme[], actionStart: number, index: number, input: string, offset: number, options?: ParseOptions
-): { duration: AdviceArgument; cadence: InterleavedCadence; end: number } | undefined {
+  parts: Lexeme[], actionStart: number, argumentStart: number, index: number, input: string, offset: number,
+  options?: ParseOptions
+): (SelectedElapsedArguments & { cadence: InterleavedCadence; end: number }) | undefined {
   const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
   if (cadenceEnd === undefined || !DURATION_LEAD_TOKENS.has(key(parts[cadenceEnd])) ||
       actionHasLocalRelationBefore(parts, actionStart, index)) return undefined;
-  const duration = durationArgumentAt(parts, cadenceEnd, parts.length, input, offset, true);
-  if (!duration?.span) return undefined;
-  const end = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
-  if (end === undefined) return undefined;
-  const surface = key(parts[end]);
+  const match = shortProcedureDurationAt(parts, cadenceEnd, input, offset);
+  if (!match) return undefined;
+  // A following relation can complete a different temporal nominal, such
+  // as a treatment-origin bound. The elapsed phrase needs its own boundary.
+  const surface = key(parts[match.end]);
   const mealRelation = MEAL_RELATION_BY_TOKEN.get(surface);
-  const meal = mealRelation && relatedEventTimingExpression(
-    parts.slice(end + 1, end + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), mealRelation);
+  const meal = mealRelation && relatedEventAfter(parts, match.end, mealRelation);
+  if (meal) {
+    const mealEnd = match.end + 1 + meal.length;
+    return { ...match, cadence: { ...rangeFor(parts, index, cadenceEnd, offset),
+      meal: rangeFor(parts, match.end, mealEnd, offset) }, end: mealEnd };
+  }
+  if (elapsedArgumentEndsAt(parts, match.end, options)) {
+    return { ...match, cadence: rangeFor(parts, index, cadenceEnd, offset) };
+  }
   const relation = actionArgumentRelation(surface);
-  const measuredReference = !meal && measuredTemporalReferenceAt(parts, end, relation, offset, options);
-  if (measuredReference) return { duration,
-    cadence: { ...rangeFor(parts, index, cadenceEnd, offset), measuredReference }, end };
-  const activity = !meal && relationHasSemanticClass(relation, "temporal") &&
-    relationHasGrammarFeature(relation, "activityFallback")
-      ? activityEventNominalAt({ tokens: parts, options }, end + 1) : undefined;
-  const tailIndex = activity?.activity ? activity.end : end;
-  const next = parts[tailIndex], boundary = key(next);
-  // A registered meal starts a separate regimen daughter. A complete
-  // registered Activity stays local; a measured administration or relative
-  // window must retain its own owner beyond this elapsed constituent.
-  if (next && !meal && !/^[,;.!?]$/u.test(next.original) && !ACTION_SEQUENCE_MARKERS.has(boundary) &&
-      !isExplicitPrnClauseLead(parts, tailIndex) &&
-      !relationHasGrammarFeature(actionArgumentRelation(boundary), "conditionalTail") &&
-      !(ACTION_COORDINATION_CONNECTORS.has(boundary) &&
-        (ACTION_SEQUENCE_MARKERS.has(key(parts[tailIndex + 1])) || actionMatchAt(parts, tailIndex + 1, options)))) return undefined;
-  const mealEnd = meal ? end + 1 + meal.length : undefined;
-  return { duration, cadence: { ...rangeFor(parts, index, cadenceEnd, offset),
-    ...(mealEnd === undefined ? {} : { meal: rangeFor(parts, end, mealEnd, offset) }) },
-    end: mealEnd ?? tailIndex };
+  if (relationHasGrammarFeature(relation, "activityFallback")) {
+    const measuredReference = measuredTemporalReferenceAt(parts, match.end, relation, offset, options);
+    if (measuredReference) {
+      return { ...match, cadence: { ...rangeFor(parts, index, cadenceEnd, offset), measuredReference } };
+    }
+    const start = match.end + 1;
+    const limit = Math.min(parts.length, start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+    // Select one complete Activity. A recognized prefix cannot absorb a
+    // following quantified administration or other unowned source.
+    for (let end = limit; end > start; end -= 1) {
+      if (!elapsedArgumentEndsAt(parts, end, options)) continue;
+      const activity = knownTemporalActivity(parts, start, end, input, options);
+      if (activity) return {
+        duration: match.duration, cadence: rangeFor(parts, index, cadenceEnd, offset), end,
+        activity: { ...activity, relation, span: rangeFor(parts, start, end, offset) }
+      };
+    }
+  }
+  // A measured head with independently licensed cadence and Duration is
+  // complete even if its next adjunct is unresolved. Leave that source to
+  // its usual consumers. A course window with a specified origin can still
+  // claim the temporal quantity.
+  const unit = match.duration.quantity?.unit;
+  if ((match.courseAdmissibleMixedUnits || unit && COURSE_DURATION_UNITS.has(unit)) &&
+      immediateTreatmentOriginAt({ tokens: parts }, match.end)) return undefined;
+  const amountEnd = explicitDoseLexicalEnd(parts, argumentStart, options, index);
+  if (amountEnd === undefined || amountEnd !== index && !(amountEnd === index - 1 &&
+      parts[amountEnd]?.original === "." && dottedDoseUnitAt(parts, amountEnd - 1))) return undefined;
+  return { ...match, cadence: rangeFor(parts, index, cadenceEnd, offset) };
 }
 
 /**
@@ -4350,6 +4421,7 @@ export function parseInstructionActionProgram(
     const admitsInterleavedElapsed = startingMatch?.definition.argumentParser === "amount-duration" &&
       !negative && !scopedWithout && !activeWithout;
     let interleaved: ReturnType<typeof elapsedAfterCadence>;
+    let selectedElapsed: SelectedElapsedArguments | undefined;
     let authoredBoundStart: number | undefined;
     let followingActionStart: number | undefined;
     let followingAmountStart: number | undefined;
@@ -4366,11 +4438,14 @@ export function parseInstructionActionProgram(
         // punctuation. A new imperative has no such quantity connector.
         if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1)) {
           if (instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
-          if (admitsInterleavedElapsed && authoredBoundStart === undefined) {
-            interleaved = elapsedAfterCadence(parts, actionStart, index + 1, sourceText, baseOffset, options);
+          // The measured abbreviation also precedes an independent cadence
+          // inside this valence. Require the full following elapsed daughter
+          // before passing the period, as for an ordinary quantity continuation.
+          if (admitsInterleavedElapsed && !interleaved && authoredBoundStart === undefined) {
+            interleaved = elapsedAfterCadence(parts, actionStart, argumentStart, index + 1, sourceText, baseOffset, options);
             if (interleaved) {
-              end = interleaved.end;
-              break;
+              index = interleaved.end - 1;
+              continue;
             }
           }
         }
@@ -4378,6 +4453,27 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (admitsInterleavedElapsed && !interleaved && authoredBoundStart === undefined &&
+          DURATION_LEAD_TOKENS.has(currentKey) && !actionHasLocalRelationBefore(parts, actionStart, index)) {
+        const match = shortProcedureDurationAt(parts, index, sourceText, baseOffset);
+        const cadenceStart = match && (key(parts[match.end]) === "," ? match.end + 1 : match.end);
+        const cadenceEnd = cadenceStart === undefined ? undefined : cadenceNominalEnd({ tokens: parts, options }, cadenceStart);
+        if (match && cadenceStart !== undefined && cadenceEnd !== undefined) {
+          const measuredReference = measuredTemporalReferenceAt(parts, cadenceEnd,
+            actionArgumentRelation(key(parts[cadenceEnd])), baseOffset, options);
+          if (measuredReference) {
+            interleaved = { duration: match.duration, end: cadenceEnd,
+              cadence: { ...rangeFor(parts, cadenceStart, cadenceEnd, baseOffset), measuredReference } };
+            index = cadenceEnd - 1;
+            continue;
+          }
+          // The completed action ends before its separate recurrence and any
+          // following course. Keep the same Duration for frame construction.
+          selectedElapsed = match;
+          end = match.end;
+          break;
+        }
+      }
       // An unresolved meal qualifier owns its complete governed nominal.
       // Close it at the existing meal head so following cadence, relation,
       // coordination and clocks remain independent chart daughters.
@@ -4521,13 +4617,14 @@ export function parseInstructionActionProgram(
             continue;
           }
         }
-        if (admitsInterleavedElapsed && authoredBoundStart === undefined) {
-          interleaved = elapsedAfterCadence(parts, actionStart, index, sourceText, baseOffset, options);
+        // A complete independent cadence may precede a short Duration under
+        // the declared Amount–Duration valence. The cadence still belongs to
+        // the regimen. Only the governed elapsed daughter belongs to the action.
+        if (admitsInterleavedElapsed && !interleaved && authoredBoundStart === undefined) {
+          interleaved = elapsedAfterCadence(parts, actionStart, argumentStart, index, sourceText, baseOffset, options);
           if (interleaved) {
-            // The action retains its governed daughters while the selected
-            // cadence and meal ranges stay available to HPSG scheduling.
-            end = interleaved.end;
-            break;
+            index = interleaved.end - 1;
+            continue;
           }
         }
         end = index;
@@ -4719,7 +4816,7 @@ export function parseInstructionActionProgram(
       : registered?.frames.length === 1 && registered.frames[0].args.length
         ? { ...registered.frames[0], sequenceIndex }
         : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
-            firstAdministrationTime, authoredBoundStart, interleaved?.duration);
+            firstAdministrationTime, authoredBoundStart, interleaved ?? selectedElapsed);
     if (opaqueDirective || opaqueNominal || registeredLiteral) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
@@ -4731,6 +4828,24 @@ export function parseInstructionActionProgram(
       openOpaqueDirective = opaqueDirective && !opaqueRegimenBoundary ? span : undefined;
     }
     if (frame) {
+      const reference = left && interleavedCadences?.get(left)?.measuredReference;
+      const timing = reference?.timing;
+      if (timing && frame.span.start === reference?.start &&
+          timing.start - baseOffset === parts[end]?.sourceStart) {
+        const referenceEnd = partIndexAfterAbsoluteSourceEnd(parts, timing.end, baseOffset, end);
+        if (referenceEnd !== undefined) {
+          // The dose and authored timing are facts of the referenced
+          // event. Only the procedure owns the executable regimen cadence.
+          pushArgument(frame.args, {
+            role: AdviceArgumentRole.Time,
+            text: sourceText.slice(timing.start - baseOffset, timing.end - baseOffset),
+            span: timing
+          });
+          frame.span = { start: frame.span.start, end: timing.end };
+          frame.sourceText = sourceText.slice(frame.span.start - baseOffset, timing.end - baseOffset);
+          end = referenceEnd;
+        }
+      }
       if (openOpaqueDirective) {
         const local = withinActionDirectiveScope(parts, openOpaqueDirective.end, frame.span.start, baseOffset);
         const coordination = local ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";

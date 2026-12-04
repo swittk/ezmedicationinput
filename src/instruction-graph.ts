@@ -899,21 +899,8 @@ function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]):
   return fragments;
 }
 
-function reconcileOpaqueWithSemanticCoverage(
-  input: string,
-  opaqueSpans: CanonicalSourceSpan[],
-  actions: AdviceFrame[],
-  instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined,
-  clinicalRanges: readonly TextRange[] | undefined,
-  evidence: CanonicalSigClause["evidence"],
-  schedule: CanonicalSigClause["schedule"]
-): CanonicalSourceSpan[] {
-  const result: CanonicalSourceSpan[] = [];
-  if (!opaqueSpans.length) return result;
-  const understood = actions.map(action => action.span);
-  // Selected clinical constituents own their exact source too. Their markers
-  // must not be recovered again as opaque advice after graph finalization.
-  if (clinicalRanges?.length) understood.push(...clinicalRanges);
+function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["schedule"]): TextRange[] | undefined {
+  let selected: TextRange[] | undefined;
   // A selected schedule daughter owns only its exact, still represented
   // semantic fields. Unresolved advice has no such certificate and stays opaque.
   if (schedule) for (const item of schedule.evidence ?? []) {
@@ -922,8 +909,41 @@ function reconcileOpaqueWithSemanticCoverage(
       return value !== undefined && value !== null && (!Array.isArray(value) || value.length > 0);
     })) continue;
     for (const span of item.spans)
-      if (span.end > span.start && span.text === input.slice(span.start, span.end)) understood.push(span);
+      if (span.end > span.start && span.text === input.slice(span.start, span.end)) (selected ??= []).push(span);
   }
+  return selected;
+}
+
+function procedureGapAfterPrimary(
+  actions: readonly AdviceFrame[], primary: TextRange, options?: ParseOptions
+): TextRange | undefined {
+  const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
+  const definition = action && frameActionDefinition(action, options);
+  if (!action || !definition?.definesDose || definition.argumentParser !== "amount-duration") return undefined;
+  let end = Infinity;
+  for (const next of actions) {
+    if (next === action) continue;
+    if (next.span.start >= action.span.end) end = Math.min(end, next.span.start);
+  }
+  return Number.isFinite(end) ? { start: action.span.end, end } : undefined;
+}
+
+function reconcileOpaqueWithSemanticCoverage(
+  input: string,
+  opaqueSpans: CanonicalSourceSpan[],
+  actions: AdviceFrame[],
+  instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined,
+  clinicalRanges: readonly TextRange[] | undefined,
+  evidence: CanonicalSigClause["evidence"],
+  scheduleSpans: readonly TextRange[] | undefined
+): CanonicalSourceSpan[] {
+  const result: CanonicalSourceSpan[] = [];
+  if (!opaqueSpans.length) return result;
+  const understood = actions.map(action => action.span);
+  // Selected clinical constituents own their exact source too. Their markers
+  // must not be recovered again as opaque advice after graph finalization.
+  if (clinicalRanges?.length) understood.push(...clinicalRanges);
+  if (scheduleSpans?.length) understood.push(...scheduleSpans);
   for (const instruction of instructions ?? []) {
     // Selected opaque advice owns source without claiming its contents were
     // understood. Its evidence must not erase the graph's opaque boundary.
@@ -965,7 +985,8 @@ function conditionRelationsFromHpsgScopes(
 }
 
 export function refreshInstructionGraphDerivedState(
-  graph: CanonicalInstructionGraph, selectedOpaqueSpans?: readonly CanonicalSourceSpan[]
+  graph: CanonicalInstructionGraph, selectedOpaqueSpans?: readonly CanonicalSourceSpan[],
+  selectedGapSpans?: readonly TextRange[]
 ): void {
   const previousActions = graph.relations?.length || graph.primaryOwnership ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
@@ -1004,6 +1025,7 @@ export function refreshInstructionGraphDerivedState(
     if (availableInstructionSourceSpan(relation.span, graph.sourceText.length))
       (sourceOwners ??= []).push(relation.span);
   if (selectedOpaqueSpans?.length) (sourceOwners ??= []).push(...selectedOpaqueSpans);
+  if (selectedGapSpans?.length) (sourceOwners ??= []).push(...selectedGapSpans);
   const relations = buildInstructionRelations(
     graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners
   );
@@ -1686,9 +1708,23 @@ export function buildInstructionGraph(
       floor = Math.max(floor, action.span.end);
     }
   }
+  const procedureGap = actions.length > 1 && primaryAdministrationSpan && (clause.schedule?.evidence?.length || clause.prn?.enabled)
+    ? procedureGapAfterPrimary(actions, primaryAdministrationSpan, options) : undefined;
+  const scheduleSpans = opaqueSpans.length || procedureGap ? selectedScheduleSpans(input, clause.schedule) : undefined;
+  let betweenProcedureActions = procedureGap && scheduleSpans?.filter(span =>
+    procedureGap.start <= span.start && span.end <= procedureGap.end);
+  // An admitted indication already owns its words in this gap. The authored
+  // connector can relate the procedure and its sequel independently.
+  if (procedureGap && clause.prn?.enabled) for (const evidence of clause.evidence) {
+    if (evidence.lexicalCategory !== "prn") continue;
+    for (const span of evidence.spans) {
+      if (procedureGap.start <= span.start && span.end <= procedureGap.end &&
+          span.text === input.slice(span.start, span.end)) (betweenProcedureActions ??= []).push(span);
+    }
+  }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
     input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
-    clause.evidence, clause.schedule);
+    clause.evidence, scheduleSpans);
   const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {
     actions,
@@ -1700,7 +1736,7 @@ export function buildInstructionGraph(
   };
   const hpsgConditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
   graph.relations = hpsgConditionRelations.length ? hpsgConditionRelations : undefined;
-  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans);
+  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans, betweenProcedureActions);
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
@@ -1744,7 +1780,12 @@ export function buildInstructionGraph(
       firstStart = Math.min(firstStart, relation.span.start);
       lastEnd = Math.max(lastEnd, relation.span.end);
     }
-    const exactProcedureText = input.slice(firstStart, lastEnd).trim();
+    // Keep the authored action fragments and sequence marker here. A
+    // schedule between their frames already has its own selected source.
+    const exactProcedureText = betweenProcedureActions?.length
+      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, betweenProcedureActions)
+        .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
+      : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;
   }
   graph.primaryOwnership = inferPrimaryOwnership(graph, clause, options);

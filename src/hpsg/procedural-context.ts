@@ -18,7 +18,7 @@ import { dottedDoseUnitAt } from "../lexer/lex";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
-import { hasSymptomOnsetPrnAt, prnAt, prnEndsBeforeMaximum, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
+import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
 type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
@@ -261,7 +261,7 @@ export function hasConditionalAdviceBoundary(
     if (!maximum || maximum.tokens[maximum.tokens.length - 1].sourceEnd > end) continue;
     if (isIndependentMaximum(context, index, maximum)) return true;
     if (prnStart !== undefined && isIndependentMaximum(context, index, maximum, "prn", end) &&
-        prnEndsBeforeMaximum(context, prnStart, token.sourceStart)) return true;
+        hasKnownPrnNominalBefore(context, prnStart, token.sourceStart)) return true;
   }
   return false;
 }
@@ -306,6 +306,19 @@ export function unownedDoseLexicalEnd(
  * Duration, Material and Substance arguments keep their own semantic owners. */
 function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+}
+
+/** A measured procedure's independently selected cadence licenses exact
+ * elapsed coverage. Without that proof, retain ordinary primary selection.
+ * Methods with registered administration runtime keep their timing owner. */
+export function localAdministrationDurationSpan(
+  frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>, program: InstructionActionProgram
+) {
+  if (!program.interleavedCadences?.has(frame)) return undefined;
+  if (!definition?.procedural || !definition.primaryAdministrationHead || !definition.administrationMethod?.code ||
+      definition.argumentParser !== "amount-duration" || definition.administrationDurationIntroducers?.length ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality || !frameHasQuantifiedAmount(frame)) return undefined;
+  return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
 
 /** Quantified heads and their supported dose-led counterpart prove the
@@ -375,7 +388,19 @@ function measuredFollowUpAfterPostfixGuard(
   return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
 }
 
-const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>();
+const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] | "procedure-prn">>();
+
+/** The existing schedule and amount license a complete adjacent indication
+ * on this measured action. Numeric guards and unknown clauses keep their
+ * conditional production. Reuse the admitted PRN nominal at chart selection. */
+function elapsedProcedureOwnsPrn(
+  context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram
+): boolean {
+  return Boolean(frame.polarity !== AdvicePolarity.Negate && program.interleavedCadences?.has(frame) &&
+    frameHasQuantifiedAmount(frame) && frame.span.end <= context.tokens[index].sourceStart &&
+    !context.state.input.slice(frame.span.end, context.tokens[index].sourceStart).trim() &&
+    hasKnownPrnNominalBefore(context, index, context.state.input.length));
+}
 
 /** One source ownership map shared by PRN, timing and conditional-advice
  * constructions. A complete new dose remains an administration. An undosed
@@ -383,20 +408,26 @@ const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>
  * and temporal complements rather than changing the standing dose to PRN.
  * @param context Existing token stream and cached action daughters.
  */
-function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, AdviceFrame[]> {
+function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, AdviceFrame[] | "procedure-prn"> {
   const cached = CONDITIONAL_ADVICE_CACHE.get(context.state);
   if (cached) return cached;
-  const owners = new Map<number, AdviceFrame[]>();
+  const owners = new Map<number, AdviceFrame[] | "procedure-prn">();
   CONDITIONAL_ADVICE_CACHE.set(context.state, owners);
-  let frames: AdviceFrame[] | undefined;
+  let program: InstructionActionProgram | undefined;
   for (let index = 0; index < context.tokens.length; index++) {
     const token = context.tokens[index];
     const relation = resolveActionRelationSurface(token.canonical ?? token.lower);
     if (!relationHasGrammarFeature(relation, "conditionalTail")) continue;
-    frames ??= getProceduralFrames(context);
+    const selectedProgram = (program ??= getProceduralActionProgram(context));
+    const { frames } = selectedProgram;
     // A recognized onset directly after a quantified administration modifies
-    // that dose. This shared source owner must release it for both the PRN
-    // production and conditional advice, even before an independent action.
+    // that dose. A procedural action with selected independent recurrence
+    // likewise licenses a complete, adjacent indication for its own dose.
+    if (selectedProgram.interleavedCadences?.size && frames.some(previous =>
+        elapsedProcedureOwnsPrn(context, previous, index, selectedProgram))) {
+      owners.set(token.index, "procedure-prn");
+      continue;
+    }
     if (relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, index) &&
         frames.some(previous => {
           if (previous.polarity === AdvicePolarity.Negate || previous.span.end > token.sourceStart ||
@@ -450,6 +481,11 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       if (following && instructionActionsAreSequenced(context, antecedent.span.start, following.span.start)) frame = following;
     }
     if (!frame) continue;
+    if (!postfix && frame.polarity !== AdvicePolarity.Negate && selectedProgram.interleavedCadences?.has(frame) &&
+        frameHasQuantifiedAmount(frame) && hasKnownPrnNominalBefore(context, index, frame.span.start)) {
+      owners.set(token.index, "procedure-prn");
+      continue;
+    }
     const definition = frameActionDefinition(frame, context.options);
     // A primary-capable procedure can also be the undosed consequent of
     // advice about an already selected medication administration.
@@ -492,7 +528,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
         if (end === undefined) return false;
         // A preceding complete administration owns its own amount; it does
         // not turn a later undosed counseling action into a fresh dose.
-        return !frames!.some(previous => previous !== frame &&
+        return !frames.some(previous => previous !== frame &&
           previous.span.start <= candidate.sourceStart &&
           previous.span.end >= context.tokens[end - 1].sourceEnd &&
           previous.args.some(argument => argument.role === AdviceArgumentRole.Amount));
@@ -523,7 +559,12 @@ export function conditionalAdviceProgramAt(context: HpsgClauseContext, index: nu
   const token = context.tokens[index];
   if (!token || !relationHasGrammarFeature(
       resolveActionRelationSurface(token.canonical ?? token.lower), "conditionalTail")) return undefined;
-  return conditionalAdviceOwners(context).get(index);
+  const owner = conditionalAdviceOwners(context).get(index);
+  return owner === "procedure-prn" ? undefined : owner;
+}
+
+export function hasSelectedProcedurePrn(context: HpsgClauseContext, index: number): boolean {
+  return conditionalAdviceOwners(context).get(index) === "procedure-prn";
 }
 
 export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: number): AdviceFrame | undefined {
@@ -545,7 +586,8 @@ export function isConditionalAdviceFrame(context: HpsgClauseContext, frame: Advi
   // administration. Keep the conditional owner already selected above.
   if (frame.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
       !frameActionDefinition(frame, context.options)?.procedural) return false;
-  for (const program of conditionalAdviceOwners(context).values()) if (program.indexOf(frame) >= 0) return true;
+  for (const program of conditionalAdviceOwners(context).values())
+    if (program !== "procedure-prn" && program.indexOf(frame) >= 0) return true;
   return false;
 }
 

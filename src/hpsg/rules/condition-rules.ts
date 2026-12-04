@@ -22,7 +22,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -1245,8 +1245,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
     const selectedOwner = conditionalAdviceOwnerAt(context, start);
-    if (!selectedOwner && relationHasGrammarFeature(relation, "symptomOnsetPrnLead") &&
-        hasSymptomOnsetPrnAt(context, start)) return [];
+    if (!selectedOwner && (hasSelectedProcedurePrn(context, start) ||
+        relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, start))) return [];
 
     const frames = getProceduralFrames(context).slice().sort((a, b) =>
       a.span.start - b.span.start || a.span.end - b.span.end

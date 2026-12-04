@@ -520,7 +520,7 @@ class EvidenceContext {
     return this.actionProgram(start, end).frames;
   }
 
-  private actionProgram(start: number, end: number): InstructionActionProgram {
+  actionProgram(start: number, end: number): InstructionActionProgram {
     const key = `${start}:${end}`;
     const cached = this.cacheEnabled ? this.actionCache.get(key) : undefined;
     if (cached) return cached;
@@ -760,9 +760,26 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     let frames: AdviceFrame[] | undefined;
     for (const site of sites) {
       if (site.kind !== 'adjacent-dose' && site.kind !== 'coordination') continue;
+      if (!frames) {
+        const program = evidence.actionProgram(0, input.length);
+        frames = program.frames;
+        // Reuse the selected reference across boundary planning and clause
+        // analysis. Its qualified dose stays within the temporal relation.
+        if (program.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
+          const reference = cadence.measuredReference;
+          if (!reference?.timing) continue;
+          claims.push({
+            id: 'measured-temporal-reference:' + frame.span.start + ':' + reference.end,
+            kind: 'procedural-argument',
+            start: frame.span.start, end: reference.end,
+            producer: 'typed.action.measured-temporal-reference',
+            resolved: true, policy: 'no-external-split'
+          });
+        }
+      }
       // A clock or amount inside the same prohibited object's coordinated
       // nominal remains its qualifier, not a new positive dosage.
-      const owner = (frames ??= evidence.actions(0, input.length)).find(frame => {
+      const owner = frames.find(frame => {
         const definition = frameActionDefinition(frame, options);
         return (frame.polarity === AdvicePolarity.Negate ||
           definition?.procedural === true && definition.definesDose !== true) &&

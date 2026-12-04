@@ -14,6 +14,7 @@ import {
 } from "../../symptom-terminology";
 import { LexKind } from "../../lexer/token-types";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames, conditionalAdviceOwnerAt } from "../procedural-context";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type TextRange } from "../../types";
@@ -49,9 +50,11 @@ import {
   SYMPTOM_ADJUSTMENT_LEADS,
   SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS,
   SYMPTOM_ONSET_PREFIX_PATTERNS,
-  SYMPTOM_ONSET_SUFFIX_PATTERNS
+  SYMPTOM_ONSET_SUFFIX_PATTERNS,
+  coordinationConnectorKind
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
+import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   HpsgClauseContext,
   maximumCountLeadAt,
@@ -260,6 +263,13 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
+  if (hasReason && (ACTION_SEQUENCE_MARKERS.has(lower) ||
+      PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
+    const next = context.tokens[cursor + 1];
+    if (next && cursor + 1 < context.limit && !context.state.consumed.has(next.index) &&
+        getProceduralFrames(context).some(frame => frame.span.start === next.sourceStart &&
+          frameActionDefinition(frame, context.options)?.procedural)) return true;
+  }
   if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
   return !PRN_REASON_COORDINATORS.has(lower) &&
@@ -1015,21 +1025,23 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
 const PRN_LEXICAL_RULE = createPrnLexicalRule();
 const PRN_NOMINAL_RULE = createPrnLexicalRule(false);
 
-/** A complete PRN daughter before an independently typed maximum supplies
- * its lexical ownership before the later conditional target is selected. */
-export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, maximumStart: number): boolean {
+/** Offer an established indication before the conditional target is selected. */
+export function hasKnownPrnNominalBefore(context: HpsgClauseContext, start: number, boundary: number): boolean {
   const signs = context.clinicalCache.prnNominalLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
   const complete = signs.some(sign => {
+    if (sign.tokens[sign.tokens.length - 1].sourceEnd > boundary) return false;
     const requests = sign.synsem.valence.prn?.lookupRequests;
     return Boolean(requests?.length && requests.every(request =>
       isKnownPrnReasonText(context, request.text) ||
-      request.canonical && isKnownPrnReasonText(context, request.canonical) ||
-      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)) &&
-      sign.tokens[sign.tokens.length - 1].sourceEnd <= maximumStart);
+      request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
+      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)));
   });
   if (complete) (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
   return complete;
 }
+
+/** Existing maximum-boundary callers use the same complete nominal proof. */
+export const prnEndsBeforeMaximum = hasKnownPrnNominalBefore;
 
 /** A complete indication owns an internal unresolved nominal before generic
  * action fallback. Conditional leads additionally need an established symptom
