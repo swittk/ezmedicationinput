@@ -11588,6 +11588,34 @@ describe("registered procedural condition families", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+  it.each([
+    { body: "spotting and abdominal pain persist", firstConcept: "spotting-unspecified-site",
+      aspects: ["persists", "persists"], thai: "ยังมีเลือดออกกะปริดกะปรอย" },
+    { body: "spotting persists and abdominal pain persists", firstConcept: "spotting-unspecified-site",
+      aspects: ["persists", "persists"], thai: "ยังมีเลือดออกกะปริดกะปรอย" },
+    { body: "menstrual bleeding continues and abdominal pain persists", firstConcept: "menstruation-continuing",
+      aspects: [undefined, "persists"], thai: "ยังมีประจำเดือนอยู่" }
+  ])("preserves registered nominal and finite aspect scope: $body", ({ body, firstConcept, aspects, thai }) => {
+    const source = "1 tab po daily; stop if " + body;
+    for (const input of inputs(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const condition = member.syntax?.instructionGraph?.relations.find(edge => edge.kind === "if")?.condition;
+      const parts = leaves(condition);
+      expect(condition).toMatchObject({ operator: "all" });
+      expect(parts.map(leaf => leaf.aspect)).toEqual(aspects);
+      expect(parts[0].conceptId).toBe(firstConcept);
+      expect(parts.map(leaf => leaf.components?.filter(component => component.coding?.code === "130965009").length ?? 0))
+        .toEqual(aspects.map(aspect => aspect ? 1 : 0));
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1 });
+      expect(member.predicate).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(thai); expect(text).toContain("ยังปวดท้อง");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it("retains a known predicate beside the existing opaque source control", () => {
     const source = "1 tab po daily; call your doctor if nausea persists or amber signal";
     for (const input of inputs(source)) {

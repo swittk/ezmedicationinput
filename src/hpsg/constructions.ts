@@ -20,7 +20,7 @@ import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
-import { lexicalSign, type HpsgGuardExpression, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
+import { lexicalSign, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import type {
@@ -871,7 +871,8 @@ function guardPredicateConstituent(
   while (end > start && /[\s.!?;,]/u.test(context.source[end - 1])) end--;
   if (start >= end) return undefined;
   const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
-  const atom = (from: number, to: number, coordinated = false): HpsgSign | undefined => {
+  const atom = (from: number, to: number, coordinated = false,
+    selected?: HpsgInstructionPredicateSelection): HpsgSign | undefined => {
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
     if (coordinated) {
@@ -902,6 +903,12 @@ function guardPredicateConstituent(
       }
     }
     const guard = medicationConditionAtomLexeme(text, context.lexicon);
+    if (context.proceduralList && guard.expression?.kind === "predicate" &&
+        (guard.expression.value.kind === "state" || guard.expression.value.kind === "text")) {
+      const instruction = selected ?? selectInstructionCondition(text, context.options,
+        guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
+      if (instruction) guard.expression.instruction = instruction;
+    }
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
@@ -939,7 +946,8 @@ function guardPredicateConstituent(
   const surface = context.source.slice(start, end);
   const counted = context.lexicon.countedAdviceSituation?.(surface);
   if (counted && !surface.slice(counted.end).trim()) return atom(start, end);
-  if (context.proceduralList && instructionConditionAtom(surface, context.options)) return atom(start, end);
+  const selectedWhole = context.proceduralList && selectInstructionCondition(surface, context.options);
+  if (selectedWhole) return atom(start, end, false, selectedWhole);
   const whole = medicationConditionAtomLexeme(surface, context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
@@ -949,15 +957,18 @@ function guardPredicateConstituent(
   // unknown prose and mixed Boolean groups retain their original atom.
   const closing = context.proceduralList && terms.length > 2 ? terms[terms.length - 2].operator : undefined;
   const listOperator = closing && terms.every(term => !term.operator || term.operator === closing) ? closing : undefined;
-  const knownLeaf = (from: number, to: number): boolean => {
+  const knownLeaf = (from: number, to: number): HpsgInstructionPredicateSelection | undefined => {
     const raw = context.source.slice(from, to).trim();
     const lexical = medicationConditionAtomLexeme(raw, context.lexicon).expression;
     return lexical?.kind === "predicate" &&
-      (lexical.value.kind === "state" || lexical.value.kind === "text") &&
-      !!instructionConditionAtom(raw, context.options, lexical.value.kind === "state" ? lexical.value.name : undefined);
+      (lexical.value.kind === "state" || lexical.value.kind === "text")
+      ? selectInstructionCondition(raw, context.options, lexical.value.kind === "state" ? lexical.value.name : undefined)
+      : undefined;
   };
-  const listAtom = (from: number, to: number): HpsgSign | undefined => {
-    if (!listOperator || knownLeaf(from, to)) return undefined;
+  const listAtom = (from: number, to: number, coordinated: boolean): HpsgSign | undefined => {
+    if (!listOperator) return undefined;
+    const selected = knownLeaf(from, to);
+    if (selected) return atom(from, to, coordinated, selected);
     const members = tokenRange(from, to);
     if (members.length < 2 || members.length > 32) return undefined;
     let cursor = 0, count = 0;
@@ -965,17 +976,19 @@ function guardPredicateConstituent(
     while (cursor < members.length) {
       if (members[cursor].original === ",") return undefined;
       let selectedEnd = -1;
+      let selectedLeaf: HpsgInstructionPredicateSelection | undefined;
       for (let last = Math.min(cursor + 7, members.length - 1); last >= cursor; last--) {
         const next = members[last + 1];
         if (members[last].original === ",") continue;
         if (next && next.original !== "," &&
             !/^\s+$/u.test(context.source.slice(members[last].sourceEnd, next.sourceStart))) continue;
-        if (knownLeaf(members[cursor].sourceStart, members[last].sourceEnd)) {
-          selectedEnd = last; break;
+        const candidate = knownLeaf(members[cursor].sourceStart, members[last].sourceEnd);
+        if (candidate) {
+          selectedEnd = last; selectedLeaf = candidate; break;
         }
       }
       if (selectedEnd < 0 || ++count > 8) return undefined;
-      const daughter = atom(members[cursor].sourceStart, members[selectedEnd].sourceEnd);
+      const daughter = atom(members[cursor].sourceStart, members[selectedEnd].sourceEnd, false, selectedLeaf);
       if (!daughter) return undefined;
       result = result ? coordinateGuardPredicates(result, daughter, listOperator,
         "hpsg.cx.guard.predicate-list-coordination") : daughter;
@@ -1030,7 +1043,7 @@ function guardPredicateConstituent(
         if (!sign) return undefined;
         nodes.push(sign);
       } else {
-        const sign = listOperator ? listAtom(term.start, term.end) ??
+        const sign = listOperator ? listAtom(term.start, term.end, operators.length > 0) ??
           atom(term.start, term.end, operators.length > 0) : atom(term.start, term.end, operators.length > 0);
         if (!sign) return undefined;
         nodes.push(sign);
@@ -1057,12 +1070,7 @@ function guardPredicateConstituent(
 }
 
 type InstructionConditionLeaf = Extract<CanonicalInstructionCondition, { text: string }>;
-interface InstructionConditionSelection {
-  /** A selected bare nominal can share a following finite predicate. */
-  bareNominal?: boolean;
-  /** Only a source-final aspect can close the preceding nominal coordination. */
-  closingAspect?: InstructionConditionLeaf["aspect"];
-}
+type InstructionConditionSelection = Omit<HpsgInstructionPredicateSelection, "condition">;
 
 function withInstructionConditionAspect(
   leaf: InstructionConditionLeaf, aspect: NonNullable<InstructionConditionLeaf["aspect"]>
@@ -1101,25 +1109,23 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       return {...result,i18n};
     }
   }
-  // A complete registered proposition owns its full wording, including an
-  // authored continuation such as "bleeding continues". Aspect extraction
-  // applies only when the whole proposition has no registered identity.
+  // Exact identity owns the complete wording; lexical morphology separately
+  // distinguishes a bare nominal from an already finite proposition.
   const complete = resolveMedicationInstructionConcept(body, options);
-  if (complete?.role === AdviceArgumentRole.Condition || complete?.conditionEvent)
-    return { ...argumentFromConceptDefinition(complete, body), role: AdviceArgumentRole.Condition };
-  // An exact configured finding, including an uncoded one, owns its whole
-  // proposition before registered onset or aspect morphology is considered.
-  const completeSymptom = resolveSymptomDefinition(body, options?.symptomMap);
+  const completeInstruction = complete?.role === AdviceArgumentRole.Condition || complete?.conditionEvent
+    ? complete : undefined;
+  const completeSymptom = completeInstruction ? undefined : resolveSymptomDefinition(body, options?.symptomMap);
+  const completeFinding = completeInstruction ?? completeSymptom;
   // Exact identity owns wording, while the same lexical morphology still
   // distinguishes a bare nominal from an already finite configured predicate.
-  const morphology = !completeSymptom || Boolean(selection);
+  const morphology = !completeFinding || Boolean(selection);
   const persistence = morphology ? adapter.parseConditionPersistence(body) : { body, persists: false };
   const worsening = morphology && !persistence.persists && adapter.parseConditionWorsening?.(body);
-  const authoredSurface = completeSymptom ? body : worsening || persistence.body;
-  const surface = completeSymptom ? body
+  const authoredSurface = completeFinding ? body : worsening || persistence.body;
+  const surface = completeFinding ? body
     : normalizeMedicationConditionStateText(authoredSurface, lexicon, true);
-  const definition = completeSymptom ? undefined : resolveMedicationInstructionConcept(authoredSurface, options) ??
-    (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined);
+  const definition = completeInstruction ?? (completeSymptom ? undefined : resolveMedicationInstructionConcept(authoredSurface, options) ??
+    (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined));
   let leaf: AdviceArgument | undefined;
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
@@ -1135,10 +1141,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     }
   }
   if (!leaf) return undefined;
-  const aspect = completeSymptom ? undefined : persistence.persists ? "persists" : worsening ? "worsens" : undefined;
+  const aspect = completeFinding ? undefined : persistence.persists ? "persists" : worsening ? "worsens" : undefined;
   if (selection) {
     selection.bareNominal = !persistence.persists && !worsening &&
-      (completeSymptom ? normalizeMedicationConditionStateText(body, lexicon, true) : surface) === body;
+      (completeFinding ? normalizeMedicationConditionStateText(body, lexicon, true) : surface) === body;
     // The locale provider already selected the nominal and aspect. A leading
     // qualifier (for example Thai ยัง) cannot govern earlier conjuncts.
     if (aspect && authoredSurface === surface && body.length > authoredSurface.length && body.startsWith(authoredSurface))
@@ -1147,19 +1153,26 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   return aspect ? withInstructionConditionAspect(leaf, aspect) : leaf;
 }
 
+function selectInstructionCondition(body: string, options?: ParseOptions,
+  normalized?: string): HpsgInstructionPredicateSelection | undefined {
+  const selection: InstructionConditionSelection = {};
+  const condition = instructionConditionAtom(body, options, normalized, selection);
+  return condition ? { condition, ...selection } : undefined;
+}
+
 interface InstructionConditionProjection extends InstructionConditionSelection {
   condition: CanonicalInstructionCondition;
 }
 
 /** Consume the selected HPSG tree directly, retaining opaque daughters beside
  * known ones. Measurement-head ellipsis has already been bound by coordination. */
-function instructionConditionValue(expression: HpsgGuardExpression, options: ParseOptions | undefined,
+function instructionConditionValue(expression: HpsgGuardExpression,
   evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
   if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
     let precedingNominals = true;
     for (let index = 0; index < expression.parts.length; index++) {
-      const member = instructionConditionValue(expression.parts[index], options, evidence);
+      const member = instructionConditionValue(expression.parts[index], evidence);
       if (!member) return undefined;
       if (index === expression.parts.length - 1 && member.closingAspect && precedingNominals) {
         for (let prior = 0; prior < operands.length; prior++) {
@@ -1174,17 +1187,16 @@ function instructionConditionValue(expression: HpsgGuardExpression, options: Par
     return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;
   }
   if (expression.kind === "negation") {
-    const operand = instructionConditionValue(expression.operand, options, evidence);
+    const operand = instructionConditionValue(expression.operand, evidence);
     return operand && { condition: {operator: "not", operands: [operand.condition]} };
   }
   const predicate = expression.kind === "predicate" ? expression.value
     : { kind: "text" as const, text: expression.text };
   if (predicate.kind !== "state" && predicate.kind !== "text" && predicate.kind !== "measurement") return undefined;
-  const selection: InstructionConditionSelection = {};
+  const selection = expression.kind === "predicate" ? expression.instruction : undefined;
   const leaf: InstructionConditionLeaf = predicate.kind === "measurement"
     ? { role: AdviceArgumentRole.Condition, text: predicate.text, measurement: predicate }
-    : instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined, selection)
-      ?? { role: AdviceArgumentRole.Condition, text: predicate.text };
+    : selection?.condition ?? { role: AdviceArgumentRole.Condition, text: predicate.text };
   const start = evidence.source.indexOf(predicate.text, evidence.cursor);
   if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {
     leaf.span = { start, end: start + predicate.text.length };
@@ -1192,7 +1204,7 @@ function instructionConditionValue(expression: HpsgGuardExpression, options: Par
   }
   return predicate.kind === "state" && !predicate.expected
     ? { condition: {operator: "not", operands: [leaf]} }
-    : { condition: leaf, ...selection };
+    : { ...selection, condition: leaf };
 }
 
 /** The same predicate constituent is also the daughter of a procedural
@@ -1225,7 +1237,7 @@ export function closedInstructionPredicate(
     proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
-  return expression ? { predicate: instructionConditionValue(expression, options, { source, cursor: start, end: predicateEnd })?.condition,
+  return expression ? { predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }
 

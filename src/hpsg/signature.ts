@@ -208,10 +208,19 @@ export interface HpsgConditionFeature {
  * sign. This is distinct from HpsgConditionFeature, which scopes procedural
  * instruction programs such as "if irritation occurs, stop use".
  */
+/** Selected procedural meaning travels with its lexical predicate daughter. */
+export interface HpsgInstructionPredicateSelection {
+  condition: Extract<CanonicalInstructionCondition, { text: string }>;
+  /** A bare nominal may share the following source-final aspect. */
+  bareNominal?: boolean;
+  closingAspect?: Extract<CanonicalInstructionCondition, { text: string }>["aspect"];
+}
+
 /** A predicate daughter can require a measurement head from an adjacent
  * coordinate. Only the HPSG coordination construction may discharge it. */
 export type HpsgGuardExpression =
-  | { kind: "predicate"; value: MedicationCondition; dayInvariant?: true }
+  | { kind: "predicate"; value: MedicationCondition; dayInvariant?: true;
+      instruction?: HpsgInstructionPredicateSelection }
   | { kind: "measurement-complement"; operation: "gt" | "ge" | "lt" | "le" | "eq";
       value: number; unit?: string; text: string }
   | { kind: "coordination"; operator: "all" | "any"; parts: HpsgGuardExpression[] }
