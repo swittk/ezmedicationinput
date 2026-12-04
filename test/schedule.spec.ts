@@ -8009,6 +8009,57 @@ describe("review 89b followup timing: display-only daily execution", () => {
 });
 
 describe("review 89b followup timing: dependent duration-range opportunities", () => {
+  it.each([false, true])("resumes supply after an authored global fence despite an uncertain infusion (explicit start=%s)", explicitStart => {
+    const boundary: CanonicalBoundary = { anchor: "treatment-start", displacement: { value: 24, unit: "h" } };
+    const dose = (clock: string): CanonicalAdministration => ({
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "mg" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Day, clocks: [clock] } }
+    });
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ rate: { value: 5, unit: "mg/h" } }],
+        schedule: { recurrence: { count: 1, frequency: 1, period: 1, periodUnit: Unit.Day,
+          clocks: ["08:00:00"], occurrenceDuration: 1, occurrenceDurationMax: 2, occurrenceDurationUnit: Unit.Hour } } }] },
+      { end: boundary, administrations: [dose("12:00:00")] },
+      { ...(explicitStart ? { start: boundary } : {}), administrations: [dose("09:00:00")] }
+    ] };
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = JSON.stringify(input), query = { dosage: input, ...BASE_OPTIONS,
+        orderedAt: "2026-01-01T08:00:00Z", from: "2026-01-02T08:00:00Z",
+        durationValue: 4, durationUnit: Unit.Hour };
+      // Both possible infusion completions precede the same authored Jan2 fence.
+      // The independently dated 09:00 dose contributes 1mg in this window.
+      expect(calculateTotalUnits(query)).toMatchObject({ totalUnits: 1, unit: "mg" });
+      expect(calculateTotalUnits({ ...query, durationValue: 30, durationUnit: Unit.Minute }))
+        .toMatchObject({ totalUnits: 0, unit: "mg" });
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ occurrenceDuration: 1, occurrenceDurationMax: 2 });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("counts invariant untimed supply before resuming beyond the same known global fence", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ rate: { value: 5, unit: "mg/h" } }],
+        schedule: { recurrence: { count: 1, clocks: ["08:00:00"],
+          occurrenceDuration: 1, occurrenceDurationMax: 2, occurrenceDurationUnit: Unit.Hour } } }] },
+      { end: { anchor: "treatment-start", displacement: { value: 24, unit: "h" } },
+        administrations: [{ kind: "administration", amounts: [{ quantity: { value: 2, unit: "mg" } }],
+          asNeeded: true, schedule: { recurrence: { count: 1 } } }] },
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "mg" } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Day, clocks: ["09:00:00"] } } }] }
+    ] };
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = JSON.stringify(input);
+      expect(calculateTotalUnits({ dosage: input, ...BASE_OPTIONS,
+        orderedAt: "2026-01-01T08:00:00Z", from: "2026-01-01T12:00:00Z",
+        durationValue: 24, durationUnit: Unit.Hour }))
+        .toMatchObject({ totalUnits: 3, unit: "mg", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("counts an invariant untimed PRN successor without choosing an infusion completion", () => {
     const raw: FhirR6DosageInstruction = { step: [
       { component: [{ doseAndRate: [{ rateQuantity: { value: 20, unit: "mL/h" } }], timing: { repeat: {

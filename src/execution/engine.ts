@@ -3685,14 +3685,16 @@ function* treatmentStepWindows(
   deferFiniteCompletion = false,
   capContext?: MedicationContext,
   cycleEnd?: Date,
-  stopBeforeStage = course.stages.length
+  stopBeforeStage = course.stages.length,
+  resume?: { index: number; previousEnd: Date }
 ): Generator<PlannedTreatmentStep, void, AcceptedStageCompletion | undefined> {
-  const initial = (options as PhaseCountOptions | undefined)?.initialStageCompletion;
+  const initial: AcceptedStageCompletion | undefined = resume ? { end: resume.previousEnd }
+    : (options as PhaseCountOptions | undefined)?.initialStageCompletion;
   let previousEnd: Date | undefined = initial?.end ?? (options?.orderedAt !== undefined ? anchor : undefined);
   let predecessorPoint = initial?.point, predecessorClock = predecessorPoint
     ? getTimeParts(predecessorPoint, timeZone) : (options as PhaseCountOptions | undefined)?.initialStageClock ?? sourceClock;
   let forwardCompletionDependencies: boolean | undefined;
-  for (let index = 0; index < stopBeforeStage; index++) {
+  for (let index = resume?.index ?? 0; index < stopBeforeStage; index++) {
     const stage = course.stages[index];
     let nextStageIndex = index + 1;
     if (!stage.administrations.length && !stage.start && !stage.end && stage.count === undefined) {
@@ -9809,7 +9811,7 @@ function requireResolvedSuccessorSupplyWindow(
   sourceClock?: TreatmentWallClock, capClock?: TreatmentWallClock, eventCycleEnd?: Date,
   accounting?: { cycleIndex?: number; cycleDefaultEnd?: Date; rollingUsage?: RollingCycleUsage;
     rangeUsage?: RangeCycleUsage; capacityWindows?: Map<string, UnscheduledWindowPlan> }
-): (() => TreatmentStepWindow | undefined) | undefined {
+): (() => { capacity?: TreatmentStepWindow; resumeAfter?: Date }) | undefined {
   if (earliestCompletion >= queryEnd || index + 1 >= course.stages.length) return undefined;
   // The successor's own offset, calendar and clocks can keep every dose
   // outside this query even after the earliest predecessor completion.
@@ -9974,10 +9976,17 @@ function requireResolvedSuccessorSupplyWindow(
            accounting?.rangeUsage?.get(key)?.some(value => value.quota === firstQuota || value.quota === lastQuota)))
         throw unresolved();
       // Preserve original member indices for quota/history keys after omitting
-      // timed members. This supply-only window never resumes phase traversal.
+      // timed members. Capacity does not establish the phase's completion.
       capacity.push({ ...member, sourceIndex });
     }
-    return capacity.length ? { ...earliest, administrations: capacity } : undefined;
+    // An authored global end is independent of the unresolved opening.
+    // Resume only beyond that known fence; neither endpoint becomes an
+    // invented completion for the infusion or its dependent successor.
+    const resumeAfter = stage.end && !isPreviousPhaseAnchor(stage.end.anchor) &&
+      !stage.countUnresolved && (stage.count === undefined || stage.count === 1) &&
+      earliest.end && latest.end?.getTime() === earliest.end.getTime()
+      ? earliest.end : undefined;
+    return { capacity: capacity.length ? { ...earliest, administrations: capacity } : undefined, resumeAfter };
   };
 }
 
@@ -10210,13 +10219,14 @@ function calculateCourseTotalUnits(
   const entries: SupplyEntry[] = [];
   let assumedOpenTransition = false;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
-  const plannedWindows = treatmentStepWindows(
+  let plannedWindows = treatmentStepWindows(
     course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
   let invariantCapacity: PlannedTreatmentStep | undefined;
-  for (let planned = plannedWindows.next(); !planned.done || invariantCapacity; planned = plannedWindows.next()) {
+  for (let planned = plannedWindows.next(); !planned.done || invariantCapacity;
+      planned = invariantCapacity ? planned : plannedWindows.next()) {
     const { index, window } = invariantCapacity ?? (planned.value as PlannedTreatmentStep);
     invariantCapacity = undefined;
-    let proveCapacity: (() => TreatmentStepWindow | undefined) | undefined;
+    let proveSuccessor: ReturnType<typeof requireResolvedSuccessorSupplyWindow>;
     if (!window.end && index + 1 < course.stages.length) {
       assumedOpenTransition = true;
       // An unresolved finite infusion must not make its dependent successor
@@ -10245,7 +10255,7 @@ function calculateCourseTotalUnits(
         if (latest && (!latestCompletion || latest > latestCompletion)) latestCompletion = latest;
       }
       if (unresolvedDuration && earliestCompletion) {
-        proveCapacity = requireResolvedSuccessorSupplyWindow(
+        proveSuccessor = requireResolvedSuccessorSupplyWindow(
           course, index, treatmentStart, earliestCompletion, latestCompletion,
           options, zone, queryStart, queryEnd, sourceClock, window.capClock, eventCycleEnd,
           { cycleIndex, cycleDefaultEnd, rollingUsage, rangeUsage, capacityWindows });
@@ -10362,9 +10372,12 @@ function calculateCourseTotalUnits(
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
     }
-    const supplyWindow = proveCapacity?.();
-    if (supplyWindow) invariantCapacity = { index: index + 1,
-      stage: course.stages[index + 1], window: supplyWindow };
+    const successor = proveSuccessor?.();
+    if (successor?.capacity) invariantCapacity = { index: index + 1,
+      stage: course.stages[index + 1], window: successor.capacity };
+    if (successor?.resumeAfter) plannedWindows = treatmentStepWindows(
+      course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd,
+      course.stages.length, { index: index + 2, previousEnd: successor.resumeAfter });
   }
   const result = sumCourseUnits(entries, options, undefined, unitResult);
   const assumptions: string[] = [];
