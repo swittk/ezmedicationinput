@@ -114,7 +114,11 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
             ? new RegExp(calendar.cycle.cue.source, calendar.cycle.cue.flags.replace(/[gy]/g, ""))
             : calendar.cycle.cue,
           startLead: singleConditionMatch(calendar.cycle.startLead),
-          repeatCount: singleConditionMatch(calendar.cycle.repeatCount)
+          repeatCount: singleConditionMatch(calendar.cycle.repeatCount),
+          treatmentMaximum: calendar.cycle.treatmentMaximum && {
+            ...calendar.cycle.treatmentMaximum,
+            cue: singleConditionMatch(calendar.cycle.treatmentMaximum.cue)
+          }
         }
       }
     };
@@ -181,7 +185,11 @@ function capitalizeSentence(value: string): string {
 const CYCLE_WORDS = lexicalSource.cycleWords;
 const CYCLE_DAY_LIST = `${CYCLE_WORDS.dayPart}(?:${CYCLE_WORDS.listSeparator}${CYCLE_WORDS.dayPart})*`;
 const CYCLE_NAMED_DAY_LEAD = `(?:${CYCLE_WORDS.startLead}\\s+)?(?:\\bon\\s+)?${CYCLE_WORDS.name}\\s+days?\\s+`;
-const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(?:\\s+(of\\s+(?:the\\s+)?${CYCLE_WORDS.name}))?`;
+const MENSTRUAL_CYCLE_NAME = String.raw`(?:\bmenstrual\s+cycle\b|รอบ(?:ประจำ)?เดือน)`;
+const MENSTRUAL_CYCLE_CUE = new RegExp(MENSTRUAL_CYCLE_NAME, "iu");
+const CYCLE_ORDINAL_START = /^(?:starting\b|from\b|เริ่ม|ตั้งแต่)/iu;
+const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(\\s+of\\s+(?:the\\s+)?${CYCLE_WORDS.name}|\\s*ของ\\s*รอบ(?:ประจำ)?เดือน)?`;
+const CYCLE_TREATMENT_MAXIMUM_FRAME = String.raw`(?:\b(?:do\s+not\s+(?:take|use)\s+(?:for\s+)?(?:more\s+than|longer\s+than)|(?:for\s+)?(?:no\s+more\s+than|at\s+most|maximum(?:\s+of)?))\s+|(?:ห้าม(?:รับประทาน|กิน|ใช้)(?:ยา)?\s*เกิน|ไม่\s*เกิน|สูงสุด)\s*)(\d{1,3})\s*(?:days?\s+(?:per|in\s+each)\s+(?:(?:the|a)\s+)?|วัน\s*(?:ต่อ|ในแต่ละ)\s*)(${MENSTRUAL_CYCLE_NAME})`;
 
 const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
 const conditionLexicon = lexicalSource.medicationConditionLexicon;
@@ -251,9 +259,16 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     tokenCue: MEDICATION_GUARD_TOKEN_CUE,
     sourceCue: new RegExp(conditionLexicon.sourceCue, "iu"),
     calendar: {
-      cycle: { cue: new RegExp(lexicalSource.cycleDayCue, "iu"), frame: CYCLE_DAY_FRAME,
+      cycle: { cue: new RegExp(lexicalSource.cycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
-        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu") },
+        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
+        dayPart: CYCLE_WORDS.dayPart,
+        identifyNamedCycle(surface) {
+          if (MENSTRUAL_CYCLE_CUE.test(surface))
+            return { conceptId: "menstrual-cycle", startsOnDay: CYCLE_ORDINAL_START.test(surface) };
+        },
+        treatmentMaximum: { cue: MENSTRUAL_CYCLE_CUE, frame: CYCLE_TREATMENT_MAXIMUM_FRAME }
+      },
       cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
       weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
         day: entry.day as FhirDayOfWeek,

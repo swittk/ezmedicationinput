@@ -176,6 +176,16 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
   });
 }
 
+function sameCycleDays(left: CanonicalAdministration["cycleDays"], right: CanonicalAdministration["cycleDays"]): boolean {
+  return equivalent(left, right, (a, b) => {
+    const domain = a.cycleConcept, other = b.cycleConcept;
+    if (!domain?.system || !domain.code || !other?.system || !other.code) return equalStructuredValues(a, b);
+    return domain.system === other.system && domain.code === other.code && domain.version === other.version &&
+      sameSet(a.days, b.days) && a.periodDays === b.periodDays && a.cycles === b.cycles && a.anchor === b.anchor &&
+      a.startDay === b.startDay && a.maxTreatmentDays === b.maxTreatmentDays && a.reason === b.reason;
+  });
+}
+
 function methodImpliedByRoute(administration: CanonicalAdministration): boolean {
   const method = administration.method;
   const action = resolveMedicationInstructionActionForMethod({ text: method?.text, coding: method?.coding?.[0] });
@@ -393,6 +403,7 @@ export function administrationDifference(
     amounts: ordered(sameAmount), carrierVolume: sameMeasure, target: sameSite, route: sameConcept,
     method: () => sameMethod(left, right), siteSpatialRelation: sameSpatial,
     predicate: sameCondition, calendarPredicate: sameCondition, safety: sameSafety, limits: ordered(sameLimit),
+    cycleDays: sameCycleDays,
     excludedDates: sameSet, excludedWeekdays: sameSet,
     phaseStart: sameBoundary, phaseEnd: sameBoundary, phaseOrigin: sameDuration,
     siteReference: (a, b) => equivalent(a, b, (x, y) => x.reference === y.reference && x.type === y.type &&

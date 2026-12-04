@@ -665,6 +665,35 @@ function sameEventWindow(
   return !left || !right || left.start === right.start && left.end === right.end;
 }
 
+type CycleConstraint = NonNullable<HpsgScheduleFeature["cycleDayConstraint"]>;
+
+function mergeCycleConstraints(left: CycleConstraint, right: CycleConstraint): CycleConstraint | undefined {
+  if (equalStructuredValues(left, right)) return left;
+  const domain = left.cycleConcept, otherDomain = right.cycleConcept;
+  if (!domain || !otherDomain || domain.system !== otherDomain.system || domain.code !== otherDomain.code ||
+      !sameOptionalScalar(domain.version, otherDomain.version) ||
+      !sameOptionalScalar(left.startDay, right.startDay) ||
+      !sameOptionalScalar(left.maxTreatmentDays, right.maxTreatmentDays) ||
+      !sameOptionalScalar(left.periodDays, right.periodDays) ||
+      !sameOptionalScalar(left.cycles, right.cycles) ||
+      !sameOptionalScalar(left.anchor, right.anchor) ||
+      left.days.length && right.days.length && !equalStructuredValues(left.days, right.days)) return undefined;
+  const unresolved = "missing-or-unresolved-cycle-anchor";
+  if (left.reason !== right.reason && left.reason !== unresolved && right.reason !== unresolved) return undefined;
+  const primary = left.days.length || left.startDay !== undefined || !right.days.length && right.startDay === undefined
+    ? left : right;
+  return {
+    ...primary,
+    days: left.days.length ? left.days : right.days,
+    startDay: left.startDay ?? right.startDay,
+    maxTreatmentDays: left.maxTreatmentDays ?? right.maxTreatmentDays,
+    periodDays: left.periodDays ?? right.periodDays,
+    cycles: left.cycles ?? right.cycles,
+    anchor: left.anchor ?? right.anchor,
+    reason: left.reason === unresolved ? right.reason : left.reason
+  };
+}
+
 function mergeSchedule(
   left: HpsgScheduleFeature | undefined,
   right: HpsgScheduleFeature | undefined
@@ -674,9 +703,11 @@ function mergeSchedule(
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
+  const cycleConstraint = left.cycleDayConstraint && right.cycleDayConstraint
+    ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
+    : left.cycleDayConstraint ?? right.cycleDayConstraint;
   if (
-    (left.cycleDayConstraint && right.cycleDayConstraint &&
-      !equalStructuredValues(left.cycleDayConstraint, right.cycleDayConstraint)) ||
+    (left.cycleDayConstraint && right.cycleDayConstraint && !cycleConstraint) ||
     !sameOptionalScalar(left.timingCode, right.timingCode) ||
     !sameOptionalScalar(left.timingReference, right.timingReference) ||
     !sameOptionalScalar(left.treatmentStartOffsetDays, right.treatmentStartOffsetDays) ||
@@ -720,7 +751,7 @@ function mergeSchedule(
   }
   return {
     attachmentClass: mergedClass,
-    cycleDayConstraint: left.cycleDayConstraint ?? right.cycleDayConstraint,
+    cycleDayConstraint: cycleConstraint,
     sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
     timingReference: mergeOptionalScalar(left.timingReference, right.timingReference),

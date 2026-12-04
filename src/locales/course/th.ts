@@ -26,6 +26,13 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
 };
 export const THAI_COURSE: CourseLanguage = {
+  namedCycleTiming: (cycle, days, startDay, maximum) => {
+    const clauses: string[] = [];
+    if (startDay !== undefined) clauses.push(`เริ่มวันที่ ${startDay} ของ${cycle}`);
+    if (days) clauses.push(`ใช้ในวันที่ ${days} ของ${cycle}`);
+    if (maximum !== undefined) clauses.push(`ใช้ไม่เกิน ${maximum} วันต่อ${cycle}`);
+    return clauses.join("; ");
+  },
   unresolvedCycleTiming: (days, periodDays, cycles, anchor) => {
     const details = [
       ...(days ? ["วันที่ในรอบ " + days] : []),

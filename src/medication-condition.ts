@@ -30,7 +30,13 @@ export interface MedicationConditionLexicalFeatures {
   tokenCue: RegExp;
   sourceCue: RegExp;
   calendar: {
-    cycle: { cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp };
+    cycle: {
+      /** Whole-source admission for day, named-cycle and maximum constituents. */
+      cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp;
+      dayPart?: string;
+      identifyNamedCycle?(surface: string): { conceptId: string; startsOnDay?: boolean } | undefined;
+      treatmentMaximum?: { cue: RegExp; frame: string };
+    };
     cue: RegExp;
     /** Registration-derived views for whole-source search and token-origin admission. */
     sourceCue?: RegExp;

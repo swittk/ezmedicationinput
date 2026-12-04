@@ -2,6 +2,14 @@
   "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
   "concepts": [
     {
+      "code": "menstrual-cycle",
+      "coding": { "system": "https://www.nlm.nih.gov/mesh", "code": "D008597", "display": "Menstrual Cycle" },
+      "role": "time",
+      "display": "menstrual cycle",
+      "i18n": { "th": "รอบเดือน" },
+      "aliases": ["menstrual cycle", "รอบเดือน", "รอบประจำเดือน"]
+    },
+    {
       "code": "doctor",
       "coding": {"system": "http://snomed.info/sct", "code": "158965000", "display": "Medical practitioner"},
       "role": "object",

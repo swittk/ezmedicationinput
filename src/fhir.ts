@@ -114,8 +114,14 @@ export function getCycleDayConstraint(dosage: FhirDosage | FhirR6Dosage): Canoni
   const periodDays = child("periodDays")?.valueInteger;
   const cycles = child("cycles")?.valueInteger;
   const anchor = child("anchor")?.valueString;
+  const cycleConcept = child("cycleConcept")?.valueCoding;
+  const startDay = child("startDay")?.valueInteger;
+  const maxTreatmentDays = child("maxTreatmentDays")?.valueInteger;
   return {
     days,
+    ...(cycleConcept ? { cycleConcept } : {}),
+    ...(startDay !== undefined ? { startDay } : {}),
+    ...(maxTreatmentDays !== undefined ? { maxTreatmentDays } : {}),
     ...(periodDays !== undefined ? { periodDays } : {}),
     ...(cycles !== undefined ? { cycles } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
@@ -134,6 +140,10 @@ export function cycleDayConstraintExtension(
     url: CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
     extension: [
       ...constraint.days.map(day => ({ url: "day", valueInteger: day })),
+      // The enclosing adapter projects Coding annotations for the requested wire version.
+      ...(constraint.cycleConcept ? [{ url: "cycleConcept", valueCoding: constraint.cycleConcept as FhirCoding }] : []),
+      ...(constraint.startDay !== undefined ? [{ url: "startDay", valueInteger: constraint.startDay }] : []),
+      ...(constraint.maxTreatmentDays !== undefined ? [{ url: "maxTreatmentDays", valueInteger: constraint.maxTreatmentDays }] : []),
       ...(constraint.periodDays !== undefined ? [{ url: "periodDays", valueInteger: constraint.periodDays }] : []),
       ...(constraint.cycles !== undefined ? [{ url: "cycles", valueInteger: constraint.cycles }] : []),
       ...(constraint.anchor !== undefined ? [{ url: "anchor", valueString: constraint.anchor }] : []),
@@ -167,7 +177,9 @@ export function cycleDayConstraintExtension(
   for (const child of previous.extension ?? []) {
     // An unvalued day is an independent annotation. An unvalued scalar
     // owns its slot when that scalar is newly supplied; otherwise keep it.
-    const annotationOnly = (child.url === "periodDays" || child.url === "cycles") && child.valueInteger === undefined ||
+    const annotationOnly = (child.url === "periodDays" || child.url === "cycles" ||
+      child.url === "startDay" || child.url === "maxTreatmentDays") && child.valueInteger === undefined ||
+      child.url === "cycleConcept" && child.valueCoding === undefined ||
       (child.url === "anchor" || child.url === "source") && child.valueString === undefined ||
       child.url === "reason" && child.valueCode === undefined;
     if (child.url === "day" && typeof child.valueInteger !== "number" ||
@@ -177,7 +189,8 @@ export function cycleDayConstraintExtension(
       children.push(child); continue;
     }
     if (child.url !== "day" && child.url !== "periodDays" && child.url !== "cycles" &&
-        child.url !== "anchor" && child.url !== "reason" && child.url !== "source") {
+        child.url !== "anchor" && child.url !== "reason" && child.url !== "source" &&
+        child.url !== "cycleConcept" && child.url !== "startDay" && child.url !== "maxTreatmentDays") {
       children.push(child); continue;
     }
     const position = positions.get(child.url) ?? 0;
@@ -200,7 +213,7 @@ export function cycleDayConstraintExtension(
         { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [child] });
       changed = true;
     } else if (child.valueInteger === next.valueInteger && child.valueString === next.valueString &&
-        child.valueCode === next.valueCode) children.push(child);
+        child.valueCode === next.valueCode && equalStructuredValues(child.valueCoding, next.valueCoding)) children.push(child);
     else { children.push({ ...child, ...next }); changed = true; }
   }
   for (const [url, entries] of owned) {

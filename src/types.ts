@@ -2068,6 +2068,11 @@ export interface CanonicalCalendarEventExpr {
  */
 export interface CanonicalCycleDayConstraint {
   days: number[];
+  cycleConcept?: FhirR6Coding;
+  /** An authored treatment start ordinal, distinct from a day of eligibility. */
+  startDay?: number;
+  /** Maximum number of treatment days in one cycle. */
+  maxTreatmentDays?: number;
   periodDays?: number;
   cycles?: number;
   anchor?: string;
