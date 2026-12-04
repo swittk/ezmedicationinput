@@ -5,6 +5,7 @@ import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationE
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
 import { courseFromR5 } from "./r5-course";
+import { MedicationQuantityCalculationError } from "../execution/engine";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount,
   getCourseTrackCycles, setCourseTrackCycles } from "../dosage-course";
 import { projectNativeR5Course } from "./r5-course";
@@ -436,6 +437,8 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
     };
     if (r.count === undefined && r.countMax === undefined &&
         (native._count !== undefined || native._countMax !== undefined)) out.recurrence.countUnresolved = true;
+    if (out.recurrence.frequency === undefined && r.frequencyMax === undefined &&
+        (native._frequency !== undefined || native._frequencyMax !== undefined)) out.recurrence.frequencyUnresolved = true;
     if (annotations?.frequencyWithinDay) out.recurrence.frequencyWithinDay = true;
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
   }
@@ -1071,7 +1074,8 @@ function requireExactAdministrationOffset(
   const quantity = modifiers?.find(value => value.url === ADMINISTRATION_OFFSET_EXTENSION_URL)?.valueQuantity;
   if (quantity?.value !== undefined && Number.isFinite(quantity.value) &&
       (quantity.code ?? quantity.unit) === "min" && getQuantityComparator(quantity))
-    throw new Error("A qualified administration offset cannot be executed as an exact delay.");
+    throw new MedicationQuantityCalculationError("administration-offset-unresolved",
+      "A qualified administration offset cannot be executed as an exact delay.");
   return a;
 }
 

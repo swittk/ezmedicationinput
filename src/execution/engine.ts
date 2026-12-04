@@ -1475,6 +1475,15 @@ function resolveFrequencyCadence(
  * clocks, while hourly codes and intervals retain elapsed spacing. */
 function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDueDoseConfig): CanonicalRecurrence | undefined {
   let repeat = timing?.recurrence;
+  if (repeat?.frequencyUnresolved && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
+      !repeat.clocks?.length && !repeat.anchors?.length && !repeat.clockWindow && !repeat.eventWindow &&
+      !repeat.activityTiming?.length && !timing?.explicitEvents?.length) {
+    const coding = executionTimingCoding(timing!);
+    if (!isRegisteredTimingCoding(coding) &&
+        !resolveFrequencyCadence(timing!, repeat, config, coding).clocks.length)
+      throw new MedicationQuantityCalculationError("frequency-unresolved",
+        "The authored administration frequency is unknown. Resolve that frequency or supply an independent cadence before execution; the original annotation remains retained.");
+  }
   // Only positionless one-day repeats need the daily execution default;
   // authored positions and registered cadence codes retain their existing owner.
   // Display text and opaque local labels cannot turn a daily clock into an interval;

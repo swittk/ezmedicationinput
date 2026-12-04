@@ -189,6 +189,12 @@ const SCHEDULE_FEATURE_GROUPS = {
 
 // The feature inventory is static; don't allocate its keys for every scope probe.
 const SCHEDULE_GROUP_NAMES = Object.keys(SCHEDULE_FEATURE_GROUPS) as ScheduleFeatureGroup[];
+// An event partition owns its local position even when that position and a
+// neighbor's anchor occupy different schedule feature groups.
+const PARTITION_ANCHOR_FIELDS: readonly ScheduleSemanticField[] = [
+  'timingCode', 'timingText', 'timeOfDay', 'clockWindow', 'eventWindow',
+  'when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'
+];
 const ADMINISTRATION_ALLOWANCE_FIELDS: readonly ScheduleSemanticField[] = [
   'count', 'countMax', 'sharedCount', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'
 ];
@@ -2351,18 +2357,21 @@ export function applyCoordinatedCadenceScopes(
     const localAllowances = eventEllipsis && targetClause.schedule && donorClause.schedule &&
       hasAdministrationAllowance(targetClause.schedule) && hasAdministrationAllowance(donorClause.schedule)
       ? ADMINISTRATION_ALLOWANCE_FIELDS : undefined;
+    const excludedScheduleFields = eventEllipsis
+      ? localAllowances ? [...PARTITION_ANCHOR_FIELDS, ...localAllowances] : PARTITION_ANCHOR_FIELDS
+      : localAllowances;
     const scheduleMerge = copySchedule
       ? mergeScheduleFeatureGroups(
           targetClause.schedule,
           donorClause.schedule,
-          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES, localAllowances
+          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES, excludedScheduleFields
         )
       : { schedule: targetClause.schedule, fields: [], groups: new Set<ScheduleFeatureGroup>() };
     let scheduleEvidence = sourceScheduleEvidence(donorClause, scheduleMerge.groups);
-    if (localAllowances) {
+    if (excludedScheduleFields) {
       const eligibleEvidence: CanonicalEvidence[] = [];
       for (const item of scheduleEvidence) {
-        const scheduleFields = item.scheduleFields?.filter(field => localAllowances.indexOf(field) < 0);
+        const scheduleFields = item.scheduleFields?.filter(field => excludedScheduleFields.indexOf(field) < 0);
         if (scheduleFields?.length) eligibleEvidence.push({ ...item, scheduleFields });
       }
       scheduleEvidence = eligibleEvidence;

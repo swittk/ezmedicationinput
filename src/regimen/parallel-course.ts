@@ -349,8 +349,13 @@ export function buildCanonicalParallelRegimen(
         members
       }));
       for (let index = 0; index < phases.length; index++) {
+        const nextMembers = phases[index + 1]?.members;
+        // A choice-dependent opening has no unconditional calendar cut. Keep
+        // the selected successor relation in the existing partial compiler.
+        if (nextMembers?.length && choices && nextMembers.every(item => choices[item.member]))
+          return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, "parallel-regimen-selected-calendar-cut");
         const normalized = calendarPhaseMembers(phases[index].members,
-          phases[index + 1]?.members, choices);
+          nextMembers, choices);
         if (typeof normalized === "string") return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, normalized);
         // A replacement date owns its cut independently of the predecessor's
         // displacement. Preserve that track dependency for the existing phase

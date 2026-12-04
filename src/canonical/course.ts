@@ -118,6 +118,8 @@ export interface CanonicalRecurrence {
   countUnresolved?: boolean;
   sharedCount?: CanonicalScheduleExpr["sharedCount"];
   frequency?: number;
+  /** A supplied frequency annotation without a numeric bound is not an omitted frequency. */
+  frequencyUnresolved?: true;
   /** All divided administrations occur on the first day of each whole civil-day interval. */
   frequencyWithinDay?: true;
   frequencyMax?: number;

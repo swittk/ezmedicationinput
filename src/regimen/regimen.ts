@@ -870,7 +870,7 @@ export function scopeSequentialPhaseSemantics(
         // A selected recurrence supersedes the unowned single-dose default.
         // A count with its own source daughter remains an independent bound.
         if (hasImplicitSingleCount(clause)) delete schedule.count;
-        if (schedule.timingReference === "previous" &&
+        if (!hasLocalAnchor && schedule.timingReference === "previous" &&
             (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
              schedule.activityTiming?.length)) {
           delete schedule.timingReference;

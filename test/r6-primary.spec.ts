@@ -16,7 +16,7 @@ import conditionLogicProfile from "../fhir/r6/medication-r6-condition-logic.json
 import {
   parseSig, parseSigAsync, fromFhir, fromFhirDosage, formatSig, formatSigBatch, formatParseBatch,
   importCanonicalCourse, projectCanonicalCourse, formatCanonicalCourse,
-  nextDueDoses, calculateTotalUnits, getEmaQuantityComparator,
+  nextDueDoses, calculateTotalUnits, MedicationQuantityCalculationError, getEmaQuantityComparator,
   EMA_QUANTITY_COMPARATOR_EXTENSION_URL, EMA_QUANTITY_OPERATOR_SYSTEM,
   toDosageDetails, toFhirR5Dosages, toEzDosages, fromDosageDetails,
   getBodySiteText, getBodySiteCode, getBodySiteCodeAsync, buildBodySiteAdministrationTargetCountExtension, evaluateMedicationCondition, setDosageCondition, getDosageCondition,
@@ -9598,12 +9598,15 @@ describe("qualified administration offset execution boundary", () => {
       };
       const value = views[form], before = JSON.stringify(value);
       expect(() => nextDueDoses(value, query)).toThrow(/qualified administration offset/i);
-      expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
-        .toThrow(/qualified administration offset/i);
+      let failure: unknown;
+      try { calculateTotalUnits({ dosage: value, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }); }
+      catch (error) { failure = error; }
+      expect(failure).toBeInstanceOf(MedicationQuantityCalculationError);
+      expect(failure).toMatchObject({ code: "administration-offset-unresolved", message: expect.stringMatching(/qualified administration offset/i) });
       expect(JSON.stringify(value)).toBe(before);
     }
   );
-  it.each([0, 5].flatMap(minutes => [false, true].map(equality => ({ minutes, equality })) ))(
+  it.each([0, 5, 30].flatMap(minutes => [false, true].map(equality => ({ minutes, equality })) ))(
     "executes exact $minutes minutes with equality metadata $equality", ({ minutes, equality }) => {
       const value = quantity(minutes);
       if (equality) value.extension!.push({ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
@@ -9612,7 +9615,7 @@ describe("qualified administration offset execution boundary", () => {
       const before = JSON.stringify(row), native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
       expect(getAdministrationOffsetMinutes(row)).toBe(minutes);
       expect(native.stages[0].administrations[0].delayMinutes).toBe(minutes);
-      const expected = [1, 2].map(day => `2027-01-0${day}T08:${minutes === 0 ? "00" : "05"}:00+00:00`);
+      const expected = [1, 2].map(day => `2027-01-0${day}T08:${minutes < 10 ? "0" + minutes : minutes}:00+00:00`);
       for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
         const saved = JSON.stringify(input);
         expect(nextDueDoses(input, query)).toEqual(expected);
@@ -11022,5 +11025,54 @@ describe("review934 selective allocation target codec", () => {
       expect(JSON.stringify(fresh)).toBe(saved);
     }
     expect(JSON.stringify([native, clause])).toBe(before);
+  });
+});
+
+
+describe("EC review explicit unknown frequency", () => {
+  const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const base = (): FhirR6Dosage => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Day, _frequency: unknown } } });
+  const save = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it("preserves a supplied unknown frequency without applying the omitted-frequency daily default", () => {
+    const row = base(), input: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+    const before = JSON.stringify(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    expect(native.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ frequencyUnresolved: true, period: 1, periodUnit: "d" });
+    expect(projected.fhir[0].timing?.repeat?._frequency).toEqual(unknown);
+    expect(projected.fhirNext.step![0].component![0].timing?.repeat?._frequency).toEqual(unknown);
+    for (const view of [row as FhirDosage, input, native, save(projected.fhir), save(projected.fhirNext)]) {
+      const beforeView = JSON.stringify(view);
+      expect(() => nextDueDoses(view, query)).toThrow(MedicationQuantityCalculationError);
+      let failure: unknown;
+      try { calculateTotalUnits({ dosage: view, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }); }
+      catch (error) { failure = error; }
+      expect(failure).toMatchObject({ name: "MedicationQuantityCalculationError", code: "frequency-unresolved" });
+      expect(() => formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).not.toThrow();
+      expect(JSON.stringify(view)).toBe(beforeView);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it.each(["omitted", "numeric", "clock", "code", "configured-code"] as const)(
+    "keeps an independently known cadence executable (%s)", kind => {
+    const row = base(), repeat = row.timing!.repeat!;
+    let clocks = ["09:00"], total = 3;
+    if (kind === "omitted") delete repeat._frequency;
+    if (kind === "numeric") repeat.frequency = 1;
+    if (kind === "clock") { repeat.timeOfDay = ["10:00:00"]; clocks = ["10:00"]; }
+    if (kind === "code") {
+      row.timing!.code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" }] };
+      clocks = ["08:00", "20:00"]; total = 6;
+    }
+    if (kind === "configured-code") {
+      row.timing!.code = { coding: [{ system: "urn:clinic:timing", code: "CLINIC" }] }; clocks = ["11:00"];
+    }
+    const options = { ...query, limit: clocks.length * 3, ...(kind === "configured-code"
+      ? { config: { frequencyDefaults: { byCode: { CLINIC: ["11:00"] } } } } : {}) };
+    const input: FhirR6DosageInstruction = { step: [{ component: [row] }] }, before = JSON.stringify(input);
+    const expected = ["2026-12-01", "2026-12-02", "2026-12-03"].flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
+    expect(nextDueDoses(input, options)).toEqual(expected);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+    expect(JSON.stringify(input)).toBe(before);
   });
 });

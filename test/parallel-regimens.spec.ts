@@ -6825,3 +6825,56 @@ describe("review934 dated window replacement", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 });
+
+
+describe("EC review branch-local timing ownership", () => {
+  const save = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it("keeps breakfast and clock alternatives on their own branch", () => {
+    const source = "Take 1 tablet before breakfast or at 18:00.", parsed = parseSig(source);
+    const course = parsed.meta.canonical.course!, members = course.stages[0].administrations;
+    expect(members[0].schedule?.recurrence?.anchors).toEqual(["ACM"]);
+    expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+    expect(members[1].schedule?.recurrence?.clocks).toEqual(["18:00:00"]);
+    expect(members[1].schedule?.recurrence?.anchors).toBeUndefined();
+    for (const [index, clock] of [[0, "06:00"], [1, "18:00"]] as const) {
+      const choice = members[index].choice!;
+      const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2,
+        eventClock: { ACM: "06:00" }, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      for (const input of [course, save(parsed.fhir), save(parsed.fhirNext)]) {
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01", "2026-12-02"].map(day => day + "T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(1);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.renderedInstruction).toBe(source);
+      }
+    }
+  });
+  it("retains the previous-time reference when a local bedtime anchor prevents donation", () => {
+    const source = "Take 1 tablet before breakfast for 7 days, then take 2 tablets at the same time and at bedtime.";
+    const parsed = parseSig(source), successor = parsed.meta.canonical.clauses[1];
+    expect(successor.schedule).toMatchObject({ when: ["HS"], timingReference: "previous" });
+    expect(successor.additionalInstructions?.some(instruction => instruction.text === "at the same time")).toBe(true);
+    for (const input of [parsed.meta.canonical.course!, save(parsed.fhir), save(parsed.fhirNext)]) {
+      const current = importCanonicalCourse(input);
+      expect(current.stages[1].administrations[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/at the same time/i);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+    }
+  });
+  it("retains the selected dated replacement relation beside an independent eye track", () => {
+    const source = "Instill 1 drop OD QID from December 1, 2026 through December 10, 2026, then instill 2 drops OD daily starting December 5, 2026 or instill 3 drops OD daily starting December 8, 2026; instill 1 drop OS BID.";
+    const parsed = parseSig(source), course = parsed.meta.canonical.course!;
+    const members = course.stages.flatMap(stage => stage.administrations), choices = members.filter(member => member.choice);
+    expect(choices).toHaveLength(2);
+    for (const later of [false, true]) {
+      const selected = choices.find(member => member.schedule?.recurrence?.calendarWindow?.start === (later ? "2026-12-08" : "2026-12-05"))!;
+      expect(selected.phasePredecessors?.length).toBe(1);
+      const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-06T00:00:00Z", timeZone: "UTC", limit: later ? 6 : 3,
+        alternativeChoices: { [selected.choice!.groupId]: selected.choice!.branchId } };
+      const clocks = later ? ["08:00", "08:00", "12:00", "16:00", "20:00", "20:00"] : ["08:00", "09:00", "20:00"];
+      for (const input of [course, save(parsed.fhir), save(parsed.fhirNext)]) {
+        expect(nextDueDoses(input, query)).toEqual(clocks.map(clock => "2026-12-06T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(later ? 6 : 4);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.renderedInstruction).toBe(source);
+      }
+    }
+  });
+});
