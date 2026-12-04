@@ -24,7 +24,7 @@ import {
   EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation, AdviceArgumentRole, AdviceForce, AdvicePolarity, type CanonicalInstructionGraph, parseInstructionActions, realizeInstructionGraph, cloneBodySiteSpatialRelation
 } from "../src/index";
 import {
-  canonicalFromFhir, canonicalToFhir, parserStateFromFhir, BODY_SITE_RESTRICTION_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL, getTimingClocks,
+  canonicalFromFhir, canonicalToFhir, parserStateFromFhir, BODY_SITE_RESTRICTION_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL, getTimingClocks,
   toFhir as parserStateToFhir, getAdministrationOffsetMinutes, ADMINISTRATION_OFFSET_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   buildInfusionCarrierMaterialStructureDefinition, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL
 } from "../src/fhir";
@@ -11059,10 +11059,22 @@ describe("EC review explicit unknown frequency", () => {
   const base = (): FhirR6Dosage => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
     timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Day, _frequency: unknown } } });
   const save = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
-  it("preserves a supplied unknown frequency without applying the omitted-frequency daily default", () => {
-    const row = base(), input: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+  it.each(["no window", "clock window", "event window"] as const)(
+    "preserves a supplied unknown frequency without applying the omitted-frequency daily default (%s)", kind => {
+    const row = base();
+    if (kind === "clock window") row.timing!.repeat!.extension = [{ url: TIMING_CLOCK_WINDOW_EXTENSION_URL, extension: [
+      { url: "start", valueTime: "08:00:00" }, { url: "end", valueTime: "10:00:00" }, { url: "endInclusive", valueBoolean: true }
+    ] }];
+    if (kind === "event window") row.timing!.repeat!.extension = [{ url: TIMING_EVENT_WINDOW_EXTENSION_URL, extension: [
+      { url: "start", valueCode: EventTiming.Breakfast }, { url: "end", valueCode: EventTiming.Dinner }
+    ] }];
+    const input: FhirR6DosageInstruction = { step: [{ component: [row] }] };
     const before = JSON.stringify(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
     expect(native.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ frequencyUnresolved: true, period: 1, periodUnit: "d" });
+    if (kind === "clock window") expect(native.stages[0].administrations[0].schedule?.recurrence?.clockWindow)
+      .toEqual({ start: "08:00:00", end: "10:00:00", endInclusive: true });
+    if (kind === "event window") expect(native.stages[0].administrations[0].schedule?.recurrence?.eventWindow)
+      .toEqual({ start: EventTiming.Breakfast, end: EventTiming.Dinner });
     expect(projected.fhir[0].timing?.repeat?._frequency).toEqual(unknown);
     expect(projected.fhirNext.step![0].component![0].timing?.repeat?._frequency).toEqual(unknown);
     for (const view of [row as FhirDosage, input, native, save(projected.fhir), save(projected.fhirNext)]) {

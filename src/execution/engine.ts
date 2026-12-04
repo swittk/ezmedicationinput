@@ -1476,7 +1476,7 @@ function resolveFrequencyCadence(
 function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDueDoseConfig): CanonicalRecurrence | undefined {
   let repeat = timing?.recurrence;
   if (repeat?.frequencyUnresolved && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
-      !repeat.clocks?.length && !repeat.anchors?.length && !repeat.clockWindow && !repeat.eventWindow &&
+      !repeat.clocks?.length && !repeat.anchors?.length &&
       !repeat.activityTiming?.length && !timing?.explicitEvents?.length) {
     const coding = executionTimingCoding(timing!);
     if (!isRegisteredTimingCoding(coding) &&
