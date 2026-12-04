@@ -667,11 +667,15 @@ function sameEventWindow(
 
 type CycleConstraint = NonNullable<HpsgScheduleFeature["cycleDayConstraint"]>;
 
+function sameCycleCoding(left: NonNullable<CycleConstraint["cycleConcept"]>, right: NonNullable<CycleConstraint["cycleConcept"]>): boolean {
+  return left.system === right.system && left.code === right.code && sameOptionalScalar(left.version, right.version);
+}
+
 function mergeCycleConstraints(left: CycleConstraint, right: CycleConstraint): CycleConstraint | undefined {
   if (equalStructuredValues(left, right)) return left;
   const domain = left.cycleConcept, otherDomain = right.cycleConcept;
-  if (!domain || !otherDomain || domain.system !== otherDomain.system || domain.code !== otherDomain.code ||
-      !sameOptionalScalar(domain.version, otherDomain.version) ||
+  if (!domain || !otherDomain || !sameCycleCoding(domain, otherDomain) ||
+      left.dayOneEvent && right.dayOneEvent && !sameCycleCoding(left.dayOneEvent, right.dayOneEvent) ||
       !sameOptionalScalar(left.startDay, right.startDay) ||
       !sameOptionalScalar(left.maxTreatmentDays, right.maxTreatmentDays) ||
       !sameOptionalScalar(left.periodDays, right.periodDays) ||
@@ -680,13 +684,16 @@ function mergeCycleConstraints(left: CycleConstraint, right: CycleConstraint): C
       left.days.length && right.days.length && !equalStructuredValues(left.days, right.days)) return undefined;
   const unresolved = "missing-or-unresolved-cycle-anchor";
   if (left.reason !== right.reason && left.reason !== unresolved && right.reason !== unresolved) return undefined;
-  const primary = left.days.length || left.startDay !== undefined || !right.days.length && right.startDay === undefined
-    ? left : right;
+  const leftOrdinal = left.days.length > 0 || left.startDay !== undefined;
+  const rightOrdinal = right.days.length > 0 || right.startDay !== undefined;
+  const primary = leftOrdinal || !rightOrdinal && (!left.dayOneEvent || right.dayOneEvent) ? left : right;
   return {
     ...primary,
     days: left.days.length ? left.days : right.days,
     startDay: left.startDay ?? right.startDay,
     maxTreatmentDays: left.maxTreatmentDays ?? right.maxTreatmentDays,
+    dayOneEvent: left.dayOneEvent ?? right.dayOneEvent,
+    dayOneSourceText: left.dayOneSourceText ?? right.dayOneSourceText,
     periodDays: left.periodDays ?? right.periodDays,
     cycles: left.cycles ?? right.cycles,
     anchor: left.anchor ?? right.anchor,

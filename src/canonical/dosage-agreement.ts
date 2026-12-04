@@ -180,9 +180,13 @@ function sameCycleDays(left: CanonicalAdministration["cycleDays"], right: Canoni
   return equivalent(left, right, (a, b) => {
     const domain = a.cycleConcept, other = b.cycleConcept;
     if (!domain?.system || !domain.code || !other?.system || !other.code) return equalStructuredValues(a, b);
+    const matchingDayOne = equivalent(a.dayOneEvent, b.dayOneEvent, (first, second) =>
+      first.system === second.system && first.code === second.code && first.version === second.version &&
+      (Boolean(first.system && first.code) || equalStructuredValues(first, second)));
     return domain.system === other.system && domain.code === other.code && domain.version === other.version &&
       sameSet(a.days, b.days) && a.periodDays === b.periodDays && a.cycles === b.cycles && a.anchor === b.anchor &&
-      a.startDay === b.startDay && a.maxTreatmentDays === b.maxTreatmentDays && a.reason === b.reason;
+      a.startDay === b.startDay && a.maxTreatmentDays === b.maxTreatmentDays && a.reason === b.reason &&
+      matchingDayOne && (Boolean(a.dayOneEvent?.system && a.dayOneEvent?.code) || a.dayOneSourceText === b.dayOneSourceText);
   });
 }
 

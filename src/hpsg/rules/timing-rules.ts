@@ -4209,6 +4209,7 @@ export interface CycleSchedule {
   cycleConcept?: FhirCoding;
   startDay?: number;
   maxTreatmentDays?: number;
+  dayOneEvent?: FhirCoding;
   kind?: 'calendar-days' | 'recurring-on-off';
   onDuration?: FhirQuantity;
   offDuration?: FhirQuantity;
@@ -4319,6 +4320,26 @@ export function recognizeCycles(
       ...(count ? { repeatCount: cycles } : {}),
       periodDays, anchor: anchor?.isoDate, events, error });
   }
+  if (result.length && cycle.dayOneDefinitions) for (const definition of cycle.dayOneDefinitions) {
+    const pattern = new RegExp(definition.frame, "giu");
+    let match = pattern.exec(input);
+    if (!match) continue;
+    const domainDefinition = resolveMedicationInstructionConcept(definition.cycleConceptId, options);
+    const domain = domainDefinition && medicationInstructionConceptCodings(domainDefinition)[0];
+    if (!domain || !result.some(member => member.error && !member.dayOneEvent &&
+        member.cycleConcept?.system === domain.system && member.cycleConcept?.code === domain.code)) continue;
+    const eventDefinition = resolveMedicationInstructionConcept(definition.eventConceptId, options);
+    const dayOneEvent = eventDefinition && medicationInstructionConceptCodings(eventDefinition)[0];
+    if (!dayOneEvent) continue;
+    // The definition is an independent daughter of the selected named cycle.
+    // An occurrence date still needs its own authored anchor.
+    for (; match; match = pattern.exec(input)) {
+      const start = match.index;
+      result.push({ kind: "calendar-days", start, end: start + match[0].length, sourceText: match[0],
+        days: [], cycles: 1, events: [], cycleConcept: domain, dayOneEvent,
+        error: "missing-or-unresolved-cycle-anchor" });
+    }
+  }
   return result.sort((left, right) => left.start - right.start || right.end - left.end);
 }
 const CYCLES_BY_CONTEXT = new WeakMap<HpsgClauseContext, CycleSchedule[]>();
@@ -4352,6 +4373,7 @@ export function cycleScheduleRule() {
             ...(cycle.cycleConcept ? { cycleConcept: cycle.cycleConcept } : {}),
             ...(cycle.startDay !== undefined ? { startDay: cycle.startDay } : {}),
             ...(cycle.maxTreatmentDays !== undefined ? { maxTreatmentDays: cycle.maxTreatmentDays } : {}),
+            ...(cycle.dayOneEvent ? { dayOneEvent: cycle.dayOneEvent, dayOneSourceText: cycle.sourceText } : {}),
             ...(cycle.periodDays !== undefined ? { periodDays: cycle.periodDays } : {}),
             ...(cycle.repeatCount !== undefined ? { cycles: cycle.repeatCount } : {}),
             ...(cycle.anchor ? { anchor: cycle.anchor } : {}),

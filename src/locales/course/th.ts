@@ -26,6 +26,7 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
 };
 export const THAI_COURSE: CourseLanguage = {
+  cycleDayOneDefinition: event => `นับ${event}เป็นวันที่ 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {
     const clauses: string[] = [];
     if (startDay !== undefined) clauses.push(`เริ่มวันที่ ${startDay} ของ${cycle}`);

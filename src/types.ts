@@ -2077,6 +2077,9 @@ export interface CanonicalCycleDayConstraint {
   startDay?: number;
   /** Maximum number of treatment days in one cycle. */
   maxTreatmentDays?: number;
+  /** Authored event defining day one. */
+  dayOneEvent?: FhirR6Coding;
+  dayOneSourceText?: string;
   periodDays?: number;
   cycles?: number;
   anchor?: string;

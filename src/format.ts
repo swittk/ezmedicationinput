@@ -762,18 +762,27 @@ export function formatNativeCanonicalClause(
     const coding = cycle.cycleConcept;
     const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
     const namedTiming = named && words.namedCycleTiming;
+    const event = cycle.dayOneEvent;
+    const dayOne = event?.code && getMedicationInstructionConcept(event.code, event.system);
+    const dayOneSource = cycle.dayOneSourceText?.trim();
+    const dayOneText = (dayOne && words.cycleDayOneDefinition?.(
+      localizedValue(dayOne.i18n, localization?.locale ?? "en") ?? dayOne.display)) || dayOneSource;
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
       clause.additionalInstructions?.some(instruction => instruction.text?.trim() === sourceQualifier);
-    if (namedTiming || !alreadyRealized) {
+    if (namedTiming || dayOneText || !alreadyRealized) {
       // Current typed cycle fields own display after a source disagreement.
       // Keep their old wording in source, including a duplicate advice entry,
       // but do not replay that entry alongside the edited cycle.
+      const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+      const dropDefinition = dayOneText && dayOneSource;
+      const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
+        const text = instruction.text?.trim();
+        return !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
+      }) : clause.additionalInstructions;
       const rendered = formatNativeCanonicalClause({ ...clause,
-        additionalInstructions: (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier
-          ? clause.additionalInstructions?.filter(instruction => instruction.text?.trim() !== retainedQualifier)
-          : clause.additionalInstructions,
+        additionalInstructions: instructions,
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
       }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote);
@@ -797,7 +806,9 @@ export function formatNativeCanonicalClause(
           qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);
       }
       qualifier ||= sourceQualifier;
-      return `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
+      const withCycle = !namedTiming && alreadyRealized ? rendered
+        : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
+      return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;
     }
   }
   const offset = clause.schedule?.administrationOffsetMinutes;

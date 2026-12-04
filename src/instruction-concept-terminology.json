@@ -10,6 +10,20 @@
       "aliases": ["menstrual cycle", "รอบเดือน", "รอบประจำเดือน"]
     },
     {
+      "code": "menstrual-cycle-onset-anchor",
+      "role": "activity",
+      "display": "the first day of menstruation",
+      "i18n": { "th": "วันแรกที่ประจำเดือนมา" },
+      "coding": { "system": "http://snomed.info/sct", "code": "769564007", "display": "Onset of menstrual cycle (qualifier value)" },
+      "aliases": [
+        "first day of menstruation",
+        "the first day of menstruation",
+        "first day of menstrual bleeding",
+        "วันแรกที่ประจำเดือนมา",
+        "วันแรกที่ประจำเดือนเริ่มมา"
+      ]
+    },
+    {
       "code": "doctor",
       "coding": {"system": "http://snomed.info/sct", "code": "158965000", "display": "Medical practitioner"},
       "role": "object",

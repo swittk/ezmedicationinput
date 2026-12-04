@@ -117,11 +117,15 @@ export function getCycleDayConstraint(dosage: FhirDosage | FhirR6Dosage): Canoni
   const cycleConcept = child("cycleConcept")?.valueCoding;
   const startDay = child("startDay")?.valueInteger;
   const maxTreatmentDays = child("maxTreatmentDays")?.valueInteger;
+  const dayOneEvent = child("dayOneEvent")?.valueCoding;
+  const dayOneSourceText = child("dayOneSource")?.valueString;
   return {
     days,
     ...(cycleConcept ? { cycleConcept } : {}),
     ...(startDay !== undefined ? { startDay } : {}),
     ...(maxTreatmentDays !== undefined ? { maxTreatmentDays } : {}),
+    ...(dayOneEvent ? { dayOneEvent } : {}),
+    ...(dayOneSourceText !== undefined ? { dayOneSourceText } : {}),
     ...(periodDays !== undefined ? { periodDays } : {}),
     ...(cycles !== undefined ? { cycles } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
@@ -144,6 +148,8 @@ export function cycleDayConstraintExtension(
       ...(constraint.cycleConcept ? [{ url: "cycleConcept", valueCoding: constraint.cycleConcept as FhirCoding }] : []),
       ...(constraint.startDay !== undefined ? [{ url: "startDay", valueInteger: constraint.startDay }] : []),
       ...(constraint.maxTreatmentDays !== undefined ? [{ url: "maxTreatmentDays", valueInteger: constraint.maxTreatmentDays }] : []),
+      ...(constraint.dayOneEvent ? [{ url: "dayOneEvent", valueCoding: constraint.dayOneEvent as FhirCoding }] : []),
+      ...(constraint.dayOneSourceText !== undefined ? [{ url: "dayOneSource", valueString: constraint.dayOneSourceText }] : []),
       ...(constraint.periodDays !== undefined ? [{ url: "periodDays", valueInteger: constraint.periodDays }] : []),
       ...(constraint.cycles !== undefined ? [{ url: "cycles", valueInteger: constraint.cycles }] : []),
       ...(constraint.anchor !== undefined ? [{ url: "anchor", valueString: constraint.anchor }] : []),
@@ -179,8 +185,8 @@ export function cycleDayConstraintExtension(
     // owns its slot when that scalar is newly supplied; otherwise keep it.
     const annotationOnly = (child.url === "periodDays" || child.url === "cycles" ||
       child.url === "startDay" || child.url === "maxTreatmentDays") && child.valueInteger === undefined ||
-      child.url === "cycleConcept" && child.valueCoding === undefined ||
-      (child.url === "anchor" || child.url === "source") && child.valueString === undefined ||
+      (child.url === "cycleConcept" || child.url === "dayOneEvent") && child.valueCoding === undefined ||
+      (child.url === "anchor" || child.url === "source" || child.url === "dayOneSource") && child.valueString === undefined ||
       child.url === "reason" && child.valueCode === undefined;
     if (child.url === "day" && typeof child.valueInteger !== "number" ||
         annotationOnly && (child.url === "source" && !constraint.sourceText ||
@@ -190,7 +196,8 @@ export function cycleDayConstraintExtension(
     }
     if (child.url !== "day" && child.url !== "periodDays" && child.url !== "cycles" &&
         child.url !== "anchor" && child.url !== "reason" && child.url !== "source" &&
-        child.url !== "cycleConcept" && child.url !== "startDay" && child.url !== "maxTreatmentDays") {
+        child.url !== "cycleConcept" && child.url !== "startDay" && child.url !== "maxTreatmentDays" &&
+        child.url !== "dayOneEvent" && child.url !== "dayOneSource") {
       children.push(child); continue;
     }
     const position = positions.get(child.url) ?? 0;

@@ -36,6 +36,7 @@ export interface MedicationConditionLexicalFeatures {
       dayPart?: string;
       identifyNamedCycle?(surface: string): { conceptId: string; startsOnDay?: boolean } | undefined;
       treatmentMaximum?: { cue: RegExp; frame: string };
+      dayOneDefinitions?: readonly { frame: string; cycleConceptId: string; eventConceptId: string }[];
     };
     cue: RegExp;
     /** Registration-derived views for whole-source search and token-origin admission. */
