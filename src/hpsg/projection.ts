@@ -98,7 +98,9 @@ function applySchedule(
     state.duration = schedule.duration;
   }
   if (schedule.durationMax !== undefined) {
-    state.durationMax = schedule.durationMax;
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    target.durationMax = schedule.durationMax;
+    if (schedule.durationMaxUnit !== undefined) target.durationMaxUnit = schedule.durationMaxUnit;
   }
   if (schedule.durationUnit !== undefined) {
     state.durationUnit = schedule.durationUnit;
@@ -697,6 +699,7 @@ export function projectHpsgSignToState(
       if (!hasCourseDurationEvidence && !nextDayCourseDuration) {
         delete target.duration;
         delete target.durationMax;
+        delete target.durationMaxUnit;
         delete target.durationUnit;
       }
     }

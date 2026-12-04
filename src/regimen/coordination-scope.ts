@@ -2505,6 +2505,7 @@ export function scopeTrailingSharedDuration(
       ...(current.schedule ?? {}),
       duration: duration.duration,
       durationMax: duration.durationMax,
+      ...(duration.durationMaxUnit && { durationMaxUnit: duration.durationMaxUnit }),
       durationUnit: duration.durationUnit
     };
     const donorStart = segments[index + 1].start - segments[index].start;

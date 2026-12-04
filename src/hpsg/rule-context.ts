@@ -502,21 +502,27 @@ export function clinicalDurationAt(
   return range ?? (pairedConnector ? undefined : lower);
 }
 
-/** Complete an already selected lower duration without reading it again. */
+/** Compare fixed elapsed measures without replacing the authored unit. */
+export function elapsedDurationInUnit(value: number, from: FhirPeriodUnit, to: FhirPeriodUnit): number | undefined {
+  if (from === to) return value;
+  const fromSeconds = FIXED_TIMING_PERIOD_SECONDS[from];
+  const toSeconds = FIXED_TIMING_PERIOD_SECONDS[to];
+  return fromSeconds && toSeconds ? value * fromSeconds / toSeconds : undefined;
+}
+
+/** Read the upper duration only. Compare compatible units and keep both authored endpoints. */
 export function clinicalDurationRangeAfter(
   context: QuantityLexicalContext, lower: ClinicalDurationMatch,
   unitForSurface = clinicalDurationUnit, pairedConnector?: string
-): ClinicalDurationMatch | undefined {
+) {
   const { value, unit, unitSurface, end } = lower;
   if (lower.comparator || lower.range || !quantityTokenAvailable(context, end)) return undefined;
   const connector = normalizeTokenLower(context.tokens[end]);
   if (pairedConnector ? connector !== pairedConnector : !RANGE_CONNECTORS.has(connector)) return undefined;
   const upper = clinicalDurationAt(context, end + 1, false, unitForSurface);
-  const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
-  const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
-  const maximum = upper && (upper.unit === unit ? upper.value :
-    lowerSeconds && upperSeconds ? upper.value * upperSeconds / lowerSeconds : undefined);
-  if (!upper || upper.comparator || maximum === undefined || maximum < value) return undefined;
+  if (!upper || upper.comparator) return undefined;
+  const maximum = elapsedDurationInUnit(upper.value, upper.unit, unit);
+  if (maximum === undefined || maximum < value) return undefined;
   return { value, maximum, unit, unitSurface,
     range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
 }

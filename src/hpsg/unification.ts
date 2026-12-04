@@ -686,6 +686,7 @@ function mergeSchedule(
     !sameOptionalScalar(left.duration, right.duration) ||
     !sameOptionalScalar(left.durationMax, right.durationMax) ||
     !sameOptionalScalar(left.durationUnit, right.durationUnit) ||
+    !sameOptionalScalar(left.durationMaxUnit, right.durationMaxUnit) ||
     !sameOptionalScalar(left.administrationDuration, right.administrationDuration) ||
     !sameOptionalScalar(left.administrationDurationMax, right.administrationDurationMax) ||
     !sameOptionalScalar(left.administrationDurationComparator, right.administrationDurationComparator) ||
@@ -730,6 +731,7 @@ function mergeSchedule(
     duration: mergeOptionalScalar(left.duration, right.duration),
     durationMax: mergeOptionalScalar(left.durationMax, right.durationMax),
     durationUnit: mergeOptionalScalar(left.durationUnit, right.durationUnit),
+    durationMaxUnit: mergeOptionalScalar(left.durationMaxUnit, right.durationMaxUnit),
     administrationDuration: mergeOptionalScalar(left.administrationDuration, right.administrationDuration),
     administrationDurationMax: mergeOptionalScalar(left.administrationDurationMax, right.administrationDurationMax),
     administrationDurationComparator: mergeOptionalScalar(left.administrationDurationComparator, right.administrationDurationComparator),
@@ -1374,7 +1376,7 @@ function fixedClockEventAdjunctSynsem(
     // administration: the duration in "at 07:00 for 7 days before meals".
     // Their existing typed evidence must own every non-separator token.
     const allowed = new Set<number>();
-    const fields = ["boundsDuration", "duration", "durationMax", "durationUnit", "frequency", "frequencyMax", "period", "periodMax", "periodUnit", "count", "countMax"];
+    const fields = ["boundsDuration", "duration", "durationMax", "durationUnit", "durationMaxUnit", "frequency", "frequencyMax", "period", "periodMax", "periodUnit", "count", "countMax"];
     for (const sign of [clockSign, mealSign]) {
       for (const evidence of sign.evidence) {
         if (!evidence.scheduleFields?.length ||

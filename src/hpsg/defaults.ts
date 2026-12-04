@@ -17,10 +17,10 @@ import {
 } from "../unit-lexicon";
 import { normalizeDosageForm } from "../context";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { clinicalDurationAt } from "./rule-context";
+import { clinicalDurationAt, elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule, hasRecurringSchedule } from "./projection";
 import { resolveActionRelationSurface } from "../relation-terminology";
-import { NEXT_DAY_ONSET_RULE } from "./lexical-classes";
+import { NEXT_DAY_ONSET_RULE, PAIRED_REPEATED_DURATION_RULE } from "./lexical-classes";
 
 export interface HpsgDefaultConstraintDeps {
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
@@ -522,7 +522,7 @@ function durationFollowsRecurrence(state: ParserState, start: number): boolean {
   const schedule = state.primaryClause.schedule;
   if (!schedule) return false;
   const recurrence: CanonicalScheduleExpr = { ...schedule,
-    duration: undefined, durationMax: undefined, durationUnit: undefined };
+    duration: undefined, durationMax: undefined, durationUnit: undefined, durationMaxUnit: undefined };
   if (!hasRecurringAdministrationSchedule(recurrence)) return false;
   return state.primaryClause.evidence.some(item => {
     // A weekday selector carries its own default weekly cadence; it locates
@@ -555,6 +555,7 @@ export function applyAdministrationDurationSemantics(
   let doseEnd = -1;
   let durationSpan: { start: number; end: number } | undefined;
   let durationSpanCount = 0;
+  let pairedDuration = false;
   let intervalSpan: { start: number; end: number } | undefined;
   let intervalSpanCount = 0;
   let intervalOwnsTreatmentOrigin = false;
@@ -567,6 +568,7 @@ export function applyAdministrationDurationSemantics(
       for (const span of item.spans) if (span.end > doseEnd) doseEnd = span.end;
     } else if ((item.scheduleFields?.indexOf("duration") ?? -1) >= 0 &&
                (item.scheduleFields?.indexOf("durationUnit") ?? -1) >= 0) {
+      pairedDuration = item.rule === PAIRED_REPEATED_DURATION_RULE;
       for (const span of item.spans) {
         durationSpan = span;
         durationSpanCount += 1;
@@ -619,17 +621,30 @@ export function applyAdministrationDurationSemantics(
     schedule.administrationDurationUnit = FhirPeriodUnit.Minute;
     delete schedule.administrationOffsetMinutes;
   } else {
-    if (!ownedDuration) return;
+    if (!ownedDuration || !schedule.durationUnit) return;
     schedule.administrationDuration = schedule.duration;
-    schedule.administrationDurationMax = schedule.durationMax;
     schedule.administrationDurationUnit = schedule.durationUnit;
     schedule.administrationDurationComparator = schedule.durationComparator;
+    if ((schedule.durationMaxUnit || pairedDuration) && schedule.durationMax !== undefined) {
+      const upperUnit = schedule.durationMaxUnit ?? schedule.durationUnit;
+      schedule.administrationDurationRange = {
+        low: { value: schedule.duration, unit: schedule.durationUnit },
+        high: { value: schedule.durationMax, unit: upperUnit },
+      };
+      if (pairedDuration) schedule.administrationDurationMax =
+        elapsedDurationInUnit(schedule.durationMax, upperUnit, schedule.durationUnit);
+    } else {
+      schedule.administrationDurationMax = schedule.durationMax;
+    }
     delete schedule.durationComparator;
     delete schedule.duration;
     delete schedule.durationMax;
+    delete schedule.durationMaxUnit;
     delete schedule.durationUnit;
   }
-  if ((state.primaryClause.dose || state.primaryClause.clinicalQuantity) &&
+  // A paired range selected by the method already licensed one run even
+  // without a measured amount. A paired course makes no such contribution.
+  if ((state.primaryClause.dose || state.primaryClause.clinicalQuantity || ownedDuration && pairedDuration) &&
       !hasRecurringAdministrationSchedule(schedule) && !state.asNeeded &&
       !state.primaryClause.evidence.some(item => item.rule === NEXT_DAY_ONSET_RULE) &&
       schedule.timingReference !== "previous" &&

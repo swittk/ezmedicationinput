@@ -660,6 +660,7 @@ export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
 /** Typed derivation identity shared by lexical timing and phase composition. */
 export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";
 export const NEXT_DAY_ONSET_RULE = "hpsg.lex.schedule.nextDay.onset";
+export const PAIRED_REPEATED_DURATION_RULE = "hpsg.lex.schedule.duration.pairedRepeated";
 export function isNextDayScheduleRule(rule: string): boolean {
   return rule === NEXT_DAY_SCHEDULE_RULE || rule === NEXT_DAY_ONSET_RULE;
 }

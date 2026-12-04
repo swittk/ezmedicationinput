@@ -94,6 +94,7 @@ import {
   MAXIMUM_COUNT_LEAD_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
   OCCURRENCE_COUNT_MODIFIERS,
+  PAIRED_REPEATED_DURATION_RULE,
   RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS,
   SCHEDULE_UNIT_SEPARATOR_TOKENS,
@@ -3213,11 +3214,15 @@ export function durationNominalAt(
   const marked = COUNT_MARKER_TOKENS.has(lower);
   const make = (
     end: number, value: number | undefined, unit: FhirPeriodUnit | undefined,
-    rule: string, score: number, maximum?: number
+    rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit }
   ): HpsgSign | undefined => {
     if (end > limit) return undefined;
     const schedule = buildDurationScheduleFeature(value, unit, maximum);
     if (!schedule) return undefined;
+    if (upper && (upper.unit !== unit || rule === PAIRED_REPEATED_DURATION_RULE)) {
+      schedule.durationMax = upper.value;
+      if (upper.unit !== unit) schedule.durationMaxUnit = upper.unit;
+    }
     return lexicalSign({
       type: "schedule-sign", rule, tokens: tokens.slice(start, end),
       synsem: { head: { schedule: {
@@ -3288,6 +3293,16 @@ export function durationNominalAt(
   const ranged = following?.range ? undefined : doseRangeNumberAt(tokens, cursor, limit, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   const range = following?.range ?? ranged?.range;
+  const pairedConnector = headed && !range && RANGE_HEAD_CONNECTORS.get(valueWord);
+  if (pairedConnector) {
+    // The shared-unit reading has no connector after its lower number when
+    // that endpoint has its own unit. Select the two complete measures.
+    const context = { tokens, limit };
+    const firstDuration = clinicalDurationAt(context, cursor + 1, false, courseDurationUnit);
+    const complete = firstDuration && clinicalDurationRangeAfter(context, firstDuration, courseDurationUnit, pairedConnector);
+    return complete && make(complete.end, complete.value, complete.unit,
+      PAIRED_REPEATED_DURATION_RULE, 8 + complete.end - cursor, complete.maximum, complete.range.high);
+  }
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
@@ -3307,16 +3322,17 @@ export function durationNominalAt(
   const score = hasModifier ? 18 + cursor + 1 - start : headed || marked ? 8 : 7;
   // A repeated-unit range is one duration nominal. Its existing selecting
   // construction still decides course versus administration scope.
-  const rangeConnector = tokens[cursor + 1];
-  if (unit && value !== undefined && !range && rangeConnector &&
+  const end = cursor + 1;
+  const rangeConnector = tokens[end];
+  if (unit && value !== undefined && !range && end < limit && rangeConnector &&
       RANGE_CONNECTORS.has(normalizeTokenLower(rangeConnector))) {
     const complete = clinicalDurationRangeAfter({ tokens, limit }, {
-      value, unit, unitSurface: normalizeTokenLower(unitToken), end: cursor + 1
+      value, unit, unitSurface: normalizeTokenLower(unitToken), end
     }, courseDurationUnit);
     if (complete) return make(complete.end, complete.value, complete.unit,
-      rule, score + complete.end - cursor - 1, complete.maximum);
+      rule, score + complete.end - end, complete.maximum, complete.range.high);
   }
-  return make(cursor + 1, value, unit, rule, score, range?.high);
+  return make(end, value, unit, rule, score, range?.high);
 }
 
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
