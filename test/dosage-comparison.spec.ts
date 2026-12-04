@@ -329,3 +329,67 @@ describe("public dosage comparison", () => {
     expectResult({}, {}, "indeterminate");
   });
 });
+
+describe("PR15 comparator retained meaning", () => {
+  it("lets a later aligned dose difference take precedence over unpaired advice", () => {
+    const course = (second: number, instruction: string): FhirR6DosageInstruction => ({ step: [
+      { component: [{ ...dose(1, "mg"), patientInstruction: instruction }] },
+      { component: [dose(second, "mg")] }
+    ] });
+    const left = course(2, "Use the blue cup"), right = course(3, "Use the green cup");
+    const before = [JSON.stringify(left), JSON.stringify(right)];
+    for (const [a, b] of [[left, right], [importCanonicalCourse(left), importCanonicalCourse(right)]] as
+        [DosageComparisonInput, DosageComparisonInput][]) {
+      const result = compareDosages(a, b);
+      expect(result.status).toBe("different");
+      expect(result.differences).toEqual(expect.arrayContaining([
+        expect.objectContaining({ path: "stages[0].administrations[0].patientInstruction", reason: "unpaired-text" }),
+        expect.objectContaining({ path: "stages[1].administrations[0].amounts", reason: "different-meaning" })
+      ]));
+      expect(areDosagesEquivalent(a, b)).toBe(false);
+    }
+    const unresolved = course(2, "Use the green cup");
+    expectResult(left, unresolved, "indeterminate");
+    expectResult(left, fresh(left), "equivalent");
+    expect(combineMultilingualDosages({ en: left, th: right })).toMatchObject({
+      ok: false, conflicts: [
+        { path: "stages[0].administrations[0].patientInstruction", reason: "unpaired-text" }
+      ]
+    });
+    expect([JSON.stringify(left), JSON.stringify(right)]).toEqual(before);
+  });
+
+  it("keeps primitive clock annotations paired while Permissive reorders clock items", () => {
+    const annotation = { extension: [{ url: "https://example.org/clock-note", valueString: "before breakfast" }] };
+    const left: FhirDosage = { ...dose(), timing: { repeat: {
+      timeOfDay: ["09:00:00", "17:00:00"], _timeOfDay: [annotation, null]
+    } } };
+    const moved = fresh(left);
+    moved.timing!.repeat!.timeOfDay!.reverse();
+    const paired = fresh(moved);
+    paired.timing!.repeat!._timeOfDay!.reverse();
+    const snapshot = [JSON.stringify(left), JSON.stringify(moved), JSON.stringify(paired)];
+    for (const [right, expected] of [[moved, "different"], [paired, "equivalent"]] as const) {
+      expect(compareDosages(left, right, { mode: "permissive" }).status).toBe(expected);
+      expect(areDosagesEquivalent(left, right, { mode: "permissive" })).toBe(expected === "equivalent");
+    }
+    expect(compareDosages(left, paired, { mode: "structural" }).status).toBe("different");
+    const missing = fresh(left);
+    missing.timing!.repeat!._timeOfDay!.pop();
+    expect(compareDosages(left, missing, { mode: "permissive" }).status).toBe("equivalent");
+    expect(areDosagesEquivalent(left, missing, { mode: "permissive" })).toBe(true);
+    const plain = fresh(left), nullCompanions = fresh(left);
+    delete plain.timing!.repeat!._timeOfDay;
+    nullCompanions.timing!.repeat!._timeOfDay = [null, null];
+    expect(compareDosages(plain, nullCompanions, { mode: "permissive" }).status).toBe("equivalent");
+    const opaque: FhirDosage = { ...dose(), extension: [{
+      url: "https://example.org/retained-dosage", valueDosage: left
+    }] };
+    const opaqueReordered: FhirDosage = { ...dose(), extension: [{
+      url: "https://example.org/retained-dosage", valueDosage: paired
+    }] };
+    expect(compareDosages(opaque, opaqueReordered, { mode: "permissive" }).status).toBe("different");
+    expect(areDosagesEquivalent(opaque, opaqueReordered, { mode: "permissive" })).toBe(false);
+    expect([JSON.stringify(left), JSON.stringify(moved), JSON.stringify(paired)]).toEqual(snapshot);
+  });
+});
