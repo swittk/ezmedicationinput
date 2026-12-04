@@ -730,7 +730,22 @@ function numericSlashFractionDose(
   input: string, locale: string, options?: ParseOptions, whole?: LexToken
 ): LexToken[] | undefined {
   const divider = surface.original.indexOf("/");
-  if (divider < 1 || surface.original.indexOf("/", divider + 1) >= 0) return undefined;
+  if (divider < 1) return undefined;
+  if (surface.original.indexOf("/", divider + 1) >= 0) {
+    // A later slash may belong to the complete registered unit suffix.
+    // Keep the existing fraction reader and refuse a partial unit/clock tail.
+    const endpoint = splitNumericRangeEndpoint(surface.original.slice(divider + 1));
+    if (endpoint.length !== 2) return undefined;
+    const unitStart = surface.start + divider + 1 + endpoint[0].length;
+    const unit = buildToken(endpoint[1], [surface], input, unitStart, surface.end, true);
+    if (directDoseUnitAfter({ tokens: [unit], options }, 0)?.end !== 1) return undefined;
+    const original = surface.original.slice(0, unitStart - surface.start);
+    const fraction: LexToken[] = [];
+    pushTextToken(fraction, { ...surface, original, lower: original.toLowerCase(), end: unitStart }, input);
+    if (fraction.length !== 1 || !fraction[0].fractionNumeral) return undefined;
+    fraction.push(unit);
+    return fraction;
+  }
   const rawFraction = tokens[0]?.fractionNumeral;
   const fraction = rawFraction ? tokens : boundedLocaleTokens(buildToken(surface.original, [surface], input), input, locale);
   const number = fraction[0];
@@ -851,6 +866,10 @@ function tryNumericSlashToken(
 
   if (isSurfaceText(left) && left.original.includes("/")) {
     const parts = left.original.split("/");
+    if (parts.length > 2 && isNumericText(parts[0])) {
+      const fraction = numericSlashFractionDose(left, [], surfaces, index + 1, input, locale, options);
+      if (fraction) return { tokens: fraction, nextIndex: index + 1 };
+    }
     if (parts.length === 2 && parts[1] && /[-–—]/u.test(parts[1])) {
       const range = compactMixedRangeParts(left, parts[0], parts[1], preceding, surfaces, index, input, locale, options);
       if (range) return range;
@@ -934,7 +953,7 @@ function tryNumericSlashToken(
           break;
         }
       }
-      if (operand === parts.length - 2 && parts[operand + 1] && (explicitClockCount > 0 || !parts[0]) && /^\p{Nd}+$/u.test(part)) {
+      if (operand < parts.length - 1 && parts[operand + 1] && (explicitClockCount > 0 || !parts[0]) && /^\p{Nd}+$/u.test(part)) {
         const original = left.original.slice(start - left.start);
         const surface = { ...left, original, lower: original.toLowerCase(), start };
         const amountTokens: LexToken[] = [];

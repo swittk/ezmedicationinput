@@ -1133,3 +1133,40 @@ describe("complete registered Thai relation phrases", () => {
     for (const token of tokens) expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
   });
 });
+
+
+describe("PR16 fraction with a registered slash unit", () => {
+  it.each(["1/2mg/kg", "1/2 mg/kg"])("retains both timed weight-normalized doses in %s", suffix => {
+    const source = `Give 1 mg/kg at 08:00/${suffix} at 20:00`;
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "mg/kg" }, { value: 0.5, unit: "mg/kg" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "1/2")).toMatchObject({ kind: LexKind.Number, value: 0.5, fractionNumeral: true });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("retains an ordinary two-clock list beside the same registered unit", () => {
+    const source = "Give 1 mg/kg at 08:00/20:00";
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
+  });
+
+  it("requires the complete attached unit suffix before admitting a fraction", () => {
+    for (const suffix of ["mg/kgx", "mg/kg/20:00"]) {
+      const source = `Give 1 mg/kg at 08:00/1/2${suffix} at 20:00`;
+      const tokens = lexInput(source);
+      expect(tokens.some(token => token.kind === LexKind.Number && token.fractionNumeral && token.value === 0.5)).toBe(false);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    }
+  });
+});
