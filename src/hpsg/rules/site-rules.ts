@@ -233,7 +233,7 @@ function coordinationStartsAction(context: HpsgClauseContext, index: number): bo
   );
 }
 
-function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false): boolean {
+function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false, routePresent?: boolean): boolean {
   const lower = normalizeTokenLower(token);
   if (SITE_MULTIPLICITY_WORDS.has(lower)) {
     return false;
@@ -264,7 +264,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
   ) return true;
   // A registered route or dose unit owns its token unless the same surface is anatomical.
   // Resolve this ambiguity only for those candidates, using the site owner.
-  if ((!getRouteMeaning(token) && !context.options?.routeMap?.[lower] && !normalizeUnit(lower, context.options)) ||
+  if ((!(routePresent ?? Boolean(getRouteMeaning(token) || context.options?.routeMap?.[lower])) && !normalizeUnit(lower, context.options)) ||
       getPrimarySiteMeaningCandidate(token)) return false;
   const site = resolveBodySiteLexeme(lower, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
@@ -729,8 +729,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         break;
       }
       if (!selectedModifier && coordinationStartsAction(context, cursor)) break;
-      const governedRouteNominal = Boolean((getRouteMeaning(candidate) || context.options?.routeMap?.[candidateLower]) &&
-        bodySiteModifierHasLocativeGovernor(context.tokens, cursor));
+      const routePresent = Boolean(getRouteMeaning(candidate) || context.options?.routeMap?.[candidateLower]);
+      const governedRouteNominal = routePresent && bodySiteModifierHasLocativeGovernor(context.tokens, cursor);
       retainedRouteNominal ||= governedRouteNominal;
       const siteModifierCanBridgeBoundary = selectedModifier || governedRouteNominal || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
@@ -738,7 +738,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         isBodySiteNominalModifier(candidateLower)
       ) && anchoredModifierLeadsToResolvableSite(context, cursor);
       if (
-        (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor, relationCandidates)) &&
+        (siteBoundary(candidate, context, false, routePresent) || relationIntroducesNonSiteComplement(context, cursor, relationCandidates)) &&
         (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary) &&
         !(selectedModifier && candidateLower === ",")
       ) {
