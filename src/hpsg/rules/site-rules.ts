@@ -826,6 +826,12 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         !resolved?.spatialRelation?.targetCoding &&
         displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part)))) return signs;
     const displayText = abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
+    // A registered whole Site nominal can supply wording without inventing an
+    // anatomical code. Selected body-site/provider meaning keeps precedence.
+    const instructionSite = !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+      !resolved?.siteI18n && !resolved?.spatialRelation
+      ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
+    const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
     const canonical = resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
     const rawRange = rangeFromTokens(displayTokens);
     let range = rawRange;
@@ -862,7 +868,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               text: displayText,
               i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
                 ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
-                : resolved?.siteI18n ?? resolved?.definition?.i18n,
+                : resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
               source: "text",
               coding: resolved?.coding,
               spatialRelation: resolved?.spatialRelation,

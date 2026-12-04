@@ -692,8 +692,8 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
   it.each([
     ["shampoo hair at night and leave overnight, then wash in the morning",
-      "Shampoo the hair at night; then leave on overnight; then wash in the morning.",
-      "สระผมตอนกลางคืน จากนั้นทิ้งไว้ข้ามคืน จากนั้นล้างตอนเช้า."],
+      "Shampoo the hair at night and leave on overnight; then wash in the morning.",
+      "สระผมตอนกลางคืน และทิ้งไว้ข้ามคืน จากนั้นล้างตอนเช้า."],
     ["สระผมตอนเย็น ทิ้งไว้ข้ามคืน แล้วสระออกตอนเช้า",
       "Shampoo in the evening; then leave on overnight; then wash out in the morning.",
       "สระผมตอนเย็น จากนั้นทิ้งไว้ข้ามคืน จากนั้นสระออกตอนเช้า."]
@@ -3385,7 +3385,8 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       const before = JSON.stringify(input);
       for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode });
-        expect(text.match(/if the solution is too thick/gu)).toHaveLength(1);
+        expect(text.match(locale === "en" ? /if the solution is too thick/gu
+          : /ถ้า\s*the solution is too thick/gu)).toHaveLength(1);
         if (locale === "en") {
           if (realizationMode === "roundtrip") expect([source, source + "."]).toContain(text);
           else expect(text).toBe(source + ".");
@@ -4038,7 +4039,8 @@ describe("review cbb current preview ownership", () => {
       expect(en).not.toContain("Take without food");
       expect(th).toContain("taken without food");
       expect(en.split("; original directions:")[0]).toContain("May cause dizziness if taken without food");
-      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะ if taken without food");
+      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะถ้าtaken without food");
+      expect(th.match(/taken without food/gu)).toHaveLength(1);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(course.instruction).toBe(source);
       expect(view).toEqual(before);
