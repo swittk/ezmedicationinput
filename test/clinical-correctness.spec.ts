@@ -8702,8 +8702,10 @@ describe("fronted and state guards with advice alternatives", () => {
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: value === 50 ? 2 : 0, unit: "tab" });
       }
-      for (const locale of ["en", "th"])
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice);
+      for (const locale of ["en", "th"]) {
+        const followUp = fixture.advice === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : fixture.advice;
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(followUp);
+      }
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -8980,7 +8982,10 @@ describe("guarded withholding with coordinated follow-up", () => {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(preview).toBe(nativePreview.get(locale));
         expect(preview).not.toMatch(/;\s*(?:and|และ)\s*;/u);
-        if (fixture.follow) expect(preview.toLowerCase().split(fixture.follow)).toHaveLength(2);
+        if (fixture.follow) {
+          const followUp = fixture.follow === "พบแพทย์" ? (locale === "en" ? "consult a doctor" : "ปรึกษาแพทย์") : fixture.follow;
+          expect(preview.toLowerCase().split(followUp)).toHaveLength(2);
+        }
         if (locale === "th") expect(preview).not.toContain("กลั้น");
       }
       expect(course.instruction).toBe(fixture.source);
@@ -9489,8 +9494,9 @@ describe("negated medication withholding and independent follow-up", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).not.toMatch(/do not call clinic/iu); expect(th).not.toContain("ห้ามติดต่อclinic");
-      if (!fixture.call) for (const text of [en, th]) {
-        expect(text.split("พบแพทย์")).toHaveLength(2); expect(text).not.toContain("ห้ามพบแพทย์");
+      if (!fixture.call) {
+        expect(en.split("consult a doctor")).toHaveLength(2); expect(en).not.toContain("do not consult a doctor");
+        expect(th.split("ปรึกษาแพทย์")).toHaveLength(2); expect(th).not.toContain("ห้ามปรึกษาแพทย์");
       }
       previews.push({ en, th });
       for (const value of [50, 80]) {
@@ -9539,8 +9545,8 @@ describe("fronted timing with an independently retained procedural alternative",
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (fixture.advice) {
-        expect(en.toLocaleLowerCase("en").split(fixture.advice)).toHaveLength(2);
-        expect(th.split(fixture.advice)).toHaveLength(2);
+        expect(en.toLocaleLowerCase("en").split(fixture.advice === "พบแพทย์" ? "consult a doctor" : fixture.advice)).toHaveLength(2);
+        expect(th.split(fixture.advice === "พบแพทย์" ? "ปรึกษาแพทย์" : fixture.advice)).toHaveLength(2);
       }
       if (expectedEn !== undefined) { expect(en).toBe(expectedEn); expect(th).toBe(expectedTh); expect(due).toEqual(expectedDue); }
       else { expectedEn = en; expectedTh = th; expectedDue = due; }

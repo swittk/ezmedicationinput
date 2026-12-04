@@ -21,9 +21,11 @@ import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
 import { cloneExtensions, cloneI18nRecord, clonePrimitiveElement } from '../fhir-translations';
 import type {
+  AdviceArgument,
   AdviceFrame,
   CanonicalAdditionalInstructionExpr,
   CanonicalEvidence,
+  CanonicalInstructionCondition,
   CanonicalInstructionGraph,
   CanonicalLexicalCategory,
   CanonicalMethodExpr,
@@ -716,6 +718,28 @@ function shiftedRange(range: { start: number; end: number }, offset: number) {
   return { start: range.start + offset, end: range.end + offset };
 }
 
+/** Clone a selected argument in the recipient's coordinates, retaining its typed facts. */
+function cloneAdviceArgument<T extends AdviceArgument>(argument: T, offset: number): T {
+  return {
+    ...argument,
+    coding: argument.coding ? { ...argument.coding } : undefined,
+    codings: argument.codings?.map(coding => ({ ...coding })),
+    i18n: argument.i18n ? { ...argument.i18n } : undefined,
+    quantity: argument.quantity ? {
+      ...argument.quantity,
+      range: argument.quantity.range ? { ...argument.quantity.range } : undefined
+    } : undefined,
+    span: argument.span ? shiftedRange(argument.span, offset) : undefined
+  };
+}
+
+function cloneInstructionCondition(condition: CanonicalInstructionCondition, offset: number): CanonicalInstructionCondition {
+  if (!("operator" in condition)) return cloneAdviceArgument(condition, offset);
+  return condition.operator === "not"
+    ? { ...condition, operands: [cloneInstructionCondition(condition.operands[0], offset)] }
+    : { ...condition, operands: condition.operands.map(operand => cloneInstructionCondition(operand, offset)) };
+}
+
 function cloneAdviceFrame(frame: AdviceFrame, offset: number): AdviceFrame {
   // Clone the locale records without Object.entries/fromEntries (our output
   // target includes older mobile JavaScript engines).
@@ -742,17 +766,7 @@ function cloneAdviceFrame(frame: AdviceFrame, offset: number): AdviceFrame {
         role: part.role, coding: { ...part.coding }
       }))
     },
-    args: frame.args.map(argument => ({
-      ...argument,
-      coding: argument.coding ? { ...argument.coding } : undefined,
-      codings: argument.codings?.map(coding => ({ ...coding })),
-      i18n: argument.i18n ? { ...argument.i18n } : undefined,
-      quantity: argument.quantity ? {
-        ...argument.quantity,
-        range: argument.quantity.range ? { ...argument.quantity.range } : undefined
-      } : undefined,
-      span: argument.span ? shiftedRange(argument.span, offset) : undefined
-    })),
+    args: frame.args.map(argument => cloneAdviceArgument(argument, offset)),
     span: shiftedRange(frame.span, offset),
     coding: frame.coding ? { ...frame.coding } : undefined
   };
@@ -828,7 +842,9 @@ function inheritInstructionRelations(
       toActionIndex: indices.get(relation.toActionIndex)!,
       ...(relation.fromActionIndex !== undefined
         ? { fromActionIndex: indices.get(relation.fromActionIndex)! } : {}),
-      ...(relation.span ? { span: shiftedRange(relation.span, offset) } : {})
+      ...(relation.span ? { span: shiftedRange(relation.span, offset) } : {}),
+      ...(relation.condition ? { condition: cloneInstructionCondition(relation.condition, offset) } : {}),
+      ...(relation.conditionTiming ? { conditionTiming: cloneAdviceArgument(relation.conditionTiming, offset) } : {})
     });
   }
   graph.coverage = {

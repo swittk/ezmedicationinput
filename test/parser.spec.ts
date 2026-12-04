@@ -393,10 +393,17 @@ describe("parseSig core scenarios", () => {
     expect(result.fhir.timing?.repeat).toMatchObject({ count: 1 });
     expect(result.fhir.timing?.repeat?.frequency).toBeUndefined();
     expect(result.longText).toBe("Insert 1 tablet vaginally after menstruation ends once only.");
-    const relative = { relation: "after", activity: { text: "menstruation ends" } };
+    const relative = { relation: "after", activity: { text: "menstruation ends", i18n: { th: "ประจำเดือนหมด" },
+      coding: { system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+        code: "menstruation-end", display: "menstruation ends" } } };
     expect(result.meta.canonical.clauses[0].schedule?.activityTiming).toEqual([relative]);
-    expect(fromFhirDosage(toFhirR5Dosages(result.fhirNext)[0]).meta.canonical.clauses[0].schedule?.activityTiming)
-      .toMatchObject([relative]);
+    const freshR5 = toFhirR5Dosages(result.fhirNext)[0];
+    expect(fromFhirDosage(freshR5).meta.canonical.clauses[0].schedule?.activityTiming)
+      .toMatchObject([{ relation: relative.relation,
+        activity: { text: relative.activity.text, coding: relative.activity.coding } }]);
+    expect(formatSig(freshR5, "long", { locale: "th" })).toBe(
+      "สอดครั้งละ 1 เม็ด ทางช่องคลอด หลังประจำเดือนหมด ครั้งเดียว."
+    );
     expect(result.fhirNext.renderedInstruction).toBe("insert 1 tab pv once after menstruation ends");
   });
 

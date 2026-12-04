@@ -2631,7 +2631,9 @@ describe("rebased HPSG instruction scopes", () => {
     expect(scope).toEqual({
       kind: "if",
       span: { start: source.indexOf(antecedent), end: source.indexOf(antecedent) + antecedent.length },
-      target: { start: source.indexOf(consequent), end: source.indexOf(consequent) + consequent.length }
+      target: { start: source.indexOf(consequent), end: source.indexOf(consequent) + consequent.length },
+      condition: expect.objectContaining({ role: AdviceArgumentRole.Condition, conceptId: "missed-medication-dose",
+        span: { start: source.indexOf("you miss a dose"), end: source.indexOf("you miss a dose") + "you miss a dose".length } })
     });
     expect(source.slice(scope.span.start, scope.span.end)).toBe(antecedent);
     expect(source.slice(scope.target.start, scope.target.end)).toBe(consequent);
@@ -2947,7 +2949,7 @@ describe("independent clinical conditions and coded quantity meaning", () => {
     expect(predicate).toMatchObject({ kind: "state", name: "Nausea", expected: false });
     expect(evaluateMedicationCondition(predicate, { Nausea: false })).toBe(true);
     expect(evaluateMedicationCondition(predicate, { Nausea: true })).toBe(false);
-    expect(formatSig(input)).toContain("only if not Nausea");
+    expect(formatSig(input)).toContain("only if not nausea");
     expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition)
       .toEqual(input.step[0].component[0].condition);
   });
