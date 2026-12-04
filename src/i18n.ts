@@ -2056,6 +2056,10 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinary
   const phrases = reasons
     .map((reason) => {
       const text = translatePrnReasonThai(reason, sharedSite)?.trim();
+      // A code-only onset reason still contributes a PRN alternative.
+      // Keep its missing label visible without inventing a symptom.
+      if (!text && ordinaryLead !== undefined && reason.triggerPhase === "onset")
+        return `${ordinaryLead}จำเป็น (โปรดทบทวนเหตุผลเมื่อเริ่มอาการ)`;
       return text && ordinaryLead !== undefined
         ? `${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
     })
