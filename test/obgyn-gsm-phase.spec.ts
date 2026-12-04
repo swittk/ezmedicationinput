@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 import { AdviceModality, AdvicePolarity, AdviceRelation } from "../src/types";
 
 const phases = "เหน็บยา 1 เม็ด ทางช่องคลอด ก่อนนอนทุกวัน 14 วัน หลังจากนั้นเหน็บสัปดาห์ละ 2 ครั้ง วันจันทร์และพฤหัสบดี";
@@ -114,6 +114,69 @@ describe("original English insertion phases with independent safety advice", () 
       expect(due.some(value => value.startsWith("2027-01-21"))).toBe(true);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(course)).toBe(before);
+    }
+  });
+});
+
+describe("a bedtime qualifier selects one nightly occurrence", () => {
+  const query = {
+    from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+    timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", NIGHT: "20:00", HS: "22:00" }, limit: 40
+  };
+  const loadingTimes = Array.from({ length: 14 }, (_, index) =>
+    `2026-12-${String(7 + index).padStart(2, "0")}T22:00:00+07:00`);
+
+  it.each([
+    "เหน็บยา 1 เม็ด ทางช่องคลอดทุกคืนก่อนนอน 14 วัน",
+    "Insert 1 tablet vaginally every night at bedtime for 14 days",
+    "เหน็บยา 1 เม็ด ทางช่องคลอดวันละครั้งก่อนนอน 14 วัน"
+  ])("keeps one bedtime dose per day in %s", source => {
+    for (const course of courses(source)) {
+      const before = JSON.stringify(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect.soft(members[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      const due = nextDueDosesDetailed(course, query);
+      expect.soft(due.map(dose => dose.time)).toEqual(loadingTimes);
+      expect(due.every(dose => dose.administration.amounts?.[0].quantity?.value === 1)).toBe(true);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(course)).toBe(before);
+    }
+  });
+
+  it.each([
+    "Insert 1 tablet vaginally every night at bedtime for 14 days then twice weekly on Tuesday and Friday.",
+    "เหน็บยา 1 เม็ด ทางช่องคลอดทุกคืนก่อนนอนเป็นเวลา 2 สัปดาห์ จากนั้นเหน็บสัปดาห์ละ 2 ครั้ง วันอังคารและวันศุกร์ หากลืมเหน็บยาไม่ต้องเพิ่มขนาดยาเป็นสองเท่า."
+  ])("inherits the selected bedtime into the maintenance phase in %s", source => {
+    for (const course of courses(source)) {
+      expect(course.stages).toHaveLength(2);
+      for (const stage of course.stages) {
+        expect(stage.administrations).toHaveLength(1);
+        expect(stage.administrations[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect.soft(stage.administrations[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      }
+      expect(course.stages[1].administrations[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "wk", dayOfWeek: ["tue", "fri"]
+      });
+      expect.soft(nextDueDoses(course, { ...query, limit: 18 })).toEqual([
+        ...loadingTimes, "2026-12-22T22:00:00+07:00", "2026-12-25T22:00:00+07:00",
+        "2026-12-29T22:00:00+07:00", "2027-01-01T22:00:00+07:00"
+      ]);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet every night and at bedtime for 2 days", anchors: ["NIGHT", "HS"], clocks: ["20:00", "22:00"] },
+    { source: "Take 1 tablet in the morning, at night and at bedtime for 2 days", anchors: ["MORN", "NIGHT", "HS"], clocks: ["08:00", "20:00", "22:00"] }
+  ])("retains genuinely coordinated event occurrences in $source", ({ source, anchors, clocks }) => {
+    for (const course of courses(source)) {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(anchors);
+      expect(nextDueDoses(course, query)).toEqual([7, 8].flatMap(day =>
+        clocks.map(clock => `2026-12-0${day}T${clock}:00+07:00`)));
     }
   });
 });

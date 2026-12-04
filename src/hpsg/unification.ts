@@ -1340,6 +1340,39 @@ function refinedDefaultCadenceSynsem(
   };
 }
 
+/** Bedtime qualifies an adjacent night event within one administration.
+ * Coordinated anchors and separately quantified heads retain their occurrences. */
+function bedtimeDaypartAdjunctSynsem(
+  nightSign: HpsgSign, bedtimeSign: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const night = nightSign.synsem.head.schedule, bedtime = bedtimeSign.synsem.head.schedule;
+  if (night?.when?.length !== 1 || night.when[0] !== EventTiming.Night ||
+      bedtime?.when?.length !== 1 || bedtime.when[0] !== EventTiming["Before Sleep"] ||
+      !context.sourceText || night.offset !== undefined ||
+      night.offsetMin !== undefined || night.offsetMax !== undefined ||
+      (nightSign.synsem.head.dose && bedtimeSign.synsem.head.dose)) return undefined;
+  const eventRange = (sign: HpsgSign) => {
+    const indices = new Set<number>();
+    for (const evidence of sign.evidence)
+      if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0)
+        for (const index of evidence.tokenIndices) indices.add(index);
+    let start = Infinity, end = -Infinity;
+    for (const token of sign.tokens) {
+      if (!indices.has(token.index)) continue;
+      start = Math.min(start, token.sourceStart);
+      end = Math.max(end, token.sourceEnd);
+    }
+    return { start, end };
+  };
+  const nightRange = eventRange(nightSign), bedtimeRange = eventRange(bedtimeSign);
+  if (nightRange.start === Infinity || bedtimeRange.start === Infinity) return undefined;
+  const start = nightRange.end <= bedtimeRange.start ? nightRange.end : bedtimeRange.end;
+  const end = nightRange.end <= bedtimeRange.start ? bedtimeRange.start : nightRange.start;
+  if (start > end || !/^\s*$/u.test(context.sourceText(start, end))) return undefined;
+  return { ...nightSign.synsem, head: { ...nightSign.synsem.head,
+    schedule: { ...night, when: undefined } } };
+}
+
 /** A meal relation or matching daypart qualifies the same fixed-clock administrations.
  * Explicit coordination or separate quantified heads retain their event union.
  * @param clockSign Daughter supplying exact clock anchors.
@@ -1545,9 +1578,9 @@ function scheduleRefinementSynsems(
   const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
   if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
     qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
-  const refinedLeft = refinedDefaultCadenceSynsem(left, right);
+  const refinedLeft = bedtimeDaypartAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
   if (refinedLeft) return { left: refinedLeft, right: right.synsem, refined: true };
-  const refinedRight = refinedDefaultCadenceSynsem(right, left);
+  const refinedRight = bedtimeDaypartAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
   if (refinedRight) return { left: left.synsem, right: refinedRight, refined: true };
   return { left: left.synsem, right: right.synsem, refined: false };
 }
