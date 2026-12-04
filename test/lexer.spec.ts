@@ -1172,9 +1172,12 @@ describe("PR16 fraction with a registered slash unit", () => {
 });
 
 
-describe("PR16 dotted clock before a registered slash-unit dose", () => {
-  it.each(["20mg/kg", "20 mg/kg"])("preserves the clock and independent amount in %s", suffix => {
-    const source = `Give 1 mg/kg at 08.30/${suffix} at 20:00`;
+describe("PR16 registered clock before a slash-unit dose", () => {
+  it.each([
+    { clock: "08.30", suffix: "20mg/kg" }, { clock: "08.30", suffix: "20 mg/kg" },
+    { clock: "08:30", suffix: "20mg/kg" }, { clock: "08:30", suffix: "20 mg/kg" }
+  ])("preserves $clock and the independent amount in $suffix", ({ clock, suffix }) => {
+    const source = `Give 1 mg/kg at ${clock}/${suffix} at 20:00`;
     const parsed = parseClockRegressionSig(source);
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
@@ -1183,7 +1186,7 @@ describe("PR16 dotted clock before a registered slash-unit dose", () => {
       expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:30:00"], ["20:00:00"]]);
     }
     const tokens = lexInput(source);
-    expect(tokens.some(token => token.fractionNumeral && token.sourceText?.startsWith("08.30/"))).toBe(false);
+    expect(tokens.some(token => token.fractionNumeral && token.sourceText?.startsWith(clock + "/"))).toBe(false);
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
   });
 });

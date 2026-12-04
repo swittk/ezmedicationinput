@@ -866,7 +866,7 @@ function tryNumericSlashToken(
 
   if (isSurfaceText(left) && left.original.includes("/")) {
     const parts = left.original.split("/");
-    if (parts.length > 2 && isNumericText(parts[0])) {
+    if (parts.length > 2) {
       const first = { ...left, original: parts[0], lower: parts[0].toLowerCase(), end: left.start + parts[0].length };
       const clock = clockOperandBeforeNumericFold(first, preceding, input, locale);
       if (clock) {
@@ -880,7 +880,7 @@ function tryNumericSlashToken(
           return { tokens: [{ ...clock, kind: LexKind.TimeLike },
             buildToken("/", [left], input, first.end, first.end + 1, true), ...amount], nextIndex: index + 1 };
         }
-      } else {
+      } else if (isNumericText(parts[0])) {
         const fraction = numericSlashFractionDose(left, [], surfaces, index + 1, input, locale, options);
         if (fraction) return { tokens: fraction, nextIndex: index + 1 };
       }
