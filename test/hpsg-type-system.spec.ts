@@ -64,10 +64,15 @@ function firstLexicalMatch(
 describe("registered product method ownership", () => {
   it("preserves bare and punctuated methods when no available product nominal owns them", () => {
     const method = methodLexicalRule();
-    for (const source of ["Spray 1 puff twice daily", "nasal; Spray 1 puff twice daily"]) {
+    for (const [source, verb] of [
+      ["Spray 1 puff twice daily", "spray"],
+      ["nasal; Spray 1 puff twice daily", "spray"],
+      ["Do not use soap; shampoo daily", "shampoo"],
+      ["Do not use soap. shampoo daily", "shampoo"]
+    ]) {
       const context = clinicalRuleContext(source);
-      const spray = context.tokens.findIndex(token => token.lower === "spray");
-      expect(method.match(context, spray)[0]?.synsem.head.method?.verb).toBe("spray");
+      const head = context.tokens.findIndex(token => token.lower === verb);
+      expect(method.match(context, head)[0]?.synsem.head.method?.verb).toBe(verb);
     }
     const product = clinicalRuleContext("nasal spray 1 puff twice daily");
     expect(productLexicalRule().match(product, 0).some(sign => sign.synsem.head.route?.code === "46713006")).toBe(true);

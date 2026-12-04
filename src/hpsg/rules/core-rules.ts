@@ -342,7 +342,8 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A complete available product nominal owns its internal method-like word.
     // Punctuation or an already consumed daughter cannot establish that nominal.
     const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
-    if (productNominal && productRouteHint(normalizeTokenLower(productNominal[0]) + " " + verb)) return [];
+    const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
+    if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
     const headClass = sourceRangeAttachmentClass(context, first.sourceStart, token.sourceEnd);
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;
