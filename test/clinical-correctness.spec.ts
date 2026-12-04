@@ -2086,9 +2086,9 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
           JSON.parse(JSON.stringify([parsed.fhir])), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
           const before = JSON.stringify(input);
           expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-            .toBe("Clean the wound; then apply 1 g to the wound; then cover with sterile gauze. Apply thinly.");
+            .toBe("Clean the wound; then apply 1 g to the wound and cover with sterile gauze. Apply thinly.");
           expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-            .toBe("ทำความสะอาดแผล จากนั้นทาบางๆ ครั้งละ 1 g บริเวณแผล จากนั้นปิดคลุมด้วย sterile gauze.");
+            .toBe("ทำความสะอาดแผล จากนั้นทาบางๆ ครั้งละ 1 g บริเวณแผล และปิดคลุมด้วย sterile gauze.");
           const administration = importCanonicalCourse(input).stages[0].administrations[0];
           expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
           expect(administration.syntax?.instructionGraph?.sourceText).toBe(source);

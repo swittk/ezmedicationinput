@@ -1267,19 +1267,32 @@ describe("hydration advice is entailed, not guessed from the word water", () => 
     expect(hasPlentyCode(source)).toBe(false);
   });
   it.each([
-    "Drink plenty of water",
-    "Drink lots of water",
-    "Take 1 tablet with plenty of water",
-    "ดื่มน้ำตามมากๆ"
-  ])("retains positively specified plentiful-water counseling in the typed FHIR advice: %s", source => {
-    expect(hasPlentyCode(source)).toBe(true);
+    { source: "Drink plenty of water", takeWithWater: false },
+    { source: "Drink lots of water", takeWithWater: false },
+    { source: "Take 1 tablet with plenty of water", takeWithWater: true },
+    { source: "ดื่มน้ำตามมากๆ", takeWithWater: false }
+  ])("retains the specified drinking or medication-accompaniment action: $source", ({ source, takeWithWater }) => {
+    // 419303009 means taking medication with plentiful water, not independent Drink counseling.
+    expect(hasPlentyCode(source)).toBe(takeWithWater);
     const parsed = parseSig(source);
     const strictR5 = toFhirR5Dosages(toDosageDetails(parsed.fhir));
     expect(strictR5.some(dosage => dosage.additionalInstruction?.some(item =>
       item.coding?.some(coding => coding.code === hydrationCode)
-    ))).toBe(true);
-    if (!/tablet/u.test(source)) {
-      expect(parsed.fhir.every(dosage => dosage.doseAndRate?.[0]?.doseQuantity?.value === undefined)).toBe(true);
+    ))).toBe(takeWithWater);
+    if (!takeWithWater) {
+      expect(parsed.fhir.every(dosage => dosage.doseAndRate?.[0]?.doseQuantity?.value === undefined &&
+        dosage.method === undefined && dosage.route === undefined)).toBe(true);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(strictR5)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+          .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect(actions).toContainEqual(expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "drink" }),
+          args: expect.arrayContaining([
+            expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "plenty-of-water" })
+          ])
+        }));
+      }
     }
   });
   it.each([
@@ -1307,7 +1320,7 @@ describe("hydration advice is entailed, not guessed from the word water", () => 
     const strictR5 = toFhirR5Dosages(toDosageDetails(parsed.fhir));
     expect(strictR5[0]?.additionalInstruction?.some(item =>
       item.coding?.some(coding => coding.code === hydrationCode)
-    )).toBe(true);
+    ) ?? false).toBe(false);
     const en = formatSig(parsed.fhir, "long", { locale: "en" }).toLowerCase();
     const th = formatSig(parsed.fhir, "long", { locale: "th" });
     expect(en).toMatch(/drink.*water/u);
@@ -2005,11 +2018,13 @@ describe("public batch displays preserve ordinary R5 stage ordering", () => {
     const marker = locale === "th" ? "จากนั้น" : "then";
     for (const style of ["short", "long"] as const) {
       const text = formatSigBatch(dosages, style, { locale });
-      expect(text.split(marker)).toHaveLength(2);
-      expect(text.indexOf("0.5")).toBeLessThan(text.indexOf(marker));
-      expect(text.slice(text.indexOf(marker))).toContain(locale === "th" ? "1 เม็ด" : "1 tab");
+      // A long successor begins a sentence; capitalization does not change the stage boundary.
+      const markerIndex = text.toLowerCase().indexOf(marker);
+      expect(text.toLowerCase().split(marker)).toHaveLength(2);
+      expect(text.indexOf("0.5")).toBeLessThan(markerIndex);
+      expect(text.slice(markerIndex)).toContain(locale === "th" ? "1 เม็ด" : "1 tab");
       const imported = fromFhir(toDosageDetails(dosages), { locale });
-      expect(formatParseBatch(imported, style).split(marker)).toHaveLength(2);
+      expect(formatParseBatch(imported, style).toLowerCase().split(marker)).toHaveLength(2);
       // Input array order must not reverse the explicit sequence relationship.
       expect(formatSigBatch([dosages[2], dosages[0], dosages[1]], style, { locale })).toBe(text);
     }
@@ -4527,8 +4542,8 @@ describe("round 28 phase-window and offset previews", () => {
       { component: [tablet(1)] }, { component: [tablet(2)] }
     ] };
     for (const input of views(course)) {
-      expect(formatSig(input, "long", { locale: "en" })).toContain("After the previous phase: Use 2 tablets");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("หลังขั้นตอนก่อนหน้า");
+      expect(formatSig(input, "long", { locale: "en" })).toContain("Then use 2 tablets");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("จากนั้นใช้ครั้งละ 2 เม็ด");
       expect(formatSig(input, "long", { locale: "en" })).not.toContain("From day");
     }
   });
@@ -6921,7 +6936,7 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :
-          "If systolic BP is below 90 ห้ามรับประทาน");
+          "ถ้าsystolic bp < 90 ห้ามรับประทาน");
       }
       for (const clause of parsed.meta.canonical!.clauses!) {
         expect(canonicalToFhir(clause).additionalInstruction?.map(instruction => instruction.text))

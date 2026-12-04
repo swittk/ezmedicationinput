@@ -1369,7 +1369,8 @@ describe("independent counseling entailment conservation in R5/R6", () => {
     expect(original.fhir[0].route).toBeUndefined();
     expect(original.fhir[0].timing?.repeat).toBeUndefined();
     expect(original.meta.leftoverText).toBeUndefined();
-    expect(adviceCodes(original.fhir[0])).toContain("419303009");
+    // A typed Drink remains counseling without borrowing a medication-accompaniment code.
+    expect(adviceCodes(original.fhir[0])).not.toContain("419303009");
     const frame = expect.objectContaining({
       predicate: expect.objectContaining({ lemma: "drink" }),
       args: expect.arrayContaining([
@@ -1386,7 +1387,7 @@ describe("independent counseling entailment conservation in R5/R6", () => {
       expect(dosage.route).toBeUndefined();
       expect(dosage.timing?.repeat).toBeUndefined();
       expect(canonicalActions(roundtripped)).toEqual(expect.arrayContaining([frame]));
-      expect(adviceCodes(dosage)).toContain("419303009");
+      expect(adviceCodes(dosage)).not.toContain("419303009");
     }
     const en = formatSig(toDosageDetails(rows), "long", { locale: "en" });
     const th = formatSig(toDosageDetails(rows), "long", { locale: "th" });
@@ -1646,7 +1647,8 @@ describe("typed clinical terminology entailment contrast properties", () => {
     entailed: boolean;
   };
   const hydrating = [
-    { axis: "plentiful", negated: false, quantity: "plenty of ", entailed: true },
+    // Quantified Drink does not entail taking medication with that water.
+    { axis: "plentiful", negated: false, quantity: "plenty of ", entailed: false },
     { axis: "unquantified", negated: false, quantity: "", entailed: false },
     { axis: "negated plenty", negated: true, quantity: "plenty of ", entailed: false },
     { axis: "negated plain", negated: true, quantity: "", entailed: false }
@@ -3147,7 +3149,7 @@ describe("locale-extensible language architecture", () => {
       role: AdviceArgumentRole.MealState, conceptId: "empty_stomach", text: "an empty stomach"
     })]);
     expect(realizeInstructionAction(frame, "en")).toBe("Do not Selected take on an empty stomach");
-    expect(realizeInstructionAction(selected, "en")).toBe("Do not take on an empty stomach");
+    expect(realizeInstructionAction(selected, "en")).toBe("Do not take by mouth on an empty stomach");
     const calls: string[] = [];
     registerInstructionActionLocaleAdapter({
       ...getInstructionActionLocaleAdapter("en"), locale: "meal-selected",

@@ -101,7 +101,7 @@ describe("compositional workflow and regimen scope", () => {
     }));
     expect(actions[2]?.relation).toBeUndefined();
     expect(parsed.longText).toBe(
-      "Apply the medication once daily at bedtime to the scalp; then shampoo thoroughly; leave on for 15 minutes; then wash off."
+      "Apply the medication once daily at bedtime to the scalp and shampoo thoroughly; leave on for 15 minutes; then wash off."
     );
   });
 

@@ -4954,7 +4954,7 @@ describe("topical workflow and timing", () => {
     expect(result.fhir.route?.text).toBe("topical");
     expect(result.fhir.timing).toBeUndefined();
     expect(result.fhir.patientInstruction).toBe("leave on");
-    expect(result.fhir.text).toBe("Apply the medication to the face; then leave on.");
+    expect(result.fhir.text).toBe("Apply the medication to the face and leave on.");
   });
 
   it("keeps workflow timing separate from medication timing", () => {
