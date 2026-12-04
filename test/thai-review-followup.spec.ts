@@ -1,3 +1,4 @@
+import { lexInput } from "../src/lexer/lex";
 import { getCourseCycleCount, setCourseCycleCount } from "../src/dosage-course";
 import { toDosageDetails, toFhirR5Dosages, parseSig as reviewParseSig, parseSig as parsePublicSig, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, type CanonicalCourse, type FhirExtension, type FhirR6DosageInstruction, buildInstructionGraphExtension, parseInstructionGraphExtension, AdviceForce, AdviceArgumentRole, AdviceRelation, type CanonicalInstructionGraph } from "../src/index";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
@@ -1132,5 +1133,63 @@ describe("reviewd548 Thai quantity and route identity", () => {
     const row = { route, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] };
     expect(formatSig(row, "long", { locale: "en", realizationMode: "normalized" })).toBe("Inject 1 mL intravenously.");
     expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].route).toEqual(route);
+  });
+});
+
+
+describe("Thai complete paired duration bridge", () => {
+  it.each(["กับ", "และ"])("preserves a one-to-two-week course with %s", connector => {
+    const source = `รับประทาน 1 เม็ด วันละ 2 ครั้ง เป็นเวลาระหว่าง 1 สัปดาห์ ${connector} 2 สัปดาห์`;
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      const recurrence = member.schedule?.recurrence;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const range = recurrence?.courseLengthRange;
+      expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+        range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([1, "wk", 2, "wk"]);
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+      expect(recurrence?.occurrenceDurationRange).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source, { locale: "th" });
+    expect(tokens.find(token => token.original === "ระหว่าง")?.canonical).toBe("between");
+    const bridge = tokens.find(token => token.original === connector)!;
+    expect(bridge.canonical).toBe("and");
+    expect(source.slice(bridge.sourceStart, bridge.sourceEnd)).toBe(connector);
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps ordinary accompaniment as with outside a paired duration", () => {
+    const source = "รับประทาน 1 เม็ด กับ อาหาร วันละ 2 ครั้ง";
+    expect(lexInput(source, { locale: "th" }).find(token => token.original === "กับ")?.canonical).toBe("with");
+    const parsed = parsePublicSig(source, { locale: "th" });
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(parsed.meta.canonical.clauses[0].schedule?.durationRange).toBeUndefined();
+    expect(parsed.longText).toContain("พร้อมอาหาร");
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
+  it("leaves an incomplete paired duration unlicensed and source preserved", () => {
+    const source = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เป็นเวลาระหว่าง 1 สัปดาห์ กับ";
+    const tokens = lexInput(source, { locale: "th" });
+    expect(tokens.find(token => token.original === "ระหว่าง")?.canonical).not.toBe("between");
+    expect(tokens.find(token => token.original === "กับ")?.canonical).toBe("with");
+    const parsed = parsePublicSig(source, { locale: "th" });
+    expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.durationRange?.high !== undefined)).toBe(false);
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
 });

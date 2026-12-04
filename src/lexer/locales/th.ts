@@ -1036,7 +1036,8 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   const unit = tokens[connectorIndex + 2];
   if (!connector || !upper || !unit) return;
   const bridge = connector.canonical ?? connector.lower;
-  if ((bridge !== "and" && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
+  const pairedWith = bridge === "with" && connector.lower === "กับ";
+  if ((bridge !== "and" && !pairedWith && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
       !INSTRUCTION_DURATION_UNITS.has(unit.canonical ?? unit.lower)) return;
   tokens[start].canonical = "between";
   connector.canonical = "and";
