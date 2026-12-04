@@ -18,7 +18,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, coordinatedRelatedEventsAt, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
@@ -3972,11 +3972,8 @@ function actionTailIsRegimenModifier(
     if (offset && (definition?.semanticClass === "prepare" ||
         (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
         relationHasGrammarFeature(relation, "timeComplement")) {
-      const event = eventTimingExpressionAt(parts, offset.next + 1);
-      if (event) {
-        const related = relation === AdviceRelation.Before || relation === AdviceRelation.After
-          ? coordinatedRelatedEventsAt({ tokens: parts, options }, offset.next + 1, relation, true) : undefined;
-        const eventEnd = related?.next ?? offset.next + 1 + event.length;
+      const eventEnd = measuredActionEventEnd(parts, offset.next + 1, relation);
+      if (eventEnd !== undefined) {
         const leadingTime = argumentFromParts(parts, argumentStart, index, input, undefined, options);
         return definition?.semanticClass === "prepare" ||
           Boolean(definition?.argumentParser && definition.argumentParser !== "default") ||

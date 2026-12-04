@@ -9359,3 +9359,37 @@ describe("review691 inherited infusion delays and divided runtime cadence", () =
     expect(JSON.stringify(parsed)).toBe(before);
   });
 });
+
+describe("Thai paired course duration ranges", () => {
+  const query = {
+    from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC"
+  };
+
+  it.each([
+    { source: "รับประทาน 1 เม็ด ทุก 8 ชั่วโมง นานระหว่าง 24 ชั่วโมง และ 2 วัน", low: 24, lowUnit: "h" },
+    { source: "กิน ๑ เม็ด ทุก ๘ ชั่วโมง เป็นเวลาระหว่าง ๒๔ ชั่วโมง ถึง ๒ วัน", low: 24, lowUnit: "h" },
+    { source: "กิน 1 เม็ด ทุก 8 ชั่วโมง นานระหว่าง 1 วันครึ่ง ถึง 2 วัน", low: 1.5, lowUnit: "d" }
+  ])("preserves the original cadence and authored endpoints: $source", ({ source, low, lowUnit }) => {
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], recurrence = member.schedule?.recurrence;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      const range = recurrence?.courseLengthRange;
+      expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+        range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([low, lowUnit, 2, "d"]);
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+      expect(recurrence?.occurrenceDurationRange).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

@@ -39,7 +39,6 @@ import {
   ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
-  ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS,
@@ -67,6 +66,7 @@ import {
   HpsgClauseContext,
   activityConceptAt,
   activityEventNominalAt,
+  administrationWindowTemplateAt,
   maximumCountLeadAt,
   medicationAmountAt,
   medicationGuardForContext,
@@ -95,16 +95,6 @@ const CADENCE_COMPLEMENT_RULES = [
 ];
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
-const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
-for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
-  const first = definition.parts[0];
-  if (!first) continue;
-  const existing = ADMINISTRATION_WINDOWS_BY_FIRST.get(first) ?? [];
-  existing.push(definition);
-  ADMINISTRATION_WINDOWS_BY_FIRST.set(first, existing);
-}
-
-
 function startsEventTimingPhrase(context: HpsgClauseContext, index: number): boolean {
   const lead = context.tokens[index];
   if (!lead || !EVENT_PREPOSITIONS.has(normalizeTokenLower(lead))) return false;
@@ -422,13 +412,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
 }
 
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {
-  return ADMINISTRATION_WINDOW_INSTRUCTIONS.some((definition) => {
-    if (definition.offsetOnly || !definition.relation || !definition.activity) return false;
-    const tokens = tokensAvailable(context, start, definition.parts.length);
-    return Boolean(tokens && tokens.every(
-      (token, index) => normalizeTokenLower(token) === definition.parts[index]
-    ));
-  }) || Boolean(registeredActivityTimingAt(context, start));
+  return Boolean(administrationWindowTemplateAt(context, start, "activity") ??
+    registeredActivityTimingAt(context, start));
 }
 
 export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1059,62 +1044,57 @@ function administrationWindowInstructionAt(
   if (!first || context.state.consumed.has(first.index)) return undefined;
   const coordinated = coordinatedAdministrationWindowInstructionAt(context, start);
   if (coordinated) return coordinated;
-  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(first)) ?? [];
-  for (const definition of candidates) {
-    if (definition.offsetOnly) continue;
-    const tokens = tokensAvailable(context, start, definition.parts.length);
-    if (!tokens) continue;
-    if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
-    if (definition.relation && definition.activity) {
-      const activity = resolveMedicationInstructionConcept(definition.activity, context.options);
-      if (activity) {
-        return lexicalSign({
-          type: "schedule-sign",
-          rule: "hpsg.lex.schedule.activityTiming",
-          tokens,
-          synsem: {
-            head: {
-              schedule: {
-                activityTiming: [{
-                  relation: definition.relation,
-                  activity: {
-                    text: activity.display,
-                    i18n: activity.i18n ? { ...activity.i18n } : undefined,
-                    coding: medicationInstructionConceptCodings(activity)[0]
-                  }
-                }]
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
+  const definition = administrationWindowTemplateAt(context, start, "instruction");
+  if (!definition) return registeredActivityTimingAt(context, start);
+  const tokens = context.tokens.slice(start, start + definition.parts.length);
+  if (definition.relation && definition.activity) {
+    const activity = resolveMedicationInstructionConcept(definition.activity, context.options);
+    if (activity) {
+      return lexicalSign({
+        type: "schedule-sign",
+        rule: "hpsg.lex.schedule.activityTiming",
+        tokens,
+        synsem: {
+          head: {
+            schedule: {
+              activityTiming: [{
+                relation: definition.relation,
+                activity: {
+                  text: activity.display,
+                  i18n: activity.i18n ? { ...activity.i18n } : undefined,
+                  coding: medicationInstructionConceptCodings(activity)[0]
+                }
+              }]
+            }
           },
-          score: 26 + tokens.length
-        });
-      }
-    }
-    return lexicalSign({
-      type: "instruction-sign",
-      rule: "hpsg.lex.instruction.administrationWindow",
-      tokens,
-      synsem: {
-        // A recurring daily window is a bounded activity, not the punctual
-        // WAKE event. Retain the patient instruction alongside the typed
-        // schedule contribution instead of making a wake-only dose.
-        head: definition.eventWindow
-          ? { schedule: { eventWindow: { ...definition.eventWindow } } }
-          : {},
-        valence: {
-          instructions: [{
-            text: definition.text,
-            i18n: definition.i18n ? { ...definition.i18n } : undefined
-          }]
+          valence: {},
+          cont: { clauseKind: "administration" }
         },
-        cont: { clauseKind: "administration" }
-      },
-      score: 24 + tokens.length
-    });
+        score: 26 + tokens.length
+      });
+    }
   }
-  return registeredActivityTimingAt(context, start);
+  return lexicalSign({
+    type: "instruction-sign",
+    rule: "hpsg.lex.instruction.administrationWindow",
+    tokens,
+    synsem: {
+      // A recurring daily window is a bounded activity, not the punctual
+      // WAKE event. Retain the patient instruction alongside the typed
+      // schedule contribution instead of making a wake-only dose.
+      head: definition.eventWindow
+        ? { schedule: { eventWindow: { ...definition.eventWindow } } }
+        : {},
+      valence: {
+        instructions: [{
+          text: definition.text,
+          i18n: definition.i18n ? { ...definition.i18n } : undefined
+        }]
+      },
+      cont: { clauseKind: "administration" }
+    },
+    score: 24 + tokens.length
+  });
 }
 
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

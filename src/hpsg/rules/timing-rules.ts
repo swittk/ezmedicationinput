@@ -21,9 +21,11 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
 import {
+  eventTimingExpressionAt,
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
   resolveEventTimingExpression,
-  isNegatedEventComplement, qualifiedMealStateNominalEnd
+  isNegatedEventComplement, qualifiedMealStateNominalEnd,
+  type EventTimingExpression
 } from "../../event-timing-expression";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -42,7 +44,6 @@ import {
   parseNumericRange
 } from "../timing-lexicon";
 import {
-  ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTION_COORDINATION_CONNECTORS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
@@ -106,6 +107,7 @@ import {
 import {
   HpsgClauseContext,
   activityEventNominalAt,
+  administrationWindowTemplateAt,
   nextDayOnsetAt,
   isEndBoundDaypartAt,
   courseEndClockAt,
@@ -120,11 +122,12 @@ import {
   isPunctuation,
   lexicalRule,
   normalizeTokenLower,
-  precedingMethodOwnsAdministrationDuration,
+  precedingMethodDurationAt,
   rangeFromTokens,
   treatmentStartOriginAt,
   clinicalDurationAt,
   clinicalDurationRangeAfter,
+  type ClinicalDurationMatch,
   infusionDurationAt,
   parseClockToken,
   splitByLexicalSeparators,
@@ -1371,12 +1374,19 @@ function mealTimingForRelation(
 /** The same relation-selected event owns bare, immediate, and quantified
  * timing constituents. Sleep and wake keep their established lexical aliases. */
 export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
-  const resolved = resolveEventTimingExpression(parts);
+  return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
+}
+
+function eventTimingForRelation(
+  resolved: EventTimingExpression | undefined,
+  lead: string | undefined,
+  relation: "before" | "after" | "with"
+): EventTimingExpression | undefined {
   const timing = resolved && mealTimingForRelation(relation, resolved.timing);
   if (timing) return { timing, length: resolved!.length };
-  if (relation === "before" && SLEEP_EVENT_ALIASES.has(parts[0] ?? ""))
+  if (relation === "before" && SLEEP_EVENT_ALIASES.has(lead ?? ""))
     return { timing: EventTiming["Before Sleep"], length: 1 };
-  if (relation === "after" && WAKE_EVENT_ALIASES.has(parts[0] ?? ""))
+  if (relation === "after" && WAKE_EVENT_ALIASES.has(lead ?? ""))
     return { timing: EventTiming.Wake, length: 1 };
   return undefined;
 }
@@ -1685,7 +1695,7 @@ function eventExpressionPartsAt(
   return { parts, members };
 }
 
-interface CoordinatedRelatedEvents {
+interface RelatedEventSpan {
   timings: EventTiming[];
   members: Token[];
   next: number;
@@ -1697,24 +1707,27 @@ interface CoordinatedRelatedEvents {
  * nominal head (`อาหารเช้า กลางวัน และเย็น`). Both are the same typed list;
  * disjunction remains outside this conjunctive construction.
  */
-export function coordinatedRelatedEventsAt(
+function relatedEventSpanAt(
   context: QuantityLexicalContext,
   start: number,
   relation: "before" | "after" | "with",
-  measuredOffset = false
-): CoordinatedRelatedEvents | undefined {
-  const firstExpression = eventExpressionPartsAt(context, start);
-  const firstResolved = relatedEventTimingExpression(firstExpression.parts, relation);
-  const firstTiming = firstResolved?.timing;
-  if (!firstResolved || !firstTiming) return undefined;
+  measuredOffset: boolean,
+  minimumEvents: 1 | 2 = 1,
+  unqualifiedHead?: EventTimingExpression
+): RelatedEventSpan | undefined {
+  const firstParts = unqualifiedHead ? undefined : eventExpressionPartsAt(context, start).parts;
+  const first = firstParts
+    ? relatedEventTimingExpression(firstParts, relation)
+    : eventTimingForRelation(unqualifiedHead, normalizeTokenLower(context.tokens[start]), relation);
+  if (!first) return undefined;
 
-  const sharedHead = firstResolved.length > 1
-    ? firstExpression.parts.slice(0, firstResolved.length - 1)
+  const members = context.tokens.slice(start, start + first.length);
+  const sharedHead = first.length > 1
+    ? firstParts?.slice(0, first.length - 1) ?? members.slice(0, -1).map(normalizeTokenLower)
     : [];
-  const timings: EventTiming[] = [firstTiming];
-  const members = firstExpression.members.slice(0, firstResolved.length);
+  const timings: EventTiming[] = [first.timing];
   let inheritedRelation = relation;
-  let cursor = start + firstResolved.length;
+  let cursor = start + first.length;
 
   while (cursor < (context.limit ?? context.tokens.length)) {
     const connectors: Token[] = [];
@@ -1770,7 +1783,22 @@ export function coordinatedRelatedEventsAt(
     inheritedRelation = tailRelation;
     cursor = tailStart + consumed;
   }
-  return timings.length > 1 ? { timings, members, next: cursor } : undefined;
+  return timings.length >= minimumEvents ? { timings, members, next: cursor } : undefined;
+}
+
+/** Action lookahead admits an unqualified event, then extends its measured meal list. */
+export function measuredActionEventEnd(
+  tokens: readonly Token[],
+  start: number,
+  relation: AdviceRelation | undefined
+): number | undefined {
+  const event = eventTimingExpressionAt(tokens, start);
+  if (!event) return undefined;
+  if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+    const list = relatedEventSpanAt({ tokens }, start, relation, true, 2, event);
+    if (list) return list.next;
+  }
+  return start + event.length;
 }
 
 function coordinatedRelatedEventSign(
@@ -1780,7 +1808,7 @@ function coordinatedRelatedEventSign(
 ): HpsgSign | undefined {
   const relationToken = context.tokens[start];
   if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
-  const list = coordinatedRelatedEventsAt(context, start + 1, relation);
+  const list = relatedEventSpanAt(context, start + 1, relation, false, 2);
   if (!list) return undefined;
   const members = [relationToken, ...list.members];
   return lexicalSign({
@@ -1964,11 +1992,9 @@ export function semanticActivityWindowAt(
   start: number,
   includeRegisteredActivity = false
 ) {
-  for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
-    if (!definition.relation || !definition.activity) continue;
-    const tokens = tokensAvailable(context, start, definition.parts.length);
-    if (!tokens) continue;
-    if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
+  const definition = administrationWindowTemplateAt(context, start, "offset");
+  if (definition?.relation) {
+    const tokens = context.tokens.slice(start, start + definition.parts.length);
     return { definition, tokens, relation: definition.relation, activity: undefined };
   }
   if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
@@ -2001,66 +2027,72 @@ function opaqueEventOffsetTokens(
   return tokensAvailable(context, start, end - start);
 }
 
+function measuredActivityOffsetSign(
+  context: HpsgClauseContext, start: number, leading: EventOffsetQuantity | undefined
+): HpsgSign | undefined {
+  if (!leading && (!quantityTokenAvailable(context, start) ||
+      !MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(context.tokens[start])))) return undefined;
+  const relationIndex = leading?.next ?? start;
+  const window = semanticActivityWindowAt(context, relationIndex, true);
+  if (!window) {
+    const opaque = leading && opaqueEventOffsetTokens(context, start, relationIndex);
+    return opaque ? authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque") : undefined;
+  }
+  const windowEnd = relationIndex + window.tokens.length;
+  const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
+  if (!quantity) return undefined;
+  // Keep the established whole-day course reading after an event.
+  if (!leading && !quantity.bound && quantity.unit === FhirPeriodUnit.Day &&
+      Number.isInteger(quantity.value) && quantity.value >= 1) return undefined;
+  const tokens = tokensAvailable(context, start, (leading ? windowEnd : quantity.next) - start);
+  if (!tokens) return undefined;
+  const range = rangeFromTokens(tokens)!;
+  const template = window.definition?.activity &&
+    resolveMedicationInstructionConcept(window.definition.activity, context.options);
+  const activity = window.activity ?? (template ? {
+    display: template.display, i18n: template.i18n,
+    coding: medicationInstructionConceptCodings(template)[0]
+  } : undefined);
+  // A declared quantity-first template keeps its established ownership.
+  // A free Activity nominal or trailing measure must be selected for the
+  // administration, not an independent procedure or event linker.
+  if (!window.definition || !leading) {
+    if (preparedUseOwnsActivity(context, range.start, range.end, true)) {
+      return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity");
+    }
+    if (actionEventRelationAt(context, relationIndex) ||
+        sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
+        followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
+      return leading && !window.definition
+        ? authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity") : undefined;
+    }
+  }
+  if (quantity.minutes === undefined || !activity) return authoredEventOffset(context, tokens,
+    quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
+      ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity");
+  const { minutes, bound } = quantity;
+  const activityTiming = {
+    relation: window.relation,
+    activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
+    ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
+  };
+  return lexicalSign({
+    type: "schedule-sign",
+    rule: leading ? "hpsg.lex.schedule.activityTiming.quantityFirst" : "hpsg.lex.schedule.activityTiming.relationFirst",
+    tokens,
+    synsem: {
+      head: { schedule: { sourceRanges: [range], activityTiming: [activityTiming] } },
+      valence: {},
+      cont: { clauseKind: "administration" }
+    },
+    score: 52 + tokens.length
+  });
+}
+
 export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
-    const leading = eventOffsetQuantityAt(context, start);
-    if (!leading && (!quantityTokenAvailable(context, start) ||
-        !MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(context.tokens[start])))) return [];
-    const relationIndex = leading?.next ?? start;
-    const window = semanticActivityWindowAt(context, relationIndex, true);
-    if (!window) {
-      const opaque = leading && opaqueEventOffsetTokens(context, start, relationIndex);
-      return opaque ? [authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque")] : [];
-    }
-    const windowEnd = relationIndex + window.tokens.length;
-    const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
-    if (!quantity) return [];
-    // Keep the established whole-day course reading after an event.
-    if (!leading && !quantity.bound && quantity.unit === FhirPeriodUnit.Day &&
-        Number.isInteger(quantity.value) && quantity.value >= 1) return [];
-    const tokens = tokensAvailable(context, start, (leading ? windowEnd : quantity.next) - start);
-    if (!tokens) return [];
-    const range = rangeFromTokens(tokens)!;
-    const template = window.definition?.activity &&
-      resolveMedicationInstructionConcept(window.definition.activity, context.options);
-    const activity = window.activity ?? (template ? {
-      display: template.display, i18n: template.i18n,
-      coding: medicationInstructionConceptCodings(template)[0]
-    } : undefined);
-    // A declared quantity-first template keeps its established ownership.
-    // A free Activity nominal or trailing measure must be selected for the
-    // administration, not an independent procedure or event linker.
-    if (!window.definition || !leading) {
-      if (preparedUseOwnsActivity(context, range.start, range.end, true)) {
-        return [authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity")];
-      }
-      if (actionEventRelationAt(context, relationIndex) ||
-          sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
-          followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
-        return leading && !window.definition
-          ? [authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity")] : [];
-      }
-    }
-    if (quantity.minutes === undefined || !activity) return [authoredEventOffset(context, tokens,
-      quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
-        ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity")];
-    const { minutes, bound } = quantity;
-    const activityTiming = {
-      relation: window.relation,
-      activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
-      ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
-    };
-    return [lexicalSign({
-      type: "schedule-sign",
-      rule: leading ? "hpsg.lex.schedule.activityTiming.quantityFirst" : "hpsg.lex.schedule.activityTiming.relationFirst",
-      tokens,
-      synsem: {
-        head: { schedule: { sourceRanges: [range], activityTiming: [activityTiming] } },
-        valence: {},
-        cont: { clauseKind: "administration" }
-      },
-      score: 52 + tokens.length
-    })];
+    const sign = measuredActivityOffsetSign(context, start, eventOffsetQuantityAt(context, start));
+    return sign ? [sign] : [];
   });
 }
 
@@ -2131,57 +2163,58 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   });
 }
 
+function measuredEventOffsetSign(
+  context: HpsgClauseContext, start: number, quantity: EventOffsetQuantity
+): HpsgSign | undefined {
+  const relationIndex = quantity.next;
+  const relationToken = context.tokens[relationIndex];
+  if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
+  const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
+  if (relation !== "before" && relation !== "after") return undefined;
+  const qualified = qualifiedEventAdviceAt(context, relationIndex);
+  if (qualified?.start === relationIndex) return authoredEventOffset(context,
+    context.tokens.slice(start, qualified.end), "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+
+  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
+  if (!events) return undefined;
+  const { timings, members: eventTokens } = events;
+
+  const tokens = [
+    ...context.tokens.slice(start, quantity.next),
+    relationToken,
+    ...eventTokens
+  ];
+  if (quantity.minutes === undefined) return authoredEventOffset(context, tokens,
+    quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
+  const { minutes, bound } = quantity;
+  const schedule = bound === "minimum"
+    ? { when: timings, offsetMin: minutes }
+    : bound === "maximum"
+      ? { when: timings, offsetMax: minutes }
+      : { when: timings, offset: minutes };
+
+  return lexicalSign({
+    type: "schedule-sign",
+    rule: "hpsg.lex.schedule.eventOffset.quantityFirst",
+    tokens,
+    synsem: {
+      head: { schedule },
+      valence: {},
+      cont: { clauseKind: "administration" }
+    },
+    // This maximal offset+event-list constituent must outrank the otherwise
+    // compatible bare-duration plus relation-list analysis.
+    score: 52 + tokens.length
+  });
+}
+
 export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventOffset.quantityFirst", (context, start) => {
     const zero = zeroEventOffsetSign(context, start);
     if (zero) return [zero];
     const quantity = eventOffsetQuantityAt(context, start);
-    if (!quantity) return [];
-    const relationIndex = quantity.next;
-    const relationToken = context.tokens[relationIndex];
-    if (!relationToken || context.state.consumed.has(relationToken.index)) return [];
-    const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
-    if (relation !== "before" && relation !== "after") return [];
-    const qualified = qualifiedEventAdviceAt(context, relationIndex);
-    if (qualified?.start === relationIndex) return [authoredEventOffset(context,
-      context.tokens.slice(start, qualified.end), "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
-
-    const relatedExpression = eventExpressionPartsAt(context, relationIndex + 1);
-    const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
-    const timing = resolvedEvent?.timing;
-    if (!resolvedEvent || !timing) return [];
-    const coordinated = coordinatedRelatedEventsAt(context, relationIndex + 1, relation, true);
-    const timings = coordinated?.timings ?? [timing];
-    const eventTokens = coordinated?.members ??
-      relatedExpression.members.slice(0, resolvedEvent.length);
-
-    const tokens = [
-      ...context.tokens.slice(start, quantity.next),
-      relationToken,
-      ...eventTokens
-    ];
-    if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
-      quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
-    const { minutes, bound } = quantity;
-    const schedule = bound === "minimum"
-      ? { when: timings, offsetMin: minutes }
-      : bound === "maximum"
-        ? { when: timings, offsetMax: minutes }
-        : { when: timings, offset: minutes };
-
-    return [lexicalSign({
-      type: "schedule-sign",
-      rule: "hpsg.lex.schedule.eventOffset.quantityFirst",
-      tokens,
-      synsem: {
-        head: { schedule },
-        valence: {},
-        cont: { clauseKind: "administration" }
-      },
-      // This maximal offset+event-list constituent must outrank the otherwise
-      // compatible bare-duration plus relation-list analysis.
-      score: 52 + tokens.length
-    })];
+    const sign = quantity && measuredEventOffsetSign(context, start, quantity);
+    return sign ? [sign] : [];
   });
 }
 
@@ -2191,21 +2224,14 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
  */
 export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventOffset", (context, start) => {
-    const relationToken = tokensAvailable(context, start, 1)?.[0];
-    if (!relationToken) return [];
+    if (!quantityTokenAvailable(context, start)) return [];
+    const relationToken = context.tokens[start];
     const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
     if (relation !== "before" && relation !== "after") return [];
 
-    const relatedExpression = eventExpressionPartsAt(context, start + 1);
-    const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
-    if (!resolvedEvent) return [];
-    const timing = resolvedEvent.timing;
-    if (!timing) return [];
-    const coordinated = coordinatedRelatedEventsAt(context, start + 1, relation, true);
-    const timings = coordinated?.timings ?? [timing];
-    const eventTokens = coordinated?.members ??
-      relatedExpression.members.slice(0, resolvedEvent.length);
-    const offsetStart = coordinated?.next ?? start + 1 + resolvedEvent.length;
+    const events = relatedEventSpanAt(context, start + 1, relation, true);
+    if (!events) return [];
+    const { timings, members: eventTokens, next: offsetStart } = events;
     const immediate = context.tokens[offsetStart];
     if (immediate && !context.state.consumed.has(immediate.index) &&
         EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
@@ -2736,7 +2762,8 @@ function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | und
 function relativeAdministrationIntervalSign(
   context: HpsgClauseContext,
   start: number,
-  firstLower: string
+  firstLower: string,
+  recognized?: ClinicalDurationMatch
 ): HpsgSign | undefined {
   const hasStartLead = NEXT_DAY_START_LEADS.has(firstLower);
   const relationStart = start + (hasStartLead ? 1 : 0);
@@ -2750,15 +2777,15 @@ function relativeAdministrationIntervalSign(
   const hasLeadingRelation = relation === AdviceRelation.After || relation === AdviceRelation.In;
   if (hasStartLead && !hasLeadingRelation) return undefined;
   const durationStart = relationStart + (hasLeadingRelation ? 1 : 0);
-  const duration = clinicalDurationAt(context, durationStart, true);
+  const duration = recognized ?? clinicalDurationAt(context, durationStart, true);
   // A qualified or ranged interval does not assert an exact administration instant.
   if (!duration || duration.comparator || duration.maximum !== undefined) return undefined;
   // The registered onset relation plus Immediate names the treatment origin;
   // it cannot be selected as the inherited method's run time.
   const hasOriginTail = treatmentStartOriginAt(context, duration.end, durationStart);
   const treatmentOrigin = hasStartLead || hasOriginTail;
-  if (!treatmentOrigin && hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
-    context, start, firstLower
+  if (!treatmentOrigin && hasLeadingRelation && precedingMethodDurationAt(
+    context, start, firstLower, duration
   )) return undefined;
   const trailing = hasLeadingRelation ? undefined : context.tokens[duration.end];
   const trailingRelation = trailing
@@ -2797,13 +2824,14 @@ function precedingLeadingRelativeAdministrationInterval(
   if (!relationToken || context.state.consumed.has(relationToken.index)) return false;
   const lower = normalizeTokenLower(relationToken);
   if (lower !== AdviceRelation.After && lower !== AdviceRelation.In) return false;
-  if (relativeAdministrationIntervalSign(context, start - 1, lower)) return true;
+  const duration = clinicalDurationAt(context, start, true);
+  if (!duration || duration.comparator) return false;
   // A ranged delay still belongs to its temporal relation. Keep its authored
   // window as source text rather than promoting it to treatment duration;
   // the scalar delay field does not license a chosen instant from a range.
-  const duration = clinicalDurationAt(context, start, true);
-  return duration?.maximum !== undefined && !duration.comparator &&
-    !precedingMethodOwnsAdministrationDuration(context, start - 1, lower);
+  return duration.maximum !== undefined
+    ? !precedingMethodDurationAt(context, start - 1, lower, duration)
+    : Boolean(relativeAdministrationIntervalSign(context, start - 1, lower, duration));
 }
 
 /** The same bounded lexical treatment-period daughter is consumed by the
@@ -3093,27 +3121,22 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const durationRelation = resolveActionRelationSurface(lower, ["temporal"]);
     const courseDuration = durationRelation === AdviceRelation.For
       ? durationNominalAt(context.tokens, start, context.limit) : undefined;
-    if (durationRelation && !courseDuration &&
-        precedingMethodOwnsAdministrationDuration(context, start, lower)) {
-      const elapsed = clinicalDurationAt(context, start + 1, true);
-      const duration = elapsed ? undefined : durationNominalAt(context.tokens, start + 1, context.limit);
-      const members = elapsed ? context.tokens.slice(start + 1, elapsed.end) : duration?.tokens;
-      const value = elapsed?.value ?? duration?.synsem.head.schedule?.duration;
-      const unit = elapsed?.unit ?? duration?.synsem.head.schedule?.durationUnit;
-      if (members && value !== undefined && unit &&
-          members.every(member => !context.state.consumed.has(member.index))) {
+    const elapsed = durationRelation && !courseDuration
+      ? precedingMethodDurationAt(context, start, lower) : undefined;
+    if (elapsed) {
+      const members = context.tokens.slice(start + 1, elapsed.end);
+      if (members.every(member => !context.state.consumed.has(member.index))) {
         const sign = lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.schedule.administrationDuration.method",
           tokens: [token, ...members], synsem: { head: { schedule: {
-            administrationDuration: value,
-            administrationDurationMax: elapsed?.maximum ?? duration?.synsem.head.schedule?.durationMax,
-            administrationDurationComparator: elapsed?.comparator,
-            administrationDurationRange: elapsed?.range,
-            administrationDurationUnit: unit,
+            administrationDuration: elapsed.value,
+            administrationDurationMax: elapsed.maximum,
+            administrationDurationComparator: elapsed.comparator,
+            administrationDurationRange: elapsed.range,
+            administrationDurationUnit: elapsed.unit,
             sourceRanges: [{ start: token.sourceStart, end: members[members.length - 1].sourceEnd }]
           } }, valence: {}, cont: { clauseKind: "administration" } }, score: 30 + members.length
         });
-        if (!elapsed?.range && !elapsed?.comparator &&
-            (elapsed?.maximum ?? duration?.synsem.head.schedule?.durationMax) === undefined &&
+        if (!elapsed.range && !elapsed.comparator && elapsed.maximum === undefined &&
             members.length === 2 && members[0].kind === LexKind.Number) {
           sign.ownedScheduleDaughterStart = start + 1;
         }
@@ -3408,9 +3431,11 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // Keep a complete bounded event constituent with timing after punctuation;
   // its governor alone must not become an independent advice fragment.
-  if (isEventOffsetBoundLead(context, index, lower) &&
-      (quantityFirstEventOffsetRule().match(context, index).length ||
-       quantityFirstActivityTimingRule().match(context, index).length)) return true;
+  if (isEventOffsetBoundLead(context, index, lower)) {
+    const quantity = eventOffsetQuantityAt(context, index);
+    if ((quantity && measuredEventOffsetSign(context, index, quantity)) ||
+        measuredActivityOffsetSign(context, index, quantity)) return true;
+  }
   // A licensed leading relative interval locates the administration.
   // The existing timing sign still excludes procedure-owned durations.
   if ((lower === AdviceRelation.In || lower === AdviceRelation.After) &&

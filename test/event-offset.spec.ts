@@ -570,6 +570,30 @@ describe("indefinite singular course quantities", () => {
 
 describe("coordinated meal events keep explicit relation scope", () => {
   it.each([
+    ["Take 1 tablet twice daily 30 minutes before breakfast and dinner", "en"],
+    ["Take 1 tablet before breakfast and dinner 30 minutes twice daily", "en"],
+    ["กินยา 1 เม็ด วันละสองครั้ง 30 นาที ก่อนอาหารเช้าและเย็น", "th"],
+    ["กินยา 1 เม็ด วันละสองครั้ง ก่อนอาหารเช้าและเย็น 30 นาที", "th"]
+  ])("applies the authored offset to both meal events: %s", (source, locale) => {
+    const parsed = parsePublicSig(source, { locale });
+    const start = "2027-01-01T00:00:00Z";
+    const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 2,
+      eventClock: { CM: "08:00", CV: "18:30" } };
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "d", anchors: ["ACM", "ACV"], offset: 30
+      });
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2027-01-01T07:30:00+00:00", "2027-01-01T18:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+    }
+  });
+
+  it.each([
     ["Take 1 tablet before breakfast and after dinner for 7 days.", ["ACM", "PCV"], ["07:30", "19:00"], 14],
     ["Take 1 tablet after breakfast and before dinner for 7 days.", ["PCM", "ACV"], ["08:30", "18:00"], 14],
     ["รับประทาน 1 เม็ดก่อนอาหารเช้าและหลังอาหารเย็น 7 วัน", ["ACM", "PCV"], ["07:30", "19:00"], 14],
@@ -929,6 +953,8 @@ describe("ranged event source without an independent cadence", () => {
     ["Take 1 tablet 15 to 30 minutes before breakfast", "15 to 30 minutes before breakfast"],
     ["Take 1 tablet between 30 and 60 minutes before breakfast", "between 30 and 60 minutes before breakfast"],
     ["รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร", "30-60 นาที ก่อนอาหาร"],
+    ["กิน 1 เม็ด ระหว่าง 30 ถึง 60 นาที ก่อนอาหารเช้า", "ระหว่าง 30 ถึง 60 นาที ก่อนอาหารเช้า"],
+    ["กิน 1 เม็ด ระหว่าง 30 และ 60 นาที ก่อนอาหารเช้า", "ระหว่าง 30 และ 60 นาที ก่อนอาหารเช้า"],
     ["Take 1 tablet after meals within 30-60 minutes", "after meals within 30-60 minutes"],
     ["Take 1 tablet within 1-2 hours after taking", "within 1-2 hours after taking"],
     ["Take 1 tablet within 1-2 hours before taking", "within 1-2 hours before taking"]

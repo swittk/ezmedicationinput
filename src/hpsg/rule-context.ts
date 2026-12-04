@@ -24,6 +24,7 @@ import {
   type ParsedMedicationGuard
 } from "./constructions";
 import {
+  ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ANTE_MERIDIEM_TOKENS,
   MERIDIEM_TOKENS,
   POST_MERIDIEM_TOKENS,
@@ -200,19 +201,20 @@ export function precedingMedicationInstructionAction(context: HpsgClauseContext,
   return undefined;
 }
 
-/** The selected action licenses both the current duration and any disambiguating runtime. */
-export function selectedMethodOwnsAdministrationDuration(
+/** The selected method contributes the exact elapsed daughter it licenses. */
+export function selectedMethodDurationAt(
   context: HpsgClauseContext,
   start: number,
   relation: string,
-  definition: MedicationInstructionActionDefinition | undefined
-): boolean {
-  if (!definition?.administrationDurationIntroducers?.length) return false;
+  definition: MedicationInstructionActionDefinition | undefined,
+  recognized?: ClinicalDurationMatch
+): ClinicalDurationMatch | undefined {
+  if (!definition?.administrationDurationIntroducers?.length) return undefined;
   // An explicit onset head owns its IN/AFTER interval, including a range.
   const onset = context.tokens[start - 1];
-  if (onset && NEXT_DAY_START_LEADS.has(normalizeTokenLower(onset))) return false;
-  const duration = clinicalDurationAt(context, start + 1, true);
-  if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return false;
+  if (onset && NEXT_DAY_START_LEADS.has(normalizeTokenLower(onset))) return undefined;
+  const duration = recognized ?? clinicalDurationAt(context, start + 1, true);
+  if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return undefined;
   // An ambiguous IN interval remains onset when its next daughter supplies
   // a distinct runtime licensed by this same selected action.
   if (relation === AdviceRelation.In) {
@@ -220,16 +222,16 @@ export function selectedMethodOwnsAdministrationDuration(
     const following = context.tokens[runtimeLead];
     const next = following && normalizeTokenLower(following);
     const runtime = next && next !== relation && clinicalDurationAt(context, runtimeLead + 1, true);
-    if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
+    if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return undefined;
   }
-  return true;
+  return duration;
 }
 
-export function precedingMethodOwnsAdministrationDuration(
-  context: HpsgClauseContext, start: number, relation: string
-): boolean {
-  return selectedMethodOwnsAdministrationDuration(
-    context, start, relation, precedingMedicationInstructionAction(context, start));
+export function precedingMethodDurationAt(
+  context: HpsgClauseContext, start: number, relation: string, recognized?: ClinicalDurationMatch
+): ClinicalDurationMatch | undefined {
+  return selectedMethodDurationAt(
+    context, start, relation, precedingMedicationInstructionAction(context, start), recognized);
 }
 
 export function isClockLikeLower(lower: string): boolean {
@@ -265,6 +267,37 @@ export function tokensAvailable(
     tokens.push(token);
   }
   return tokens;
+}
+
+const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
+for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
+  const first = definition.parts[0];
+  if (!first) continue;
+  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(first);
+  if (candidates) candidates.push(definition);
+  else ADMINISTRATION_WINDOWS_BY_FIRST.set(first, [definition]);
+}
+
+/** Select the longest eligible stock window before its construction takes the tokens. */
+export function administrationWindowTemplateAt(
+  context: QuantityLexicalContext, start: number, use: "instruction" | "activity" | "offset"
+): typeof ADMINISTRATION_WINDOW_INSTRUCTIONS[number] | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(context.tokens[start]));
+  if (!candidates) return undefined;
+  const limit = context.limit ?? context.tokens.length;
+  candidate: for (const definition of candidates) {
+    if ((use !== "offset" && definition.offsetOnly) ||
+        (use !== "instruction" && (!definition.relation || !definition.activity)) ||
+        start + definition.parts.length > limit) continue;
+    for (let offset = 1; offset < definition.parts.length; offset++) {
+      const token = context.tokens[start + offset];
+      if (!token || context.state?.consumed.has(token.index) ||
+          normalizeTokenLower(token) !== definition.parts[offset]) continue candidate;
+    }
+    return definition;
+  }
+  return undefined;
 }
 
 const ACTIVITY_NOUN_PREFIXES = new Set<string>();

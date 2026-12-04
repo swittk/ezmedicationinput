@@ -146,6 +146,22 @@ describe("lex normalization", () => {
       { original: "ระหว่าง", canonical: undefined },
       { original: "ออกกำลังกาย", canonical: "exercise" }
     ]);
+
+    const clocks = lexInput("ระหว่าง 8 โมง ถึง 10 โมง", { locale: "th" });
+    expect(clocks[0]?.original).toBe("ระหว่าง");
+    expect(clocks[0]?.canonical).toBeUndefined();
+    expect(clocks.find((token) => token.original === "ถึง")?.canonical).toBeUndefined();
+  });
+
+  it("selects the Thai range relation after folding the lower duration fraction", () => {
+    const source = "ระหว่าง ๑ วันครึ่ง ถึง ๒ วัน";
+    const [head, lower, lowerUnit, bridge, upper] = lexInput(source, { locale: "th" });
+    expect(head).toMatchObject({ original: "ระหว่าง", canonical: "between" });
+    expect(lower).toMatchObject({ original: "๑", value: 1.5 });
+    expect(lowerUnit).toMatchObject({ original: "วันครึ่ง", canonical: "day" });
+    expect(bridge).toMatchObject({ original: "ถึง", canonical: "and" });
+    expect(source.slice(bridge.sourceStart, bridge.sourceEnd)).toBe("ถึง");
+    expect(upper).toMatchObject({ original: "๒", value: 2 });
   });
 
   it("recognizes compact Thai day ranges with the longer จนถึง connector", () => {

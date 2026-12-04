@@ -985,8 +985,10 @@ function foldThaiPostunitFraction(
 ): boolean {
   if (end < 2) return false;
   const whole = tokens[end - 2], unit = tokens[end - 1];
-  const unitCanonical = normalizeUnit(unit.canonical ?? unit.lower);
-  if (!unitCanonical || !DOSE_UNIT_CANONICALS.has(unitCanonical.toLowerCase()) ||
+  const surface = unit.canonical ?? unit.lower;
+  const elapsed = INSTRUCTION_DURATION_UNITS.has(surface);
+  const unitCanonical = elapsed ? surface : normalizeUnit(surface);
+  if (!unitCanonical || !elapsed && !DOSE_UNIT_CANONICALS.has(unitCanonical.toLowerCase()) ||
       !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
   if (following) {
     const next = following.canonical ?? following.lower;
@@ -1015,6 +1017,29 @@ function foldThaiPostunitFraction(
   tokens[end - 1] = { ...unit, canonical: unitCanonical, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
     sourceText: original, surfaceIndices: [...new Set(unit.surfaceIndices.concat(fraction.surfaceIndices))], derived: true };
   return true;
+}
+
+function thaiRangeNumber(token: LexToken): boolean {
+  if (token.kind === LexKind.Number) return token.value !== undefined && token.value > 0;
+  const word = token.canonical ?? token.lower;
+  return (DOSE_NUMBER_WORDS.get(word) ?? DOSE_FRACTION_WORDS.get(word) ?? 0) > 0;
+}
+
+/** A numeric duration licenses the range sense of the ambiguous Thai relation. */
+function completeThaiDurationRange(tokens: LexToken[], start: number): void {
+  const lowerComplement = tokens[start + 2];
+  if (!lowerComplement) return;
+  const repeatedUnit = INSTRUCTION_DURATION_UNITS.has(lowerComplement.canonical ?? lowerComplement.lower);
+  const connectorIndex = start + (repeatedUnit ? 3 : 2);
+  const connector = tokens[connectorIndex];
+  const upper = tokens[connectorIndex + 1];
+  const unit = tokens[connectorIndex + 2];
+  if (!connector || !upper || !unit) return;
+  const bridge = connector.canonical ?? connector.lower;
+  if ((bridge !== "and" && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
+      !INSTRUCTION_DURATION_UNITS.has(unit.canonical ?? unit.lower)) return;
+  tokens[start].canonical = "between";
+  connector.canonical = "and";
 }
 
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
@@ -1091,9 +1116,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   }
 
   let end = 0;
+  let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
     if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input)) continue;
+    if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
+      (durationRangeStarts ??= []).push(end);
     token.index = end;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
@@ -1103,5 +1131,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     normalized[end++] = token;
   }
   normalized.length = end;
+  // Complete the range after the existing post-unit fraction fold, which
+  // may move the connector and change the lower amount.
+  if (durationRangeStarts) for (const start of durationRangeStarts) completeThaiDurationRange(normalized, start);
   return normalized;
 }
