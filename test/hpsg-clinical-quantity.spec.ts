@@ -3315,6 +3315,7 @@ describe("round46 supported quantity and boundary ownership", () => {
     });
 
   it.each(["until the next morning", "until 8 AM the next morning", "until 08:00 the next morning",
+    "until 08:00 น. the next morning",
     "until 8am next morning", "until 8:30am the next day", "until 8:30 am the next day",
     "until 8:30pm the next day", "until 8:30 pm the next day", "until the next morning at 8 AM",
     "until the next morning at 08:00", "until 8 AM on the next morning",

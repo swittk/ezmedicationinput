@@ -53,7 +53,7 @@ import {
   MAXIMUM_PERIOD_MODIFIERS,
   OCCURRENCE_CAP_PERIOD_PHRASES,
   OCCURRENCE_COUNT_WORDS,
-  parseClockToken,
+  parseClockAt,
   RELATIVE_TIME_END_LEADS,
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
@@ -757,8 +757,7 @@ export function courseEndClockAt(tokens: readonly Token[], start: number, limit 
   { tokens: Token[]; value?: string; event?: EventTiming; relation?: ReturnType<typeof MEAL_RELATION_BY_TOKEN.get> } | undefined {
   const first = start < limit ? tokens[start] : undefined;
   if (!first) return undefined;
-  const next = start + 1 < limit ? tokens[start + 1] : undefined;
-  const numeric = parseClockToken(first, next);
+  const numeric = parseClockAt(tokens, start, limit);
   if (numeric) return numeric;
   const relation = MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(first));
   if (relation && endLead && RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(endLead))) {

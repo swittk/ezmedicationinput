@@ -481,6 +481,9 @@ describe("review490 bounded clock recognition before numeric folding", () => {
 
 describe("compact slash clock lists", () => {
   it.each([
+    { source: "Take 1 tablet 08:00/20.00", atoms: ["08:00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet 08:00/ 20.00", atoms: ["08:00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "กิน 1 เม็ด 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/12:00/20:00", atoms: ["08:00", "12:00", "20:00"], clocks: ["08:00:00", "12:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 8am/8pm", atoms: ["8am", "8pm"], clocks: ["08:00:00", "20:00:00"] },
@@ -545,6 +548,26 @@ describe("compact slash clock lists", () => {
 
 
 describe("reviewd548 compact quantity ranges", () => {
+  it.each(["Take 1-2 1/2 tablets daily", "Take 1 - 2 1 / 2 tablets daily", "กิน 1-2 1/2 เม็ด วันละครั้ง"])(
+    "retains the mixed upper dose and the daily cadence in %s", source => {
+      const tokens = lexInput(source);
+      expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2.5 });
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+      const parsed = reviewedClockSig(source);
+      const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = reviewedClockCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].range).toMatchObject({
+          low: { value: 1, unit: "tab" }, high: { value: 2.5, unit: "tab" },
+        });
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "maximum" });
+      }
+    }
+  );
+
   it.each(["1-2tabs", "1- 2tabs"])("retains the ordinary dose range in %s", amount => {
     const source = "Take " + amount + " daily", tokens = lexInput(source), parsed = reviewedClockSig(source);
     expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2 });

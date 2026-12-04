@@ -633,7 +633,7 @@ function tryNumericSlashToken(
       if (!quantity && !clock)
         clock = clockWithFollowingMeridiem(clockToken, surfaces[index + 2], input, locale);
       if (!quantity && !clock) return undefined;
-      if (clock && (clock.tokens.length === 2 || clockToken?.kind === LexKind.TimeLike)) explicitClockCount++;
+      if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
     }
     for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
@@ -672,7 +672,7 @@ function tryNumericSlashToken(
         }
       }
       if (!quantity && !clock) return undefined;
-      if (clock && (adjacentMeridiem || clockToken?.kind === LexKind.TimeLike)) explicitClockCount++;
+      if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
       tokens.push(...(quantity ? amountTokens : [adjacentMeridiem ? token : { ...token, kind: LexKind.TimeLike }]));
       start += part.length;
@@ -681,8 +681,8 @@ function tryNumericSlashToken(
         start++;
       }
     }
-    // Two complete clock spellings license their own list. Bare numbers still
-    // need the existing clock context so dose fractions retain their owner.
+    // The shared clock reader admits complete spellings, including dotted
+    // times. The measured-dose checks have priority over clock admission.
     if (parts[0] && !(onlyExplicitClocks && explicitClockCount >= 2) &&
         !hasClockListContext(preceding, input, locale) &&
         !(leadingMeridiem && hasClockListContext(preceding, input, locale, undefined, true, preceding.length - 1)))
@@ -880,15 +880,20 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         const word = whole.canonical ?? whole.lower;
         const qualified = whole.kind === LexKind.Word
           ? doseComparatorNumberAt(tokens, output - 1, output, word) : undefined;
-        const cardinal = whole.kind === LexKind.Number ? whole.value
-          : qualified?.value ?? (!INSTRUCTION_NOMINAL_ARTICLES.has(word) ? DOSE_NUMBER_WORDS.get(word) : undefined);
+        const rangeUpper = whole.kind === LexKind.NumberRange ? whole.high : undefined;
+        const cardinal = whole.kind === LexKind.Number ? whole.value : rangeUpper ??
+          qualified?.value ?? (!INSTRUCTION_NOMINAL_ARTICLES.has(word) ? DOSE_NUMBER_WORDS.get(word) : undefined);
         if (cardinal !== undefined && Number.isInteger(cardinal) && cardinal > 0 &&
-            !qualified?.rawUnit && mixedDoseUnitFollows(tokens, cursor + 1, tokens[output - 2], input, options)) {
+            !qualified?.rawUnit && (rangeUpper === undefined
+              ? mixedDoseUnitFollows(tokens, cursor + 1, tokens[output - 2], input, options)
+              : directDoseUnitAfter({ tokens, options }, cursor + 1))) {
           const original = input.slice(whole.sourceStart, token.sourceEnd);
           const value = cardinal + token.value;
           tokens[output - 1] = { ...whole, original, lower: original.toLowerCase(),
-            canonical: (qualified?.comparator ?? "") + value,
-            kind: qualified ? LexKind.Word : LexKind.Number, value: qualified ? undefined : value,
+            canonical: rangeUpper === undefined ? (qualified?.comparator ?? "") + value : `${whole.low}-${value}`,
+            kind: rangeUpper === undefined && !qualified ? LexKind.Number : whole.kind,
+            value: rangeUpper === undefined && !qualified ? value : undefined,
+            high: rangeUpper === undefined ? whole.high : value,
             sourceEnd: token.sourceEnd, sourceText: original,
             surfaceIndices: [...new Set(whole.surfaceIndices.concat(token.surfaceIndices))], derived: true };
           continue;
