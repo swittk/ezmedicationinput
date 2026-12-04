@@ -2271,6 +2271,28 @@ describe("registered nominal compounds own product-like words", () => {
     }
   });
 
+  it("RC03 keeps a registered product noun inside its single measured administration", () => {
+    const source = "Use nasal spray 1 puff twice daily";
+    const parsed = parseProductionSig(source);
+    const en = "Use 1 puff via nasal route twice daily.";
+    const th = "ใช้ครั้งละ 1 พัฟ ทางจมูก วันละ 2 ครั้ง.";
+    expect(parsed.longText).toBe(en);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toBe("1 puff IN BID");
+      expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toBe("1 พัฟ IN วันละ 2 ครั้ง");
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(row.route?.coding?.[0]?.code).toBe("46713006");
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "puff" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("retains actual product-route and alternating-day dosage interpretations", () => {
     const nasal = parseSig("Use nasal spray 1 puff twice daily");
     expect(nasal.fhir.route?.coding?.[0]?.code).toBe("46713006");

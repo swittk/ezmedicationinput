@@ -315,6 +315,9 @@ export function actionMatchAt(
       const definition = joined ?? lexical;
       const headLength = joined ? 2 : length;
       if (definition) {
+        // A registered product nominal owns its internal action-like head,
+        // matching the existing HPSG method admission for the same words.
+        if (!joined && previous && productRouteHint(key(previous) + " " + key(current))) continue;
         const selectedSurface = joined ? key(next) : candidate;
         if (isInstructionConditionActivity(parts, index, definition, selectedSurface)) continue;
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(selectedSurface)) ?? -1) >= 0 &&
