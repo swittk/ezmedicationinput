@@ -336,6 +336,21 @@ export function actionMatchesCanonicalMethod(
   );
 }
 
+function sourceRangeCoveredByOwners(
+  sourceFrame: AdviceFrame, start: number, end: number, covered: readonly TextRange[]
+): boolean {
+  let cursor = start;
+  while (cursor < end) {
+    if (/\s/u.test(sourceFrame.sourceText[cursor - sourceFrame.span.start])) { cursor++; continue; }
+    let next = cursor;
+    for (const range of covered)
+      if (range.start <= cursor && range.end > next) next = range.end;
+    if (next === cursor) return false;
+    cursor = next;
+  }
+  return true;
+}
+
 /** A free nominal is redundant only where selected administration arguments
  * and neutral HPSG connectors cover its complete authored source. Vocabulary
  * membership alone cannot prove a dose, route or schedule was represented. */
@@ -383,16 +398,41 @@ function freeArgumentCoveredByCanonicalAdministration(
           span.end - sourceFrame.span.start) === span.text) covered.push(span);
     }
   }
-  let cursor = start;
-  while (cursor < end) {
-    if (/\s/u.test(sourceFrame.sourceText[cursor - sourceFrame.span.start])) { cursor++; continue; }
-    let next = cursor;
-    for (const range of covered)
-      if (range.start <= cursor && range.end > next) next = range.end;
-    if (next === cursor) return false;
-    cursor = next;
+  return sourceRangeCoveredByOwners(sourceFrame, start, end, covered);
+}
+
+/**
+ * Native HPSG owners can fully represent a broad primary nominal before the
+ * instruction graph is serialized. Its unowned or independently coded content
+ * remains on the action; no source recognition occurs during wire formatting.
+ */
+export function primaryNominalCoveredBySelectedSource(
+  arg: AdviceArgument, frame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  if ((arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) ||
+      arg.conceptId || arg.coding?.code || arg.codings?.length || arg.quantity || !arg.span ||
+      arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+  const { start, end } = arg.span;
+  if (frame.sourceText.slice(start - frame.span.start, end - frame.span.start) !== arg.text) return false;
+  const covered: TextRange[] = [];
+  let siteOwnsGovernor = arg.relation === undefined;
+  const add = (span: CanonicalSourceSpan): boolean => {
+    if (span.end <= start || end <= span.start ||
+        span.start < frame.span.start || span.end > frame.span.end ||
+        frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) !== span.text) return false;
+    covered.push(span);
+    return true;
+  };
+  for (const evidence of clause.evidence) {
+    const siteOwner = clause.site && evidence.rule.startsWith("hpsg.lex.site");
+    if (!siteOwner && evidence.lexicalCategory !== "connector") continue;
+    for (const span of evidence.spans) {
+      if (add(span) && siteOwner && span.start < start && start < span.end) siteOwnsGovernor = true;
+    }
   }
-  return true;
+  for (const evidence of clause.schedule?.evidence ?? [])
+    for (const span of evidence.spans) add(span);
+  return siteOwnsGovernor && covered.length > 0 && sourceRangeCoveredByOwners(frame, start, end, covered);
 }
 
 function argumentCoveredByCanonicalText(

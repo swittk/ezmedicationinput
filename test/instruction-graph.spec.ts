@@ -16018,3 +16018,84 @@ describe("032 governed product activity", () => {
   });
 
 });
+
+
+describe("preparation ownership across sentence boundaries", () => {
+  it.each([
+    { preparation: "after cleaning", relation: AdviceRelation.After, activity: "cleaning" },
+    { preparation: "after cleaning the wound", relation: AdviceRelation.After, activity: "cleaning the wound" },
+    { preparation: "before cleaning", relation: AdviceRelation.Before, activity: "cleaning" }
+  ])("keeps $preparation on the application before independent consultation", fixture => {
+    const source = "Apply a thin layer to the perineal wound twice daily " + fixture.preparation +
+      ". If the wound becomes red or swollen, consult a doctor.";
+    const parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    const normalizedTexts = new Map<string, string>();
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.target?.text).toBe("perineal wound");
+      expect(member.amounts?.length ?? 0).toBe(0);
+      const graph = member.syntax?.instructionGraph;
+      const application = graph?.actions.find(action => action.predicate.lemma === "apply");
+      expect(application?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, relation: fixture.relation, text: fixture.activity
+      }));
+      const consultIndex = graph?.actions.findIndex(action => action.predicate.lemma === "consult") ?? -1;
+      expect(consultIndex).toBeGreaterThanOrEqual(0);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.If, toActionIndex: consultIndex
+      }));
+      expect(graph?.relations?.some(relation =>
+        relation.kind === fixture.relation && relation.toActionIndex === consultIndex)).toBe(false);
+      expect(application?.args.some(argument => argument.text.includes("consult"))).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain(fixture.activity);
+        expect(text.match(/perineal wound/gu)).toHaveLength(1);
+        expect(text.toLowerCase().match(/cleaning/gu)).toHaveLength(1);
+        if (locale === "en") {
+          expect(text.match(/twice daily/gu)).toHaveLength(1);
+          expect(text.match(/thinly|thin layer/gu)).toHaveLength(1);
+          expect(text).toMatch(/^Apply\b/u);
+        } else {
+          expect(text.match(/วันละ 2 ครั้ง/gu)).toHaveLength(1);
+          expect(text).toMatch(/^ทา/u);
+        }
+        const previous = normalizedTexts.get(locale);
+        if (previous !== undefined) expect(text).toBe(previous);
+        else normalizedTexts.set(locale, text);
+        expect(text).toMatch(locale === "en" ? /consult a doctor/iu : /ปรึกษาแพทย์/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a new-sentence preparation before its following advice", () => {
+    const source = "Apply a thin layer to the perineal wound twice daily. After cleaning, consult a doctor.";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.actions.some(action => action.predicate.lemma === "apply" &&
+        action.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+          argument.relation === AdviceRelation.After))).toBe(false);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("After cleaning");
+      expect(text.toLowerCase().indexOf("after cleaning")).toBeLessThan(text.toLowerCase().indexOf("consult"));
+      expect(course.instruction).toBe(source);
+    }
+  });
+});

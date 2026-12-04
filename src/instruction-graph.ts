@@ -108,6 +108,7 @@ import {
   quantityCoveredByDose,
   sameAdviceArgumentMeaning,
   primaryActionCoveredByCanonicalClause,
+  primaryNominalCoveredBySelectedSource,
   isInstructionGraphDisplayWarning,
   sameTypedWarning,
   inferPrimaryOwnership,
@@ -275,8 +276,18 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   if (!definitionCanRepresentPrimaryAdministration(definition) ||
       !frameOverlapsPrimaryMethod(frame, clause)) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
-  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
-      argument.relation === AdviceRelation.Without)) return true;
+  // A governed activity is part of this administration, even when its
+  // method and coded manner are already represented by the canonical clause.
+  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {
+    const args = frame.args.filter(argument => !primaryNominalCoveredBySelectedSource(argument, frame, clause));
+    if (args.length !== frame.args.length) {
+      const removedGovernor = frame.relation && frame.args.some(argument =>
+        argument.relation === frame.relation && args.indexOf(argument) < 0);
+      frame.args = args;
+      if (removedGovernor && !args.some(argument => argument.relation === frame.relation)) delete frame.relation;
+    }
+    return true;
+  }
   if (!frame.args.some((arg) => arg.role === AdviceArgumentRole.Manner)) return false;
   const owner = codedAdviceOwningManner(frame, clause);
   if (!owner) return true;
@@ -648,10 +659,15 @@ function buildInstructionRelations(
       const text = hasSelectedSource ? input.slice(start, end).trim() : opaque.text;
       const kind = relationFromSourceText(text);
       if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
-      const after = actions.findIndex((action) => action.span.start >= end);
+      // An opaque qualifier can attach through an adjacent structural gap,
+      // as in HPSG temporal-adjunct ownership. A sentence or an intervening
+      // condition does not license a link to a different action.
+      const after = actions.findIndex((action) => action.span.start >= end &&
+        /^[\s,:]*$/u.test(input.slice(end, action.span.start)));
       let before = -1;
       for (let index = actions.length - 1; index >= 0; index -= 1) {
-        if (actions[index].span.end <= start) { before = index; break; }
+        if (actions[index].span.end <= start &&
+            /^[\s,:]*$/u.test(input.slice(actions[index].span.end, start))) { before = index; break; }
       }
       let target = after;
       if (before >= 0 && after >= 0) {
