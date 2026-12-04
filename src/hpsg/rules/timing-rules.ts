@@ -4337,12 +4337,13 @@ export function recognizeCycles(
   return result.sort((left, right) => left.start - right.start || right.end - left.end);
 }
 type CycleClauseContext = Pick<HpsgClauseContext, "state" | "options">;
-const CYCLES_BY_CONTEXT = new WeakMap<CycleClauseContext, CycleSchedule[]>();
+// Planning and lexical wrappers share one ParserState and its parse options.
+const CYCLES_BY_STATE = new WeakMap<CycleClauseContext["state"], CycleSchedule[]>();
 export function cycleSchedulesForContext(context: CycleClauseContext): readonly CycleSchedule[] {
-  let list = CYCLES_BY_CONTEXT.get(context);
+  let list = CYCLES_BY_STATE.get(context.state);
   if (!list) {
     list = recognizeCycles(context.state.input, context.options, context.state.tokens);
-    CYCLES_BY_CONTEXT.set(context, list);
+    CYCLES_BY_STATE.set(context.state, list);
   }
   return list;
 }
