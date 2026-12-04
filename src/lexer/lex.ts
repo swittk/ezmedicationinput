@@ -867,8 +867,23 @@ function tryNumericSlashToken(
   if (isSurfaceText(left) && left.original.includes("/")) {
     const parts = left.original.split("/");
     if (parts.length > 2 && isNumericText(parts[0])) {
-      const fraction = numericSlashFractionDose(left, [], surfaces, index + 1, input, locale, options);
-      if (fraction) return { tokens: fraction, nextIndex: index + 1 };
+      const first = { ...left, original: parts[0], lower: parts[0].toLowerCase(), end: left.start + parts[0].length };
+      const clock = clockOperandBeforeNumericFold(first, preceding, input, locale);
+      if (clock) {
+        // A licensed clock owns this divider before a complete attached dose;
+        // the later slash remains part of that dose's registered unit.
+        const original = left.original.slice(parts[0].length + 1);
+        const dose = { ...left, original, lower: original.toLowerCase(), start: first.end + 1 };
+        const amount: LexToken[] = [];
+        pushSplitParts(amount, dose, splitNumericRangeEndpoint(original), input);
+        if (amount.length === 2 && directDoseUnitAfter({ tokens: amount, options }, 1)?.end === amount.length) {
+          return { tokens: [{ ...clock, kind: LexKind.TimeLike },
+            buildToken("/", [left], input, first.end, first.end + 1, true), ...amount], nextIndex: index + 1 };
+        }
+      } else {
+        const fraction = numericSlashFractionDose(left, [], surfaces, index + 1, input, locale, options);
+        if (fraction) return { tokens: fraction, nextIndex: index + 1 };
+      }
     }
     if (parts.length === 2 && parts[1] && /[-–—]/u.test(parts[1])) {
       const range = compactMixedRangeParts(left, parts[0], parts[1], preceding, surfaces, index, input, locale, options);
