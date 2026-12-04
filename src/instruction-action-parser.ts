@@ -3986,11 +3986,27 @@ function actionTailIsRegimenModifier(
   return actionHasResolvedSiteBefore(parts, actionStart, index, options);
 }
 
+type InterleavedCadence = TextRange & { meal?: TextRange; measuredReference?: TextRange };
+
+/** A bare quantified action can supply the temporal event for a measured
+ * procedure. An independently qualified action continues in its own scope. */
+function measuredTemporalReferenceAt(
+  parts: Lexeme[], index: number, relation: AdviceRelation | undefined, offset: number, options?: ParseOptions
+): TextRange | undefined {
+  if (relation !== AdviceRelation.After && relation !== AdviceRelation.Before) return undefined;
+  const start = index + 1;
+  const action = actionMatchAt(parts, start, options);
+  if (!action?.definition.acceptsAmount || !definitionCanRepresentPrimaryAdministration(action.definition)) return undefined;
+  const end = explicitDoseLexicalEnd(parts, start + action.length, options);
+  if (end === undefined || parts[end] && !/^[;.!?]$/u.test(parts[end].original)) return undefined;
+  return rangeFor(parts, start, end, offset);
+}
+
 /** The Amount–Duration valence can contain an independent cadence before its
  * governed elapsed daughter. Keep that cadence available to the regimen. */
 function elapsedAfterCadence(
   parts: Lexeme[], actionStart: number, index: number, input: string, offset: number, options?: ParseOptions
-): { duration: AdviceArgument; cadence: TextRange & { meal?: TextRange }; end: number } | undefined {
+): { duration: AdviceArgument; cadence: InterleavedCadence; end: number } | undefined {
   const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
   if (cadenceEnd === undefined || !DURATION_LEAD_TOKENS.has(key(parts[cadenceEnd])) ||
       actionHasLocalRelationBefore(parts, actionStart, index)) return undefined;
@@ -4003,6 +4019,9 @@ function elapsedAfterCadence(
   const meal = mealRelation && relatedEventTimingExpression(
     parts.slice(end + 1, end + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), mealRelation);
   const relation = actionArgumentRelation(surface);
+  const measuredReference = !meal && measuredTemporalReferenceAt(parts, end, relation, offset, options);
+  if (measuredReference) return { duration,
+    cadence: { ...rangeFor(parts, index, cadenceEnd, offset), measuredReference }, end };
   const activity = !meal && relationHasSemanticClass(relation, "temporal") &&
     relationHasGrammarFeature(relation, "activityFallback")
       ? activityEventNominalAt({ tokens: parts, options }, end + 1) : undefined;
@@ -4142,7 +4161,7 @@ function extendOpaqueDirective(
 export interface InstructionActionProgram {
   frames: AdviceFrame[];
   opaqueSpans?: CanonicalSourceSpan[];
-  interleavedCadences?: Map<AdviceFrame, TextRange & { meal?: TextRange }>;
+  interleavedCadences?: Map<AdviceFrame, InterleavedCadence>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -4182,7 +4201,7 @@ export function parseInstructionActionProgram(
 ): InstructionActionProgram {
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
-  let interleavedCadences: Map<AdviceFrame, TextRange & { meal?: TextRange }> | undefined;
+  let interleavedCadences: Map<AdviceFrame, InterleavedCadence> | undefined;
   let openOpaqueDirective: CanonicalSourceSpan | undefined;
   let pendingOpaque: { firstFrame: number; start: number; tailStart: number; unresolvedLink?: true } | undefined;
   // The current selected Without constituent can be realized as an Activity

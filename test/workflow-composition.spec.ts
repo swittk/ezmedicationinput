@@ -279,6 +279,60 @@ describe("oral procedure amount and elapsed duration across cadence", () => {
   });
 
 
+  it("keeps a leading oral cadence with its elapsed duration before a quantified After reference", () => {
+    const source = "Gargle 10 mL BID for 30 seconds after taking 1 tablet";
+    const duration = "for 30 seconds";
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["gargle", "take"]);
+      expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, text: duration,
+          quantity: { value: 30, unit: "s" }, relation: AdviceRelation.For,
+          span: { start: source.indexOf(duration), end: source.indexOf(duration) + duration.length } })
+      ]));
+      expect(graph?.actions[1].args).toMatchObject([
+        { role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } }
+      ]);
+      expect(graph?.relations).toMatchObject([
+        { kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1, text: "after" }
+      ]);
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a trailing cadence on the independently quantified right action", () => {
+    const source = "Rinse mouth 15 mL for 30 seconds after inhaling 2 puffs BID";
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.syntax?.instructionGraph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, text: "for 30 seconds",
+          quantity: { value: 30, unit: "s" } })
+      ]));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("retains an explicitly measured medication after the oral procedure", () => {
     const source = "Gargle 10 mL for 30 seconds after taking 1 tablet";
     const parsed = parsePublicSig(source, { locale: "en" });

@@ -635,10 +635,14 @@ export function sourceRangeAttachmentClass(
           context.clinicalCache.scheduleTokenIndices!.has(token.index))))) return "procedure";
   const frames = program.frames;
   let enclosing: AdviceFrame | undefined;
-  for (const frame of frames) {
+  let preceding: AdviceFrame | undefined;
+  for (let index = 0; index < frames.length; index++) {
+    const frame = frames[index];
     if (frame.span.start > start || end > frame.span.end) continue;
-    if (!enclosing || frame.span.end - frame.span.start < enclosing.span.end - enclosing.span.start)
+    if (!enclosing || frame.span.end - frame.span.start < enclosing.span.end - enclosing.span.start) {
       enclosing = frame;
+      preceding = frames[index - 1];
+    }
   }
   if (!enclosing) {
     // A bare cadence such as "daily" scopes the medication, even when a
@@ -680,6 +684,15 @@ export function sourceRangeAttachmentClass(
       interleavedCadence.start <= start && end <= interleavedCadence.end ||
       interleavedCadence.meal && interleavedCadence.meal.start <= start && end <= interleavedCadence.meal.end))
     return "administration";
+  // The quantified temporal reference keeps its action and amount in the
+  // graph. The measured head owns the cadence before the elapsed daughter.
+  if (interleavedCadence?.measuredReference && frameHasQuantifiedAmount(enclosing)) {
+    const duration = enclosing.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+    if (start === enclosing.span.start || duration?.span && end <= duration.span.start) return "administration";
+  }
+  const reference = preceding && program.interleavedCadences?.get(preceding)?.measuredReference;
+  if (reference?.start === enclosing.span.start && reference.end === enclosing.span.end &&
+      frameHasQuantifiedAmount(enclosing)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
   const preparedAmount = selectedNominal && !definition?.definesDose && selectedPreparationAmount(context, enclosing, program);
   if (preparedAmount && preparedAmount.span && start <= preparedAmount.span.start &&
