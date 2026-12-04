@@ -1090,13 +1090,20 @@ function alternateEventCadenceAt(context: QuantityLexicalContext, start: number)
   if (!first || !ALTERNATE_EVENT_CADENCE_FIRST_TOKENS.has(normalizeTokenLower(first))) return undefined;
   for (const definition of ALTERNATE_EVENT_CADENCES) {
     const end = start + definition.parts.length;
-    if (!definition.parts.every((part, offset) => quantityTokenAvailable(context, start + offset) &&
+    const eventOffset = definition.parts.length - 1;
+    const selectsEvent = EVERY_INTERVAL_TOKENS.has(definition.parts[0]);
+    if (!definition.parts.every((part, offset) => (selectsEvent && offset === eventOffset) ||
+        quantityTokenAvailable(context, start + offset) &&
         normalizeTokenLower(context.tokens[start + offset]) === part)) continue;
+    // A registered recurrence prefix selects the complete registered event.
+    // Other registered templates retain their exact lexical admission.
+    const event = selectsEvent ? eventComplementAt(context, start + eventOffset) : undefined;
+    if (selectsEvent && (!event || event.when === EventTiming.Immediate)) continue;
     const periodUnit = mapIntervalUnit(definition.periodUnit);
     if (!periodUnit) continue;
     return {
-      end, rule: "hpsg.lex.schedule.alternateEventCadence",
-      schedule: { period: definition.period, periodUnit, when: [definition.when] },
+      end: event?.end ?? end, rule: "hpsg.lex.schedule.alternateEventCadence",
+      schedule: { period: definition.period, periodUnit, when: [event?.when ?? definition.when] },
       score: 24 + definition.parts.length
     };
   }

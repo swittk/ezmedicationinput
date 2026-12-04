@@ -272,7 +272,10 @@ describe("cadence and guard after a dotted dose unit", () => {
   ])("preserves the distinct $cadence interpretation with the same guard", ({ cadence, expected }) => {
     const parsed = parseSig(`${english.dose} ${cadence} ${english.guard}`);
     for (const input of views(parsed)) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
       expect(member.schedule?.recurrence).toMatchObject(expected);
       expect(member.schedule?.recurrence?.periodUnit).toBe("periodUnit" in expected ? expected.periodUnit : undefined);
       expect(member.predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
@@ -303,12 +306,13 @@ describe("cadence and guard after a dotted dose unit", () => {
 
 describe("counted registered event phrases", () => {
   it.each([
-    { event: "morning meal", expected: EventTiming.Breakfast },
-    { event: "the morning meal", expected: EventTiming.Breakfast },
-    { event: "breakfast", expected: EventTiming.Breakfast },
-    { event: "morning", expected: EventTiming.Morning }
-  ])("retains the complete $event event and authored frequency range", ({ event, expected }) => {
-    const cadence = "1 or 2 times every " + event;
+    { count: "1 or 2 times", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: 2 },
+    { count: "1 or 2 times", event: "the morning meal", expected: EventTiming.Breakfast, frequencyMax: 2 },
+    { count: "1 or 2 times", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: 2 },
+    { count: "1 or 2 times", event: "morning", expected: EventTiming.Morning, frequencyMax: 2 },
+    { count: "once", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: undefined }
+  ])("retains the complete $event event and authored frequency ($count)", ({ count, event, expected, frequencyMax }) => {
+    const cadence = count + " every " + event;
     const source = "Take 1 tablet " + cadence;
     const parsed = parseSig(source);
     const before = JSON.stringify(parsed);
@@ -322,8 +326,9 @@ describe("counted registered event phrases", () => {
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect.soft(members[0].schedule?.recurrence).toMatchObject({
-        frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", anchors: [expected]
+        frequency: 1, period: 1, periodUnit: "d", anchors: [expected]
       });
+      expect(members[0].schedule?.recurrence?.frequencyMax).toBe(frequencyMax);
       expect(members[0].schedule?.recurrence?.count).toBeUndefined();
       expect(members[0].asNeeded).toBeFalsy();
       expect(course.instruction).toBe(source);
@@ -352,10 +357,23 @@ describe("counted registered event phrases", () => {
 
   it.each([
     { count: "once", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: undefined },
+    { count: "once", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: undefined },
     { count: "once", event: "morning", expected: EventTiming.Morning, frequencyMax: undefined },
-    { count: "1 or 2 times", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: 2 }
-  ])("composes a counted alternate-day cadence with $event ($count)", ({ count, event, expected, frequencyMax }) => {
-    const cadence = count + " every other " + event;
+    { count: "1 or 2 times", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: 2 },
+    { count: "1 or 2 times", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: 2 },
+    { count: "once", event: "lunch", expected: EventTiming.Lunch, frequencyMax: undefined },
+    { count: "once", event: "dinner", expected: EventTiming.Dinner, frequencyMax: undefined },
+    { count: "once", event: "evening", expected: EventTiming.Evening, frequencyMax: undefined },
+    { count: "once", event: "night", expected: EventTiming.Night, frequencyMax: undefined },
+    { count: "", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: undefined },
+    { count: "", event: "lunch", expected: EventTiming.Lunch, frequencyMax: undefined },
+    { count: "", event: "dinner", expected: EventTiming.Dinner, frequencyMax: undefined },
+    { count: "", event: "evening", expected: EventTiming.Evening, frequencyMax: undefined },
+    { count: "", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: undefined },
+    { count: "", event: "morning", expected: EventTiming.Morning, frequencyMax: undefined },
+    { count: "", event: "night", expected: EventTiming.Night, frequencyMax: undefined }
+  ])("composes an alternate-day cadence with $event ($count)", ({ count, event, expected, frequencyMax }) => {
+    const cadence = (count ? count + " " : "") + "every other " + event;
     const source = "Take 1 tablet " + cadence;
     const parsed = parseSig(source);
     const before = JSON.stringify(parsed);
@@ -369,8 +387,9 @@ describe("counted registered event phrases", () => {
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect.soft(members[0].schedule?.recurrence).toMatchObject({
-        frequency: 1, period: 2, periodUnit: "d", anchors: [expected]
+        period: 2, periodUnit: "d", anchors: [expected]
       });
+      expect(members[0].schedule?.recurrence?.frequency).toBe(count ? 1 : undefined);
       expect(members[0].schedule?.recurrence?.frequencyMax).toBe(frequencyMax);
       expect(members[0].schedule?.recurrence?.count).toBeUndefined();
       expect(members[0].asNeeded).toBeFalsy();
