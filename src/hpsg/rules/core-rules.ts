@@ -453,26 +453,21 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
     if (cached) return exactEnd === undefined ? cached
       : cached.filter(sign => sign.tokens.length === exactEnd - start);
     const signs: HpsgSign[] = [];
-    const maxSpan = Math.min(24, context.limit - start);
-    const firstSpan = exactEnd === undefined ? maxSpan : exactEnd - start;
-    if (firstSpan > maxSpan || firstSpan < 1) return signs;
-    const lastSpan = exactEnd === undefined ? 1 : firstSpan;
-    for (let span = firstSpan; span >= lastSpan; span -= 1) {
-      const tokens = tokensAvailable(context, start, span);
-      if (!tokens) {
-        continue;
-      }
-      let phrase = "";
-      let separator = "";
-      for (const token of tokens) {
-        const part = normalizeTokenLower(token);
-        if (isPunctuation(part)) continue;
-        phrase += separator + part;
-        separator = " ";
-      }
-      if (!phrase) {
-        continue;
-      }
+    const maxEnd = Math.min(start + 24, context.limit);
+    const limit = exactEnd ?? maxEnd;
+    if (limit > maxEnd || limit <= start) return signs;
+    const { tokens, state, options } = context;
+    const customRoutes = options?.routeMap;
+    const first = tokens[start];
+    let phrase = "";
+    for (let index = start; index < limit; index++) {
+      const token = tokens[index];
+      if (!token || state.consumed.has(token.index)) break;
+      const part = normalizeTokenLower(token);
+      if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
+      const end = index + 1;
+      if ((exactEnd !== undefined && end !== exactEnd) || !phrase) continue;
+      const span = end - start;
       if (span === 1 && isMedicationAdministrationMethod(phrase, context.options)) continue;
       if (
         routeTokenIsPartitiveSiteHead(context, start, span) ||
@@ -481,47 +476,72 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       ) {
         continue;
       }
-      const routeCandidates = routePhraseCandidates(phrase);
-      let customCode: RouteCode | undefined;
-      for (const candidate of routeCandidates) {
-        const code = context.options?.routeMap?.[candidate];
-        if (code) { customCode = code; break; }
-      }
-      const tokenRoute = span === 1 ? getRouteMeaning(tokens[0]) : undefined;
-      const routeFromSitePreposition = routeFromSitePrepositionPhrase(tokens, context);
-      let synonym: (typeof DEFAULT_ROUTE_SYNONYMS)[string] | undefined;
-      for (const candidate of routeCandidates) {
-        const match = DEFAULT_ROUTE_SYNONYMS[candidate];
-        if (match) { synonym = match; break; }
-      }
+      const normalized = phrase.replace(/\s+/g, " ").trim();
+      const customCode = customRoutes && registeredRouteAlias(normalized, customRoutes);
       const route = customCode
         ? { code: customCode, text: ROUTE_TEXT[customCode] }
-        : tokenRoute ?? synonym ?? routeFromSitePreposition;
+        : (span === 1 ? getRouteMeaning(first) : undefined) ??
+          registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS) ??
+          routeFromSitePrepositionPhrase(context, start, end);
       if (!route) {
         continue;
       }
-      signs.push(
-        lexicalSign({
-          type: "route-sign",
-          rule: "hpsg.lex.route",
-          tokens,
-          synsem: {
-            head: {
-              route: {
-                code: route.code,
-                text: route.text
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
+      const sign = lexicalSign({
+        type: "route-sign",
+        rule: "hpsg.lex.route",
+        tokens: tokens.slice(start, end),
+        synsem: {
+          head: {
+            route: {
+              code: route.code,
+              text: route.text
+            }
           },
-          score: 8 + span
-        })
-      );
+          valence: {},
+          cont: { clauseKind: "administration" }
+        },
+        score: 8 + span
+      });
+      if (customRoutes) {
+        sign.evidence[0].routeLexeme = route.code;
+        if (customCode) sign.evidence[0].configuredRoute = true;
+      }
+      signs.push(sign);
     }
+    // Preserve longest-first order for chart seeding and adjacent callers.
+    if (signs.length > 1) signs.reverse();
     if (exactEnd === undefined) (context.clinicalCache.routeLookahead ??= new Map()).set(start, signs);
     return signs;
   });
+}
+
+/** A licensed compound can replace two adjacent lexical mentions of the same route. */
+export function configuredRouteCoveringSplit(
+  routes: ReadonlyMap<number, readonly HpsgSign[]>, left: HpsgSign, right: HpsgSign
+): HpsgSign | undefined {
+  const route = left.synsem.head.route;
+  const other = right.synsem.head.route;
+  const boundary = right.span.start;
+  if (!route || route.code !== other?.code || route.attachmentClass !== other.attachmentClass ||
+      left.span.end !== boundary) return undefined;
+  // Scope-sensitive alternatives must keep their own licensing and scores.
+  if (left.synsem.nonlocal?.scopeRequirements?.length || right.synsem.nonlocal?.scopeRequirements?.length)
+    return undefined;
+  for (const prefix of left.evidence) {
+    const prefixTokens = prefix.tokenIndices;
+    if (prefix.routeLexeme !== route.code || prefixTokens[prefixTokens.length - 1] !== boundary - 1) continue;
+    const candidates = routes.get(prefixTokens[0]);
+    if (!candidates) continue;
+    for (const suffix of right.evidence) {
+      if (suffix.routeLexeme !== route.code || suffix.tokenIndices[0] !== boundary) continue;
+      const end = suffix.tokenIndices[suffix.tokenIndices.length - 1] + 1;
+      const compound = candidates.find(sign => sign.span.end === end && sign.evidence[0].configuredRoute &&
+        sign.synsem.head.route?.attachmentClass === route.attachmentClass &&
+        !sign.synsem.nonlocal?.scopeRequirements?.length);
+      if (compound) return compound;
+    }
+  }
+  return undefined;
 }
 
 function routeTokenIsPartitiveSiteHead(
@@ -565,13 +585,14 @@ function routeTokenIsPartitiveSiteHead(
 }
 
 function routeFromSitePrepositionPhrase(
-  tokens: Token[],
-  context: HpsgClauseContext
+  context: HpsgClauseContext,
+  start: number,
+  end: number
 ): { code: RouteCode; text?: string } | undefined {
-  if (tokens.length < 2 || !ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(tokens[0]))) {
+  if (end <= start + 1 || !ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(context.tokens[start]))) {
     return undefined;
   }
-  const siteText = tokens.slice(1).map((token) => token.original).join(" ");
+  const siteText = context.tokens.slice(start + 1, end).map((token) => token.original).join(" ");
   const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   });
@@ -580,34 +601,39 @@ function routeFromSitePrepositionPhrase(
   return routeHint ? { code: routeHint, text: ROUTE_TEXT[routeHint] } : undefined;
 }
 
-function routePhraseCandidates(phrase: string): string[] {
-  const normalized = phrase.replace(/\s+/g, " ").trim();
-  if (!normalized) return [];
-  const withoutHyphen = normalized.replace(/-/g, " ");
-  const candidates = withoutHyphen === normalized
-    ? [normalized, `${normalized}.`]
-    : [normalized, `${normalized}.`, withoutHyphen, `${withoutHyphen}.`];
-  const boundary = normalized.indexOf(" ");
-  if (boundary > 0 && ROUTE_GOVERNORS.has(normalized.slice(0, boundary)))
-    candidates.push(...routePhraseCandidates(normalized.slice(boundary + 1)));
-  return candidates;
+function registeredRouteAlias<T>(phrase: string, entries: Readonly<Record<string, T>>): T | undefined {
+  while (phrase) {
+    const direct = entries[phrase] || entries[`${phrase}.`];
+    if (direct) return direct;
+    if (phrase.includes("-")) {
+      const spaced = phrase.replace(/-/g, " ");
+      const alias = entries[spaced] || entries[`${spaced}.`];
+      if (alias) return alias;
+    }
+    const boundary = phrase.indexOf(" ");
+    if (boundary <= 0 || !ROUTE_GOVERNORS.has(phrase.slice(0, boundary))) break;
+    phrase = phrase.slice(boundary + 1);
+  }
+  return undefined;
 }
 
-/** Complete governed route boundary; the route lexical rule still owns its value. */
-export function governedRouteLexicalEnd(
-  tokens: readonly Token[], start: number, options?: ParseOptions, limit = tokens.length
-): number | undefined {
-  if (!tokens[start] || !ROUTE_GOVERNORS.has(normalizeTokenLower(tokens[start]))) return undefined;
-  let phrase = "";
-  let selectedEnd: number | undefined;
-  for (let end = start; end < Math.min(limit, start + 24); end += 1) {
-    const part = normalizeTokenLower(tokens[end]);
-    if (isPunctuation(part)) break;
-    phrase += (phrase ? " " : "") + part;
-    if (end > start && routePhraseCandidates(phrase).some(candidate =>
-        options?.routeMap?.[candidate] || DEFAULT_ROUTE_SYNONYMS[candidate])) selectedEnd = end + 1;
+/** An action needs a route boundary. The chart selects its extent and value. */
+export function hasGovernedRouteAt(tokens: readonly Token[], start: number, options?: ParseOptions): boolean {
+  const first = tokens[start];
+  if (!first) return false;
+  let phrase = normalizeTokenLower(first);
+  if (!ROUTE_GOVERNORS.has(phrase)) return false;
+  const end = Math.min(tokens.length, start + 24);
+  const customRoutes = options?.routeMap;
+  for (let index = start + 1; index < end; index++) {
+    const part = normalizeTokenLower(tokens[index]);
+    if (isPunctuation(part)) return false;
+    phrase += " " + part;
+    const normalized = phrase.replace(/\s+/g, " ").trim();
+    if ((customRoutes && registeredRouteAlias(normalized, customRoutes)) ||
+        registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS)) return true;
   }
-  return selectedEnd;
+  return false;
 }
 
 export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

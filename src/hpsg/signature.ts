@@ -79,6 +79,9 @@ export interface HpsgEvidence {
   /** Canonical provenance comes from the typed lexical sign, not its rule ID. */
   lexicalCategory?: CanonicalLexicalCategory;
   tokenIndices: number[];
+  /** Route lexical evidence identifies a registered constituent at a chart split. */
+  routeLexeme?: RouteCode;
+  configuredRoute?: true;
   /** Lexical evidence that a schedule field is an inferred, construction-local default. */
   scheduleDefault?: "daily-frequency" | "weekday-recurrence";
   /** Exact typed schedule fields contributed by this lexical evidence. */

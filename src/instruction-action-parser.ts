@@ -16,7 +16,7 @@ import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
-import { explicitDoseLexicalEnd, governedRouteLexicalEnd } from "./hpsg/rules/core-rules";
+import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, coordinatedRelatedEventsAt, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -4003,7 +4003,7 @@ function actionTailIsRegimenModifier(
     : undefined;
   // A complete route governor ends an affirmative administration before its
   // route phrase. A prohibition retains that same source inside its own action.
-  if (!negatedAction && governedRouteLexicalEnd(parts, index, options) !== undefined) return true;
+  if (!negatedAction && hasGovernedRouteAt(parts, index, options)) return true;
   // A counted presentation keeps its unit even when that word also names a route.
   if (!negatedAction && !localAmountUnit && !actionArgumentRelation(token) &&
       (options?.routeMap?.[token] || hasRouteMeaning({ lower: token }))) {
