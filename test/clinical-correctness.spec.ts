@@ -2242,6 +2242,56 @@ describe("cessation conditions own their safety action rather than dosing PRN", 
     expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
     expect(parsed.fhir.text?.toLowerCase()).not.toContain("as needed");
   });
+  it.each([
+    { tail: "stop taking if dizzy", condition: "dizzy", complement: true, cessation: true },
+    { tail: "stop taking if black stools occur", condition: "black stools occur", complement: true, cessation: true },
+    { tail: "stop if dizzy", condition: "dizzy", complement: false, cessation: true },
+    { tail: "do not take if dizzy", condition: "dizzy", complement: false, cessation: false }
+  ])("keeps the reported scheduled dose separate from $tail", fixture => {
+    const source = "1 tab po bid pc; " + fixture.tail;
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.route?.coding?.[0].code).toBe("26643006");
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", anchors: ["PC"] });
+      expect.soft(member.asNeeded).not.toBe(true);
+      const rows = toFhirR5Dosages(input);
+      expect.soft(rows[0].asNeeded).not.toBe(true);
+      expect.soft(rows[0].asNeededFor).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      if (fixture.cessation) {
+        const stopIndex = graph?.actions.findIndex(action => action.predicate.lemma === "stop") ?? -1;
+        expect(stopIndex).toBeGreaterThanOrEqual(0);
+        const stop = graph!.actions[stopIndex];
+        if (fixture.complement)
+          expect.soft(stop.args).toContainEqual(expect.objectContaining({
+            role: AdviceArgumentRole.Activity, text: "taking", conceptId: "medication-administration"
+          }));
+        const condition = graph?.relations?.find(relation =>
+          relation.kind === AdviceRelation.If && relation.toActionIndex === stopIndex);
+        expect.soft(condition?.text).toContain(fixture.condition);
+        expect.soft(graph?.primaryAdministrationSpan?.start ?? -1).toBeLessThan(source.indexOf(";"));
+        expect.soft(member.predicate).toBeUndefined();
+      } else {
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+      }
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(english).not.toContain("as needed");
+      expect.soft(thai).not.toContain("ใช้เมื่อ");
+      expect(english).toContain("twice daily after meals");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
   it("retains genuine dose-local conditional PRN triggers", () => {
     const parsed = parseSig("Take 1 tab if pain");
     expect(parsed.fhir.asNeeded).toBe(true);

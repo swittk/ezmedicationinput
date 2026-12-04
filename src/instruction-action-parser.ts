@@ -2841,10 +2841,12 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const tailRelationIndex = relationInDuration && durationTailStart !== undefined && durationTailStart < c.segmentEnd &&
     actionArgumentRelation(key(c.parts[durationTailStart]), c.definition.preferredRelationSemanticClasses)
       ? durationTailStart : -1;
+  // A trailing condition starts outside the selected Activity; its governor
+  // cannot move the Activity's start past its already bounded source.
   const activityStart = relationHasGrammarFeature(c.relation, "includeDuration") && duration
     ? undefined
     : relationInDuration ? (tailRelationIndex < 0 ? durationTailStart : undefined)
-    : c.relIndex >= 0
+    : c.relIndex >= 0 && !c.conditionalTail
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
   // A complete registered event closes before the next temporal governor.
@@ -3649,6 +3651,12 @@ function actionCandidateBelongsToCurrentFrame(
   }
 
   if (!current) return false;
+  // A safety head's declared Activity complement owns an adjacent registered
+  // activity form. It is not a new positive medication action whose condition
+  // could license dose-local PRN timing.
+  if (current.safetyScopeTarget && current.argumentParser === "duration-activity" &&
+      index === argumentStart && !directiveLicense &&
+      actionActivityForm(parts, index, index + 1, candidateDefinition, options)) return true;
   // The selected action can take a declared Amount directly before its material.
   const initialAmount = qualitativeAmountPrefix(parts, argumentStart, index, index,
     input, 0, current, options);
