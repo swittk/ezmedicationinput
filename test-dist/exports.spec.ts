@@ -148,7 +148,7 @@ describe("published package entrypoints", () => {
       listSymptomDefinitionsType: "function",
       resolveSymptomDefinitionType: "function",
       findSymptomDefinitionByCodingType: "function",
-      symptomCount: 100,
+      symptomCount: 103,
       listAdviceRelationDefinitionsType: "function",
       localizeAdviceRelationType: "function",
       resolveActionRelationSurfaceType: "function",

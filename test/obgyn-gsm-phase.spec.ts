@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 import { AdviceModality, AdvicePolarity, AdviceRelation } from "../src/types";
 
 const phases = "เหน็บยา 1 เม็ด ทางช่องคลอด ก่อนนอนทุกวัน 14 วัน หลังจากนั้นเหน็บสัปดาห์ละ 2 ครั้ง วันจันทร์และพฤหัสบดี";
@@ -69,6 +69,51 @@ describe("Thai insertion loading and maintenance phases", () => {
       expect(condition?.condition?.text ?? condition?.text).toContain("ลืมเหน็บยา");
       expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/need not double/i);
+    }
+  });
+});
+
+
+describe("original English insertion phases with independent safety advice", () => {
+  it("keeps maintenance weekdays outside the following sentence's prohibition", () => {
+    const source = "Insert 1 tablet vaginally every night for 2 weeks then twice weekly on Monday and Thursday. ห้ามรับประทาน หากมีเลือดออกผิดปกติทางช่องคลอดให้ปรึกษาแพทย์.";
+    for (const course of courses(source)) {
+      const before = JSON.stringify(course);
+      expect(course.stages).toHaveLength(2);
+      const initial = course.stages[0].administrations[0];
+      const maintenance = course.stages[1].administrations[0];
+      expect(initial.method?.coding).toContainEqual(expect.objectContaining({ code: "738993004" }));
+      for (const administration of [initial, maintenance]) {
+        expect(administration.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(administration.route?.coding).toContainEqual(expect.objectContaining({ code: "16857009" }));
+        expect(administration.asNeeded).not.toBe(true);
+        expect(administration.condition).toBeUndefined();
+      }
+      expect(initial.schedule?.recurrence).toMatchObject({
+        anchors: ["NIGHT"], period: 1, periodUnit: "d", courseLength: { value: 2 }
+      });
+      expect(initial.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+      expect(maintenance.schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "wk", dayOfWeek: ["mon", "thu"]
+      });
+      expect(maintenance.schedule?.recurrence?.courseLength).toBeUndefined();
+      const graph = maintenance.syntax?.instructionGraph!;
+      const prohibition = graph.actions.find(action => action.polarity === AdvicePolarity.Negate)!;
+      expect(prohibition.predicate.lemma).toBe("take");
+      expect(prohibition.args.some(argument => argument.role === "time")).toBe(false);
+      const consult = graph.actions.findIndex(action => action.predicate.lemma === "consult");
+      expect(graph.relations.find(relation => relation.kind === AdviceRelation.If && relation.toActionIndex === consult)?.condition)
+        .toMatchObject({ role: "condition", coding: { code: "301822002" } });
+      const en = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/Insert 1 tablet vaginally twice weekly at night on Monday and Thursday/i);
+      expect(en).not.toMatch(/except Monday|do not take on Monday|[ก-๙]/iu);
+      const due = nextDueDoses(course, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 18 });
+      expect(due.some(value => value.startsWith("2027-01-04"))).toBe(true);
+      expect(due.some(value => value.startsWith("2027-01-18"))).toBe(true);
+      expect(due.some(value => value.startsWith("2027-01-21"))).toBe(true);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(course)).toBe(before);
     }
   });
 });

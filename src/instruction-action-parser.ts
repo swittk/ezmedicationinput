@@ -3698,6 +3698,14 @@ function preposedActionRelation(
   withholding: boolean,
   options?: ParseOptions
 ): PreposedActionRelation | undefined {
+  // A fronted qualifier belongs to the same instruction as its action.
+  // Keep an earlier sentence's calendar with its already selected regimen.
+  for (let index = actionStart - 1; index >= cursor; index--) {
+    if (/^[;.!?]$/u.test(parts[index].original)) {
+      cursor = index + 1;
+      break;
+    }
+  }
   if (cursor >= actionStart) return undefined;
   const relation = resolveActionRelationSurfaceByGrammarFeature(
     key(parts[cursor]),

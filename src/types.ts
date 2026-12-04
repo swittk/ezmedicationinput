@@ -1671,8 +1671,6 @@ export interface MedicationInstructionConceptDefinition {
   localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
-  /** A registered object refers to an administration already selected by the instruction. */
-  localAdministrationReference?: true;
   /** The registered activity can itself close an instruction predicate. */
   conditionEvent?: true;
   /** An authored following duration measures this selected activity. */

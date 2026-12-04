@@ -2430,6 +2430,26 @@
           "th": "คัดตึงเต้านม"
         }
       }
+    },
+    {
+      "names": [
+        "abnormal vaginal bleeding"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "301822002",
+          "display": "Abnormal vaginal bleeding"
+        },
+        "text": "Abnormal vaginal bleeding",
+        "aliases": [
+          "เลือดออกผิดปกติทางช่องคลอด",
+          "มีเลือดออกผิดปกติทางช่องคลอด"
+        ],
+        "i18n": {
+          "th": "เลือดออกผิดปกติทางช่องคลอด"
+        }
+      }
     }
   ]
 }
