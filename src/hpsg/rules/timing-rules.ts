@@ -919,16 +919,15 @@ function withCountedCadence(
   };
 }
 
-/** The direct/article event complement is shared with prepositional timing. */
+/** Resolve the complete registered event within the counted cadence's bounds. */
 function eventComplementAt(context: QuantityLexicalContext, start: number):
   { end: number; when: EventTiming } | undefined {
-  if (!quantityTokenAvailable(context, start)) return undefined;
-  const first = normalizeTokenLower(context.tokens[start]);
-  const direct = EVENT_TIMING_TOKENS[first];
-  if (direct) return { end: start + 1, when: direct };
-  if (!EVENT_ARTICLE_TOKENS.has(first) || !quantityTokenAvailable(context, start + 1)) return undefined;
-  const when = EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start + 1])];
-  return when ? { end: start + 2, when } : undefined;
+  const { parts } = eventExpressionPartsAt(context, start);
+  // Keep this cadence's existing article admission while sharing event meaning.
+  if (!parts.length || INSTRUCTION_NOMINAL_ARTICLES.has(parts[0]) && !EVENT_ARTICLE_TOKENS.has(parts[0]))
+    return undefined;
+  const event = resolveEventTimingExpression(parts);
+  return event ? { end: start + event.length, when: event.timing } : undefined;
 }
 
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
