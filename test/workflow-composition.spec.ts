@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, formatSig,
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, formatSig,
   parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
 import { canonicalToFhir } from "../src/fhir";
 import { getProceduralActionProgram } from "../src/hpsg/procedural-context";
@@ -615,4 +615,552 @@ describe("planner reuse of selected oral procedure evidence", () => {
     });
   });
 
+});
+
+describe("032 selected temporal references and procedure PRN", () => {
+  it.each([
+    {
+      locale: "en", head: "Gargle 10 mL", action: "gargle", amount: 10, cadence: "BID", duration: "for 30 seconds",
+      link: "before", relation: AdviceRelation.Before, reference: "taking 1 tablet at 7 pm", referenceAction: "take",
+      referenceAmount: { value: 1, unit: "tab" }, clock: "7 pm", clockLead: AdviceRelation.On, disposal: ""
+    },
+    {
+      locale: "en", head: "Rinse mouth 15 mL", action: "rinse_mouth", amount: 15, cadence: "twice daily",
+      duration: "for 30 seconds", link: "after", relation: AdviceRelation.After, reference: "inhaling 2 puffs 7 pm",
+      referenceAction: "inhale", referenceAmount: { value: 2, unit: "puff" }, clock: "7 pm", disposal: ", then spit out"
+    },
+    {
+      locale: "th", head: "กลั้วปาก 10 มล.", action: "swish", amount: 10, cadence: "วันละ 2 ครั้ง", duration: "นาน 30 วินาที",
+      link: "หลัง", relation: AdviceRelation.After, reference: "สูด 2 พัฟ เวลา 19.00 น.", referenceAction: "inhale",
+      referenceAmount: { value: 2, unit: "puff" }, clock: "19.00 น", clockLead: AdviceRelation.On, disposal: " แล้วบ้วนทิ้ง"
+    }
+  ])("keeps the exact clock on $referenceAction and both cadence orders on $action", row => {
+    for (const qualifier of [`${row.cadence} ${row.duration}`, `${row.duration} ${row.cadence}`]) {
+      const source = `${row.head} ${qualifier} ${row.link} ${row.reference}${row.disposal}`;
+      const parsed = parsePublicSig(source, { locale: row.locale });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const clockStart = source.indexOf(row.clock);
+      const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const [member] = members;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: row.amount, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        const graph = member.syntax?.instructionGraph;
+        const actions = [row.action, row.referenceAction];
+        if (row.disposal) actions.push("spit");
+        expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(actions);
+        expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+        }));
+        expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Amount, quantity: row.referenceAmount
+        }));
+        expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time)).toEqual([
+          expect.objectContaining({ role: AdviceArgumentRole.Time, text: row.clock, normalized: "19:00:00",
+            relation: row.clockLead, span: { start: clockStart, end: clockStart + row.clock.length } })
+        ]);
+        const edges = [expect.objectContaining({ kind: row.relation, fromActionIndex: 0, toActionIndex: 1 })];
+        if (row.disposal) edges.push(expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 }));
+        expect(graph?.relations).toEqual(edges);
+        expect(formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }).split(row.clock)).toHaveLength(2);
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: row.amount * 2, unit: "mL", quantityKind: "scheduled" });
+      }
+    }
+  });
+
+  it.each([
+    {
+      locale: "en", procedure: "Rinse mouth 15 mL for 30 seconds twice daily", action: "rinse_mouth", amount: 15,
+      link: "after", relation: AdviceRelation.After, reference: "inhaling 2 puffs", verb: "inhale",
+      referenceAmount: { value: 2, unit: "puff" }, cadence: "daily", clock: "7 pm", clockLead: "at",
+      suffix: "", sequel: ", then spit out"
+    },
+    {
+      locale: "th", procedure: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", action: "swish", amount: 10,
+      link: "หลัง", relation: AdviceRelation.After, reference: "สูด 2 พัฟ", verb: "inhale",
+      referenceAmount: { value: 2, unit: "puff" }, cadence: "วันละครั้ง", clock: "19.00 น", clockLead: "เวลา",
+      suffix: ".", sequel: " แล้วบ้วนทิ้ง"
+    }
+  ])("preserves the order of the referenced cadence and clock in $locale", row => {
+    const clockText = `${row.clockLead} ${row.clock}${row.suffix}`;
+    for (const trailingCadence of [false, true]) {
+      const timing = trailingCadence ? `${clockText} ${row.cadence}` : `${row.cadence} ${clockText}`;
+      const source = `${row.procedure} ${row.link} ${row.reference} ${timing}${row.sequel}`;
+      const parsed = parsePublicSig(source, { locale: row.locale });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const span = (text: string) => {
+        const start = source.lastIndexOf(text);
+        return { start, end: start + text.length };
+      };
+      const cadence = expect.objectContaining({ role: AdviceArgumentRole.Time, text: row.cadence, span: span(row.cadence) });
+      const clock = expect.objectContaining({
+        role: AdviceArgumentRole.Time, text: row.clock, normalized: "19:00:00",
+        relation: AdviceRelation.On, span: span(row.clock)
+      });
+      const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const [member] = members;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: row.amount, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        const graph = member.syntax?.instructionGraph;
+        expect(graph?.actions.map(action => action.predicate.lemma)).toEqual([row.action, row.verb, "spit"]);
+        expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+        }));
+        expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Amount, quantity: row.referenceAmount
+        }));
+        expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time))
+          .toEqual(trailingCadence ? [clock, cadence] : [cadence, clock]);
+        expect(graph?.relations).toEqual([
+          expect.objectContaining({ kind: row.relation, fromActionIndex: 0, toActionIndex: 1 }),
+          expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+        ]);
+        const preview = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }).toLowerCase();
+        const referenceTiming = trailingCadence ? timing : `${row.cadence} ${row.clockLead} ${row.clock}`;
+        expect(preview).toContain(`${row.reference} ${referenceTiming}`);
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: row.amount * 2, unit: "mL", quantityKind: "scheduled" });
+      }
+    }
+  });
+
+  it.each([
+    {
+      source: "Rinse mouth 15 mL for 30 seconds twice daily after inhaling 2 puffs at 7 am, 1 pm, and 7 pm, then spit out",
+      locale: "en", procedure: "rinse_mouth", amount: 15, reference: "inhale", referenceAmount: { value: 2, unit: "puff" },
+      times: [["7 am", "07:00:00"], ["1 pm", "13:00:00"], ["7 pm", "19:00:00"]],
+      relation: AdviceRelation.After, disposal: true, preview: "at 7 am, 1 pm, and 7 pm"
+    },
+    {
+      source: "Gargle 10 mL BID for 30 seconds before taking 1 tablet at 7 am and at 7 pm",
+      locale: "en", procedure: "gargle", amount: 10, reference: "take", referenceAmount: { value: 1, unit: "tab" },
+      times: [["7 am", "07:00:00"], ["7 pm", "19:00:00"]],
+      relation: AdviceRelation.Before, disposal: false, preview: "at 7 am and at 7 pm"
+    },
+    {
+      source: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที หลังสูด 2 พัฟ เวลา 07.00 น. และ 19.00 น. แล้วบ้วนทิ้ง",
+      locale: "th", procedure: "swish", amount: 10, reference: "inhale", referenceAmount: { value: 2, unit: "puff" },
+      times: [["07.00 น", "07:00:00"], ["19.00 น", "19:00:00"]],
+      relation: AdviceRelation.After, disposal: true, preview: "เวลา 07.00 น. และ 19.00 น"
+    }
+  ])("keeps all authored clocks on the $locale temporal reference to $reference", row => {
+    const parsed = parsePublicSig(row.source, { locale: row.locale });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: row.amount, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      const actions = row.disposal ? [row.procedure, row.reference, "spit"] : [row.procedure, row.reference];
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(actions);
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+      }));
+      expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: row.referenceAmount
+      }));
+      expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time))
+        .toEqual(row.times.map(([text, normalized]) => {
+          const start = row.source.indexOf(text);
+          return expect.objectContaining({ text, normalized, relation: AdviceRelation.On,
+            span: { start, end: start + text.length } });
+        }));
+      const relations = [expect.objectContaining({ kind: row.relation, fromActionIndex: 0, toActionIndex: 1 })];
+      if (row.disposal) relations.push(expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 }));
+      expect(graph?.relations).toEqual(relations);
+      expect(formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }).split(row.preview)).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: row.amount * 2, unit: "mL", quantityKind: "scheduled" });
+    }
+  });
+
+  it("keeps a separately authored clock list executable after a temporal reference", () => {
+    const parsed = parsePublicSig(
+      "Gargle 10 mL BID for 30 seconds after inhaling 2 puffs at 7 am and 7 pm; then take 1 tablet at 6 am and 6 pm",
+      { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const gargle = stages[0].administrations[0];
+      expect(gargle.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(gargle.syntax?.instructionGraph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time)
+        .map(arg => arg.normalized)).toEqual(["07:00:00", "19:00:00"]);
+      expect(stages[1].administrations[0]).toMatchObject({
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { clocks: ["06:00:00", "18:00:00"] } }
+      });
+    }
+  });
+
+  it("keeps a separately authored cadence and clock beyond the timed reference", () => {
+    const parsed = parsePublicSig(
+      "Rinse mouth 15 mL twice daily for 30 seconds after inhaling 2 puffs daily at 7 pm; then take 1 tablet daily at 8 pm",
+      { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[0].administrations[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(stages[0].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(stages[1].administrations[0]).toMatchObject({
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["20:00:00"] } }
+      });
+    }
+  });
+
+  it("keeps the exact clock of an independent phase after the quantified reference", () => {
+    const parsed = parsePublicSig(
+      "Rinse mouth 15 mL twice daily for 30 seconds after inhaling 2 puffs at 7 pm; then take 1 tablet at 8 pm",
+      { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const rinse = stages[0].administrations[0];
+      expect(rinse.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rinse.syntax?.instructionGraph?.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "19:00:00"
+      }));
+      expect(stages[1].administrations[0]).toMatchObject({
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { clocks: ["20:00:00"] } }
+      });
+    }
+  });
+
+  it("keeps the cadence on the quantified event that follows the reference link", () => {
+    const source = "Rinse mouth 15 mL for 30 seconds after inhaling 2 puffs BID";
+    const parsed = parsePublicSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.syntax?.instructionGraph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } })
+      ]));
+    }
+  });
+
+  it.each([
+    {
+      locale: "en", procedure: "Gargle 10 mL BID for 30 seconds", lemma: "gargle", amount: 10,
+      duration: "for 30 seconds", link: "after", kind: AdviceRelation.After,
+      reference: "inhaling 2 puffs BID", verb: "inhale", quantity: { value: 2, unit: "puff" }, timing: "BID",
+      connector: " and then ", sequel: "spit", sequelLemma: "spit", renderedProcedure: "gargle 10 ml", renderedSequel: "spit out"
+    },
+    {
+      locale: "en", procedure: "Gargle 10 mL for 30 seconds BID", lemma: "gargle", amount: 10,
+      duration: "for 30 seconds", link: "after", kind: AdviceRelation.After,
+      reference: "taking 1 tablet every 8 hours", verb: "take", quantity: { value: 1, unit: "tab" }, timing: "every 8 hours",
+      connector: ", then ", sequel: "spit out", sequelLemma: "spit", renderedProcedure: "gargle 10 ml", renderedSequel: "spit out"
+    },
+    {
+      locale: "en", procedure: "Rinse mouth 15 mL for 30 seconds twice daily", lemma: "rinse_mouth", amount: 15,
+      duration: "for 30 seconds", link: "before", kind: AdviceRelation.Before,
+      reference: "inhaling 2 puffs", verb: "inhale", quantity: { value: 2, unit: "puff" },
+      connector: ", then ", sequel: "spit", sequelLemma: "spit", renderedProcedure: "rinse mouth 15 ml", renderedSequel: "spit out"
+    },
+    {
+      locale: "th", procedure: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", lemma: "swish", amount: 10,
+      duration: "นาน 30 วินาที", link: "หลัง", kind: AdviceRelation.After,
+      reference: "สูด 2 พัฟ วันละ 3 ครั้ง", verb: "inhale", quantity: { value: 2, unit: "puff" }, timing: "วันละ 3 ครั้ง",
+      connector: " แล้ว", sequel: "บ้วนทิ้ง", sequelLemma: "spit", renderedProcedure: "กลั้วปาก 10 มิลลิลิตร", renderedSequel: "บ้วนทิ้ง"
+    },
+    {
+      locale: "en", procedure: "Gargle 10 mL BID for 30 seconds", lemma: "gargle", amount: 10,
+      duration: "for 30 seconds", link: "after", kind: AdviceRelation.After,
+      reference: "inhaling 2 puffs BID", verb: "inhale", quantity: { value: 2, unit: "puff" }, timing: "BID",
+      connector: ", then ", sequel: "call your doctor", sequelLemma: "call", condition: "if pain persists",
+      renderedProcedure: "gargle 10 ml", renderedSequel: "call your doctor"
+    },
+    {
+      locale: "en", procedure: "Rinse mouth 15 mL for 30 seconds twice daily", lemma: "rinse_mouth", amount: 15,
+      duration: "for 30 seconds", link: "after", kind: AdviceRelation.After,
+      reference: "taking 1 tablet every 8 hours", verb: "take", quantity: { value: 1, unit: "tab" }, timing: "every 8 hours",
+      connector: ", then ", sequel: "seek medical advice", sequelLemma: "consult",
+      renderedProcedure: "rinse mouth 15 ml", renderedSequel: "consult a doctor"
+    },
+    {
+      locale: "th", procedure: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", lemma: "swish", amount: 10,
+      duration: "นาน 30 วินาที", link: "หลัง", kind: AdviceRelation.After,
+      reference: "สูด 2 พัฟ วันละ 3 ครั้ง", verb: "inhale", quantity: { value: 2, unit: "puff" }, timing: "วันละ 3 ครั้ง",
+      connector: " แล้ว", sequel: "ปรึกษาแพทย์", sequelLemma: "consult",
+      renderedProcedure: "กลั้วปาก 10 มิลลิลิตร", renderedSequel: "ปรึกษาแพทย์"
+    }
+  ])("sequences $sequel after the measured procedure through $reference", row => {
+    const source = `${row.procedure} ${row.link} ${row.reference}${row.connector}${row.sequel}`;
+    const inputText = row.condition ? `${source} ${row.condition}` : source;
+    const parsed = parsePublicSig(inputText, { locale: row.locale });
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: row.amount, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual([row.lemma, row.verb, row.sequelLemma]);
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, text: row.duration, quantity: { value: 30, unit: "s" }
+      }));
+      expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: row.quantity
+      }));
+      expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time))
+        .toMatchObject(row.timing ? [{ text: row.timing }] : []);
+      const connectorStart = source.indexOf(row.reference) + row.reference.length;
+      const expectedRelations = [
+        expect.objectContaining({ kind: row.kind, fromActionIndex: 0, toActionIndex: 1, text: row.link }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2,
+          text: row.connector.trim(), span: { start: connectorStart, end: connectorStart + row.connector.length } })
+      ];
+      if (row.condition) {
+        expectedRelations.push(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: 2, text: row.condition
+        }));
+        expect(graph?.relations?.find(relation => relation.kind === AdviceRelation.If)?.fromActionIndex).toBeUndefined();
+        expect(member.asNeeded).toBeFalsy();
+        expect(member.predicate).toBeUndefined();
+      }
+      expect(graph?.relations).toHaveLength(expectedRelations.length);
+      expect(graph?.relations).toEqual(expect.arrayContaining(expectedRelations));
+      const preview = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }).toLowerCase();
+      expect(preview).toContain(row.renderedProcedure);
+      expect(preview.split(row.renderedSequel)).toHaveLength(2);
+      expect(preview.indexOf(row.renderedProcedure)).toBeLessThan(preview.indexOf(row.renderedSequel));
+      if (row.timing) expect(preview).toContain(row.timing.toLowerCase());
+      if (row.condition) expect(preview).toContain(row.condition);
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: row.amount * 2, unit: "mL", quantityKind: "scheduled" });
+    }
+  });
+
+  it.each(["", " after inhaling 2 puffs BID"])("keeps a separately sequenced regimen phase with reference %j", reference => {
+    const parsed = parsePublicSig(`Gargle 10 mL BID for 30 seconds${reference}, then take 1 tablet every 8 hours`,
+      { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const [gargle, tablet] = stages.map(stage => stage.administrations[0]);
+      expect(gargle.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(gargle.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(tablet.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+    }
+  });
+
+  it.each([
+    { locale: "en", prefix: "Swish 10 mL BID for 30 seconds", indication: "if sore throat",
+      separator: " ", action: "swish", duration: "for 30 seconds", sequence: "then", disposal: "spit",
+      count: "twice daily", reason: "sore throat", preview: "then spit out" },
+    { locale: "en", prefix: "Swish 10 mL B.I.D. for 30 seconds", indication: "if sore throat",
+      separator: ", ", action: "swish", duration: "for 30 seconds", sequence: "then", disposal: "spit",
+      count: "twice daily", reason: "sore throat", preview: "then spit out" },
+    { locale: "en", prefix: "Gargle 10 mL twice daily for 30 seconds", indication: "as needed for sore throat",
+      separator: " ", action: "gargle", duration: "for 30 seconds", sequence: "then", disposal: "spit",
+      count: "twice daily", reason: "sore throat", preview: "then spit out" },
+    { locale: "th", prefix: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", indication: "เมื่อเจ็บคอ",
+      separator: " ", action: "swish", duration: "นาน 30 วินาที", sequence: "แล้ว", disposal: "บ้วนทิ้ง",
+      count: "วันละ 2 ครั้ง", reason: "เจ็บคอ", preview: "จากนั้นบ้วนทิ้ง" },
+    { locale: "th", prefix: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", indication: "เมื่อเจ็บคอ",
+      separator: ", ", action: "swish", duration: "นาน 30 วินาที", sequence: "แล้ว", disposal: "บ้วนทิ้ง",
+      count: "วันละ 2 ครั้ง", reason: "เจ็บคอ", preview: "จากนั้นบ้วนทิ้ง" },
+    { locale: "en", prefix: "Gargle 10 mL BID for 30 seconds after inhaling 2 puffs BID", indication: "if sore throat",
+      separator: " ", action: "gargle", duration: "for 30 seconds", sequence: "then", disposal: "spit",
+      count: "twice daily", reason: "sore throat", preview: "then spit out",
+      reference: { lemma: "inhale", quantity: { value: 2, unit: "puff" }, timing: "BID", relation: AdviceRelation.After } },
+    { locale: "en", prefix: "Rinse mouth 15 mL for 30 seconds twice daily after taking 1 tablet every 8 hours",
+      indication: "as needed for sore throat", separator: ", ", action: "rinse_mouth", amount: 15,
+      duration: "for 30 seconds", sequence: "then", disposal: "spit out",
+      count: "twice daily", reason: "sore throat", preview: "then spit out",
+      reference: { lemma: "take", quantity: { value: 1, unit: "tab" }, timing: "every 8 hours", relation: AdviceRelation.After } },
+    { locale: "th", prefix: "กลั้วปาก 10 มล. นาน 30 วินาที วันละ 2 ครั้ง หลังสูด 2 พัฟ วันละ 3 ครั้ง",
+      indication: "เมื่อเจ็บคอ", separator: " ", action: "swish", duration: "นาน 30 วินาที", sequence: "แล้ว", disposal: "บ้วนทิ้ง",
+      count: "วันละ 2 ครั้ง", reason: "เจ็บคอ", preview: "จากนั้นบ้วนทิ้ง",
+      reference: { lemma: "inhale", quantity: { value: 2, unit: "puff" }, timing: "วันละ 3 ครั้ง", relation: AdviceRelation.After } }
+  ])("keeps the indication and disposal for $prefix with separator $separator", row => {
+    const source = `${row.prefix} ${row.indication}${row.separator}${row.sequence} ${row.disposal}`;
+    const parsed = parsePublicSig(source, { locale: row.locale });
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    const [clause] = parsed.meta.canonical.clauses;
+    const indicationStart = source.indexOf(row.indication);
+    const indicationEnd = indicationStart + row.indication.length;
+    const durationStart = source.indexOf(row.duration);
+    expect(clause.evidence).toContainEqual(expect.objectContaining({ lexicalCategory: "prn",
+      spans: [{ start: indicationStart, end: indicationEnd, text: row.indication }] }));
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      const amount = row.amount ?? 10;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: amount, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(member.asNeeded).toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(member.syntax?.prn?.reason?.text).toBe(row.reason);
+      const graph = member.syntax?.instructionGraph;
+      const expectedActions = row.reference ? [row.action, row.reference.lemma, "spit"] : [row.action, "spit"];
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(expectedActions);
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" },
+        span: { start: durationStart, end: durationStart + row.duration.length }
+      }));
+      const relations = [];
+      if (row.reference) {
+        expect(graph?.actions[1].args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: row.reference.quantity }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, text: row.reference.timing })
+        ]));
+        relations.push(expect.objectContaining({ kind: row.reference.relation, fromActionIndex: 0, toActionIndex: 1 }));
+      }
+      relations.push(expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: expectedActions.length - 1,
+        text: expect.stringContaining(row.sequence),
+        span: { start: indicationEnd, end: source.lastIndexOf(row.disposal) }
+      }));
+      expect(graph?.relations).toEqual(relations);
+      const wording = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
+      for (const phrase of [row.duration, row.count, row.reason, row.preview]) expect(wording.split(phrase)).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: amount * 2, unit: "mL", quantityKind: "maximum" });
+    }
+  });
+
+  it("keeps an independent symptomatic instruction and a symptom's own progression", () => {
+    const advice = parsePublicSig("Swish 10 mL BID for 30 seconds; if sore throat then call your doctor");
+    const symptom = parsePublicSig("Take 1 tablet if pain improves then returns");
+    for (const input of [advice.meta.canonical.course!, structuredClone(advice.fhir), structuredClone(advice.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBeFalsy();
+      expect(formatSig(input, "long", { realizationMode: "normalized" })).toMatch(/if sore throat then,? call your doctor/i);
+    }
+    expect(symptom.meta.canonical.clauses[0].prn?.reason?.text).toBe("pain improves then returns");
+  });
+
+  it.each([
+    { condition: "if sore throat", sequel: "call your doctor", lemma: "call" },
+    { condition: "if temperature is over 38 C", sequel: "spit", lemma: "spit" }
+  ])("keeps $condition on the selected advice after a measured reference", row => {
+    const parsed = parsePublicSig(`Gargle 10 mL BID for 30 seconds after inhaling 2 puffs BID ${row.condition} then ${row.sequel}`,
+      { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.predicate).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["gargle", "inhale", row.lemma]);
+      expect(graph?.relations).toEqual([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 2, text: expect.stringContaining(row.condition) })
+      ]);
+    }
+  });
+
+  it.each([
+    {
+      source: "Gargle 10 mL BID for 30 seconds before 9 am then spit",
+      locale: "en", action: "gargle", amount: 10, clock: "09:00:00", authoredClock: "9 am",
+      relation: AdviceRelation.Before, wording: "before 09:00:00", disposal: "spit out"
+    },
+    {
+      source: "Rinse mouth 15 mL for 30 seconds twice daily after 8 pm, then spit out",
+      locale: "en", action: "rinse_mouth", amount: 15, clock: "20:00:00", authoredClock: "8 pm",
+      relation: AdviceRelation.After, wording: "after 20:00:00", disposal: "spit out"
+    },
+    {
+      source: "กลั้วปาก 10 มล. นาน 30 วินาที วันละ 2 ครั้ง หลัง 20.00 น. แล้วบ้วนทิ้ง",
+      locale: "th", action: "swish", amount: 10, clock: "20:00:00", authoredClock: "20.00 น",
+      relation: AdviceRelation.After, wording: "หลัง20:00:00", disposal: "บ้วนทิ้ง"
+    }
+  ])("keeps a $relation clock local to $action and its independent daily cadence", row => {
+    const parsed = parsePublicSig(row.source, { locale: row.locale });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0]?.leftovers).toEqual([]);
+    const clockStart = row.source.indexOf(row.authoredClock);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: row.amount, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.schedule?.recurrence?.clockWindow).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual([row.action, "spit"]);
+      expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, relation: row.relation, normalized: row.clock,
+          span: { start: clockStart, end: clockStart + row.authoredClock.length } })
+      ]));
+      expect(graph?.relations).toEqual([
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1 })
+      ]);
+      const preview = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
+      expect(preview.split(row.wording)).toHaveLength(2);
+      expect(preview.split(row.disposal)).toHaveLength(2);
+    }
+  });
+
+  it("keeps an independently authored exact clock executable", () => {
+    const exactProcedure = parsePublicSig("Gargle 10 mL for 30 seconds at 9 am", { locale: "en" });
+    const separatePhase = parsePublicSig(
+      "Gargle 10 mL twice daily for 30 seconds before 9 am; then take 1 tablet at 8 pm", { locale: "en" });
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 1 };
+    expect(nextDueDoses(exactProcedure.fhir, query)).toEqual(["2026-12-01T09:00:00+00:00"]);
+    for (const input of [separatePhase.meta.canonical.course!,
+      structuredClone(separatePhase.fhir), structuredClone(separatePhase.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[0].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(stages[1].administrations[0]).toMatchObject({
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { clocks: ["20:00:00"] } }
+      });
+    }
+  });
+
+  it("distinguishes action coordination from coordination inside the indication", () => {
+    const action = parsePublicSig("Swish 10 mL BID for 30 seconds as needed for mouth pain and spit");
+    const symptoms = parsePublicSig("Swish 10 mL BID for 30 seconds if sore throat or mouth pain then spit");
+    const [actionClause] = action.meta.canonical.clauses;
+    const [symptomClause] = symptoms.meta.canonical.clauses;
+    expect(actionClause.prn?.reason?.text).toBe("mouth pain");
+    expect(actionClause.instructionGraph?.actions.map(frame => frame.predicate.lemma)).toEqual(["swish", "spit"]);
+    expect(actionClause.instructionGraph?.relations).toBeUndefined();
+    expect(symptomClause.prn?.reasons?.map(reason => reason.text)).toEqual(["sore throat", "mouth pain"]);
+    expect(symptomClause.instructionGraph?.relations).toEqual([expect.objectContaining({
+      kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1, text: "then"
+    })]);
+    for (const parsed of [action, symptoms]) {
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.asNeeded).toBe(true);
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        const wording = formatSig(input, "long", { realizationMode: "normalized" });
+        expect(wording).toContain("mouth pain");
+        expect(wording.split("spit out")).toHaveLength(2);
+      }
+    }
+  });
 });

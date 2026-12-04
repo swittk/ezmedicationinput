@@ -94,6 +94,7 @@ import {
   parseInstructionActionProgram,
   SNOMED_SYSTEM,
   type ActionDefinition,
+  type InstructionActionProgram,
   trimSemanticText
 } from "./instruction-action-parser";
 import {
@@ -525,13 +526,19 @@ function directPrimaryEventRelation(
   return kind === AdviceRelation.Before || kind === AdviceRelation.After ? kind : undefined;
 }
 
+interface EmbeddedProcedureReference {
+  procedure: AdviceFrame;
+  reference: AdviceFrame;
+}
+
 function buildInstructionRelations(
   input: string,
   actions: AdviceFrame[],
   opaqueSpans: CanonicalSourceSpan[],
   primary: CanonicalInstructionGraph["primaryAdministrationSpan"],
   sourceOwners?: readonly TextRange[],
-  selectedGuards?: readonly CanonicalInstructionRelation[]
+  selectedGuards?: readonly CanonicalInstructionRelation[],
+  procedureReference?: EmbeddedProcedureReference
 ): CanonicalInstructionRelation[] {
   const relations: CanonicalInstructionRelation[] = [];
   let countedPrograms: Map<number, CanonicalInstructionRelation> | undefined;
@@ -602,7 +609,8 @@ function buildInstructionRelations(
         kind: explicitRelation ??
           getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") ??
           (() => { throw new Error("Missing declarative default sequence relation"); })(),
-        fromActionIndex: index - 1,
+        fromActionIndex: explicitRelation === AdviceRelation.Then && previous === procedureReference?.reference
+          ? actions.indexOf(procedureReference.procedure) : index - 1,
         toActionIndex: index,
         text: trimmed || undefined,
         span: end > start ? { start, end } : undefined
@@ -935,17 +943,28 @@ function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["sche
 }
 
 function procedureGapAfterPrimary(
-  actions: readonly AdviceFrame[], primary: TextRange, options?: ParseOptions
-): TextRange | undefined {
+  actions: readonly AdviceFrame[], primary: TextRange, sourceEnd: number, options?: ParseOptions,
+  program?: InstructionActionProgram
+): (TextRange & { procedureReference?: EmbeddedProcedureReference }) | undefined {
   const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
   const definition = action && frameActionDefinition(action, options);
   if (!action || !definition?.definesDose || definition.argumentParser !== "amount-duration") return undefined;
-  let end = Infinity;
+  let reference: AdviceFrame | undefined;
+  if (program?.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
+    const measured = cadence.measuredReference;
+    if (!measured || !selectedAdviceFrameMatchesGraph(frame, action)) continue;
+    reference = actions.find(candidate => candidate.span.start === measured.start && candidate.span.end === measured.end);
+    break;
+  }
+  const after = reference?.span.end ?? action.span.end;
+  let end = reference ? sourceEnd : Infinity;
   for (const next of actions) {
     if (next === action) continue;
-    if (next.span.start >= action.span.end) end = Math.min(end, next.span.start);
+    if (next.span.start >= after) end = Math.min(end, next.span.start);
   }
-  return Number.isFinite(end) ? { start: action.span.end, end } : undefined;
+  return Number.isFinite(end)
+    ? { start: action.span.end, end, procedureReference: reference ? { procedure: action, reference } : undefined }
+    : undefined;
 }
 
 function reconcileOpaqueWithSemanticCoverage(
@@ -1008,7 +1027,7 @@ function conditionRelationsFromHpsgScopes(
 
 export function refreshInstructionGraphDerivedState(
   graph: CanonicalInstructionGraph, selectedOpaqueSpans?: readonly CanonicalSourceSpan[],
-  selectedGapSpans?: readonly TextRange[]
+  selectedGapSpans?: readonly TextRange[], procedureReference?: EmbeddedProcedureReference
 ): void {
   const previousActions = graph.relations?.length || graph.primaryOwnership ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
@@ -1049,7 +1068,7 @@ export function refreshInstructionGraphDerivedState(
   if (selectedOpaqueSpans?.length) (sourceOwners ??= []).push(...selectedOpaqueSpans);
   if (selectedGapSpans?.length) (sourceOwners ??= []).push(...selectedGapSpans);
   const relations = buildInstructionRelations(
-    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners, preserved
+    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners, preserved, procedureReference
   );
   for (const relation of preserved) {
     if (!relations.some(candidate =>
@@ -1482,21 +1501,20 @@ export function buildInstructionGraph(
   clause: CanonicalSigClause,
   options?: ParseOptions,
   semanticOwnershipRanges?: readonly TextRange[],
-  proceduralFrames?: readonly AdviceFrame[],
-  proceduralOpaqueSpans?: readonly CanonicalSourceSpan[]
+  proceduralProgram?: InstructionActionProgram
 ): CanonicalInstructionGraph | undefined {
   // Finalization owns the fields it extends and reorders; HPSG retains its frames.
-  const parsedProgram = proceduralFrames ? undefined : parseInstructionActionProgram(input, 0, options);
-  const fullInputFrames = proceduralFrames
-    ? proceduralFrames.map(frame => ({ ...frame, args: frame.args.slice(), span: { ...frame.span } }))
-    : parsedProgram!.frames;
+  const program = proceduralProgram ?? parseInstructionActionProgram(input, 0, options);
+  const fullInputFrames = proceduralProgram
+    ? program.frames.map(frame => ({ ...frame, args: frame.args.slice(), span: { ...frame.span } }))
+    : program.frames;
   for (const instruction of clause.additionalInstructions ?? []) {
     for (const frame of instruction.frames ?? []) {
       pushActionIfUnique(fullInputFrames, { ...frame, args: frame.args.slice(), span: { ...frame.span } }, false);
     }
   }
   const actions: AdviceFrame[] = [];
-  const selectedOpaqueSpans = proceduralOpaqueSpans ?? parsedProgram?.opaqueSpans;
+  const selectedOpaqueSpans = program.opaqueSpans;
   // Finalization extends its output list; the cached HPSG selection stays owned
   // by its source program, including when that program contains no frames.
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
@@ -1536,6 +1554,13 @@ export function buildInstructionGraph(
   })();
   let selectedSourceOwners: TextRange[] | undefined = clause.instructionScopes?.map(scope => scope.span);
   if (selectedOpaqueSpans?.length) (selectedSourceOwners ??= []).push(...selectedOpaqueSpans);
+  let procedureSequences: Array<{ procedure: AdviceFrame; connector: TextRange; lemma: string }> | undefined;
+  if (program.interleavedCadences) for (const [procedure, cadence] of program.interleavedCadences) {
+    const continuation = cadence.measuredReference?.continuation;
+    if (!continuation) continue;
+    (selectedSourceOwners ??= []).push(continuation.span);
+    (procedureSequences ??= []).push({ procedure, connector: continuation.span, lemma: continuation.lemma });
+  }
   const temporalEndpoints = new Set<AdviceFrame>();
   for (const relation of buildInstructionRelations(
     input, fullInputFrames, [], primaryAdministrationSpan, selectedSourceOwners
@@ -1732,17 +1757,24 @@ export function buildInstructionGraph(
     }
   }
   const procedureGap = actions.length > 1 && primaryAdministrationSpan && (clause.schedule?.evidence?.length || clause.prn?.enabled)
-    ? procedureGapAfterPrimary(actions, primaryAdministrationSpan, options) : undefined;
+    ? procedureGapAfterPrimary(actions, primaryAdministrationSpan, input.length, options,
+        clause.prn?.enabled ? program : undefined) : undefined;
   const scheduleSpans = opaqueSpans.length || procedureGap ? selectedScheduleSpans(input, clause.schedule) : undefined;
   let betweenProcedureActions = procedureGap && scheduleSpans?.filter(span =>
     procedureGap.start <= span.start && span.end <= procedureGap.end);
+  let procedureReference: EmbeddedProcedureReference | undefined;
   // An admitted indication already owns its words in this gap. The authored
   // connector can relate the procedure and its sequel independently.
   if (procedureGap && clause.prn?.enabled) for (const evidence of clause.evidence) {
     if (evidence.lexicalCategory !== "prn") continue;
     for (const span of evidence.spans) {
       if (procedureGap.start <= span.start && span.end <= procedureGap.end &&
-          span.text === input.slice(span.start, span.end)) (betweenProcedureActions ??= []).push(span);
+          span.text === input.slice(span.start, span.end)) {
+        (betweenProcedureActions ??= []).push(span);
+        if (procedureGap.procedureReference && procedureGap.procedureReference.reference.span.end <= span.start) {
+          procedureReference = procedureGap.procedureReference;
+        }
+      }
     }
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
@@ -1757,9 +1789,18 @@ export function buildInstructionGraph(
     sourceText: input,
     sourceLocale
   };
-  const hpsgConditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
-  graph.relations = hpsgConditionRelations.length ? hpsgConditionRelations : undefined;
-  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans, betweenProcedureActions);
+  const selectedRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
+  if (procedureSequences) for (const { procedure, connector, lemma } of procedureSequences) {
+    const from = actions.findIndex(action => selectedAdviceFrameMatchesGraph(procedure, action));
+    const to = actions.findIndex(action => action.span.start === connector.end &&
+      action.predicate.lemma === lemma && action.polarity !== AdvicePolarity.Negate);
+    if (from >= 0 && to >= 0) selectedRelations.push({
+      kind: AdviceRelation.Then, fromActionIndex: from, toActionIndex: to, span: connector,
+      text: input.slice(connector.start, connector.end).trim()
+    });
+  }
+  graph.relations = selectedRelations.length ? selectedRelations : undefined;
+  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans, betweenProcedureActions, procedureReference);
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.

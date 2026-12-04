@@ -134,7 +134,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
+import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, procedureOwnsRelativeClock, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -3381,6 +3381,24 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed);
       if (!parsed) {
         break;
+      }
+      // A selected BEFORE/AFTER clock of a measured procedure is a time
+      // reference. Its exact hour is already owned by that action.
+      const governor = context.tokens[cursor - 1];
+      const relative = governor && resolveActionRelationSurface(normalizeTokenLower(governor));
+      if ((relative === AdviceRelation.Before || relative === AdviceRelation.After) &&
+          procedureOwnsRelativeClock(context, token.sourceStart, parsed.value, relative)) {
+        if (cursor !== start || context.state.consumed.has(governor.index)) break;
+        return [lexicalSign({
+          type: "schedule-sign",
+          rule: "hpsg.lex.schedule.procedureRelativeClock",
+          tokens: [governor, ...parsed.tokens],
+          synsem: {
+            head: { schedule: { timeOfDay: [parsed.value], attachmentClass: "procedure" } },
+            valence: {}, cont: { clauseKind: "administration" }
+          },
+          score: 11
+        })];
       }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.

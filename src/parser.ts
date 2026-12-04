@@ -440,8 +440,7 @@ function finalizeClause(
     clause,
     options,
     semanticOwnershipRanges,
-    proceduralProgram.frames,
-    proceduralProgram.opaqueSpans
+    proceduralProgram
   );
   const graph = clause.instructionGraph;
   if (graph && clause.dose && !graph.primaryOwnership?.dose) {

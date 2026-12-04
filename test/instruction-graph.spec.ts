@@ -2121,7 +2121,7 @@ describe("selected optional action meaning", () => {
     const selected = clause.additionalInstructions![0].frames![0];
     for (const candidates of [[lexical, selected], [selected, lexical]]) {
       const composed = buildInstructionGraph(source, { ...clause, additionalInstructions: [] },
-        undefined, undefined, candidates)!;
+        undefined, undefined, { frames: candidates })!;
       expect(composed.actions).toHaveLength(1);
       expect(composed.actions[0]).toMatchObject({ modality: "may", span: { start: 16, end: 49 },
         predicate: { lemma: "cover", realizer: "object-amount-material" } });
@@ -13361,7 +13361,7 @@ describe("selected structural coverage of opaque residuals", () => {
         spans: [{ start: 0, end: source.length, text: source }] }] };
     if (fixture.selected) clause.evidence.push({ rule: "selected.connector", lexicalCategory: "connector",
       spans: [{ start: 0, end: fixture.selected.length, text: fixture.selected }] });
-    const graph = buildInstructionGraph(source, clause, undefined, undefined, parseInstructionActions(source))!;
+    const graph = buildInstructionGraph(source, clause, undefined, undefined, { frames: parseInstructionActions(source) })!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
     expect(graph.opaqueSpans?.map(span => span.text) ?? []).toEqual(fixture.opaque);
     expect(graph.coverage?.complete).toBe(fixture.opaque.length === 0);
@@ -15940,6 +15940,81 @@ describe("original bilingual counseling integrated condition ownership", () => {
     ]);
     const timing = actions[0].args[1];
     expect(source.slice(timing.span!.start, timing.span!.end)).toBe(timing.text);
+  });
+
+});
+
+describe("032 governed product activity", () => {
+  it.each([
+    {
+      source: "Wait 5 minutes before using the nasal spray", activity: "using the nasal spray",
+      relation: AdviceRelation.Before, elapsed: { value: 5, unit: "min" }, locale: "en"
+    },
+    {
+      source: "Wait between 5 and 10 minutes before using the nasal spray", activity: "using the nasal spray",
+      relation: AdviceRelation.Before, elapsed: { range: { low: 5, high: 10 }, unit: "min" }, locale: "en"
+    },
+    {
+      source: "Wait 5 minutes after using the nasal spray", activity: "using the nasal spray",
+      relation: AdviceRelation.After, elapsed: { value: 5, unit: "min" }, locale: "en"
+    },
+    {
+      source: "Wait 5 minutes before using the rescue spray", activity: "using the rescue spray",
+      relation: AdviceRelation.Before, elapsed: { value: 5, unit: "min" }, locale: "en",
+      options: { instructionConceptMap: { "rescue spray": { role: AdviceArgumentRole.Object, display: "rescue spray" } } }
+    },
+    {
+      source: "รอ 5 นาที ก่อนใช้ยาพ่นจมูก", activity: "ใช้ยาพ่นจมูก",
+      relation: AdviceRelation.Before, elapsed: { value: 5, unit: "min" }, locale: "th"
+    }
+  ])("retains the complete governed activity in $source", ({ source, activity, relation, elapsed, locale, options }) => {
+    const parsed = parsePublicSig(source, { ...options, locale });
+    const activityStart = source.indexOf(activity);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.route).toBeUndefined();
+      expect(member.amounts?.length ?? 0).toBe(0);
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "wait" },
+        sourceText: source,
+        args: [
+          { role: AdviceArgumentRole.Duration, quantity: elapsed },
+          { role: AdviceArgumentRole.Activity, text: activity, relation,
+            span: { start: activityStart, end: activityStart + activity.length } }
+        ]
+      }]);
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(activity);
+    }
+  });
+
+  it("preserves the separate quantified spray administration after a governed product", () => {
+    const source = "Wait 5 minutes before using the nasal spray, then spray 2 sprays in each nostril daily";
+    const parsed = parsePublicSig(source);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "spray" });
+      expect(member.route?.coding?.[0].code).toBe("46713006");
+      expect(member.targetCount).toBe(2);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "wait" },
+        args: [
+          { role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "min" } },
+          { role: AdviceArgumentRole.Activity, text: "using the nasal spray", relation: AdviceRelation.Before }
+        ]
+      }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("before using the nasal spray; then spray 2 sprays once daily into each nostril");
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "spray", quantityKind: "scheduled" });
+    }
   });
 
 });
