@@ -2744,12 +2744,19 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const durationTailStart = duration?.span
     ? partIndexAfterAbsoluteSourceEnd(c.parts, duration.span.end, c.offset)
     : undefined;
+  // A complete duration owns its leading and internal range relations.
+  // A following temporal complement starts outside that selected span.
   const relationInDuration = c.relIndex >= 0 && duration?.span &&
-    duration.span.start < c.offset + c.parts[c.relIndex].sourceStart &&
-    c.offset + c.parts[c.relIndex].sourceEnd < duration.span.end;
+    !relationHasGrammarFeature(c.relation, "includeDuration") &&
+    duration.span.start <= c.offset + c.parts[c.relIndex].sourceStart &&
+    c.offset + c.parts[c.relIndex].sourceEnd <= duration.span.end;
+  const tailRelationIndex = relationInDuration && durationTailStart !== undefined && durationTailStart < c.segmentEnd &&
+    actionArgumentRelation(key(c.parts[durationTailStart]), c.definition.preferredRelationSemanticClasses)
+      ? durationTailStart : -1;
   const activityStart = relationHasGrammarFeature(c.relation, "includeDuration") && duration
     ? undefined
-    : c.relIndex >= 0 && !relationInDuration
+    : relationInDuration ? (tailRelationIndex < 0 ? durationTailStart : undefined)
+    : c.relIndex >= 0
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
   let activity = activityStart !== undefined && activityStart < c.segmentEnd
@@ -2787,7 +2794,7 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   const args = parsedArgs(duration, localTime, activity);
-  return relationInDuration ? { args, ownsFrameRelation: true } : { args };
+  return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const action = c.parts[c.actionIndex];

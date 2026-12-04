@@ -117,6 +117,62 @@ describe("review934 locale and procedural meaning", () => {
     expect(realizeInstructionAction(mixed, "en")).toContain("30 seconds to 1 minute");
     expect(parseInstructionActions("Wait 30 seconds")[0].args[0].quantity).toEqual({ value: 30, unit: "s" });
   });
+  it.each([
+    {
+      source: "Wait between 10 and 15 minutes before use.",
+      durationText: "between 10 and 15 minutes",
+      quantity: { range: { low: 10, high: 15 }, unit: "min" },
+      preview: "Wait 10-15 minutes before use."
+    },
+    {
+      source: "Wait between 30 seconds and 1 minute before use.",
+      durationText: "between 30 seconds and 1 minute",
+      quantity: undefined,
+      preview: "Wait between 30 seconds and 1 minute before use."
+    },
+    {
+      source: "Wait for 10 minutes before use.",
+      durationText: "for 10 minutes",
+      quantity: { value: 10, unit: "min" },
+      preview: "Wait 10 minutes before use."
+    },
+    {
+      source: "Wait for about 10 minutes before use.",
+      durationText: "for about 10 minutes",
+      quantity: { value: 10, unit: "min", comparator: "~" },
+      preview: "Wait approximately 10 minutes before use."
+    }
+  ])("keeps the complete duration separate from Before Use in $source", row => {
+    const parsed = parseSig(row.source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(row.source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const actions = importCanonicalCourse(input).stages.flatMap(stage =>
+        stage.administrations.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
+      const waits = actions.filter(action => action.predicate.lemma === "wait");
+      expect(waits).toHaveLength(1);
+      const durations = waits[0].args.filter(arg => arg.role === AdviceArgumentRole.Duration);
+      const activities = waits[0].args.filter(arg => arg.role === AdviceArgumentRole.Activity);
+      expect(durations).toHaveLength(1);
+      expect(activities).toHaveLength(1);
+      expect(waits[0].args).toHaveLength(2);
+      expect(durations[0].text).toBe(row.durationText);
+      expect(durations[0].quantity).toEqual(row.quantity);
+      expect(durations[0].span).toEqual({
+        start: row.source.indexOf(row.durationText),
+        end: row.source.indexOf(row.durationText) + row.durationText.length
+      });
+      expect(activities[0]).toMatchObject({
+        role: AdviceArgumentRole.Activity, relation: AdviceRelation.Before, conceptId: "use", text: "use",
+        coding: { system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "use" }
+      });
+      expect(activities[0].span).toEqual({
+        start: row.source.lastIndexOf("use"), end: row.source.lastIndexOf("use") + 3
+      });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(row.preview);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it("uses the Thai provider fallback only after a declining legacy completion", () => {
     const stock = getSuggestLocaleAdapter("th");
     try {
