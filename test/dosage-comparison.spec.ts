@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, FhirPeriodUnit,
-  type DosageComparisonInput, type FhirDosage, type FhirR6DosageInstruction
+  type DosageComparisonInput, type CanonicalAdministration, type FhirDosage, type FhirR6DosageInstruction
 } from "../src";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -189,6 +189,14 @@ describe("public dosage comparison", () => {
     nested.extension![0].valueDosage!.doseAndRate![0].id = "nested-b";
     expect(compareDosages(supplied, nested, { mode: "permissive" }).status).toBe("different");
     expect(areDosagesEquivalent(supplied, nested, { mode: "permissive" })).toBe(false);
+  });
+
+  it("reports unmatched parallel order as indeterminate unless positional order is required", () => {
+    const one: CanonicalAdministration = { kind: "administration", amounts: [{ quantity: { value: 1, unit: "mg" } }] };
+    const two: CanonicalAdministration = { kind: "administration", amounts: [{ quantity: { value: 2, unit: "mg" } }] };
+    expectResult([one, two], [two, one], "indeterminate");
+    expect(compareDosages([one, two], [two, one], { policy: { ordering: "preserve" } }).status).toBe("different");
+    expect(areDosagesEquivalent([one, two], [two, one], { policy: { ordering: "preserve" } })).toBe(false);
   });
 
   it("retains independent choice and predecessor bindings while ignoring generated names", () => {

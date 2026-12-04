@@ -978,14 +978,19 @@ function canonicalCourseDifference(
       if (a.administrations.length !== b.administrations.length)
         return differenceAt(state, comparisonPath(state, path, "administrations.length"),
           a.administrations.length, b.administrations.length);
+      // Without a unique clinical correspondence, a positional mismatch does
+      // not prove a difference between unordered parallel administrations.
+      // Composition retains its existing positional conflict diagnostics.
+      if (state) return differenceAt(state, comparisonPath(state, path, "administrations"),
+        state.diagnostics ? a.administrations.map(memberSiteIdentity) : undefined,
+        state.diagnostics ? b.administrations.map(memberSiteIdentity) : undefined, "ambiguous-alignment");
       for (let index = 0; index < a.administrations.length; index++) {
         const mismatch = administrationDifference(a.administrations[index], b.administrations[index],
           comparisonPath(state, path, "administrations", index), wording);
         if (mismatch) return mismatch;
       }
       return differenceAt(state, comparisonPath(state, path, "administrations"),
-        state && !state.diagnostics ? undefined : a.administrations.map(memberSiteIdentity),
-        state && !state.diagnostics ? undefined : b.administrations.map(memberSiteIdentity), "ambiguous-alignment");
+        a.administrations.map(memberSiteIdentity), b.administrations.map(memberSiteIdentity), "ambiguous-alignment");
     }
     for (let j = 0; j < aligned.length; j++) {
       const first = a.administrations[j], translated = aligned[j];
