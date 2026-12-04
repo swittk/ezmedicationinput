@@ -1137,8 +1137,10 @@ function instructionConditionValue(predicate: MedicationCondition, options: Pars
     const operand = instructionConditionValue(predicate.condition, options, evidence);
     return operand && {operator: "not", operands: [operand]};
   }
-  if (predicate.kind !== "state" && predicate.kind !== "text") return undefined;
-  const leaf = instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined);
+  if (predicate.kind !== "state" && predicate.kind !== "text" && predicate.kind !== "measurement") return undefined;
+  const leaf: CanonicalInstructionCondition | undefined = predicate.kind === "measurement"
+    ? { role: AdviceArgumentRole.Condition, text: predicate.text, measurement: predicate }
+    : instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined);
   if (leaf && !("operator" in leaf)) {
     const start = evidence.source.indexOf(predicate.text, evidence.cursor);
     if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {

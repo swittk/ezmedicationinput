@@ -23,7 +23,6 @@ import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
@@ -2850,6 +2849,8 @@ function realizeCodedCondition(condition: CanonicalInstructionCondition, locale:
     }
     return adapter.joinConditionOperands(condition.operator, parts);
   }
+  if (condition.measurement) return localizedValue(condition.i18n, locale) ??
+    adapter.renderConditionMeasurement?.(condition.measurement);
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);
@@ -2902,14 +2903,6 @@ function localizeConditionRelationText(
   }
   const rawBody = conditionRelationBody(text, relation.kind);
   if (!rawBody) return undefined;
-  if (targetAdapter.renderConditionMeasurement) {
-    const atom = medicationConditionAtomLexeme(rawBody, medicationConditionLexicalFeatures(sourceLocale)).expression;
-    if (atom?.kind === "predicate" && atom.value.kind === "measurement") {
-      const body = targetAdapter.renderConditionMeasurement(atom.value);
-      if (body) return targetAdapter.joinConditionLead(
-        localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
-    }
-  }
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
   const parsed = sourceAdapter.parseConditionPersistence(rawBody);
   const definition = resolveSymptomDefinition(parsed.body);

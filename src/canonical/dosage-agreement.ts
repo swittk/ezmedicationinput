@@ -617,7 +617,9 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;
   }
-  return left.aspect === right.aspect && sameArgumentMeaning(left, right, state, path);
+  return left.aspect === right.aspect &&
+    sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) &&
+    sameArgumentMeaning(left, right, state, path);
 }
 
 export function administrationDifference(

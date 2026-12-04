@@ -931,6 +931,22 @@ function buildConditionExtension(condition: CanonicalInstructionCondition): Fhir
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
   if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
+  if (condition.measurement) {
+    const measurement = condition.measurement;
+    const fields: FhirExtension[] = [
+      { url: "name", valueString: measurement.name },
+      { url: "operation", valueCode: measurement.operation },
+      { url: "value", valueDecimal: measurement.value },
+      { url: "text", valueString: measurement.text }
+    ];
+    add(fields, valueString("unit", measurement.unit));
+    const sourceIndex = nested.findIndex(field => field.url === "measurement");
+    const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
+    addFieldSources(fields, source?.extension);
+    const node: FhirExtension = { ...source, url: "measurement", extension: fields };
+    if (sourceIndex >= 0) nested[sourceIndex] = node;
+    else nested.push(node);
+  }
   return {...leaf, url: "condition", extension: nested};
 }
 
@@ -950,9 +966,42 @@ function parseConditionExtension(extension: FhirExtension): CanonicalInstruction
   const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
     ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
-  return leaf?.role === AdviceArgumentRole.Condition
-    ? {...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})}
-    : undefined;
+  if (leaf?.role !== AdviceArgumentRole.Condition) return undefined;
+  const condition: CanonicalInstructionCondition = {
+    ...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})
+  };
+  const node = extension.extension?.find(field => field.url === "measurement");
+  if (node) {
+    let name: string | undefined, operation: string | undefined, value: number | undefined;
+    let unit: string | undefined, text: string | undefined;
+    let retainSource = hasFieldMetadata(node, "extension");
+    for (const field of node.extension ?? []) {
+      switch (field.url) {
+        case "name": name ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "operation": operation ??= field.valueCode;
+          retainSource ||= hasFieldMetadata(field, "valueCode"); break;
+        case "value": value ??= field.valueDecimal;
+          retainSource ||= hasFieldMetadata(field, "valueDecimal"); break;
+        case "unit": unit ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "text": text ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        default: retainSource = true;
+      }
+    }
+    if (name !== undefined && value !== undefined &&
+        (operation === "gt" || operation === "ge" || operation === "lt" ||
+         operation === "le" || operation === "eq" || operation === "ne")) {
+      condition.measurement = { kind: "measurement", name, operation, value,
+        ...(unit !== undefined ? { unit } : {}), text: text ?? leaf.text };
+      if (!retainSource) {
+        const source = condition.sourceExtensions?.filter(field => field !== node);
+        condition.sourceExtensions = source?.length ? source : undefined;
+      }
+    }
+  }
+  return condition;
 }
 
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {

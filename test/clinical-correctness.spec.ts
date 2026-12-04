@@ -9720,7 +9720,10 @@ describe("single-source withholding on partitioned timing", () => {
       const bedtimeGraph = graphs[1]!;
       const holdIndex = bedtimeGraph.actions.findIndex(action => action.predicate.lemma === "hold");
       expect(bedtimeGraph.relations).toContainEqual(expect.objectContaining({
-        kind: "if", toActionIndex: holdIndex, text: expect.stringMatching(/^if pulse < 60,?$/iu)
+        kind: "if", toActionIndex: holdIndex, text: expect.stringMatching(/^if pulse < 60,?$/iu),
+        condition: expect.objectContaining({ measurement: {
+          kind: "measurement", name: "pulse", operation: "lt", value: 60, text: "pulse < 60"
+        } })
       }));
       expect((morning.patientInstruction ?? "").toLowerCase()).not.toContain(holdPhrase);
       expect(bedtime.patientInstruction?.toLowerCase()).toContain(holdPhrase);

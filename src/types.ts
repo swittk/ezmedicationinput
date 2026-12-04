@@ -2230,7 +2230,9 @@ export interface CanonicalAdditionalInstructionExpr {
 /** A procedural condition reuses the existing coded argument at its leaves.
  * Boolean scope is distinct from medication administration eligibility. */
 export type CanonicalInstructionCondition =
-  | (AdviceArgument & { aspect?: "persists" | "worsens" })
+  | (AdviceArgument & { aspect?: "persists" | "worsens";
+      /** The selected predicate's live observation fields, independent of wording. */
+      measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
   | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
   | { operator: "not"; operands: [CanonicalInstructionCondition] };
 
