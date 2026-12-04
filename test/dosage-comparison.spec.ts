@@ -359,6 +359,30 @@ describe("PR15 comparator retained meaning", () => {
     expect([JSON.stringify(left), JSON.stringify(right)]).toEqual(before);
   });
 
+  it("preserves whole-field clock null while normalizing only companion slots", () => {
+    const absent = dose();
+    const literal: FhirDosage = { ...dose(), timing: { repeat: {
+      ...dose().timing!.repeat, timeOfDay: null, _timeOfDay: []
+    } } } as unknown as FhirDosage;
+    const snapshot = JSON.stringify(literal);
+    for (const [left, right] of [[literal, absent], [absent, literal]]) {
+      const result = compareDosages(left, right, { mode: "permissive" });
+      expect(result.status).toBe("different");
+      expect(result.differences[0].path).toBe("timing.repeat.timeOfDay");
+      expect(areDosagesEquivalent(left, right, { mode: "permissive" })).toBe(false);
+    }
+    expect(compareDosages(literal, fresh(literal), { mode: "permissive" }).status).toBe("equivalent");
+    const literalCompanion = { ...dose(), timing: { repeat: {
+      ...dose().timing!.repeat, timeOfDay: [], _timeOfDay: null
+    } } } as unknown as FhirDosage;
+    const emptyCompanion: FhirDosage = { ...dose(), timing: { repeat: {
+      ...dose().timing!.repeat, timeOfDay: [], _timeOfDay: []
+    } } };
+    expect(compareDosages(literalCompanion, emptyCompanion, { mode: "permissive" }).status).toBe("different");
+    expect(areDosagesEquivalent(literalCompanion, emptyCompanion, { mode: "permissive" })).toBe(false);
+    expect(JSON.stringify(literal)).toBe(snapshot);
+  });
+
   it("keeps primitive clock annotations paired while Permissive reorders clock items", () => {
     const annotation = { extension: [{ url: "https://example.org/clock-note", valueString: "before breakfast" }] };
     const left: FhirDosage = { ...dose(), timing: { repeat: {
