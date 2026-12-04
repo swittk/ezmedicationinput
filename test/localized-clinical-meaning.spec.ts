@@ -2597,14 +2597,14 @@ describe("independent finding-site and administration-target scope", () => {
   it.each([
     { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
     { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
-    { site: "both eyes", thai: "ตาทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: false, total: 4 },
-    { site: "both ears", thai: "หูทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: false, total: 4 },
-    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both eyes", thai: "ตาทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: true, total: 4 },
+    { site: "both ears", thai: "หูทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: true, total: 4 },
+    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
     { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
     { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both breasts", thai: "เต้านมทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
-    { site: "both elbows", thai: "ข้อศอกทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both breasts", thai: "เต้านมทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
+    { site: "both elbows", thai: "ข้อศอกทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
     { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
     { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
     { site: "both nostrils", thai: "รูจมูกข้างละ", unit: "pump", allocation: "per-target", scope: false, total: 4 }
@@ -2668,9 +2668,9 @@ describe("independent finding-site and administration-target scope", () => {
 
 
   it.each([
-    { source: "Apply 1 pump to both knees daily", thai: "เข่าทั้งสองข้าง", scope: false, total: 4 },
+    { source: "Apply 1 pump to both knees daily", thai: "เข่าทั้งสองข้าง", scope: true, total: 4 },
     { source: "Apply 1 g to both knees daily", thai: "เข่าทั้งสองข้าง", scope: false, total: 2 },
-    { source: "Apply 1 pump to both elbows daily", thai: "ข้อศอกทั้งสองข้าง", scope: false, total: 4 },
+    { source: "Apply 1 pump to both elbows daily", thai: "ข้อศอกทั้งสองข้าง", scope: true, total: 4 },
     { source: "Apply 1 pump to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: true, total: 4 },
     { source: "Apply 1 g to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: false, total: 2 }
   ])("keeps parsed target scope through native and fresh wire previews: $source", fixture => {
@@ -3099,11 +3099,11 @@ describe("spatial target dose scope and selected namespace", () => {
 
   it.each([
     { name: "both eyes", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: false },
     { name: "coding-only both eyes", targetText: undefined, coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: false },
     { name: "both knees", targetText: "both knees", coding: undefined,
-      primary: undefined, unit: "pump", allocation: "per-target", count: 2, en: "both knees", th: "เข่าทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "pump", allocation: "per-target", count: 2, en: "both knees", th: "เข่าทั้งสองข้าง", scope: true, showCount: false },
     { name: "paired heels per target", targetText: "both heels", coding: undefined,
       primary: undefined, unit: "pump", allocation: "per-target", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: true, showCount: false },
     { name: "paired heels aggregate amount", targetText: "both heels", coding: undefined,
@@ -3426,15 +3426,15 @@ describe("selected procedural ownership before fallback", () => {
 describe("S36 complete spatial wording count scope", () => {
   const fixtures = [
     { target: "both eyes", relation: "around", unit: "drop", allocation: "per-target", code: "40638003",
-      thai: "รอบตาทั้งสองข้าง", count: 2, perTarget: false },
+      thai: "รอบตาทั้งสองข้าง", count: 2, perTarget: true },
     { target: "both knees", relation: "around", unit: "pump", allocation: "per-target", code: undefined,
-      thai: "รอบเข่าทั้งสองข้าง", count: 2, perTarget: false },
+      thai: "รอบเข่าทั้งสองข้าง", count: 2, perTarget: true },
     { target: "both heels", relation: "around", unit: "pump", allocation: "per-target", code: undefined,
       thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: true },
     { target: "both heels", relation: "around", unit: "g", code: undefined,
       thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: false },
     { target: "both knees", relation: "behind", unit: "pump", allocation: "per-target", code: undefined,
-      thai: "ด้านหลังเข่าทั้งสองข้าง", count: 2, perTarget: false },
+      thai: "ด้านหลังเข่าทั้งสองข้าง", count: 2, perTarget: true },
     { target: "both eyes", relation: "around", unit: "drop", allocation: "per-target", code: "40638003",
       thai: "รอบตาทั้งสองข้าง", count: 3, perTarget: true }
   ];
@@ -4456,5 +4456,155 @@ describe("complete PRN nominals before opaque action fallback", () => {
       if (fixture.warning) expect(output.split(warning)).toHaveLength(2);
       expect(course.instruction).toBe(source);
     }
+  });
+});
+
+
+describe("review691 retained activity, boundary, and location facts", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const activity = (concept: NonNullable<FhirR6Dosage["method"]>, value = 30, code = "min", system = "http://unitsofmeasure.org") => wire({
+    ...oral, timing: { repeat: { ...daily, extension: [{
+      url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+        { url: "relation", valueCode: "after" }, { url: "activity", valueCodeableConcept: concept },
+        { url: "offset", valueQuantity: { value, code, system } }
+      ]
+    }] } }
+  });
+  const spatial = (relationText: string, sourceText?: string, targetText?: string, translatedDisplay = false) => wire({
+    method: { text: "Apply" }, route: { text: "topical" },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }], timing: { repeat: daily },
+    site: { concept: { extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+      { url: "relationText", valueString: relationText },
+      ...(sourceText ? [{ url: "sourceText", valueString: sourceText }] : []),
+      ...(targetText ? [{ url: "targetText", valueString: targetText }] : []),
+      { url: "target", valueCodeableConcept: { coding: [{ system: SNOMED, code: "82169009", display: "Left knee",
+        ...(translatedDisplay ? { _display: buildTranslationPrimitiveElement({ th: "หัวเข่าซ้ายที่กำหนด" }) } : {})
+      }] } }
+    ] }] } }
+  });
+
+  it.each([undefined, "graded exercise"])("keeps translation-only activity timing beside authored base %s", text => {
+    const concept = { ...(text ? { text } : {}), _text: buildTranslationPrimitiveElement({ es: "ejercicio" }) };
+    const source = activity(concept), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[0].schedule?.recurrence?.activityTiming)
+        .toMatchObject([{ relation: "after", activity: { text: text ?? "ejercicio", i18n: { es: "ejercicio" } }, offset: 30 }]);
+      expect(normalized(input)).toContain("30 minutes after " + (text ?? "ejercicio"));
+      expect(normalized(input, "th")).toContain(text ?? "ejercicio");
+      const timing = projectCanonicalCourse(native).fhirNext.step[0].component[0].timing;
+      expect(timing?.event).toBeUndefined();
+      expect(timing?.repeat?.timeOfDay).toBeUndefined();
+      expect(timing?.repeat?.extension).toContainEqual(source.step[0].component[0].timing!.repeat!.extension![0]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { value: 90, code: "s", system: "http://unitsofmeasure.org", offset: 1.5 },
+    { value: 1.5, code: "min", system: "http://unitsofmeasure.org", offset: 1.5 },
+    { value: 90, code: "s", system: "urn:clinic:time", offset: undefined }
+  ])("preserves activity offset $value $code under $system", fixture => {
+    const source = activity({ text: "physiotherapy" }, fixture.value, fixture.code, fixture.system);
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[0].schedule?.recurrence?.activityTiming?.[0].offset).toBe(fixture.offset);
+      expect(normalized(input)).toContain(fixture.offset === undefined ? "after physiotherapy" : "1.5 minutes after physiotherapy");
+      if (fixture.offset === undefined) expect(normalized(input)).not.toContain("1.5 minutes");
+      expect(projectCanonicalCourse(native).fhirNext.step[0].component[0].timing?.repeat?.extension)
+        .toContainEqual(source.step[0].component[0].timing!.repeat!.extension![0]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([undefined, 2])("retains an external boundary description unless a displacement point is known: %s", value => {
+    const start = { contextDefinition: "dialysis", offsetDuration: {
+      ...(value === undefined ? {} : { value }), unit: "days", code: "d", system: "http://unitsofmeasure.org"
+    }, text: "After the first dialysis session" };
+    const source: FhirR6DosageInstruction = { step: [{ start, component: [{ ...oral, timing: { repeat: daily } }] }] };
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      expect(importCanonicalCourse(input).stages[0].start?.description).toBe(start.text);
+      for (const locale of ["en", "th"]) {
+        const preview = normalized(input, locale);
+        if (value === undefined) expect(preview).toContain(start.text);
+        else if (locale === "en") expect(preview).toContain("2 days after dialysis");
+      }
+      expect(normalized(input)).toContain("Timing requires review");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].start).toEqual(start);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { relation: "medial to", source: undefined },
+    { relation: "medial to", source: "medial to the clinician-marked left knee" },
+    { relation: "around", source: undefined }
+  ])("keeps a retained spatial location for $relation with source=$source", fixture => {
+    const source = spatial(fixture.relation, fixture.source), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[0].siteSpatialRelation)
+        .toMatchObject({ relationText: fixture.relation, targetCoding: { code: "82169009" } });
+      const en = normalized(input), th = normalized(input, "th");
+      if (fixture.source) {
+        expect(en).toContain(fixture.source);
+        expect(th).toContain(fixture.source);
+      } else if (fixture.relation === "around") {
+        expect(en).toContain("around the left knee");
+        expect(th).toContain("รอบเข่าซ้าย");
+      } else {
+        expect(en).toContain("medial to Left knee");
+        expect(th).toContain("medial to เข่าซ้าย");
+      }
+      expect(projectCanonicalCourse(native).fhirNext.step[0].component[0].site).toEqual(source.step[0].component[0].site);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([undefined, "right arm"])("uses only the selected spatial Coding's translation with independent target %s", targetText => {
+    const source = spatial("around", undefined, targetText, true), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const preview = normalized(input, "th");
+      if (targetText === undefined) expect(preview).toContain("หัวเข่าซ้ายที่กำหนด");
+      else expect(preview).not.toContain("หัวเข่าซ้ายที่กำหนด");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site)
+        .toEqual(source.step[0].component[0].site);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each(["physiotherapy", "gentle physiotherapy"])("keeps an authored activity qualifier while translating an equivalent display: %s", text => {
+    const source = activity({ text, coding: [{ system: "urn:clinic:activity", code: "physio", display: "Physiotherapy",
+      _display: buildTranslationPrimitiveElement({ th: "กายภาพบำบัดที่กำหนด" }) }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      expect(normalized(input)).toContain("30 minutes after " + text);
+      const th = normalized(input, "th");
+      expect(th).toContain(text === "physiotherapy" ? "กายภาพบำบัดที่กำหนด" : text);
+      if (text !== "physiotherapy") expect(th).not.toContain("กายภาพบำบัดที่กำหนด");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing?.repeat?.extension)
+        .toContainEqual(source.step[0].component[0].timing!.repeat!.extension![0]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([undefined, "total", "per-target"] as const)("distinguishes counted total and per-target wording without changing arithmetic: %s", allocation => {
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "pump" } }],
+      site: { concept: { text: "both elbows" } }, timing: { repeat: daily },
+      ...(allocation ? { modifierExtension: [{ url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: allocation }] } : {}) });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const admin = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(admin.targetCount).toBe(2);
+      expect(admin.doseAllocation).toBe(allocation ?? "total");
+      expect(normalized(input).includes("per administration target")).toBe(allocation === "per-target");
+      expect(normalized(input, "th").includes("แต่ละจุด")).toBe(allocation === "per-target");
+      expect(calculateTotalUnits({ dosage: input, durationValue: 1, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }).totalUnits)
+        .toBe(allocation === "per-target" ? 2 : 1);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
   });
 });

@@ -712,8 +712,10 @@ function renderSpatialSiteEnglish(
   const target = resolvedTarget?.englishObjectText ??
     `the ${rawTarget.charAt(0).toLowerCase()}${rawTarget.slice(1)}`;
   const realization = relation.relationText && getBodySiteRelationRealization(relation.relationText, "en");
-  if (!realization) return relation.sourceText
-    ? { text: relation.sourceText, targetText: rawTarget, targetObjectText, resolvedTarget } : undefined;
+  if (!realization) {
+    const text = relation.sourceText ?? (relation.relationText ? `${relation.relationText} ${rawTarget}` : undefined);
+    return text ? { text, targetText: rawTarget, targetObjectText, resolvedTarget } : undefined;
+  }
   const wordingCoding = resolvedTarget?.coding;
   if (realization.strategy === "prefix") {
     return { text: `${realization.surface} ${target}`, wordingCoding, targetText: rawTarget, targetObjectText, resolvedTarget };
@@ -817,7 +819,6 @@ function bodySiteTargetScopeSuffix(
   words: CourseLanguage
 ): string {
   const count = clause.site?.administrationTargetCount;
-  if (count === undefined || count <= 1) return "";
   const scope = bodySiteTargetScope(count, resolvedSite,
     clause.dose?.unitIdentity ?? clause.dose?.unit, perTargetNoun, clause.dose?.allocation);
   if (scope?.count !== undefined)

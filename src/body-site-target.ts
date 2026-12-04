@@ -159,10 +159,12 @@ export function bodySiteTargetScope(
   perTargetWording: boolean,
   allocation?: CanonicalDoseExpr["allocation"]
 ): { count?: number; perTarget: boolean } | undefined {
-  if (count === undefined || count <= 1) return undefined;
+  if (count !== undefined && count <= 1) return undefined;
   const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
   const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
-  const perTarget = !perTargetWording && count !== intrinsicCount && doseUnitUsesTargetScope(unit, allocation);
+  count ??= definitionCount;
+  if (count === undefined || count <= 1) return undefined;
+  const perTarget = !perTargetWording && doseUnitUsesTargetScope(unit, allocation);
   const explicitCount = count !== definitionCount ? count : undefined;
   return explicitCount !== undefined || perTarget ? { count: explicitCount, perTarget } : undefined;
 }
@@ -507,6 +509,12 @@ export function resolveBodySiteSpatialTargetText(
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
       (selectedConcept
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
+    if (translated !== undefined) return translated;
+  }
+  if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
+    const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding
+      : targetOrCoding === undefined ? relation.targetConcept?.coding?.find(coding => coding.display === resolved) : undefined;
+    const translated = getPrimitiveTranslation((selectedCoding as FhirCoding | undefined)?._display, locale);
     if (translated !== undefined) return translated;
   }
   return resolved;

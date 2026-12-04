@@ -335,7 +335,9 @@ function boundaryEventText(
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
   if (quantity) {
-    const before = quantity.value !== undefined && quantity.value < 0;
+    // A unit alone is not a displacement point; retain the authored boundary.
+    if (quantity.value === undefined) return boundary.description ?? event;
+    const before = quantity.value < 0;
     if (before) return qualifiedRelativeTimePoint(quantity, words, event);
     const offset = formatCourseTimeQuantity(quantity, words);
     if (offset) return words.relativeEvent(offset, event, before);

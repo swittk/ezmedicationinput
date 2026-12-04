@@ -1027,6 +1027,7 @@ function activityTimingQuantityMinutes(extension: NonNullable<FhirR6TimingRepeat
   const unit = extension?.valueQuantity?.code ?? extension?.valueQuantity?.unit;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
   const durationUnit = getQuantityDurationUnit(extension?.valueQuantity);
+  if (durationUnit === FhirPeriodUnit.Second) return value / 60;
   if (!unit || durationUnit === FhirPeriodUnit.Minute) return value;
   if (durationUnit === FhirPeriodUnit.Hour) return value * 60;
   if (durationUnit === FhirPeriodUnit.Day) return value * 1440;
@@ -1142,11 +1143,14 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
         }
       }
     }
-    if ((relation !== "before" && relation !== "after") || !text) continue;
     const i18n = {
       ...(activityConcept?.text === undefined ? getPrimitiveTranslations(coding?._display) : undefined),
       ...getPrimitiveTranslations(activityConcept?._text)
     };
+    // A supplied translated label still identifies the authored activity when
+    // the optional base primitive is absent. Keep every locale on that label.
+    text ??= i18n.en ?? i18n[Object.keys(i18n)[0]];
+    if ((relation !== "before" && relation !== "after") || !text) continue;
     result.push({
       relation,
       activity: {

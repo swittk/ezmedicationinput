@@ -300,7 +300,8 @@ export function localizedInstructionConceptText(
   const translated = localizedValue(value.i18n, locale);
   if (translated !== undefined) return translated;
   const text = value.text?.trim();
-  if (!text || text === value.coding?.display?.trim()) {
+  if (!text || value.coding?.display !== undefined &&
+      normalizeConceptSurface(text) === normalizeConceptSurface(value.coding.display)) {
     const codingTranslation = localizedValue(value.coding?.i18n, locale) ??
       getPrimitiveTranslation(value.coding?._display, locale);
     if (codingTranslation !== undefined) return codingTranslation;

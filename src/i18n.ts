@@ -1641,10 +1641,15 @@ function formatSiteThai(
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
   const perTarget = perTargetSiteThai(clause);
-  const translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
+  let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
     resolvedSite?.siteI18n?.th ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
+  if (!translated && clause.site?.spatialRelation) {
+    const relation = clause.site.spatialRelation;
+    const target = translateSpatialTargetThai(relation);
+    translated = relation.sourceText ?? (relation.relationText && target ? `${relation.relationText} ${target}` : undefined);
+  }
   if (!translated) {
     return undefined;
   }
@@ -1666,9 +1671,8 @@ function formatSiteThai(
       (!text || !perTarget && renderedMeaning?.spatialRelation)
     ? resolveBodySiteSpatialTargetText(clause.site.spatialRelation) : undefined;
   const countedSite = spatialTarget ? resolveBodySitePhrase(spatialTarget) : resolvedSite;
-  const scope = count !== undefined && count > 1
-    ? bodySiteTargetScope(count, countedSite,
-      clause.dose?.unitIdentity ?? clause.dose?.unit, Boolean(perTarget), clause.dose?.allocation) : undefined;
+  const scope = bodySiteTargetScope(count, countedSite,
+    clause.dose?.unitIdentity ?? clause.dose?.unit, Boolean(perTarget), clause.dose?.allocation);
   const scoped = scope?.count !== undefined
     ? translated + " (" + (scope.perTarget ? "แต่ละจุด; " : "") + words.applicationSites(scope.count) + ")"
     : scope?.perTarget ? translated + " (แต่ละจุด)" : translated;
