@@ -1043,34 +1043,50 @@ function comparisonCourse(input: DosageComparisonInput): CanonicalCourse {
 }
 
 /** Scope comes from the supplied dosage owner, never from a nested metadata suffix. */
-enum StructuralScope { Other, Row, Rows, Instruction, Steps, Step, Components, DoseEntries, DoseEntry }
+enum StructuralScope {
+  Other, Row, Rows, Instruction, Steps, Step, Components, DoseEntries, DoseEntry,
+  Timing, Repeat, Course, Stages, Stage, Administrations, Administration, Schedule, Recurrence
+}
 
 function suppliedStructuralScope(value: unknown): StructuralScope {
   if (Array.isArray(value)) return StructuralScope.Rows;
-  if (!value || typeof value !== "object" || "kind" in value) return StructuralScope.Other;
+  if (!value || typeof value !== "object") return StructuralScope.Other;
+  if ("kind" in value) return value.kind === "course" ? StructuralScope.Course :
+    value.kind === "administration" ? StructuralScope.Administration : StructuralScope.Other;
   return "step" in value || "renderedInstruction" in value ? StructuralScope.Instruction : StructuralScope.Row;
 }
 
 function structuralChildScope(scope: StructuralScope, key: string): StructuralScope {
   if (scope === StructuralScope.Row && key === "doseAndRate") return StructuralScope.DoseEntries;
+  if (scope === StructuralScope.Row && key === "timing") return StructuralScope.Timing;
+  if (scope === StructuralScope.Timing && key === "repeat") return StructuralScope.Repeat;
   if (scope === StructuralScope.Instruction && key === "step") return StructuralScope.Steps;
   if (scope === StructuralScope.Step && key === "component") return StructuralScope.Components;
+  if (scope === StructuralScope.Course && key === "stages") return StructuralScope.Stages;
+  if (scope === StructuralScope.Stage && key === "administrations") return StructuralScope.Administrations;
+  if (scope === StructuralScope.Administration && key === "schedule") return StructuralScope.Schedule;
+  if (scope === StructuralScope.Schedule && key === "recurrence") return StructuralScope.Recurrence;
   return StructuralScope.Other;
 }
 
 function structuralItemScope(scope: StructuralScope, item: unknown): StructuralScope {
+  if (scope === StructuralScope.Rows && item && typeof item === "object" &&
+      "kind" in item && item.kind === "administration") return StructuralScope.Administration;
   if (scope === StructuralScope.Rows || scope === StructuralScope.Components)
     return item && typeof item === "object" && !("kind" in item) ? StructuralScope.Row : StructuralScope.Other;
   if (scope === StructuralScope.Steps) return StructuralScope.Step;
   if (scope === StructuralScope.DoseEntries) return StructuralScope.DoseEntry;
+  if (scope === StructuralScope.Stages) return StructuralScope.Stage;
+  if (scope === StructuralScope.Administrations) return StructuralScope.Administration;
   return StructuralScope.Other;
 }
 
-function temporalCollection(key: string, parent: string, grandparent: string): boolean {
-  return parent === "timing" && key === "event" ||
-    grandparent === "timing" && parent === "repeat" && (key === "dayOfWeek" || key === "when" || key === "timeOfDay") ||
-    parent === "schedule" && key === "explicitEvents" ||
-    grandparent === "schedule" && parent === "recurrence" &&
+/** Only the supplied wire/native schedule owner licenses unordered temporal collections. */
+function temporalCollection(scope: StructuralScope, key: string): boolean {
+  return scope === StructuralScope.Timing && key === "event" ||
+    scope === StructuralScope.Repeat && (key === "dayOfWeek" || key === "when" || key === "timeOfDay") ||
+    scope === StructuralScope.Schedule && key === "explicitEvents" ||
+    scope === StructuralScope.Recurrence &&
       (key === "clocks" || key === "anchors" || key === "dayOfWeek" || key === "monthDays");
 }
 
@@ -1093,7 +1109,7 @@ function structuralMismatch(diagnostics: DosageDifference[] | undefined, path: s
 /** One direct saved-data walker: no normalized copy, path construction, or diagnostic allocation for boolean calls. */
 function sameStructuralData(left: unknown, right: unknown, policy: Readonly<DosageComparisonPolicy>,
   diagnostics: DosageDifference[] | undefined, path: string, scope: StructuralScope,
-  key = "", parent = "", setLike = false): boolean {
+  setLike = false): boolean {
   if (left === right) return true;
   const normalizeAbsent = policy.emptyValues === "absent";
   if (normalizeAbsent && absentStructuralValue(left) && absentStructuralValue(right)) return true;
@@ -1107,7 +1123,7 @@ function sameStructuralData(left: unknown, right: unknown, policy: Readonly<Dosa
     if (left.length !== right.length) return structuralMismatch(diagnostics, path, left, right);
     for (let index = 0; index < left.length; index++) {
       if (!sameStructuralData(left[index], right[index], policy, diagnostics,
-        diagnostics ? path + "[" + index + "]" : "", structuralItemScope(scope, left[index]), key, parent))
+        diagnostics ? path + "[" + index + "]" : "", structuralItemScope(scope, left[index])))
         return false;
     }
     return true;
@@ -1120,7 +1136,7 @@ function sameStructuralData(left: unknown, right: unknown, policy: Readonly<Dosa
     if (!Object.prototype.hasOwnProperty.call(b, child))
       return structuralMismatch(diagnostics, childPath, a[child], undefined);
     if (!sameStructuralData(a[child], b[child], policy, diagnostics, childPath,
-      structuralChildScope(scope, child), child, key, temporalCollection(child, key, parent))) return false;
+      structuralChildScope(scope, child), temporalCollection(scope, child))) return false;
   }
   for (const child in b) {
     if (!Object.prototype.hasOwnProperty.call(b, child) || ignoredStructuralKey(child, scope, policy) ||

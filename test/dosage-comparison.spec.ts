@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, FhirPeriodUnit,
-  type DosageComparisonInput, type CanonicalAdministration, type FhirDosage, type FhirR6DosageInstruction
+  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, FhirPeriodUnit, EventTiming,
+  type DosageComparisonInput, type CanonicalAdministration, type CanonicalCourse, type FhirDosage, type FhirR6DosageInstruction
 } from "../src";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -189,6 +189,63 @@ describe("public dosage comparison", () => {
     nested.extension![0].valueDosage!.doseAndRate![0].id = "nested-b";
     expect(compareDosages(supplied, nested, { mode: "permissive" }).status).toBe("different");
     expect(areDosagesEquivalent(supplied, nested, { mode: "permissive" })).toBe(false);
+  });
+
+  it("scopes temporal multisets to supplied wire timing rather than opaque nested dosages", () => {
+    const supplied: FhirDosage = { ...dose(),
+      timing: { event: ["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z"],
+        repeat: { when: [EventTiming.Morning, EventTiming.Evening] } },
+      extension: [{ url: "https://example.org/retained-dosage", valueDosage: {
+        timing: { repeat: { when: [EventTiming.Morning, EventTiming.Evening] } }
+      } }] };
+    const direct = fresh(supplied);
+    direct.timing!.event!.reverse();
+    direct.timing!.repeat!.when!.reverse();
+    const snapshot = [JSON.stringify(supplied), JSON.stringify(direct)];
+    expect(compareDosages(supplied, direct, { mode: "permissive" }).status).toBe("equivalent");
+    expect(areDosagesEquivalent(supplied, direct, { mode: "permissive" })).toBe(true);
+    expect(compareDosages(supplied, direct, { mode: "structural" }).status).toBe("different");
+    const nested = fresh(direct);
+    nested.extension![0].valueDosage!.timing!.repeat!.when!.reverse();
+    const result = compareDosages(supplied, nested, { mode: "permissive" });
+    expect(result.status).toBe("different");
+    expect(result.differences[0].path).toBe("extension[0].valueDosage.timing.repeat.when[0]");
+    expect(areDosagesEquivalent(supplied, nested, { mode: "permissive" })).toBe(false);
+    expect([JSON.stringify(supplied), JSON.stringify(direct)]).toEqual(snapshot);
+    const r6: FhirR6DosageInstruction = { step: [{ component: [
+      { timing: { repeat: { when: [EventTiming.Morning, EventTiming.Evening] } } }
+    ] }] };
+    const r6Reordered = fresh(r6);
+    r6Reordered.step![0].component[0].timing!.repeat!.when!.reverse();
+    expect(compareDosages(r6, r6Reordered, { mode: "permissive" }).status).toBe("equivalent");
+    expect(areDosagesEquivalent(r6, r6Reordered, { mode: "permissive" })).toBe(true);
+  });
+
+  it("preserves temporal multisets at actual native scheduling owners", () => {
+    const member: CanonicalAdministration = { kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { explicitEvents: ["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z"],
+        recurrence: { clocks: ["09:00:00", "17:00:00"], dayOfWeek: ["mon", "mon", "thu"],
+          anchors: [EventTiming.Morning, EventTiming.Evening], monthDays: [1, 15] } } };
+    const reordered = fresh(member);
+    reordered.schedule!.explicitEvents!.reverse();
+    reordered.schedule!.recurrence!.clocks!.reverse();
+    reordered.schedule!.recurrence!.dayOfWeek!.reverse();
+    reordered.schedule!.recurrence!.anchors!.reverse();
+    reordered.schedule!.recurrence!.monthDays!.reverse();
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [member] }] };
+    const changedCourse: CanonicalCourse = { kind: "course", stages: [{ administrations: [reordered] }] };
+    for (const [left, right] of [[member, reordered], [[member], [reordered]], [course, changedCourse]] as
+        [DosageComparisonInput, DosageComparisonInput][]) {
+      const before = [JSON.stringify(left), JSON.stringify(right)];
+      expect(compareDosages(left, right, { mode: "permissive" }).status).toBe("equivalent");
+      expect(areDosagesEquivalent(left, right, { mode: "permissive" })).toBe(true);
+      expect(compareDosages(left, right, { mode: "structural" }).status).toBe("different");
+      expect([JSON.stringify(left), JSON.stringify(right)]).toEqual(before);
+    }
+    reordered.schedule!.recurrence!.dayOfWeek = ["thu", "mon"];
+    expect(compareDosages(member, reordered, { mode: "permissive" }).status).toBe("different");
+    expect(areDosagesEquivalent(member, reordered, { mode: "permissive" })).toBe(false);
   });
 
   it("reports unmatched parallel order as indeterminate unless positional order is required", () => {
