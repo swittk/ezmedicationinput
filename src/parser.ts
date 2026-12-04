@@ -1,4 +1,4 @@
-import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
+import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
 import type { InstructionActionProgram } from "./instruction-action-parser";
@@ -164,7 +164,8 @@ function recordEvidence(
   startIndex: number,
   endIndex: number,
   scheduleFields?: CanonicalScheduleSemanticField[],
-  lexicalCategory?: CanonicalLexicalCategory
+  lexicalCategory?: CanonicalLexicalCategory,
+  coordination?: CanonicalSourceSpan["coordination"]
 ): void {
   const clause = state.primaryClause;
   if (!clause.evidence) {
@@ -183,6 +184,7 @@ function recordEvidence(
     ]
   };
   if (lexicalCategory) evidence.lexicalCategory = lexicalCategory;
+  if (coordination) evidence.spans[0].coordination = coordination;
   if (scheduleFields?.length) evidence.scheduleFields = [...scheduleFields];
   clause.evidence.push(evidence);
 }

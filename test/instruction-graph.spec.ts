@@ -11787,6 +11787,10 @@ describe("selected condition source authority", () => {
       const governed = graph.relations!.filter(relation => relation.kind === AdviceRelation.If &&
         relation.fromActionIndex === undefined).map(relation => graph.actions[relation.toActionIndex].predicate.lemma);
       expect(governed).toEqual(["crush", "chew"]);
+      if (connector === "and") expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+        text: ", and", coordination: "conjunction"
+      }));
+      if (then) expect(graph.connectorSpans?.find(span => span.text === "then")?.coordination).toBeUndefined();
       expect(graph.relations?.some(relation => relation.kind === AdviceRelation.Then &&
         relation.fromActionIndex !== undefined) ?? false).toBe(then);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).includes("then")).toBe(then);
@@ -16134,7 +16138,7 @@ describe("preparation ownership across sentence boundaries", () => {
 
 describe("selected hydration action and coordination ownership", () => {
   it.each([
-    { source: "1 tab po daily; take with food and drink plenty of water", accompanied: false,
+    { source: "1 tab po daily; take with food and drink plenty of water", accompanied: false, coordination: "conjunction" as const,
       en: "Take 1 tablet orally once daily with meals and drink plenty of water.",
       th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร และดื่มน้ำดื่มจำนวนมาก." },
     { source: "1 tab po daily; drink plenty of water", accompanied: false,
@@ -16158,6 +16162,9 @@ describe("selected hydration action and coordination ownership", () => {
       const codes = projectCanonicalCourse(course).fhir.flatMap(row =>
         row.additionalInstruction?.flatMap(instruction => instruction.coding?.map(coding => coding.code) ?? []) ?? []);
       expect(codes.includes("419303009")).toBe(fixture.accompanied);
+      if (fixture.coordination) expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        text: "and", coordination: fixture.coordination
+      }));
       if (!fixture.accompanied) {
         const drinks = graph?.actions.filter(action => action.predicate.lemma === "drink") ?? [];
         expect(drinks).toHaveLength(1);

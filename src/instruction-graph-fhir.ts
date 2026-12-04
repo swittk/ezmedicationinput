@@ -403,6 +403,7 @@ function appendGraphSourceSpans(
       { url: "text", valueString: span.text }
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
+    if (span.coordination) add(fields, valueCode("coordination", span.coordination));
     addFieldSources(fields, span.sourceExtensions);
     nested.push({ url, ...(span.sourceId !== undefined ? { id: span.sourceId } : {}), extension: fields });
   }
@@ -1071,6 +1072,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
+  let coordination: CanonicalSourceSpan["coordination"];
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1081,6 +1083,12 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "coordination":
+        if (field.valueCode === "conjunction" || field.valueCode === "disjunction") {
+          coordination ??= field.valueCode;
+          valueKey = "valueCode";
+        }
+        break;
     }
     if (!valueKey || hasFieldMetadata(field, valueKey)) (sourceExtensions ??= []).push(field);
   }
@@ -1088,6 +1096,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
     return undefined;
   const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
   if (tokens) span.tokenIndices = tokens;
+  if (coordination) span.coordination = coordination;
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;
   return span;

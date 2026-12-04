@@ -2310,6 +2310,8 @@ export interface CanonicalSourceSpan extends TextRange {
   sourceExtensions?: FhirExtension[];
   text: string;
   tokenIndices?: number[];
+  /** Conjunction or disjunction selected by the originating lexical sign. */
+  coordination?: Exclude<AdministrationTargetCoordinationKind, "mixed">;
 }
 
 /** Lexical grammatical role carried from the originating typed sign.

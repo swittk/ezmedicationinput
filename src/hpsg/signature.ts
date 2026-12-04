@@ -78,6 +78,8 @@ export interface HpsgEvidence {
   rule: string;
   /** Canonical provenance comes from the typed lexical sign, not its rule ID. */
   lexicalCategory?: CanonicalLexicalCategory;
+  /** Selected connective retained for canonical graph projection. */
+  coordination?: HpsgCoordinationMarkerFeature["coordination"];
   tokenIndices: number[];
   /** Route lexical evidence identifies a registered constituent at a chart split. */
   routeLexeme?: RouteCode;
@@ -525,7 +527,11 @@ export function lexicalSign(args: {
     case "dose-sign": evidence.lexicalCategory = "dose"; break;
     case "method-sign": evidence.lexicalCategory = "method"; break;
     case "prn-sign": evidence.lexicalCategory = "prn"; break;
-    case "connector-sign": evidence.lexicalCategory = "connector"; break;
+    case "connector-sign":
+      evidence.lexicalCategory = "connector";
+      if (args.synsem.cont.coordinationMarker)
+        evidence.coordination = args.synsem.cont.coordinationMarker.coordination;
+      break;
   }
   // Each lexical schedule sign declares the typed features it contributes.
   // Coordination must NEVER guess those features from the production name.

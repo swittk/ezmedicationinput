@@ -2575,7 +2575,8 @@ function formatLongThai(
   if (primaryConditions?.length)
     administrationText = attachInstructionGraphPrimaryConditions(administrationText, primaryConditions, "th", Boolean(clause.clinicalAdjuncts?.condition));
   if (preFlowsIntoAdministration && preGraphInstruction) {
-    administrationText = `${preGraphInstruction} ${sequenceSurface}${administrationText}`;
+    const separator = instructionPreview.preAdministrationSeparator ?? ` ${sequenceSurface}`;
+    administrationText = `${preGraphInstruction}${separator}${administrationText}`;
   }
   if (postFlowsFromAdministration && postGraphInstruction) {
     const separator = instructionPreview.postAdministrationSeparator ?? ` ${sequenceSurface}`;

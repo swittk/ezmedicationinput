@@ -1498,7 +1498,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (preFlowsIntoAdministration && preGraphInstruction) {
       const rawPre = preGraphInstruction.replace(/[.!?]+$/, "");
       const pre = rawPre ? rawPre.charAt(0).toUpperCase() + rawPre.slice(1) : rawPre;
-      effectiveBase = `${pre}; ${sequenceSurface} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
+      const separator = instructionPreview.preAdministrationSeparator ?? `; ${sequenceSurface} `;
+      effectiveBase = `${pre}${separator}${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
     }
     if (postFlowsFromAdministration && postGraphInstruction) {
       const post = postGraphInstruction.charAt(0).toLowerCase() + postGraphInstruction.slice(1);

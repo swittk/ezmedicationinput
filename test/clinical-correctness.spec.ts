@@ -2631,6 +2631,20 @@ describe("disjunctive administration methods are alternatives, not overwritten c
       !item.fhir.doseAndRate?.[0]?.doseQuantity?.value
     )).toBe(true);
     expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.items.map(item => item.fhir))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const connectors = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.connectorSpans ?? []);
+      expect(connectors).toContainEqual(expect.objectContaining({ text: "or", coordination: "disjunction" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Rinse mouth or wash the hands.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^บ้วนปาก\s*หรือ\s*ล้างบริเวณมือ\.$/u);
+      expect(course.stages.flatMap(stage => stage.administrations)
+        .map(member => member.syntax?.instructionGraph?.sourceText)).toEqual([source]);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
   });
 });
 

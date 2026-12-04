@@ -35,7 +35,8 @@ import {
   realizeTimeArgument,
   realizeDurationArgument,
   localizedWeekdayArgument,
-  InstructionActionRealizationInput
+  InstructionActionRealizationInput,
+  type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
@@ -3288,12 +3289,44 @@ export function generateInstructionAdviceTranslations(
   return translations;
 }
 
+function selectedCoordinationBetween(
+  graph: CanonicalInstructionGraph, start: number, end: number
+): CanonicalSourceSpan["coordination"] {
+  for (const connector of graph.connectorSpans ?? []) {
+    if (!connector.coordination || connector.start < start || connector.end > end ||
+        graph.sourceText.slice(start, connector.start).trim() ||
+        graph.sourceText.slice(connector.end, end).trim()) continue;
+    return connector.coordination;
+  }
+  return undefined;
+}
+
+function administrationCoordinationSeparator(
+  graph: CanonicalInstructionGraph, start: number, end: number,
+  locale: string, adapter: InstructionActionLocaleAdapter
+): string | undefined {
+  for (const connector of graph.connectorSpans ?? []) {
+    if (connector.start < start || connector.end > end ||
+        graph.sourceText.slice(connector.end, end).trim()) continue;
+    // Current selected evidence owns the relation. Older or independent source
+    // records retain their existing registered-surface fallback.
+    const kind = connector.coordination ?? coordinationConnectorKind(normalizedInstructionSurface(connector.text));
+    const word = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
+    if (!word) continue;
+    return kind === "conjunction" && adapter.coordinatedAdviceSeparator
+      ? adapter.coordinatedAdviceSeparator()
+      : " " + (localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[word], locale) ?? word) + " ";
+  }
+  return undefined;
+}
+
 interface ClauseInstructionRealization {
   pre?: string;
   post?: string;
   whole?: string;
   patient?: string;
   preFlowsIntoAdministration?: boolean;
+  preAdministrationSeparator?: string;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
 }
@@ -4065,16 +4098,21 @@ function realizeInstructionGraphInternal(
               relation.toActionIndex === ownerIndex) : undefined;
         // A plain conjunction can carry the default sequence edge without
         // authoring an order between warnings or repeated action conditions.
-        const coordinated = explicitRelation?.text && (!node.understood || previous.warning && node.warning) &&
-          coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
-          !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
+        const selectedRelationCoordination = explicitRelation?.span
+          ? selectedCoordinationBetween(graph, explicitRelation.span.start, explicitRelation.span.end) : undefined;
+        const coordinated = (!node.understood || previous.warning && node.warning) &&
+          (selectedRelationCoordination === "conjunction" ||
+            selectedRelationCoordination === undefined && explicitRelation?.text &&
+            coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
+            !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
         if (!explicitRelation && previous.understood && node.understood &&
             !previous.warning && !node.warning && previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
           const gap = left.span.end <= right.span.start ? graph.sourceText.slice(left.span.end, right.span.start) : "";
           if (!/[.;!?]/u.test(gap)) {
-            const kind = coordinationConnectorKind(normalizedInstructionSurface(gap));
+            const kind = selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
+              coordinationConnectorKind(normalizedInstructionSurface(gap));
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
           }
@@ -4130,6 +4168,10 @@ function realizeInstructionGraphInternal(
         (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
           !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
       if (!options?.roundtripSafe) {
+        if (preview.result.preFlowsIntoAdministration && prePrevious)
+          preview.result.preAdministrationSeparator = administrationCoordinationSeparator(
+            graph, prePrevious.end, primary.start, locale, localeAdapter
+          );
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
@@ -4139,17 +4181,9 @@ function realizeInstructionGraphInternal(
           // The selected connector remains the owner when its left action is
           // already represented by the canonical administration. AND/OR does
           // not become an authored temporal sequence at this display handoff.
-          for (const connector of graph.connectorSpans ?? []) {
-            if (connector.start < primary.end || connector.end > firstPost.start ||
-                graph.sourceText.slice(connector.end, firstPost.start).trim()) continue;
-            const kind = coordinationConnectorKind(normalizedInstructionSurface(connector.text));
-            const word = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
-            if (!word) continue;
-            preview.result.postAdministrationSeparator = kind === "conjunction" && localeAdapter.coordinatedAdviceSeparator
-              ? localeAdapter.coordinatedAdviceSeparator()
-              : " " + (localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[word], locale) ?? word) + " ";
-            break;
-          }
+          preview.result.postAdministrationSeparator = administrationCoordinationSeparator(
+            graph, primary.end, firstPost.start, locale, localeAdapter
+          );
         }
       }
     } else preview.result.whole = output || undefined;

@@ -14,6 +14,7 @@ import {
   type CanonicalSigClause,
   type CanonicalSiteExpr,
   type CanonicalEvidence,
+  type CanonicalSourceSpan,
   type CanonicalLexicalCategory,
   type CanonicalScheduleSemanticField
 } from "../types";
@@ -40,7 +41,8 @@ export interface HpsgProjectionDeps {
     startIndex: number,
     endIndex: number,
     scheduleFields?: CanonicalScheduleSemanticField[],
-    lexicalCategory?: CanonicalLexicalCategory
+    lexicalCategory?: CanonicalLexicalCategory,
+    coordination?: CanonicalSourceSpan["coordination"]
   ) => void;
   refreshMethodSurface: (state: ParserState) => void;
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
@@ -770,7 +772,8 @@ export function projectHpsgSignToState(
       startIndex,
       endIndex,
       evidence.scheduleFields,
-      evidence.lexicalCategory
+      evidence.lexicalCategory,
+      evidence.coordination
     );
   }
 }
