@@ -383,8 +383,10 @@ describe("HPSG structural equality hygiene", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,
       synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
-    const two = lexicalSign({ type: "dose-sign", rule: "test.dose.two", tokens,
-      synsem: { head: { dose: { value: 2, unit: "tab" } }, valence: {}, cont: {} } });
+    const alternatives = [2, 3, 4].map(value => lexicalSign({
+      type: "dose-sign", rule: "test.dose.alternative", tokens,
+      synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} }
+    }));
     const equivalent = lexicalSign({ type: "dose-sign", rule: "test.dose.reordered", tokens, score: 10,
       synsem: { cont: {}, valence: {}, head: { dose: { unit: "tab", value: 1 } } } });
     const hash = vi.spyOn(structuredValues, "hashStructuredValue").mockReturnValue(7);
@@ -392,16 +394,14 @@ describe("HPSG structural equality hygiene", () => {
     try {
       result = parseHpsgChart({ tokens }, {
         lexicalRules: [{ id: "test.doses", type: "dose-sign", match: (_context, start) =>
-          start === 0 ? [one, two, equivalent] : [] }],
+          start === 0 ? [one, ...alternatives, equivalent] : [] }],
         phraseRules: []
       });
     } finally {
       hash.mockRestore();
     }
-    expect(result!.signs).toHaveLength(2);
-    expect(result!.signs.map(sign => sign.synsem.head.dose?.value).sort()).toEqual([1, 2]);
-    expect(result!.signs).toContain(equivalent);
-    expect(result!.signs).not.toContain(one);
+    expect(result!.signs).toEqual([equivalent, ...alternatives]);
+    expect(result!.best).toBe(equivalent);
   });
 });
 

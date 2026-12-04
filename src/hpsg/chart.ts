@@ -120,6 +120,8 @@ interface ChartEntry {
   rightVisitedUntil: number;
 }
 
+type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
+
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
   grammar: HpsgGrammar<TContext>,
@@ -133,16 +135,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     ? Math.max(options.maxIterations, limit * 8)
     : Math.max(192, limit * limit * 4);
   const signs: HpsgSign[] = [];
-  const seen = new Map<string, ChartEntry[]>();
+  const cells = new Map<string, ChartCell>();
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
   const byStart = new Map<number, ChartEntry[]>();
   const byEnd = new Map<number, ChartEntry[]>();
 
   function chartKey(sign: HpsgSign): string {
-    const { type, span, synsem } = sign;
+    const { type, span } = sign;
     const packedType = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-    return `${packedType}|${span.start}|${span.end}|${hashStructuredValue(synsem)}`;
+    return `${packedType}|${span.start}|${span.end}`;
   }
 
   const addToIndex = (index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry) => {
@@ -154,11 +156,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const enqueue = (sign: HpsgSign): void => {
     if (sign.span.end > limit || sign.span.start < 0 || sign.span.end <= sign.span.start) return;
     const key = chartKey(sign);
-    const bucket = seen.get(key);
+    const cell = cells.get(key);
+    const flat = Array.isArray(cell);
+    const indexed = flat ? undefined : cell;
+    const hash = indexed ? hashStructuredValue(sign.synsem) : 0;
+    const bucket = flat ? cell : indexed?.get(hash);
     let slot = signs.length;
     let replacement = -1;
     if (bucket) {
-      // Hash collisions must not merge clinically different signs.
+      // Only equal typed meanings can replace one another, including in
+      // indexed cells where different meanings may have the same hash.
       for (let index = 0; index < bucket.length; index++) {
         const existing = bucket[index];
         if (!equalStructuredValues(existing.sign.synsem, sign.synsem)) continue;
@@ -174,9 +181,23 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       sign, slot, agendaIndex: agenda.length, leftVisitedUntil: 0, rightVisitedUntil: 0
     };
     signs[slot] = sign;
-    if (!bucket) seen.set(key, [entry]);
-    else if (replacement >= 0) bucket[replacement] = entry;
-    else bucket.push(entry);
+    if (!bucket) {
+      if (indexed) indexed.set(hash, [entry]);
+      else cells.set(key, [entry]);
+    } else if (replacement >= 0) {
+      bucket[replacement] = entry;
+    } else {
+      bucket.push(entry);
+      // Most cells have just one or two meanings. Keep their comparison
+      // bounded and pay for structural hashing only in wider cells.
+      if (flat && bucket.length === 3) {
+        const byMeaning = new Map<number, ChartEntry[]>();
+        for (const member of bucket) {
+          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem), member);
+        }
+        cells.set(key, byMeaning);
+      }
+    }
     agenda.push(entry);
     addToIndex(byStart, sign.span.start, entry);
     addToIndex(byEnd, sign.span.end, entry);
