@@ -3618,7 +3618,9 @@ describe("round52 live site and partial-direction previews", () => {
       const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(preview).toContain("where skin is red");
       expect(preview).toMatch(locale === "en" ? /^Apply 1 g(?=\s)/u : /^ทาครั้งละ 1 g(?=\s)/u);
-      expect(preview).toMatch(/(?:^|;\s*)max per period: 2 g \/ 1 d(?:$|[.;])/u);
+      expect(preview).toMatch(locale === "en"
+        ? /(?:^|;\s*)maximum: 2 g per 1 day(?:$|[.;])/u
+        : /(?:^|;\s*)สูงสุด 2 gต่อ 1 วัน(?:$|[.;])/u);
     }
     expect(toDosageDetails(rows).step?.[0].component?.[0].site?.concept).toEqual(expectedSite);
     expect(r6).toEqual(expected);
@@ -3836,11 +3838,13 @@ describe("round79 current clinical preview ownership", () => {
     for (const locale of ["en", "th"] as const) {
       const first = fromFhirDosage(fresh(rows[0]), { locale, realizationMode: "normalized" });
       const second = fromFhirDosage(fresh(rows[1]), { locale, realizationMode: "normalized" });
-      for (const text of [first.shortText, first.longText]) {
+      for (const [style, text] of [["short", first.shortText], ["long", first.longText]] as const) {
         expect(text).toContain(locale === "en" ? "Within this stage: " : "ในขั้นตอนนี้: ");
-        expect(text).toContain("max per administration: 8 mg");
+        expect(text).toContain(locale === "en" ? "maximum per administration: 8 mg"
+          : style === "short" ? "สูงสุดต่อครั้ง: 8 มก." : "สูงสุดต่อครั้ง: 8 มิลลิกรัม");
       }
-      for (const text of [second.shortText, second.longText]) expect(text).not.toContain("8 mg");
+      for (const text of [second.shortText, second.longText])
+        expect(text).not.toMatch(/8 (?:mg|มก\.|มิลลิกรัม)/u);
     }
     expect(rows).toEqual(before);
   });
@@ -4543,7 +4547,7 @@ describe("current preview bounds and authored headers", () => {
             const text = formatSig(input, style, { locale, realizationMode });
             expect(text).toContain(thai);
             if (capped && (realizationMode === "normalized" || !base))
-              expect(text).toContain("max per period: 2 tab / 1 d");
+              expect(text).toContain(style === "long" ? "สูงสุด 2 เม็ดต่อ 1 วัน" : "สูงสุด 2 เม็ด / 1 วัน");
             if (!capped) expect(text).toBe(thai);
             expect(text).not.toContain(source);
           }
@@ -4551,7 +4555,7 @@ describe("current preview bounds and authored headers", () => {
           if (base) expect(english).toContain(source);
           else expect(english).not.toContain(thai);
           if (capped && (realizationMode === "normalized" || !base))
-            expect(english).toContain("max per period: 2 tab / 1 d");
+            expect(english).toContain(style === "long" ? "maximum: 2 tablets per 1 day" : "maximum: 2 tab / 1 day");
         }
         expect(projected.fhirNext.renderedInstruction).toBe(base ? source : undefined);
         expect(projected.fhirNext._renderedInstruction).toEqual(primitive);

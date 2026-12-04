@@ -214,12 +214,15 @@ interface NativeClauseRendering {
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
   dose: NonNullable<SigLocalization["formatDose"]>;
+  /** An amount without administration or per-target wording, for scoped limits. */
+  quantity: NonNullable<SigLocalization["formatDose"]>;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
-  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish
+  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
+  quantity: formatDoseEnglish
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
@@ -415,7 +418,9 @@ registerInstructionActionLocaleAdapter({
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   course: THAI_COURSE,
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
-  dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!
+  dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
+  quantity: (dose, style) => typeof dose === "string" ? dose
+    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiPerTarget(dose)
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;

@@ -2193,7 +2193,7 @@ describe("round45 authored directions with independent administration caps", () 
         for (const realizationMode of [undefined, "normalized", "roundtrip"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode });
           expect(text).toContain(directions);
-          expect(text).toContain("max per administration: " + cap + " tab");
+          expect(text).toContain(locale === "en" ? "maximum per administration: " + cap + " tablets" : "สูงสุดต่อครั้ง: " + cap + " เม็ด");
         }
       }
       expect(JSON.stringify(raw)).toBe(before);
@@ -2207,7 +2207,7 @@ describe("round45 authored directions with independent administration caps", () 
         : /(?:^|\s)2 เม็ด(?:\s|[.;,]|$)/u);
       const [currentText, original] = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ");
       expect(currentText).not.toContain(directions);
-      expect(currentText).toContain("max per administration: " + cap + " tab");
+      expect(currentText).toContain(locale === "en" ? "maximum per administration: " + cap + " tablets" : "สูงสุดต่อครั้ง: " + cap + " เม็ด");
       expect(original).toBe(directions);
     }
   });
@@ -3537,7 +3537,7 @@ describe("round61 supported grammar and display ownership", () => {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text).toContain(row.text);
       expect(text).toContain("Do not crush");
-      expect(text).toContain("max per administration: 2 tab");
+      expect(text).toContain("maximum per administration: 2 tab");
       expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain(row.text);
     }
     const edited = { ...saved(row), doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] };
@@ -3545,7 +3545,7 @@ describe("round61 supported grammar and display ownership", () => {
     expect(current).toContain("2 tablets");
     expect(current).not.toContain("Swallow 1 tablet");
     expect(current).toContain("Do not crush");
-    expect(current).toContain("max per administration: 2 tab");
+    expect(current).toContain("maximum per administration: 2 tab");
     expect(authored).toBe(row.text);
     expect(row).toEqual(original);
   });
@@ -4631,7 +4631,7 @@ describe("shared administration totals in current previews", () => {
     for (const input of views(capped)) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale });
       expect(text).toContain(locale === "en" ? "Schedule sharing its limits:" : "ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน:");
-      expect(text).toContain("max per period: 1 tab / 1 d");
+      expect(text).toContain(locale === "en" ? "maximum: 1 tablet per 1 day" : "สูงสุด 1 เม็ดต่อ 1 วัน");
       expect(text).not.toContain("a total of");
       expect(text).not.toContain("รวมทั้งชุด");
     }

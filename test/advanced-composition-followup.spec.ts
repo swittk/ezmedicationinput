@@ -3320,9 +3320,9 @@ describe("round 24: live projection and course boundaries", () => {
       formatSig(wire, "long", { locale: "en" }),
       fromFhir(wire, { locale: "en" }).longText,
     ]) {
-      expect(preview).toBe("Current: Across this course: max per dosage: 2 administrations; original directions: maximum 3 administrations");
+      expect(preview).toBe("Current: Across this course: maximum per dosage: 2 administrations; original directions: maximum 3 administrations");
       const [current, original] = preview.split("; original directions: ");
-      expect(current).toBe("Current: Across this course: max per dosage: 2 administrations");
+      expect(current).toBe("Current: Across this course: maximum per dosage: 2 administrations");
       expect(current).not.toContain("3 administrations");
       expect(original).toBe("maximum 3 administrations");
     }
@@ -3467,6 +3467,43 @@ const tablet: FhirR6Dosage = {
 const daily = { value: 1, unit: "d" };
 
 describe("source-less limit wording retains value and ownership", () => {
+  it.each([
+    {
+      locale: "en", source: "1 tab q6h prn fever max 4 tablets/day",
+      en: "Use 1 tablet every 6 hours as needed for fever; maximum: 4 tablets per 1 day",
+      th: "ใช้ครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อมีไข้; สูงสุด 4 เม็ดต่อ 1 วัน",
+    },
+    {
+      locale: "th", source: "รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวด ไม่เกิน 4 เม็ดต่อวัน ห้ามดื่มแอลกอฮอล์",
+      en: "Take 1 tablet orally every 6 hours as needed for pain. Avoid alcoholic drinks; maximum: 4 tablets per 1 day",
+      th: "รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อปวด. หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์; สูงสุด 4 เม็ดต่อ 1 วัน",
+    },
+  ])("localizes the authored $locale PRN maximum without making it a per-dose amount", fixture => {
+    const parsed = parseProductionSig(fixture.source, { locale: fixture.locale });
+    const parsedBefore = JSON.stringify(parsed);
+    const forms = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of forms) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(fixture.source);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.text).toBe(fixture.source);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.limits).toMatchObject([{ scope: "period",
+        amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+      expect(formatSig(input, "long", { locale: "en" })).toBe(fixture.en);
+      expect(formatSig(input, "long", { locale: "th" })).toBe(fixture.th);
+      expect(formatSig(input, "short", { locale: "en" })).toContain("maximum: 4 tab / 1 day");
+      expect(formatSig(input, "short", { locale: "th" })).toContain("สูงสุด 4 เม็ด / 1 วัน");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+
   it("shows an integer period cap alongside the four-times-daily instruction", () => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       ...tablet, safety: { doseLimit: [{ scope: "period", valueInteger: 2, period: daily }] },
@@ -3474,10 +3511,10 @@ describe("source-less limit wording retains value and ownership", () => {
     const course = courseFromR6(raw);
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
     expect(text).toContain("four times daily");
-    expect(text).toContain("max per period: 2 administrations / 1 d");
+    expect(text).toContain("maximum: 2 administrations per 1 day");
     expect(course.stages[0].administrations[0].limits?.[0].count).toBe(2);
     expect(fromFhir(raw, { locale: "en" }).longText)
-      .toContain("max per period: 2 administrations / 1 d");
+      .toContain("maximum: 2 administrations per 1 day");
   });
 
   it.each(["period", "administration", "dosage", "lifetime"] as const)(
@@ -3491,10 +3528,10 @@ describe("source-less limit wording retains value and ownership", () => {
       ];
       const course = courseFromR6({ step: [{ component: [{ ...tablet, safety: { doseLimit: limits } }] }] });
       const text = formatCanonicalCourse(course, "long", { locale: "en" });
-      const label = scope === "period" ? "max per period:" :
-        scope === "administration" ? "max per administration:" :
-        scope === "dosage" ? "max per dosage:" : "max lifetime:";
-      expect(text).toContain(label + " 8 tab");
+      const label = scope === "period" ? "maximum:" :
+        scope === "administration" ? "maximum per administration:" :
+        scope === "dosage" ? "maximum per dosage:" : "maximum lifetime:";
+      expect(text).toContain(label + " 8 tablets");
       expect(text).toContain(label + " 2 administrations");
       expect(text).toContain(label + " unevaluated dose expression: weight * 2");
     },
@@ -3506,8 +3543,8 @@ describe("source-less limit wording retains value and ownership", () => {
       step: [{ component: [tablet] }],
     });
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
-    expect(text).toContain("Across this course: max per period: 8 tab / 1 d");
-    expect(text.split("8 tab").length - 1).toBe(1);
+    expect(text).toContain("Across this course: maximum: 8 tablets per 1 day");
+    expect(text.split("8 tablets").length - 1).toBe(1);
     expect(course.stages[0].administrations[0].limits).toBeUndefined();
   });
 
@@ -3522,10 +3559,10 @@ describe("source-less limit wording retains value and ownership", () => {
       ],
     });
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
-    expect(text).toContain("Within this stage: max per period: 2 administrations / 1 d");
-    expect(text).toContain("Across this course: max lifetime: 12 administrations");
-    expect(text.split("max per period:").length - 1).toBe(1);
-    expect(text.split("max lifetime:").length - 1).toBe(1);
+    expect(text).toContain("Within this stage: maximum: 2 administrations per 1 day");
+    expect(text).toContain("Across this course: maximum lifetime: 12 administrations");
+    expect(text.split("maximum:").length - 1).toBe(1);
+    expect(text.split("maximum lifetime:").length - 1).toBe(1);
   });
 
   it("keeps the new scope labels and counts behind the existing locale facet", () => {
@@ -3542,9 +3579,30 @@ describe("source-less limit wording retains value and ownership", () => {
       step: [{ component: [tablet] }],
     });
     expect(formatCanonicalCourse(course, "long", { locale: "limit-family" }))
-      .toContain("Cours: Plafond: 2 prises / 1 d");
+      .toContain("Cours: Plafond: 2 prises per 1 day");
     expect(formatCanonicalCourse(course, "long", { locale: "th" }))
-      .toContain("ตลอดแผนการใช้ยานี้: max per period: ให้ยา 2 ครั้ง / 1 d");
+      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อ 1 วัน");
+    const quantityCourse = courseFromR6({
+      safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 8, unit: "tab" }, period: daily }] },
+      step: [{ component: [tablet] }],
+    });
+    const original = JSON.stringify(quantityCourse);
+    expect(formatCanonicalCourse(quantityCourse, "long", { locale: "limit-family", i18n: {
+      formatDose: dose => typeof dose === "string" ? dose : String(dose.value) + " clinic tablets",
+    } })).toContain("Cours: Plafond: 8 clinic tablets per 1 day");
+    const missingPeriod = cloneStructuredValue(quantityCourse);
+    delete missingPeriod.safety!.limits![0].period;
+    expect(formatCanonicalCourse(missingPeriod, "long", { locale: "en" }))
+      .toContain("maximum: 8 tablets (Dosing period: unspecified)");
+    const opaqueUnit = cloneStructuredValue(quantityCourse);
+    opaqueUnit.safety!.limits![0].amount = { value: 8, code: "tab", system: "urn:clinic:opaque-unit" };
+    const opaqueBefore = JSON.stringify(opaqueUnit);
+    expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "en" }))
+      .toContain("maximum: 8 tab per 1 day");
+    expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "th" }))
+      .toContain("สูงสุด 8 tabต่อ 1 วัน");
+    expect(JSON.stringify(opaqueUnit)).toBe(opaqueBefore);
+    expect(JSON.stringify(quantityCourse)).toBe(original);
   });
 });
 
@@ -3728,7 +3786,7 @@ describe("review 26 external display ownership", () => {
     expect(formatSig(structuredClone(row), "long", { realizationMode: "roundtrip" })).toBe(source);
     const unchanged = formatSig(structuredClone(row), "long");
     expect(unchanged).toContain("Rate: 5 mL/h");
-    expect(unchanged).toContain("max per administration: 10 mL");
+    expect(unchanged).toContain("maximum per administration: 10 mL");
     delete row.doseAndRate![0].rateQuantity;
     for (const text of [formatSig(structuredClone(row), "long"), fromFhirDosage(structuredClone(row)).longText]) {
       expect(text).not.toContain("5 mL/h");
@@ -3737,7 +3795,7 @@ describe("review 26 external display ownership", () => {
     row.text = "Clinician replacement instruction: maximum 10 mL" + terminator;
     const currentSource = structuredClone(row);
     const replay = formatSig(structuredClone(row), "long", { realizationMode: "roundtrip" });
-    expect(replay).toBe("Clinician replacement instruction: maximum 10 mL; max per administration: 10 mL");
+    expect(replay).toBe("Clinician replacement instruction: maximum 10 mL; maximum per administration: 10 mL");
     expect(fromFhirDosage(structuredClone(row), { realizationMode: "roundtrip" }).longText).toBe(replay);
     expect(replay).not.toContain("5 mL/h");
     expect(fromFhirDosage(structuredClone(row)).fhir).toEqual(currentSource);
@@ -3909,8 +3967,8 @@ describe("review 27 live clinical source proofs and language receivers", () => {
     quantity.value = 2;
     for (const text of [formatSig(structuredClone(row), "long", options), fromFhirDosage(structuredClone(row), options).longText]) {
       expect(text).toMatch(/(?:Take|Use) 1 tablet\b/u);
-      expect(text).toMatch(scope === "period" ? /max per period: 2 tab \/ 1 d\b/u
-        : scope === "administration" ? /max per administration: 2 tab\b/u : /max lifetime: 2 tab\b/u);
+      expect(text).toMatch(scope === "period" ? /maximum: 2 tablets per 1 day\b/u
+        : scope === "administration" ? /maximum per administration: 2 tablets\b/u : /maximum lifetime: 2 tablets\b/u);
       expect(text).not.toMatch(/(?<![\d.])4 tab(?:lets?)?\b/u);
       expect(text).toMatch(/as needed|when needed/iu);
     }
@@ -3935,7 +3993,7 @@ it.each(["Take 1 tablet", "Dissolve 1 tablet in water"])("honors a freshly submi
     const options = { locale: "en", realizationMode };
     for (const text of [formatSig(structuredClone(row), "long", options), fromFhirDosage(structuredClone(row), options).longText]) {
       expect(text).toMatch(head.startsWith("Take") ? /Take 1 tablet\b/u : /Dissolve 1 tablet in water\b/u);
-      expect(text).toContain("max per period: 2 tab / 1 d");
+      expect(text).toContain("maximum: 2 tablets per 1 day");
       expect(text).not.toMatch(/(?<![\d.])4 tab(?:lets?)?\b/u);
     }
   }

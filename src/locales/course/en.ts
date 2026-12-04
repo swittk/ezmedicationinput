@@ -71,10 +71,10 @@ export const ENGLISH_COURSE: CourseLanguage = {
   cycleStart: "each cycle start",
   incompleteInterpretation: "INCOMPLETE medication interpretation — safety restrictions require review",
   retainedStructure: "Structured FHIR data is retained",
-  maxAdministrationLabel: "max per administration: ",
-  maxLifetimeLabel: "max lifetime: ",
-  maxPeriodLabel: "max per period: ",
-  maxDosageLabel: "max per dosage: ",
+  maxAdministrationLabel: "maximum per administration: ",
+  maxLifetimeLabel: "maximum lifetime: ",
+  maxPeriodLabel: "maximum: ",
+  maxDosageLabel: "maximum per dosage: ",
   courseLimitsLabel: "Across this course: ",
   stageLimitsLabel: "Within this stage: ",
   ifLimitExceeded: (action) => "If the limit is exceeded: " + action,
@@ -125,6 +125,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const ENGLISH_CLAUSE_TIMING = {
+  limitPeriod: (value: string, period: string, style: "short" | "long") =>
+    style === "short" ? value + " / " + period : value + " per " + period,
   sharedAdministration: (body: string, total?: string) => `Schedule sharing its limits${total ? " and a total of " + total : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,

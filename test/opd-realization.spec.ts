@@ -104,18 +104,22 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
     for (const { maximum, source } of cases) {
       const dosage: FhirDosage = { ...base, ...maximum, text: source };
+      const maximumShort = maximum.maxDosePerAdministration
+        ? "maximum per administration: 1 tab" : "maximum lifetime: 10 tab";
       const maximumText = maximum.maxDosePerAdministration
-        ? "max per administration: 1 tab" : "max lifetime: 10 tab";
+        ? "maximum per administration: 1 tablet" : "maximum lifetime: 10 tablets";
+      const maximumThai = maximum.maxDosePerAdministration
+        ? "สูงสุดต่อครั้ง: 1 เม็ด" : "สูงสุดตลอดชีวิต: 10 เม็ด";
       const imported = fromFhirDosage({ ...dosage }, { locale: "th", realizationMode: "roundtrip" });
       for (const text of [formatSig(dosage, "short", { locale: "th", realizationMode: "roundtrip" }), imported.shortText])
-        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: 1 เม็ด วันละ 2 ครั้ง; ${maximumText}`, source]);
+        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: 1 เม็ด วันละ 2 ครั้ง; ${maximumThai}`, source]);
       for (const text of [formatSig(dosage, "long", { locale: "th", realizationMode: "roundtrip" }), imported.longText])
-        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: ใช้ 1 เม็ด วันละ 2 ครั้ง; ${maximumText}`, source]);
+        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: ใช้ 1 เม็ด วันละ 2 ครั้ง; ${maximumThai}`, source]);
       expect(imported.fhir.text).toBe(source);
 
       const withoutSource: FhirDosage = { ...base, ...maximum };
       const normalized = fromFhirDosage({ ...dosage });
-      expect(normalized.shortText).toBe(`Current: 1 tab 2x/d; ${maximumText}; original directions: ${source}`);
+      expect(normalized.shortText).toBe(`Current: 1 tab 2x/d; ${maximumShort}; original directions: ${source}`);
       expect(normalized.longText).toBe(`Current: Use 1 tablet twice daily; ${maximumText}; original directions: ${source}`);
       expect(normalized.fhir.text).toBe(source);
       expect(formatSig(dosage, "long")).toBe(`Current: Use 1 tablet twice daily; ${maximumText}; original directions: ${source}`);
@@ -123,7 +127,7 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
         `Use 1 tablet twice daily; ${maximumText}`
       );
       const partial = fromFhirDosage({ ...withoutSource });
-      expect(partial.shortText).toContain(maximumText);
+      expect(partial.shortText).toContain(maximumShort);
       expect(partial.longText).toBe(`Use 1 tablet twice daily; ${maximumText}`);
       expect(partial.warnings).toEqual([]);
       expect(partial.fhir.text).toBeUndefined();
@@ -143,10 +147,10 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
     const imported = fromFhir(details);
     expect(imported.longText)
-      .toBe("Use 1 tablet twice daily; max per administration: 1 tab");
-    expect(imported.shortText).toBe("1 tab 2x/d; max per administration: 1 tab");
+      .toBe("Use 1 tablet twice daily; maximum per administration: 1 tablet");
+    expect(imported.shortText).toBe("1 tab 2x/d; maximum per administration: 1 tab");
     expect(imported.items[0]?.longText)
-      .toBe("Use 1 tablet twice daily; max per administration: 1 tab");
+      .toBe("Use 1 tablet twice daily; maximum per administration: 1 tablet");
     expect(imported.items[0]?.fhir.text).toBeUndefined();
     expect(imported.warnings).toEqual([]);
     expect(imported.fhirNext).toEqual(details);
@@ -1274,7 +1278,7 @@ describe("round36 live predicate and explicit amountless primary controls", () =
         expect(text).toMatch(locale === "en" ? /to the skin where skin is itchy/u : /ผิวหนัง.*skin is itchy/u);
         expect(text).toMatch(locale === "en" ? /1 g/u : /1 (?:g|กรัม)/u);
         expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
-        expect(text).toContain("max per period: 2 g / 1 d");
+        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
       }
     expect(sourced.text).toBe(source);
     expect(restriction.extension!.find(item => item.url === "sourceText")!.valueString).toBe("where skin is itchy");

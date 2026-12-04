@@ -6,10 +6,10 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview } from "./canonical/format-course";
+  rateRangePreview, formatDoseLimits } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
-import type { CanonicalCourse, CanonicalAdministration } from "./canonical/course";
+import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
 import { hasAmountRole } from "./canonical/course";
 import { cloneStructuredValue } from "./stable-structure";
 import { getDoseQuantityUnit } from "./maps";
@@ -1519,20 +1519,18 @@ function provisionalFhirDisplay(
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
   const prefix=words.incompleteInterpretation;
   const maximums: string[] = [];
-  const readableQuantity = (quantity: FhirQuantity | undefined): string | undefined => {
-    if (quantity?.value === undefined || !Number.isFinite(quantity.value)) return undefined;
-    const unit = quantity.unit ?? quantity.code;
-    const comparator = getQuantityComparator(quantity);
-    return `${comparator ?? ""}${quantity.value}${unit ? " " + unit : ""}`;
-  };
-  const perAdministration = readableQuantity(dosage.maxDosePerAdministration);
-  const lifetime = readableQuantity(dosage.maxDosePerLifetime);
-  if (perAdministration) maximums.push(words.maxAdministrationLabel+perAdministration);
-  if (lifetime) maximums.push(words.maxLifetimeLabel+lifetime);
+  const limits: CanonicalDoseLimit[] = [];
+  const hasValue = (quantity: FhirQuantity | undefined): quantity is FhirQuantity =>
+    quantity?.value !== undefined && Number.isFinite(quantity.value);
+  // Keep the provisional display's existing admission policy. The shared
+  // native renderer supplies wording without changing the retained wire.
+  if (hasValue(dosage.maxDosePerAdministration))
+    limits.push({ scope: "administration", amount: dosage.maxDosePerAdministration });
+  if (hasValue(dosage.maxDosePerLifetime))
+    limits.push({ scope: "lifetime", amount: dosage.maxDosePerLifetime });
   for (const period of dosage.maxDosePerPeriod ?? []) {
-    const numerator = readableQuantity(period.numerator);
-    const denominator = readableQuantity(period.denominator);
-    if (numerator && denominator) maximums.push(words.maxPeriodLabel+numerator+" / "+denominator);
+    if (hasValue(period.numerator) && hasValue(period.denominator))
+      limits.push({ scope: "period", amount: period.numerator, period: period.denominator });
   }
   for (const amount of (dosage as EzDosage).doseAndRate ?? []) {
     if (amount.doseExpression)
@@ -1542,7 +1540,8 @@ function provisionalFhirDisplay(
   }
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
-    const body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
+    const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words }) : "";
+    const body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
   };

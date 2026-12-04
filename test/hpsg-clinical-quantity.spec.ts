@@ -5786,9 +5786,9 @@ describe("reviewed numeric dose and denominator ownership", () => {
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-12-01T08:00:00Z", from: "2026-12-01T08:00:00Z",
         timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 10, unit: "mg" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Give 5 mg orally every 24 hours; max per period: 10 mg / 48 h");
+        .toBe("Give 5 mg orally every 24 hours; maximum: 10 mg per 48 hours");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทุก 24 ชั่วโมง; max per period: 10 mg / 48 h");
+        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทุก 24 ชั่วโมง; สูงสุด 10 มิลลิกรัมต่อ 48 ชั่วโมง");
       expect(course.instruction).toBe(source);
       expect(member.text).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -8068,7 +8068,7 @@ describe("normalized infusion maximum ownership", () => {
       if (c.rateMaximum) {
         const preview = formatSig(input, "long", { locale: "en" });
         expect(preview).toMatch(/maximum|not exceed/i);
-        expect(preview).not.toMatch(/max per period/i);
+        expect(preview).not.toMatch(/maximum:/i);
       }
       expect(input).toEqual(saved);
     }

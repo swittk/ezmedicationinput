@@ -869,7 +869,7 @@ describe("complete registered locale defaults and authored route scope", () => {
     const plain = formatSig(row, "long", { realizationMode: "roundtrip" });
     expect(plain).toContain("1 tablet");
     expect(plain).toContain("once daily");
-    expect(plain).toContain("max per administration: 2 tab");
+    expect(plain).toContain("maximum per administration: 2 tab");
     let calls = 0;
     const options: FormatOptions = { realizationMode: "roundtrip", i18n: { formatLong: context => {
       calls++;

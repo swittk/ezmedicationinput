@@ -2435,7 +2435,7 @@ describe("round 28: dirty PRN previews preserve authored reason qualifiers", () 
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const text = formatSig(row, "long", { locale: "en", realizationMode });
       expect(text).toContain("severe breakthrough pain when standing");
-      expect(text).toContain("max per period: 3 tab / 1 d");
+      expect(text).toContain("maximum: 3 tablets per 1 day");
     }
     expect(JSON.stringify(row)).toBe(edited);
     expect(row.text).toBe(source);
@@ -3323,7 +3323,7 @@ describe("review family: course preview preserves partial clinical bounds", () =
     const course: CanonicalCourse = { kind: "course", stages: [],
       safety: { limits: [{ scope: "lifetime", count: 3 }] } };
     expect(formatCanonicalCourse(course, "long", { locale: "en" }))
-      .toBe("Across this course: max lifetime: 3 administrations");
+      .toBe("Across this course: maximum lifetime: 3 administrations");
   });
 
   it("preserves relative range endpoints without inventing an exact start date", () => {
@@ -3936,7 +3936,7 @@ describe("review 21 current structured course preview", () => {
     const batch = fromFhir({ safety: cap, step: [{ component: [tablet] }] }, normalized);
     for (const style of ["short", "long"] as const) {
       const text = formatParseBatch(batch, style, " | ");
-      expect(text).toContain("Across this course: max per period: 8 tab / 1 d");
+      expect(text).toContain(style === "long" ? "Across this course: maximum: 8 tablets per 1 day" : "Across this course: maximum: 8 tab / 1 day");
       expect(text.match(/8 tab/g)).toHaveLength(1);
     }
     const twoTablets: FhirR6Dosage = {
@@ -5385,7 +5385,7 @@ describe("round74 source and timing authority", () => {
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const options = { locale: "en", realizationMode };
       for (const text of [formatSig(row, "long", options), fromFhirDosage(row, options).longText]) {
-        expect(text.split("; original directions:")[0]).toContain("max per period: 2 tab / 1 d");
+        expect(text.split("; original directions:")[0]).toContain("maximum: 2 tablets per 1 day");
         expect(text.split("; original directions:")[0]).not.toContain("maximum 4");
         if (realizationMode === "roundtrip") expect(text).toContain("original directions: " + source);
       }

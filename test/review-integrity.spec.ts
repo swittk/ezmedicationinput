@@ -2751,9 +2751,9 @@ describe("review source and interchange ownership", () => {
     for (const text of [formatSig(saved(row)), formatSig(saved(row), "long"),
       opened.shortText, opened.longText]) {
       expect(text).toContain("5 mg");
-      expect(text).toContain("Across this course: max lifetime: 30 mg");
+      expect(text).toContain("Across this course: maximum lifetime: 30 mg");
       expect(text).not.toContain("7 mg");
-      if (withStage) expect(text).toContain("Within this stage: max per administration: 8 mg");
+      if (withStage) expect(text).toContain("Within this stage: maximum per administration: 8 mg");
     }
     expect(importCanonicalCourse(saved(rows)).safety?.limits?.[0].amount?.value).toBe(30);
   });
@@ -2774,7 +2774,7 @@ describe("review source and interchange ownership", () => {
       expect(text).toContain("Perform this phase 2 times");
       expect(text).toContain("5 mg");
       expect(text).not.toContain("7 mg");
-      if (withCap) expect(text).toContain("Across this course: max lifetime: 30 mg");
+      if (withCap) expect(text).toContain("Across this course: maximum lifetime: 30 mg");
     }
     expect(row).toEqual(before);
   });
@@ -2871,7 +2871,7 @@ describe("review source and interchange ownership", () => {
     }] }] };
     for (const value of [input, toFhirR5Dosages(saved(input))]) {
       const text = formatSig(value);
-      expect(text).toContain(`Across this course: max per period: ${amount} tab / 1 d`);
+      expect(text).toContain(`Across this course: maximum: ${amount} tab / 1 day`);
       expect(text).toContain(note);
       expect(text.split(note)).toHaveLength(2);
     }
@@ -4530,9 +4530,9 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
         valueQuantity: { value: 5, unit: "mg", comparator: "~" } }] }
     };
     const previews: [FhirR6DosageInstruction, string][] = [
-      [source, "Current: Across this course: max per administration: ~5 mg; original directions: Call clinic for dose"],
+      [source, "Current: Across this course: maximum per administration: approximately 5 mg; original directions: Call clinic for dose"],
       [{ renderedInstruction: source.renderedInstruction }, "Call clinic for dose"],
-      [{ safety: source.safety }, "Across this course: max per administration: ~5 mg"]
+      [{ safety: source.safety }, "Across this course: maximum per administration: approximately 5 mg"]
     ];
     for (const [header, expected] of previews) for (const emptySteps of [false, true]) {
       const input: FhirR6DosageInstruction = emptySteps ? { ...header, step: [] } : header;
@@ -4540,7 +4540,8 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
       const cold = JSON.parse(JSON.stringify(toFhirR5Dosages(input))) as FhirDosage[];
       for (const locale of ["en", "th"]) {
         const localized = locale === "th" ? expected.replace("Across this course:", "ตลอดแผนการใช้ยานี้:")
-          .replace("Current:", "ปัจจุบัน:").replace("original directions:", "ข้อความเดิม:") : expected;
+          .replace("Current:", "ปัจจุบัน:").replace("original directions:", "ข้อความเดิม:")
+          .replace("maximum per administration: approximately 5 mg", "สูงสุดต่อครั้ง: ประมาณ 5 มิลลิกรัม") : expected;
         const imported = fromFhir(input, { locale, realizationMode: "normalized" });
         expect(imported.longText).toBe(localized);
         expect(imported.items.map(item => item.longText)).toEqual([localized]);
@@ -5505,12 +5506,12 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
       }]
     };
     const en = fromFhirDosage(source, { locale: "en" });
-    expect(en.longText).toContain("max per administration: <=10 mg");
-    expect(en.longText).toContain("max per period: ~15 mg / >=1 d");
+    expect(en.longText).toContain("maximum per administration: at most 10 mg");
+    expect(en.longText).toContain("maximum: approximately 15 mg per >=1 day");
     const thai = fromFhirDosage(source, { locale: "th" });
     expect(thai.shortText).toContain("ประมาณ 5 หยด");
     expect(thai.longText).toContain("ประมาณ 5 หยด");
-    expect(thai.longText).toContain("max per period: ~15 mg / >=1 d");
+    expect(thai.longText).toContain("สูงสุด ประมาณ 15 มิลลิกรัมต่อ >=1 วัน");
     const perNostril = fromFhirDosage({
       modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       doseAndRate: [{ doseQuantity: {
@@ -7544,9 +7545,9 @@ describe("fresh preview values preserve scope technique and provider ownership",
   it.each([
     { scope: undefined, count: false, label: undefined },
     { scope: undefined, count: true, label: undefined },
-    { scope: "dosage" as const, count: false, label: "max per dosage" },
-    { scope: "administration" as const, count: false, label: "max per administration" },
-    { scope: "period" as const, count: false, label: "max per period" },
+    { scope: "dosage" as const, count: false, label: { en: "maximum per dosage", th: "สูงสุดตลอดคำสั่งการใช้ยานี้" } },
+    { scope: "administration" as const, count: false, label: { en: "maximum per administration", th: "สูงสุดต่อครั้ง" } },
+    { scope: "period" as const, count: false, label: { en: "maximum:", th: "สูงสุด " } },
   ])("limit scope=$scope, count=$count", fixture => {
     const annotation = { id: "supplied-scope", extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
     const limit = { ...(fixture.scope ? { scope: fixture.scope } : { _scope: annotation }),
@@ -7557,11 +7558,11 @@ describe("fresh preview values preserve scope technique and provider ownership",
     const course = importCanonicalCourse(r6), r5 = projectCanonicalCourse(course).fhir;
     for (const input of [r6, course, r5]) {
       const before = JSON.stringify(input);
-      for (const locale of ["en", "th"]) {
+      for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale });
-        if (fixture.label) expect(text).toContain(fixture.label);
+        if (fixture.label) expect(text).toContain(fixture.label[locale]);
         else {
-          expect(text).not.toMatch(/max per (?:dosage|administration|period)/);
+          expect(text).not.toMatch(/maximum|สูงสุด/);
           expect(text).toContain(locale === "th" ? "ไม่เกิน" : "up to");
         }
       }
@@ -8416,14 +8417,14 @@ describe("reviewb89 supplied timing and compact quantity projections", () => {
   const incomplete = [
     { name: "administration amount", limit: { scope: "administration" as const,
       valueQuantity: { unit: "mg", _value: absent } },
-      expected: "Use 1 tablet once daily; max per administration: unspecified mg" },
+      expected: "Use 1 tablet once daily; maximum per administration: unspecified mg" },
     { name: "period amount", limit: { scope: "period" as const,
       valueQuantity: { unit: "mg", _value: absent },
       period: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" } },
-      expected: "Use 1 tablet once daily; max per period: unspecified mg / 1 d" },
+      expected: "Use 1 tablet once daily; maximum: unspecified mg per 1 day" },
     { name: "period denominator", limit: { scope: "period" as const,
       valueQuantity: { value: 5, unit: "mg" }, period: { unit: "d", _value: absent } },
-      expected: "Use 1 tablet once daily; max per period: 5 mg / unspecified d" }
+      expected: "Use 1 tablet once daily; maximum: 5 mg per unspecified d" }
   ];
   it.each(incomplete)("keeps an unknown $name in native defaults without inventing a numeric callback field", fixture => {
     const source: FhirR6DosageInstruction = { step: [{ component: [{

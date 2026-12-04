@@ -68,12 +68,10 @@ export const THAI_COURSE: CourseLanguage = {
   cycleStart: "จุดเริ่มต้นของแต่ละรอบ",
   incompleteInterpretation: "ข้อมูลบางส่วนเท่านั้น — ต้องตรวจสอบข้อจำกัดการใช้ยา",
   retainedStructure: "Structured FHIR data is retained",
-  // Preserve the established output surface. These technical fallback labels
-  // can later be translated here without touching clinical interpretation.
-  maxAdministrationLabel: "max per administration: ",
-  maxLifetimeLabel: "max lifetime: ",
-  maxPeriodLabel: "max per period: ",
-  maxDosageLabel: "max per dosage: ",
+  maxAdministrationLabel: "สูงสุดต่อครั้ง: ",
+  maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
+  maxPeriodLabel: "สูงสุด ",
+  maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",
   ifLimitExceeded: (action) => "หากเกินขีดจำกัด: " + action,
@@ -130,6 +128,8 @@ export const THAI_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const THAI_CLAUSE_TIMING = {
+  limitPeriod: (value: string, period: string, style: "short" | "long") =>
+    style === "short" ? value + " / " + period : value + "ต่อ " + period,
   sharedAdministration: (body: string, total?: string) => `ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน${total ? " และ" + total + "รวมทั้งชุด" : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,

@@ -702,17 +702,34 @@ function previewCourseWindows(
  * wording remains separate so a shared allowance is never repeated per dose.
  * Partial quantities and expressions remain visible rather than disappearing
  * merely because numeric execution cannot use them. */
-function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLanguage): string {
+export function formatDoseLimits(
+  limits: readonly CanonicalDoseLimit[], style: "short" | "long", environment: CourseFormatEnvironment
+): string {
+  const { words, localization } = environment;
+  const native = resolveNativeClauseRendering(localization);
+  const formatDose = resolveSigDoseFormatter(localization);
+  // A limit is an amount within its authored scope, never a per-dose direction.
+  // Keep provider callbacks, but use the stock unscoped quantity wording.
+  const formatAmount = formatDose === native.dose ? native.quantity : formatDose;
   let rendered = "";
   const readable = (quantity: CanonicalMeasure): string => {
-    const unit = quantity.unit ?? getDoseQuantityUnit(quantity);
+    const unit = quantity.unit ?? getDoseQuantityUnit(quantity) ?? quantity.code;
     const value = quantity.value !== undefined && Number.isFinite(quantity.value)
       ? String(quantity.value) : words.unspecified;
-    return (quantity.comparator ?? "") + value + (unit ? " " + unit : "");
+    return (getQuantityComparator(quantity) ?? "") + value + (unit ? " " + unit : "");
+  };
+  const amountText = (quantity: CanonicalMeasure): string => {
+    const fallback = readable(quantity);
+    if (quantity.value === undefined || !Number.isFinite(quantity.value)) return fallback;
+    const unit = quantity.unit ?? getDoseQuantityUnit(quantity, false);
+    // An unrecognized code is visible source data, not a licensed unit label.
+    if (!unit && quantity.code) return fallback;
+    const dose = { value: quantity.value, unit, comparator: getQuantityComparator(quantity) };
+    return formatAmount.call(localization, dose, style) ?? native.quantity(dose, style) ?? fallback;
   };
   for (const limit of limits) {
     const value = limit.amount
-      ? readable(limit.amount)
+      ? amountText(limit.amount)
       : limit.count !== undefined
       ? words.administrations(String(limit.count))
       : limit.expression
@@ -722,9 +739,16 @@ function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLa
       : limit.scope === "administration" ? words.maxAdministrationLabel
       : limit.scope === "lifetime" ? words.maxLifetimeLabel
       : limit.scope === "dosage" ? words.maxDosageLabel : undefined;
+    const labelled = label === undefined ? words.upTo(value) : label + value;
     if (rendered) rendered += "; ";
-    rendered += (label === undefined ? words.upTo(value) : label + value) +
-      (limit.period ? " / " + readable(limit.period) : "");
+    if (limit.period) {
+      const period = limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
+        getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
+      rendered += native.timing.limitPeriod(labelled, period, style);
+    } else {
+      rendered += labelled;
+      if (limit.scope === "period") rendered += " (" + words.dosingPeriod(words.unspecified) + ")";
+    }
     if (limit.text?.trim() && (limit.amount || limit.count !== undefined || limit.expression))
       rendered += " (" + limit.text.trim() + ")";
   }
@@ -733,16 +757,18 @@ function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLa
 function appendDoseLimits(
   text: string,
   limits: readonly CanonicalDoseLimit[] | undefined,
-  words: CourseLanguage,
+  style: "short" | "long",
+  environment: CourseFormatEnvironment,
   owner?: "course" | "stage",
   ifExceeded?: string,
   preserveText = false
 ): string {
   const action = ifExceeded?.trim();
   if (!limits?.length && !action) return text;
+  const words = environment.words;
   const label = owner === "course" ? words.courseLimitsLabel
     : owner === "stage" ? words.stageLimitsLabel : "";
-  const values = limits?.length ? formatDoseLimits(limits, words) : "";
+  const values = limits?.length ? formatDoseLimits(limits, style, environment) : "";
   const response = action ? words.ifLimitExceeded(action) : "";
   const rendered = label + (response && values ? joinGeneratedClauses([values, response]) : values || response);
   return text ? preserveText ? text + "; " + rendered : joinGeneratedClauses([text, rendered]) : rendered;
@@ -940,7 +966,7 @@ function formatCanonicalBaseNative(
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || a.patientInstruction
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([a.text!, advice].filter(Boolean)), a.limits, words, undefined, a.safety?.ifExceeded);
+    return appendDoseLimits(joinGeneratedClauses([a.text!, advice].filter(Boolean)), a.limits, style, env, undefined, a.safety?.ifExceeded);
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
@@ -1086,7 +1112,7 @@ function formatCanonicalBaseNative(
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
   if (a.limits?.length || a.safety?.ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, words, undefined, a.safety?.ifExceeded);
+    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, a.safety?.ifExceeded);
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
@@ -1133,13 +1159,15 @@ export function formatCanonicalAdministration(
 function formatStageScope(
   rendered: string, oneOrCourse: CanonicalCourse, index: number,
   window: ReturnType<typeof previewCourseWindows>["windows"][number],
-  words: CourseLanguage, cycleStart: string | undefined, customFormatter: boolean
+  style: "short" | "long", environment: CourseFormatEnvironment,
+  cycleStart: string | undefined, customFormatter: boolean
 ): string {
+  const words = environment.words;
   const step = oneOrCourse.stages[index];
   const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = window;
   const displayEnd = datedEnd ? undefined : step.end;
   if (step.safety)
-    rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded, customFormatter);
+    rendered = appendDoseLimits(rendered, step.safety.limits, style, environment, "stage", step.safety.ifExceeded, customFormatter);
   if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) return "";
   let timing = "";
   let timingRequiresReview = false;
@@ -1296,14 +1324,14 @@ export function formatCanonicalCourse(
       const { windows } = previewCourseWindows(oneOrCourse, previewChoiceGroups(oneOrCourse));
       for (let index = 0; index < oneOrCourse.stages.length; index++)
         if (oneOrCourse.stages[index].safety) policies.push(formatStageScope("", oneOrCourse, index,
-          windows[index], words, oneOrCourse.cycleInterval ? words.cycleStart : undefined, customFormatter));
+          windows[index], style, environment, oneOrCourse.cycleInterval ? words.cycleStart : undefined, customFormatter));
       // These stage objects are already-owned display views, not source stages.
       for (const track of tracks) for (const stage of track.stages) delete stage.safety;
     }
     const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
-    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
+    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
     const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
       headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
@@ -1315,7 +1343,7 @@ export function formatCanonicalCourse(
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
-    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded);
+    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", oneOrCourse.safety?.ifExceeded);
     if (oneOrCourse.instruction && authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction ? words.withAuthoredDirections(rendered, headerInstruction) : rendered;
   }
@@ -1358,9 +1386,9 @@ export function formatCanonicalCourse(
         administration, style, options, compiled?.get(administration), environment, administration, authored
       );
       if (only.safety)
-        rendered = appendDoseLimits(rendered, only.safety.limits, words, "stage", only.safety.ifExceeded, customFormatter);
+        rendered = appendDoseLimits(rendered, only.safety.limits, style, environment, "stage", only.safety.ifExceeded, customFormatter);
       if (oneOrCourse.safety)
-        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter);
+        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", oneOrCourse.safety.ifExceeded, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
@@ -1686,7 +1714,7 @@ export function formatCanonicalCourse(
       customFormatter,
       environment.localization
     );
-    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], words, cycleStart, customFormatter);
+    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment, cycleStart, customFormatter);
     if (scoped) stages.push(scoped);
   }
   const pauseText = (pause: { start: number; end: number }, anchor: CanonicalBoundary["anchor"] | undefined): string =>
@@ -1715,7 +1743,7 @@ export function formatCanonicalCourse(
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety
-    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter)
+    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", oneOrCourse.safety.ifExceeded, customFormatter)
     : rendered;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
   return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;

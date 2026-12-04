@@ -2965,7 +2965,12 @@ describe("review family contract: active native comparator owns imported quantit
       expect(rebuilt.maxDosePerPeriod?.[0].numerator?.comparator).toBe(comparator);
       for (const locale of ["en", "th"]) {
         const rendered = fromFhirDosage(row, { locale });
-        expect(rendered.longText).toContain(`max per period: ${comparator}5 mg / >=1 d`);
+        const prefix = (locale === "en"
+          ? { "<": "less than ", "<=": "at most ", ">": "more than ", ">=": "at least ", ad: "sufficient to achieve " }
+          : { "<": "น้อยกว่า ", "<=": "ไม่เกิน ", ">": "มากกว่า ", ">=": "อย่างน้อย ", ad: "ปริมาณเพียงพอสำหรับ " })[comparator];
+        expect(rendered.longText).toContain(locale === "en"
+          ? "maximum: " + prefix + "5 mg per >=1 day"
+          : "สูงสุด " + prefix + "5 มิลลิกรัมต่อ >=1 วัน");
       }
       const course = toDosageDetails([row]);
       expect(course.step[0].component[0].safety?.doseLimit?.[0].valueQuantity?.comparator).toBe(comparator);
@@ -4850,9 +4855,9 @@ describe("round57 retained range and standalone carrier previews", () => {
     for (const locale of ["en", "th"]) {
       const result = fromFhirDosage(fresh(rows[0]), { locale, realizationMode: "normalized" });
       const expected = !capped ? "Call clinic for dose" : locale === "en"
-        ? "Current: Across this course: max per administration: ~5 mg; original directions: Call clinic for dose"
-        : "ปัจจุบัน: ตลอดแผนการใช้ยานี้: max per administration: ~5 mg; ข้อความเดิม: Call clinic for dose";
-      expect(result.shortText).toBe(expected);
+        ? "Current: Across this course: maximum per administration: approximately 5 mg; original directions: Call clinic for dose"
+        : "ปัจจุบัน: ตลอดแผนการใช้ยานี้: สูงสุดต่อครั้ง: ประมาณ 5 มิลลิกรัม; ข้อความเดิม: Call clinic for dose";
+      expect(result.shortText).toBe(expected.replace("approximately ", "~").replace("มิลลิกรัม", "มก."));
       expect(result.longText).toBe(expected);
       expect(result.meta.canonical.administration).toBeUndefined();
       expect(result.meta.canonical.course?.stages).toEqual([]);
@@ -4976,7 +4981,7 @@ describe("round58 partial facts and independent timing text", () => {
     const before = fresh(input);
     for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
       const rendered = formatSig(input, style, { locale, realizationMode: "normalized" });
-      expect(rendered).toContain("max per administration: 2 drop");
+      expect(rendered).toContain(locale === "en" ? "maximum per administration: 2 drop" : "สูงสุดต่อครั้ง: 2 หยด");
       const courseLabel = locale === "en" ? "Across this course" : "ตลอดแผนการใช้ยานี้";
       if (hasSite) {
         expect(rendered).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
@@ -5541,11 +5546,11 @@ describe("R6 stage safety in individual previews", () => {
     const imported = fromFhir(wire, { locale: "en" });
     expect(imported.items).toHaveLength(2);
     for (const text of [imported.items[1].shortText, imported.items[1].longText]) {
-      expect(text).toContain("max per administration: 2 tab");
+      expect(text).toContain("maximum per administration: 2 tab");
       expect(text).toContain("Call the clinic");
     }
     for (const text of [imported.items[0].shortText, imported.items[0].longText]) {
-      expect(text).not.toContain("max per administration");
+      expect(text).not.toContain("maximum per administration");
       expect(text).not.toContain("Call the clinic");
     }
     expect(imported.fhirNext.step![1].safety).toEqual(safety);
