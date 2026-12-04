@@ -492,6 +492,28 @@ export function terminalAdministrationDelay(clause: CanonicalSigClause): number 
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** Product identity belongs to the selected lexical route, not method wording. */
+const conflictingRepeatProduct = (facts: BoundaryFacts): boolean => {
+  const right = facts.right;
+  if (!right.productFormKey) return false;
+  const left = facts.left;
+  if (left.productFormKey && left.productFormKey !== right.productFormKey) return true;
+  const leftRoute = left.clause.route?.code, rightRoute = right.clause.route?.code;
+  return leftRoute !== undefined && rightRoute !== undefined && leftRoute !== rightRoute;
+};
+
+const REPEAT_EVENT_DAUGHTERS = [
+  constraint('connector.conjunction', f =>
+    f.site.kind === 'coordination' && f.connectorKind === 'conjunction' || f.site.kind === 'comma'),
+  constraint('left.complete-scheduled-dose', f => f.left.complete && f.left.hasDose && !f.left.prn &&
+    (f.left.hasRecurringCadence || Boolean(f.left.clause.schedule?.timeOfDay?.length ||
+      f.left.clause.schedule?.when?.length || f.left.clause.schedule?.calendarEvents?.length))),
+  constraint('right.measured-event', f => f.right.complete && !f.right.prn && f.right.hasOffset &&
+    Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.activityTiming?.length)),
+  constraint('right.repeat-action', f => f.rightRepeatsAdministration),
+  constraint('right.not-procedural', f => !f.rightHasProcedure && !f.rightAfterFirstAdministration)
+];
+
 /** Rules inspect features only. Surface/locale recognition belongs to lexical and span producers. */
 export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.treatment-relative-phase-onset', priority: 805, relation: 'sequence',
@@ -532,18 +554,18 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   ] },
   { id: 'regimen.repeated-administration-at-relative-event', priority: 896, relation: 'coordination',
     semanticLicense: 'additive-timing', constraints: [
-    constraint('connector.conjunction', f => f.site.kind === 'coordination' && f.connectorKind === 'conjunction'),
-    constraint('left.complete-scheduled-dose', f => f.left.complete && f.left.hasDose && !f.left.prn &&
-      (f.left.hasRecurringCadence || Boolean(f.left.clause.schedule?.timeOfDay?.length ||
-        f.left.clause.schedule?.when?.length || f.left.clause.schedule?.calendarEvents?.length))),
-    constraint('right.measured-event', f => f.right.complete && !f.right.prn && f.right.hasOffset &&
-      Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.activityTiming?.length)),
+    ...REPEAT_EVENT_DAUGHTERS,
     constraint('right.compatible-repeat-action', f => {
+      if (conflictingRepeatProduct(f)) return false;
       const left = f.left.clause.method?.coding, right = f.right.clause.method?.coding;
-      return !!left?.code && left.code === right?.code && left.system === right.system && f.rightRepeatsAdministration;
-    }),
-    constraint('right.not-procedural', f => !f.rightHasProcedure && !f.rightAfterFirstAdministration)
+      return !!left?.code && left.code === right?.code && left.system === right.system;
+    })
   ] },
+  { id: 'regimen.independent-product-at-relative-event', priority: 897, relation: 'independent',
+    constraints: [
+      ...REPEAT_EVENT_DAUGHTERS,
+      constraint('products.distinct-or-different-routes', conflictingRepeatProduct)
+    ] },
   { id: 'regimen.conjunctive-distinct-event-offsets', priority: 890, relation: 'coordination',
     semanticLicense: 'event-timing-ellipsis', constraints: [
     constraint('connector.coordination', f => f.site.kind === 'coordination' || f.site.kind === 'comma'),

@@ -119,21 +119,23 @@ function mergeRoute(
   if (!right) return left;
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
+  const productFormKey = left.productFormKey ?? right.productFormKey;
+  if (left.productFormKey && right.productFormKey && left.productFormKey !== right.productFormKey) return undefined;
   const mergedClass = attachmentClass(left.attachmentClass);
+  let merged: HpsgRouteFeature;
   if (left.code === right.code) {
-    return {
+    merged = {
       code: left.code,
       attachmentClass: mergedClass,
       text: mergeOptionalScalar(left.text, right.text)
     };
-  }
-  if (context.isCompatibleRouteRefinement(left.code, right.code)) {
-    return { code: right.code, attachmentClass: mergedClass, text: right.text };
-  }
-  if (context.isCompatibleRouteRefinement(right.code, left.code)) {
-    return { code: left.code, attachmentClass: mergedClass, text: left.text };
-  }
-  return undefined;
+  } else if (context.isCompatibleRouteRefinement(left.code, right.code)) {
+    merged = { code: right.code, attachmentClass: mergedClass, text: right.text };
+  } else if (context.isCompatibleRouteRefinement(right.code, left.code)) {
+    merged = { code: left.code, attachmentClass: mergedClass, text: left.text };
+  } else return undefined;
+  if (productFormKey) merged.productFormKey = productFormKey;
+  return merged;
 }
 
 function mergeSite(

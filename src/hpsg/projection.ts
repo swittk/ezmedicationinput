@@ -454,6 +454,7 @@ export function projectHpsgSignToState(
 
   const route = sign.synsem.head.route;
   if (route && route.attachmentClass !== "procedure") {
+    state.productFormKey = route.productFormKey;
     deps.setRoute(state, route.code, route.text);
   }
 

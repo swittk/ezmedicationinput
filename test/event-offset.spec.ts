@@ -2106,3 +2106,79 @@ describe("review934 complete mixed event offsets", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+
+describe("selected product on a measured repeat", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { first: "Apply sunscreen", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: false },
+    { first: "Apply sunscreen", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: true },
+    { first: "Apply sunscreen", repeat: "reapply", method: "Reapply", thai: "ทาซ้ำ", guarded: false },
+    { first: "Apply", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: true },
+    { first: "Apply", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: false, comma: true }
+  ])("binds a product's measured repetition after $first: $repeat, guard $guarded", fixture => {
+    const source = `${fixture.first} 1 g every 2 hours${fixture.comma ? ", " : " and "}${fixture.repeat} 30 minutes after swimming${fixture.guarded ? " only if itchy" : ""}.`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.instruction).toBe(source);
+      const applications = course.stages.flatMap(stage => stage.administrations);
+      expect(applications).toHaveLength(2);
+      const [standing, repeat] = applications;
+      expect(standing.method).toMatchObject({ text: fixture.first, coding: [{ code: "738991002" }] });
+      expect(standing.predicate).toBeUndefined();
+      expect(standing.schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "h" });
+      expect(standing.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(repeat.method).toMatchObject({ text: fixture.method, coding: [{ code: "738991002" }] });
+      expect(repeat.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(repeat.schedule?.recurrence).toMatchObject({ count: 1, activityTiming: [
+        { relation: "after", offset: 30, activity: { coding: { code: "20461001" } } }
+      ] });
+      if (fixture.guarded) expect(repeat.predicate).toMatchObject({ kind: "state", name: "itchy", expected: true });
+      else expect(repeat.predicate).toBeUndefined();
+      expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 13, unit: "g", quantityKind: "maximum" });
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(`${fixture.method} 1 g topically 30 minutes after swimming`);
+      expect(th).toContain(fixture.thai);
+      expect(th).toContain("หลังว่ายน้ำ 30 นาที");
+    }
+  });
+
+  it.each([
+    { first: "Apply cream 1 g", repeat: "reapply sunscreen", amount: undefined, method: "Reapply sunscreen" },
+    { first: "Apply cream 1 g", repeat: "reapply sunscreen 2 g", amount: 2, method: "Reapply sunscreen" },
+    { first: "Apply sunscreen 1 g", repeat: "reapply cream", amount: undefined, method: "Reapply" },
+    { first: "Apply 1 g vaginally", repeat: "reapply sunscreen", amount: undefined, method: "Reapply sunscreen", route: "16857009" }
+  ])("keeps differently qualified administrations outside dose ellipsis: $first and $repeat", fixture => {
+    const source = `${fixture.first} every 2 hours and ${fixture.repeat} 30 minutes after swimming.`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.instruction).toBe(source);
+      const applications = course.stages.flatMap(stage => stage.administrations);
+      expect(applications).toHaveLength(2);
+      const [standing, second] = applications;
+      expect(standing.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      if (fixture.route) expect(standing.route?.coding?.[0]?.code).toBe(fixture.route);
+      expect(standing.schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "h" });
+      expect(standing.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(second.method?.text).toBe(fixture.method);
+      expect(second.amounts?.[0]?.quantity?.value).toBe(fixture.amount);
+      expect(second.schedule?.recurrence).toMatchObject({ activityTiming: [{ offset: 30 }] });
+      expect(second.schedule?.recurrence?.period).toBeUndefined();
+      expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"
+      ]);
+    }
+  });
+
+});

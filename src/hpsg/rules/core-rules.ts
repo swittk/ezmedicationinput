@@ -681,7 +681,7 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
           tokens: method ? [previous, ...tokens] : tokens,
           synsem: {
             head: {
-              route: { code: route, text: ROUTE_TEXT[route] },
+              route: { code: route, text: ROUTE_TEXT[route], productFormKey: productPhrase },
               method: method && previousVerb
                 ? {
                   verb: previousVerb,

@@ -121,6 +121,7 @@ export interface HpsgMethodFeature {
 
 export interface HpsgRouteFeature {
   code: RouteCode;
+  productFormKey?: string;
   attachmentClass?: "administration" | "procedure";
   text?: string;
 }
@@ -597,6 +598,8 @@ export interface ProbeSummary extends Range {
   hasClocks: boolean;
   hasOffset: boolean;
   method: boolean;
+  methodVerb?: string;
+  productFormKey?: string;
   prn: boolean;
   clocks: readonly string[];
   conditionStarts: readonly number[];
