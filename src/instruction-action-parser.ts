@@ -2638,7 +2638,13 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   if (substance && relIndex >= argumentStart && (materialRelation || !(nominalTail || temporalTail)))
     substance.relation = materialRelation ?? c.relation;
-  if (substance?.conceptId === undefined) {
+  // A complete selected composition is not an unresolved single substance.
+  // Its alternatives retain both daughter identities and their authored OR;
+  // an unknown coordination likewise cannot borrow one member's whole code.
+  const unresolvedSingleSubstance = substance?.conceptId === undefined &&
+    !substance?.coding?.code && !substance?.components?.length &&
+    argumentCoordinationMembers(parts, prefixNominalStart ?? originalSubstanceStart, substanceEnd).length < 2;
+  if (unresolvedSingleSubstance) {
     const primary = argumentFromParts(
       parts, absolutePrimary, absolutePrimary + 1, input, AdviceArgumentRole.Substance, options);
     if (primary) {

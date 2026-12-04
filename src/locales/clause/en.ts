@@ -1502,7 +1502,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
     if (postFlowsFromAdministration && postGraphInstruction) {
       const post = postGraphInstruction.charAt(0).toLowerCase() + postGraphInstruction.slice(1);
-      effectiveBase = `${effectiveBase.replace(/[.!?]+$/, "")}; ${sequenceSurface} ${post}`;
+      const separator = instructionPreview.postAdministrationSeparator ?? `; ${sequenceSurface} `;
+      effectiveBase = `${effectiveBase.replace(/[.!?]+$/, "")}${separator}${post}`;
       if (!/[.!?]$/.test(effectiveBase)) effectiveBase += ".";
     }
     if (deferredDirections?.current && trailingInstructionText)

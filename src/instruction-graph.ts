@@ -3295,6 +3295,7 @@ interface ClauseInstructionRealization {
   patient?: string;
   preFlowsIntoAdministration?: boolean;
   postFlowsFromAdministration?: boolean;
+  postAdministrationSeparator?: string;
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -4134,6 +4135,22 @@ function realizeInstructionGraphInternal(
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
             relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));
+        if (preview.result.postFlowsFromAdministration && firstPost) {
+          // The selected connector remains the owner when its left action is
+          // already represented by the canonical administration. AND/OR does
+          // not become an authored temporal sequence at this display handoff.
+          for (const connector of graph.connectorSpans ?? []) {
+            if (connector.start < primary.end || connector.end > firstPost.start ||
+                graph.sourceText.slice(connector.end, firstPost.start).trim()) continue;
+            const kind = coordinationConnectorKind(normalizedInstructionSurface(connector.text));
+            const word = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
+            if (!word) continue;
+            preview.result.postAdministrationSeparator = kind === "conjunction" && localeAdapter.coordinatedAdviceSeparator
+              ? localeAdapter.coordinatedAdviceSeparator()
+              : " " + (localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[word], locale) ?? word) + " ";
+            break;
+          }
+        }
       }
     } else preview.result.whole = output || undefined;
   }

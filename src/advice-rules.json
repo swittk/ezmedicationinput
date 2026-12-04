@@ -491,22 +491,6 @@
               ],
               "polarity": "affirm"
             }
-          },
-          {
-            "frame": {
-              "predicateLemmas": [
-                "drink"
-              ],
-              "polarity": "affirm",
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "plenty-of-water"
-                  ],
-                  "role": "substance"
-                }
-              ]
-            }
           }
         ]
       }

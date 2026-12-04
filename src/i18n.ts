@@ -1252,6 +1252,7 @@ function formatUnitThai(unit: string, _value: number, style: "short" | "long"): 
     packet: { short: "ซอง", long: "ซอง" },
     sachet: { short: "ซอง", long: "ซอง" },
     "stick-pack": { short: "ซองแท่ง", long: "ซองแท่ง" },
+    pessary: { short: "เม็ด", long: "เม็ด" },
     suppository: { short: "ยาเหน็บ", long: "ยาเหน็บ" },
     suppositories: { short: "ยาเหน็บ", long: "ยาเหน็บ" }
   };
@@ -2577,7 +2578,8 @@ function formatLongThai(
     administrationText = `${preGraphInstruction} ${sequenceSurface}${administrationText}`;
   }
   if (postFlowsFromAdministration && postGraphInstruction) {
-    administrationText = `${administrationText.replace(/[.!?]+$/u, "")} ${sequenceSurface}${postGraphInstruction}`;
+    const separator = instructionPreview.postAdministrationSeparator ?? ` ${sequenceSurface}`;
+    administrationText = `${administrationText.replace(/[.!?]+$/u, "")}${separator}${postGraphInstruction}`;
   }
   const baseSentence = (deferredDirections?.current && !trailingInstructionText &&
     !(postFlowsFromAdministration && postGraphInstruction)) || /[.!?]$/u.test(administrationText)

@@ -15903,6 +15903,11 @@ describe("original bilingual counseling integrated condition ownership", () => {
         expect(actions.map(action => action.predicate.lemma)).toEqual(["return-for-medical-review"]);
         expect(conditionTargets).toEqual([0]);
       } else if (name === "vaginal candidiasis") {
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("สอดครั้งละ 1 เม็ด ทางช่องคลอด ก่อนนอน เป็นเวลา 6 วัน");
+        expect(formatSig(input, "short", { locale: "th" })).not.toContain("pessary");
+        expect(projectCanonicalCourse(course).fhir[0].doseAndRate?.[0].doseQuantity)
+          .toMatchObject({ value: 1, unit: "pessary", system: "http://standardterms.edqm.eu", code: "15039000" });
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "pessary" });
         expect(member.schedule?.recurrence).toMatchObject({ anchors: ["HS"], courseLength: { value: 6 } });
         expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
@@ -16108,5 +16113,92 @@ describe("preparation ownership across sentence boundaries", () => {
       expect(text.toLowerCase().indexOf("after cleaning")).toBeLessThan(text.toLowerCase().indexOf("consult"));
       expect(course.instruction).toBe(source);
     }
+  });
+});
+
+
+describe("selected hydration action and coordination ownership", () => {
+  it.each([
+    { source: "1 tab po daily; take with food and drink plenty of water", accompanied: false,
+      en: "Take 1 tablet orally once daily with meals and drink plenty of water.",
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร และดื่มน้ำดื่มจำนวนมาก." },
+    { source: "1 tab po daily; drink plenty of water", accompanied: false,
+      en: "Take 1 tablet orally once daily. Drink plenty of water.",
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ดื่มน้ำดื่มจำนวนมาก." },
+    { source: "1 tab po daily; take with plenty of water", accompanied: true,
+      en: "Take 1 tablet orally once daily. Take with plenty of water.",
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. รับประทานพร้อมน้ำดื่มจำนวนมาก." }
+  ])("preserves the commanded action and authored connective: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax?.instructionGraph;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).not.toBe(true);
+      const codes = projectCanonicalCourse(course).fhir.flatMap(row =>
+        row.additionalInstruction?.flatMap(instruction => instruction.coding?.map(coding => coding.code) ?? []) ?? []);
+      expect(codes.includes("419303009")).toBe(fixture.accompanied);
+      if (!fixture.accompanied) {
+        const drinks = graph?.actions.filter(action => action.predicate.lemma === "drink") ?? [];
+        expect(drinks).toHaveLength(1);
+        expect(drinks[0].polarity).not.toBe(AdvicePolarity.Negate);
+        expect(drinks[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Substance, conceptId: "plenty-of-water"
+        }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("selected diluent nominal composition ownership", () => {
+  it.each([
+    { source: "Dissolve 1 tablet in water or milk before taking", nominal: "water or milk", th: "น้ำหรือนม", heads: ["11713004", "70813002"], waterOnly: false },
+    { source: "Dissolve 1 tablet in milk or water before taking", nominal: "milk or water", th: "นมหรือน้ำ", heads: ["70813002", "11713004"], waterOnly: false },
+    { source: "Dissolve 1 tablet in water before taking", nominal: "water", th: "น้ำ", heads: undefined, waterOnly: true },
+    { source: "Dissolve 1 tablet in milk before taking", nominal: "milk", th: "นม", heads: undefined, waterOnly: false }
+  ])("preserves the complete material before assigning advice coding: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], action = member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "dissolve");
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const material = action?.args.find(arg => arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material);
+      expect(material).toMatchObject({ text: fixture.nominal, relation: AdviceRelation.In });
+      expect(fixture.source.slice(material!.span!.start, material!.span!.end)).toBe(fixture.nominal);
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, conceptId: "medication-administration", relation: AdviceRelation.Before
+      }));
+      if (fixture.heads) {
+        expect(material?.conceptId).toBeUndefined();
+        expect(material?.coding).toBeUndefined();
+        expect(material?.components?.filter(component => component.role === "head").map(component => component.coding?.code))
+          .toEqual(fixture.heads);
+        expect(material?.components?.filter(component => component.role === "qualifier").map(component => component.text)).toEqual(["or"]);
+      }
+      const codes = projectCanonicalCourse(course).fhir.flatMap(row =>
+        row.additionalInstruction?.flatMap(instruction => instruction.coding?.map(coding => coding.code) ?? []) ?? []);
+      expect(codes.includes("417995008")).toBe(fixture.waterOnly);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(`Dissolve 1 tablet in ${fixture.nominal} before taking medication.`);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(`ใน${fixture.th} ก่อนการรับประทานยา`);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
