@@ -1056,7 +1056,27 @@ function guardPredicateConstituent(
   return nodes.length === 1 ? nodes[0] : atom(start, end);
 }
 
-function instructionConditionAtom(body: string, options?: ParseOptions, normalized?: string): CanonicalInstructionCondition | undefined {
+type InstructionConditionLeaf = Extract<CanonicalInstructionCondition, { text: string }>;
+interface InstructionConditionSelection {
+  /** A selected bare nominal can share a following finite predicate. */
+  bareNominal?: boolean;
+  /** Only a source-final aspect can close the preceding nominal coordination. */
+  closingAspect?: InstructionConditionLeaf["aspect"];
+}
+
+function withInstructionConditionAspect(
+  leaf: InstructionConditionLeaf, aspect: NonNullable<InstructionConditionLeaf["aspect"]>
+): InstructionConditionLeaf {
+  // Separate standard-coded aspects, not equivalent codes for the whole finding.
+  const coding = aspect === "persists"
+    ? {system:"http://snomed.info/sct", code:"130965009", display:"Persistence (finding)"}
+    : {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
+  return {...leaf, aspect, components:[...(leaf.components ?? []),
+    {role:"qualifier", text: coding.display, coding}]};
+}
+
+function instructionConditionAtom(body: string, options?: ParseOptions, normalized?: string,
+  selection?: InstructionConditionSelection): InstructionConditionLeaf | undefined {
   const locale = inferMedicationLocale(body, options?.locale);
   const adapter = getInstructionActionLocaleAdapter(locale);
   const counted = medicationConditionLexicalFeatures(locale).countedAdviceSituation?.(body);
@@ -1103,52 +1123,71 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     const symptom = completeSymptom ?? resolveSymptomDefinition(surface, options?.symptomMap) ??
       (!persistence.persists && !worsening && normalized && normalized !== surface
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
-    if (symptom?.coding) {
+    if (symptom) {
       leaf = { role: AdviceArgumentRole.Condition, text: body,
-        normalized: symptom.text ?? symptom.coding.display ?? surface,
-        coding: symptom.coding, codings: [symptom.coding],
+        normalized: symptom.text ?? symptom.coding?.display ?? surface,
+        ...(symptom.coding ? { coding: symptom.coding, codings: [symptom.coding] } : {}),
         i18n: { ...symptom.i18n, ...symptom.conditionI18n } };
     }
   }
   if (!leaf) return undefined;
   const aspect = persistence.persists ? "persists" : worsening ? "worsens" : undefined;
-  if (!aspect) return leaf;
-  // Separate standard-coded aspects, not equivalent codes for the whole
-  // finding or a claim that this patient currently has the finding.
-  const coding = aspect === "persists"
-    ? {system:"http://snomed.info/sct", code:"130965009", display:"Persistence (finding)"}
-    : {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
-  return {...leaf, aspect, components:[...(leaf.components ?? []),
-    {role:"qualifier", text: coding.display, coding}]};
+  if (selection) {
+    selection.bareNominal = !aspect && surface === body;
+    // The locale provider already selected the nominal and aspect. A leading
+    // qualifier (for example Thai ยัง) cannot govern earlier conjuncts.
+    if (aspect && authoredSurface === surface && body.length > authoredSurface.length && body.startsWith(authoredSurface))
+      selection.closingAspect = aspect;
+  }
+  return aspect ? withInstructionConditionAspect(leaf, aspect) : leaf;
 }
 
-function instructionConditionValue(predicate: MedicationCondition, options: ParseOptions | undefined,
-  evidence: { source: string; cursor: number; end: number }): CanonicalInstructionCondition | undefined {
-  if (predicate.kind === "all" || predicate.kind === "any") {
+interface InstructionConditionProjection extends InstructionConditionSelection {
+  condition: CanonicalInstructionCondition;
+}
+
+/** Consume the selected HPSG tree directly, retaining opaque daughters beside
+ * known ones. Measurement-head ellipsis has already been bound by coordination. */
+function instructionConditionValue(expression: HpsgGuardExpression, options: ParseOptions | undefined,
+  evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
+  if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
-    for (const member of predicate.conditions) {
-      const operand = instructionConditionValue(member, options, evidence);
-      if (!operand) return undefined;
-      operands.push(operand);
+    let precedingNominals = true;
+    for (let index = 0; index < expression.parts.length; index++) {
+      const member = instructionConditionValue(expression.parts[index], options, evidence);
+      if (!member) return undefined;
+      if (index === expression.parts.length - 1 && member.closingAspect && precedingNominals) {
+        for (let prior = 0; prior < operands.length; prior++) {
+          const nominal = operands[prior];
+          if (!("operator" in nominal))
+            operands[prior] = withInstructionConditionAspect(nominal, member.closingAspect);
+        }
+      }
+      precedingNominals = precedingNominals && Boolean(member.bareNominal);
+      operands.push(member.condition);
     }
-    return operands.length ? {operator: predicate.kind, operands} : undefined;
+    return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;
   }
-  if (predicate.kind === "not") {
-    const operand = instructionConditionValue(predicate.condition, options, evidence);
-    return operand && {operator: "not", operands: [operand]};
+  if (expression.kind === "negation") {
+    const operand = instructionConditionValue(expression.operand, options, evidence);
+    return operand && { condition: {operator: "not", operands: [operand.condition]} };
   }
+  const predicate = expression.kind === "predicate" ? expression.value
+    : { kind: "text" as const, text: expression.text };
   if (predicate.kind !== "state" && predicate.kind !== "text" && predicate.kind !== "measurement") return undefined;
-  const leaf: CanonicalInstructionCondition | undefined = predicate.kind === "measurement"
+  const selection: InstructionConditionSelection = {};
+  const leaf: InstructionConditionLeaf = predicate.kind === "measurement"
     ? { role: AdviceArgumentRole.Condition, text: predicate.text, measurement: predicate }
-    : instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined);
-  if (leaf && !("operator" in leaf)) {
-    const start = evidence.source.indexOf(predicate.text, evidence.cursor);
-    if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {
-      leaf.span = { start, end: start + predicate.text.length };
-      evidence.cursor = leaf.span.end;
-    }
+    : instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined, selection)
+      ?? { role: AdviceArgumentRole.Condition, text: predicate.text };
+  const start = evidence.source.indexOf(predicate.text, evidence.cursor);
+  if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {
+    leaf.span = { start, end: start + predicate.text.length };
+    evidence.cursor = leaf.span.end;
   }
-  return leaf && predicate.kind === "state" && !predicate.expected ? {operator: "not", operands: [leaf]} : leaf;
+  return predicate.kind === "state" && !predicate.expected
+    ? { condition: {operator: "not", operands: [leaf]} }
+    : { condition: leaf, ...selection };
 }
 
 /** The same predicate constituent is also the daughter of a procedural
@@ -1181,7 +1220,7 @@ export function closedInstructionPredicate(
     proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
-  return expression ? { predicate: instructionConditionValue(guardPredicateValue(expression), options, { source, cursor: start, end: predicateEnd }),
+  return expression ? { predicate: instructionConditionValue(expression, options, { source, cursor: start, end: predicateEnd })?.condition,
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }
 

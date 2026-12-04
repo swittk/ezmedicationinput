@@ -51,7 +51,11 @@ describe("known registered clinical condition wording", () => {
       if (coded) expect(condition).toMatchObject({
         coding: { system: "urn:example:conditions", code: "configured-onset" }, normalized: "Configured eruption"
       });
-      else expect(condition).toBeUndefined();
+      else {
+        expect(condition).toMatchObject({ normalized: "Configured eruption", i18n: { th: "ผื่นตามนิยามเฉพาะ" } });
+        expect(condition && !("operator" in condition) ? condition.coding : undefined).toBeUndefined();
+      }
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ผื่นตามนิยามเฉพาะ");
       expect(course.instruction).toBe(source);
     }
   });

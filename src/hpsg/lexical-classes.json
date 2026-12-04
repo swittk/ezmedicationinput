@@ -23,6 +23,8 @@
     "รอบ"
   ],
   "measurementNameAliases": {
+    "systolic blood pressure": "sbp",
+    "diastolic blood pressure": "dbp",
     "น้ำตาล": "glucose",
     "ระดับน้ำตาล": "glucose",
     "น้ำตาลในเลือด": "glucose"
@@ -3292,7 +3294,7 @@
     "unlessLead": "^(?:unless|เว้นแต่|ยกเว้น\\s*กรณี)",
     "registeredStateLeads": [
       "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|is|are|experiences|develops)\\s+(?:(?:a|an)\\s+)?",
-      "\\s+develops?$"
+      "\\s+(?:develops?|occurs?)$"
     ],
     "stateLeads": [
       "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",

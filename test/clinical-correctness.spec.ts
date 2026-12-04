@@ -11537,3 +11537,86 @@ describe("fronted conditions with an unresolved selected consequent", () => {
       }
     });
 });
+
+
+describe("registered procedural condition families", () => {
+  type Condition = import("../src/types").CanonicalInstructionCondition;
+  const leaves = (condition: Condition | undefined): Array<Extract<Condition, { text: string }>> =>
+    !condition ? [] : "operator" in condition ? condition.operands.flatMap(leaves) : [condition];
+  const inputs = (source: string) => {
+    const parsed = parseBatch(source);
+    return [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  it.each([
+    ["vomiting occurs", ["Vomiting"], ["อาเจียน"]],
+    ["nausea persists or vomiting occurs", ["Nausea", "Vomiting"], ["คลื่นไส้", "อาเจียน"]],
+    ["abdominal pain or dizziness occurs", ["Abdominal pain", "Dizziness"], ["ปวดท้อง", "เวียนศีรษะ"]]
+  ])("retains known onset predicates and their coordination: %s", (body, names, thai) => {
+    const source = "1 tab po daily; call your doctor if " + body;
+    for (const input of inputs(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const edge = member.syntax?.instructionGraph?.relations.find(edge => edge.kind === "if");
+      expect(leaves(edge?.condition).map(leaf => leaf.normalized)).toEqual(names);
+      expect(leaves(edge?.condition).every(leaf => Boolean(leaf.coding?.code))).toBe(true);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const term of thai) expect(text).toContain(term);
+      expect(text).not.toMatch(/vomiting|nausea|abdominal pain|dizziness|occurs/iu);
+      expect(member.predicate).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["rash and swelling persist", ["persists", "persists"]],
+    ["rash persists and swelling persists", ["persists", "persists"]],
+    ["rash and swelling", [undefined, undefined]]
+  ])("retains the selected persistence scope: %s", (body, aspects) => {
+    const source = "1 tab po daily; stop if " + body;
+    for (const input of inputs(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const edge = member.syntax?.instructionGraph?.relations.find(edge => edge.kind === "if");
+      expect(edge?.condition).toMatchObject({ operator: "all" });
+      expect(leaves(edge?.condition).map(leaf => leaf.aspect)).toEqual(aspects);
+      expect(member.predicate).toBeUndefined();
+      expect(member.schedule?.recurrence?.frequency).toBe(1);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains a known predicate beside the existing opaque source control", () => {
+    const source = "1 tab po daily; call your doctor if nausea persists or amber signal";
+    for (const input of inputs(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const edge = course.stages[0].administrations[0].syntax?.instructionGraph?.relations.find(edge => edge.kind === "if");
+      expect(edge?.condition).toMatchObject({ operator: "any" });
+      const parts = leaves(edge?.condition);
+      expect(parts[0]).toMatchObject({ normalized: "Nausea", aspect: "persists" });
+      expect(parts[1]).toMatchObject({ text: "amber signal" });
+      expect(parts[1].coding).toBeUndefined();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("คลื่นไส้"); expect(th).toContain("amber signal");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["systolic blood pressure", "sbp", "mmHg"], ["SBP", "sbp", "mmHg"],
+    ["BP", "bp", "mmHg"], ["glucose", "glucose", "mg/dL"]
+  ])("preserves registered observation identity without guessing a subtype: %s", (name, expected, unit) => {
+    const source = "1 tab po daily; do not take if " + name + " is below 90 " + unit;
+    for (const input of inputs(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const predicate = course.stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject({ kind: "not", condition: {
+        kind: "measurement", name: expected, operation: "lt", value: 90, unit
+      } });
+      if (expected === "sbp") expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("SBP < 90 mmHg");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
