@@ -4072,10 +4072,15 @@ function actionTailIsRegimenModifier(
           EVENT_TIMING_TOKENS[key(parts[eventEnd])] !== EventTiming.Immediate &&
             !(leadingTime?.role === AdviceArgumentRole.Time && leadingTime.conceptId === "immediacy");
       }
-      // An elapsed-duration governor keeps its complete action qualification.
-      // A bounded event window still belongs to the shared offset constituent.
-      const durationGoverned = relationHasGrammarFeature(actionArgumentRelation(token), "durationLead") ||
-        relationHasGrammarFeature(actionArgumentRelation(key(parts[index - 1])), "durationLead");
+      // Keep a representable bounded Duration with its selected Activity.
+      // Unresolved event ranges still belong to the shared offset constituent;
+      // an explicit elapsed-duration governor always retains its qualification.
+      const currentGovernor = actionArgumentRelation(token);
+      const previousGovernor = actionArgumentRelation(key(parts[index - 1]));
+      const durationGoverned = relationHasGrammarFeature(currentGovernor, "durationLead") ||
+        relationHasGrammarFeature(previousGovernor, "durationLead") ||
+        offset.minutes !== undefined && (relationHasGrammarFeature(currentGovernor, "includeDuration") ||
+          relationHasGrammarFeature(previousGovernor, "includeDuration"));
       const activity = !durationGoverned && semanticActivityWindowAt({ tokens: parts, options }, offset.next, true);
       if (activity) return definition?.semanticClass === "prepare" ||
         Boolean(definition?.argumentParser && definition.argumentParser !== "default") ||
