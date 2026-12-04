@@ -333,7 +333,7 @@ export {
   parseInstructionGraphExtension
 } from "./instruction-graph-fhir";
 export * from "./types";
-export { nextDueDoses, calculateTotalUnits, MedicationQuantityCalculationError } from "./schedule";
+export { nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, MedicationQuantityCalculationError } from "./schedule";
 export {
   toDosageDetails, toEzDosages, fromDosageDetails, projectEditableR5Course,
   getDosageCondition, setDosageCondition,

@@ -2601,6 +2601,36 @@ export interface NextDueDoseOptions {
   config?: NextDueDoseConfig;
 }
 
+/** Authored selectors that contributed to this occurrence. An anchor can
+ * resolve to a specific meal when the schedule names a generic meal. */
+export type DueDoseOrigin =
+  | { readonly kind: "anchor"; readonly code: string; readonly event?: string }
+  | { readonly kind: "clock" | "configured-clock"; readonly clock: string }
+  | { readonly kind: "date"; readonly value: string };
+
+/** Zero-based positions within the normalized input course, when known.
+ * Source member and authored track identities are retained independently. */
+export interface DueDoseSource {
+  readonly stageIndex?: number;
+  readonly administrationIndex?: number;
+  readonly sourceMember?: number;
+  readonly trackIndex?: number;
+}
+
+type ReadonlyClinicalFacts<T> = { readonly [Key in keyof T]: ReadonlyClinicalFacts<T[Key]> };
+
+/** One accepted scheduled opportunity. Its authored quantities may be
+ * ranged, rates, or otherwise dependent on clinical information. */
+export interface DueDose {
+  readonly time: string;
+  readonly administration: ReadonlyClinicalFacts<import("./canonical/course").CanonicalAdministration>;
+  readonly source?: DueDoseSource;
+  readonly origins?: readonly DueDoseOrigin[];
+  readonly asNeeded: boolean;
+  /** Whether a clinical condition was absent, assumed, or admitted by the evaluator. */
+  readonly condition: "none" | "assumed" | "evaluated";
+}
+
 /** Due times calculated with each ordered medication-instruction phase respected. */
 export interface RegimenDueTimes {
   dosageIndex: number;

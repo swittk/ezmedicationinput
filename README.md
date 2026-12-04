@@ -1008,6 +1008,32 @@ const schedule = nextDueDoses(fhir, {
 // → ["2024-01-01T12:30:00+07:00", "2024-01-01T18:30:00+07:00", ...]
 ```
 
+Use `nextDueDosesDetailed(input, options)` when a caller also needs the dose
+that goes with each timestamp. It accepts the same inputs and options, and
+preserves the same order and simultaneous administrations.
+
+```ts
+import { nextDueDosesDetailed, parseSig } from "ezmedicationinput";
+
+const prescription = parseSig("1 tablet at 08:00 and 2 tablets at 20:00");
+const doses = nextDueDosesDetailed(prescription, {
+  from: "2026-01-05T00:00:00Z",
+  orderedAt: "2026-01-05T00:00:00Z",
+  timeZone: "UTC",
+  limit: 2
+});
+const amounts = doses.map(dose => dose.administration.amounts?.[0]?.quantity?.value);
+// [1, 2]
+```
+
+Each result includes the readonly canonical administration and, when known,
+its normalized course position and selected clock, event or date origins.
+An anchor for a generic meal can include the particular selected meal.
+`asNeeded` and `condition` distinguish PRN and conditional opportunities
+from routine scheduling. A condition is `assumed` without an evaluator and
+`evaluated` when the supplied evaluator admits it. Ranges, rates, and unknown
+amounts retain their authored forms. Use `nextDueDoses` for timestamps alone.
+
 Key rules:
 
 - `when` values map to the clinic `eventClock`. Generic meal codes (`AC`, `PC`, `C`) use `mealOffsets` against breakfast/lunch/dinner anchors.
