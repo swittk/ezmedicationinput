@@ -23,7 +23,7 @@ import {
   type HpsgFeatureValue
 } from "../src/hpsg/type-system";
 import { parseSig } from "./helpers/r5-parser";
-import { buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
+import { parseSig as parseNativeSig, importCanonicalCourse, projectCanonicalCourse, buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
 
 function featureGraphHasType(
   value: HpsgFeatureValue,
@@ -1193,5 +1193,39 @@ describe("body-site code label lookup", () => {
       request.originalCoding.system === "urn:clinic:site" ? "selected label" : undefined
     })).toBe("selected label");
     expect(getBodySiteText("723979003", { siteTextResolvers: () => "selected label" })).toBe("left buttock");
+  });
+});
+
+describe("complete unresolved anatomical nominal ownership", () => {
+  it("does not select a lone modifier from a governed unknown anatomical phrase", () => {
+    const source = "Apply a thin ribbon of ointment to the lower conjunctival sac of the left eye at bedtime";
+    const phrase = "lower conjunctival sac of the left eye";
+    const parsed = parseNativeSig(source), snapshot = JSON.stringify(parsed);
+    const outputs: Array<{ en: string; th: string }> = [];
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      if (rows[0].site) {
+        expect(rows[0].site.text).toContain(phrase);
+        expect(rows[0].site.coding ?? []).toHaveLength(0);
+      }
+      expect(rows[0].timing?.repeat?.when).toEqual(["HS"]);
+      expect(rows[0].doseAndRate).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const text of [en, th]) {
+        expect(text.toLowerCase().split(phrase)).toHaveLength(2);
+        expect(text).not.toContain("to the lower;");
+      }
+      outputs.push({ en, th });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(outputs[1]).toEqual(outputs[0]);
+    expect(outputs[2]).toEqual(outputs[0]);
+    expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 });

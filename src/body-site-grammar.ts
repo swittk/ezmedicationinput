@@ -17,7 +17,7 @@ import {
   BODY_SITE_SPATIAL_RELATION_CODINGS,
   getBodySiteRelationRealization,
   listBodySiteRelationDefinitions,
-  normalizeBodySiteRelation
+  normalizeBodySiteRelation, resolveActionRelationSurface, relationHasSemanticClass
 } from "./relation-terminology";
 import type { BodySiteLocativeRelation } from "./relation-terminology";
 import {
@@ -144,6 +144,20 @@ export function isBodySiteNominalModifier(word: string): boolean {
   return BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) ||
     SITE_RESTRICTION_PREDICATES.has(word) || Boolean(DEFAULT_SYMPTOM_DEFINITIONS[word]) ||
     BODY_SITE_ATTRIBUTIVE_RELATIONS.has(word);
+}
+
+/** A locative governor with only determiner/modifier daughters still awaits
+ * its anatomical head. An ambiguous route word cannot close that nominal. */
+export function bodySiteModifierHasLocativeGovernor(parts: readonly Token[], index: number): boolean {
+  let before = index - 1, modifier = false;
+  while (before >= 0) {
+    const word = normalizeTokenLower(parts[before]);
+    if (isBodySiteNominalModifier(word)) modifier = true;
+    else if (!EVENT_ARTICLE_TOKENS.has(word)) break;
+    before--;
+  }
+  return modifier && before >= 0 &&
+    relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(parts[before])), "locative");
 }
 
 function bodySiteModifierPrefix(words: readonly string[], following?: string): string[] | undefined {

@@ -12,7 +12,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -692,6 +692,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         }, context.limit) : undefined;
     const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
     let temporalBoundary: { phraseLength: number; displayLength: number } | undefined;
+    let retainedRouteNominal = false;
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -728,7 +729,10 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         break;
       }
       if (!selectedModifier && coordinationStartsAction(context, cursor)) break;
-      const siteModifierCanBridgeBoundary = selectedModifier || (
+      const governedRouteNominal = Boolean((getRouteMeaning(candidate) || context.options?.routeMap?.[candidateLower]) &&
+        bodySiteModifierHasLocativeGovernor(context.tokens, cursor));
+      retainedRouteNominal ||= governedRouteNominal;
+      const siteModifierCanBridgeBoundary = selectedModifier || governedRouteNominal || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
         EXTERNAL_SITE_LOCATIVE_PREFIXES.has(candidateLower) ||
         isBodySiteNominalModifier(candidateLower)
@@ -802,9 +806,25 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (NON_SITE_ANCHORED_PHRASES.has(normalizeBodySiteKey(sourceText))) {
       return signs;
     }
+    if (retainedRouteNominal && !resolved?.coding && !resolved?.definition &&
+        !resolved?.spatialRelation?.targetCoding) {
+      // The unknown complete nominal retains its authored internal articles;
+      // a contained known anatomy never supplies a code for this finer site.
+      sourceText = context.state.input.slice(displayTokens[0].sourceStart,
+        displayTokens[displayTokens.length - 1].sourceEnd);
+      resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        bodySiteContext: context.options?.context?.bodySiteContext
+      });
+    }
     const abbreviationCandidate = displayTokens.length === 1
       ? getPrimarySiteMeaningCandidate(displayTokens[0])
       : undefined;
+    // A bare modifier is not an anatomical nominal. If an unknown governed
+    // phrase stops before its head, retain it as authored source instead of
+    // exporting the modifier alone as the medication's application site.
+    if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+        !resolved?.spatialRelation?.targetCoding &&
+        displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part)))) return signs;
     const displayText = abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
     const canonical = resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
     const rawRange = rangeFromTokens(displayTokens);

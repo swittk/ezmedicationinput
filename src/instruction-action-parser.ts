@@ -5,7 +5,7 @@ import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumb
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
-  isBodySiteNominalModifier, bodySiteModifierNominalAt,
+  isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   formBodySiteRestriction,
   realizeBodySiteRestriction,
   resolveBodySitePhrase,
@@ -4066,7 +4066,8 @@ function actionTailIsRegimenModifier(
       (definition?.argumentParser === "site" ? codingFromSite(parts[index].original, options) : undefined);
     // A route word inside an independently licensed material/nominal daughter
     // does not end that daughter (a patch, an oral syringe, or a selected site).
-    if (!nominal && !relationHasSemanticClass(previousRelation, "locative") &&
+    if (!nominal && !bodySiteModifierHasLocativeGovernor(parts, index) &&
+        !relationHasSemanticClass(previousRelation, "locative") &&
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
   }
