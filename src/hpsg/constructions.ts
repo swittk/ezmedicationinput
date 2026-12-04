@@ -17,8 +17,8 @@ import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionA
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
-import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
-import { followingCourseDurationHeaderAt } from "./timing-lexicon";
+import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
+import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
 import { lexicalSign, type HpsgGuardExpression, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -1528,7 +1528,10 @@ function parseMedicationGuardAt(
         }
       }
       const header = followingCourseDurationHeaderAt(tokens, index);
-      const prospectiveCourse = (header?.prospective && header.tokenEnd === lexicalContext.limit) ||
+      // The header supplies the prospective license; the shared duration
+      // daughter owns a repeated-unit range beyond its first unit.
+      const prospectiveCourse = (header?.prospective && (header.tokenEnd === lexicalContext.limit ||
+        clinicalDurationAt(lexicalContext, header.valueIndex, true, courseDurationUnit)?.end === lexicalContext.limit)) ||
         courseContinuationDurationAt(tokens, index, lexicalContext.limit)?.end === lexicalContext.limit;
       const maximumHead = prospectiveCourse ? undefined : maximumCountLeadAt(lexicalContext, index);
       const maximum = maximumHead && (maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??

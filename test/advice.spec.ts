@@ -3308,3 +3308,42 @@ describe("review934 advice namespace association", () => {
     expect(JSON.stringify(row)).toBe(before);
   });
 });
+
+
+describe("review16 prospective repeated-unit course ranges", () => {
+  it.each(["2 days to 3 days", "2 to 3 days"])("keeps %s separate from the measurement guard", duration => {
+    const source = `Give 5 mL every 6 hours if temperature is over 38 C for the next ${duration}`;
+    const parsed = parsePublicSig(source);
+    const inputs = [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.predicate).toMatchObject({
+        kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C"
+      });
+      const recurrence = member.schedule?.recurrence;
+      expect(recurrence).toMatchObject({
+        period: 6, periodUnit: "h", courseLengthRange: { low: { value: 2 }, high: { value: 3 } }
+      });
+      for (const bound of [recurrence?.courseLengthRange?.low, recurrence?.courseLengthRange?.high]) {
+        expect(bound?.code ?? bound?.unit).toBe("d");
+      }
+      expect(recurrence?.anchors).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("38 C");
+      expect(input).toEqual(before);
+    }
+    const clause = parsed.meta.canonical.clauses[0];
+    const guard = "if temperature is over 38 C";
+    expect(clause.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(guard), end: source.indexOf(guard) + guard.length, text: guard }]
+    }));
+    const course = `for the next ${duration}`;
+    expect(clause.schedule?.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(course), end: source.length, text: course }]
+    }));
+  });
+});
