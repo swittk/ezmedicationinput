@@ -602,7 +602,10 @@ export function applyAdministrationDurationSemantics(
   // Its introducer owns an interval only when no separate run time was authored.
   // An interval before the dose remains its phase-opening delay.
   let inheritedInterval = false;
-  if (inheritedMethod && !ownedDuration && !intervalOwnsTreatmentOrigin &&
+  const intervalUnit = state.relativeAdministrationInterval?.unit;
+  const civilDelay = intervalUnit === FhirPeriodUnit.Day || intervalUnit === FhirPeriodUnit.Week ||
+    intervalUnit === FhirPeriodUnit.Month || intervalUnit === FhirPeriodUnit.Year;
+  if (inheritedMethod && !ownedDuration && !intervalOwnsTreatmentOrigin && !civilDelay &&
       schedule.administrationOffsetMinutes !== undefined && intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
       intervalSpan.start >= Math.max(methodEnd, doseEnd)) {
     for (let index = 0; index < state.tokens.length; index++) {

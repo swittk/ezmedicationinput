@@ -9293,3 +9293,68 @@ describe("review934 elapsed administration composition", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+describe("review691 inherited infusion delays and divided runtime cadence", () => {
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+
+  it("keeps an inherited civil-day delay separate from the preceding infusion runtime", () => {
+    const source = "Infuse 100 mL over 30 minutes, then 50 mL in 2 days";
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ administrationOffsetMinutes: 2880, count: 1 });
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationDuration).toBeUndefined();
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 50, unit: "mL" });
+      expect(members[1].delayMinutes).toBe(2880);
+      expect(members[1].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each(["over", "in"])("retains the separately licensed inherited short %s runtime", introducer => {
+    const source = "Infuse 100 mL over 30 minutes, then 50 mL " + introducer + " 30 minutes";
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ administrationDuration: 30, administrationDurationUnit: "min", count: 1 });
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationOffsetMinutes).toBeUndefined();
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 50, unit: "mL" });
+      expect(members[1].schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(members[1].delayMinutes).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([
+    "Infuse 100 mL over 1–2 hours in 2 divided doses every other day",
+    "Infuse 100 mL every other day in 2 divided doses over 1–2 hours"
+  ])("completes division exactly once in either cadence order: %s", source => {
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 50, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 2, periodUnit: "d",
+        frequencyWithinDay: true, occurrenceDurationRange: {
+          low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" }
+        } });
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00",
+        "2026-01-07T08:00:00+00:00", "2026-01-07T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 200, unit: "mL" });
+      expect(course.instruction).toBe(source);
+    }
+    expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+});

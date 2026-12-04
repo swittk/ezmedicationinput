@@ -1021,10 +1021,13 @@ export function unifySynsem(
     // within each such day, not across the intervening untreated days.
     if (hasDivisionPeriod) schedule = dividedFrequency(schedule, divisionCount);
   }
-  // An independently owned rate may already have divided the separate dose.
-  // Its count applies to the authored total's schedule, never the rate period.
+  // A selected run-time range or independent rate may divide the dose
+  // before its cadence arrives. Complete that cadence once; a previously
+  // selected dose denominator or frequency already owns its division.
   if ((dose?.clinicalQuantity?.representation === "rate-quantity" ||
-       dose?.clinicalQuantity?.representation === "dose-with-rate-ratio") &&
+       dose?.clinicalQuantity?.representation === "dose-with-rate-ratio" ||
+       dose?.clinicalQuantity?.representation === "dose" && dose.clinicalQuantity.status === "resolved" &&
+         !dose.clinicalQuantity.denominators.some(term => term.dimension === "time")) &&
       dose.clinicalQuantity.dividedDoseCount !== undefined &&
       (dose.clinicalQuantity.projectedDose || dose.range) && schedule &&
       (schedule.frequency ?? 1) === 1 && schedule.period !== undefined && schedule.periodUnit) {

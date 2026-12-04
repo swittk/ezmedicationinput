@@ -770,6 +770,7 @@ const GUARD_PREDICATE_COORDINATION: HpsgPhraseRule<GuardConstituentContext> = {
     return guardMother(left, right, "guard-predicate-phrase", {
       head: {}, valence: {}, cont: { guard: {
         expression: { kind: "coordination", operator: tail.operator, parts },
+        ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
         ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
       } }
     }, this.id);
@@ -785,7 +786,9 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
     const positive = guardPredicateValue(predicate.expression);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
-    const condition: MedicationCondition = marker === "unless" ? { kind: "not", condition: positive } : positive;
+    // Explicit coordinated guard heads have already scoped each exception.
+    const condition: MedicationCondition = marker === "unless" && predicate.marker !== "unless"
+      ? { kind: "not", condition: positive } : positive;
     const result = guardMother(left, right, "medication-guard-phrase", {
       head: {}, valence: {}, cont: { clauseKind: "administration", clinicalAdjunct: {
         condition, localRanges: [context.range],
@@ -845,8 +848,8 @@ function guardPredicateConstituent(
         while (predicateStart < to && /\s/u.test(context.source[predicateStart])) predicateStart++;
         const markerTokens = tokenRange(from, from + lead.end), predicate = atom(predicateStart, to);
         if (markerTokens.length && predicate) {
-          // A repeated lead marks this predicate daughter. Under UNLESS,
-          // exception daughters share the one outer negation. Keep their source.
+          // A repeated positive lead marks this predicate daughter. Repeated
+          // exception heads are scoped separately by the clause driver below.
           const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
             synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
           return guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
@@ -904,19 +907,54 @@ function guardPredicateConstituent(
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
   const nodes: HpsgSign[] = [], operators: HpsgSign[] = [];
-  const reduce = (): boolean => {
-    const operator = operators.pop(), right = nodes.pop(), left = nodes.pop();
+  const reduce = (values = nodes, joins = operators): boolean => {
+    const operator = joins.pop(), right = values.pop(), left = values.pop();
     if (!operator || !right || !left) return false;
     const tail = GUARD_COORDINATOR_COMPLEMENT.combine(context, operator, right);
     const mother = tail && GUARD_PREDICATE_COORDINATION.combine(context, left, tail);
     if (!mother) return false;
-    nodes.push(mother); return true;
+    values.push(mother); return true;
+  };
+  // A repeated UNLESS begins another guard clause. Predicate coordinators
+  // inside either clause still belong to that clause's single exception.
+  let clauses: HpsgSign[] | undefined, clauseJoins: HpsgSign[] | undefined;
+  let markerStart = context.range.start, markerEnd = start;
+  const closeException = (predicate: HpsgSign): HpsgSign | undefined => {
+    const guard = predicate.synsem.cont.guard;
+    const markerTokens = tokenRange(markerStart, markerEnd);
+    if (!guard?.expression || !markerTokens.length) return undefined;
+    const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
+      synsem: { head: {}, valence: {}, cont: { guard: { marker: "unless" } } }, score: 1 });
+    return guardMother(marker, predicate, "head-marker-phrase", {
+      head: {}, valence: {}, cont: { guard: { ...guard, marker: "unless",
+        expression: { kind: "negation", operand: guard.expression } } }
+    }, "hpsg.cx.guard.coordinated-marker", "right");
   };
   for (const term of conditionSourceLexemes(context.source, start, end, context.lexicon)) {
     if (!term.operator) {
-      const sign = atom(term.start, term.end, operators.length > 0);
-      if (!sign) return undefined;
-      nodes.push(sign);
+      const repeated = context.marker === "unless" && operators.length
+        ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon) : undefined;
+      if (repeated?.start === 0 && repeated.marker === "unless") {
+        const join = operators.pop()!;
+        while (operators.length) if (!reduce()) return atom(start, end);
+        const previous = nodes.length === 1 ? closeException(nodes.pop()!) : undefined;
+        if (!previous) return atom(start, end);
+        (clauses ??= []).push(previous);
+        clauseJoins ??= [];
+        while (clauseJoins.length && (clauseJoins[clauseJoins.length - 1].synsem.cont.guard?.operator === "all" ||
+            join.synsem.cont.guard?.operator === "any"))
+          if (!reduce(clauses, clauseJoins)) return atom(start, end);
+        clauseJoins.push(join);
+        markerStart = term.start;
+        markerEnd = term.start + repeated.end;
+        const sign = atom(markerEnd, term.end);
+        if (!sign) return undefined;
+        nodes.push(sign);
+      } else {
+        const sign = atom(term.start, term.end, operators.length > 0);
+        if (!sign) return undefined;
+        nodes.push(sign);
+      }
     } else {
       const members = tokenRange(term.start, term.end);
       if (!members.length || !nodes.length) return atom(start, end);
@@ -928,6 +966,13 @@ function guardPredicateConstituent(
     }
   }
   while (operators.length) if (!reduce()) return atom(start, end);
+  if (clauses && clauseJoins) {
+    const last = nodes.length === 1 ? closeException(nodes[0]) : undefined;
+    if (!last) return atom(start, end);
+    clauses.push(last);
+    while (clauseJoins.length) if (!reduce(clauses, clauseJoins)) return atom(start, end);
+    return clauses[0];
+  }
   return nodes.length === 1 ? nodes[0] : atom(start, end);
 }
 
