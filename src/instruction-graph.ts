@@ -2750,6 +2750,14 @@ function realizeCodedCondition(condition: CanonicalInstructionCondition, locale:
 }
 
 
+function conditionHasRequestedWording(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if (!("operator" in condition)) return localizedValue(condition.i18n, locale) !== undefined;
+  for (const operand of condition.operands) {
+    if (conditionHasRequestedWording(operand, locale)) return true;
+  }
+  return false;
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -2761,7 +2769,10 @@ function localizeConditionRelationText(
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   if (sourceLanguage === targetLanguage) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
-  if (sourceLanguage === targetAdapter.locale) return text;
+  // Inherited grammar can reuse source wording, but an explicitly supplied
+  // label for the requested locale still belongs to the selected condition.
+  if (sourceLanguage === targetAdapter.locale &&
+      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
     const timing = relation.conditionTiming;
