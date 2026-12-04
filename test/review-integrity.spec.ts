@@ -8691,13 +8691,16 @@ describe("reviewd548 public FHIR retention and formatter contracts", () => {
     const before = structuredClone(input), native = importCanonicalCourse(input), rows = toFhirR5Dosages(input);
     for (const dosage of [input, native, rows]) {
       const text = formatSig(dosage, "long", { locale: "en" });
-      expect(text.match(/\b4\b/gu)).toHaveLength(allShared ? 1 : 2);
+      expect(text.match(/\b4\b/gu)).toHaveLength(1);
       expect(text).toContain("Choose one:");
       for (const clockText of ["8:00 am", "8:00 pm", "6:00 pm"]) expect(text).toContain(clockText);
       if (!allShared) {
-        expect(text.split("Choose one:")[1]).toContain("total of 4 administrations: Use 1 tablet once daily at 8:00 pm");
+        expect(text.match(/\(1\)/gu)).toHaveLength(3);
+        expect(text).toContain("(1) Use 1 tablet once daily at 8:00 am");
+        expect(text).toContain("(1) Use 1 tablet once daily at 8:00 pm");
+        expect(text).toContain("or Use 1 tablet once daily at 6:00 pm for 2 doses");
         expect(text.match(/\b2\b/gu)).toHaveLength(1);
-      }
+      } else expect(text).not.toContain("(1)");
       for (const branch of ["a", "b"]) {
         expect(calculateTotalUnits({ ...clock, dosage, durationValue: 7, durationUnit: "d",
           alternativeChoices: { "evening-choice": branch } }).totalUnits).toBe(branch === "a" || allShared ? 4 : 6);

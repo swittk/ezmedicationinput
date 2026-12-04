@@ -531,13 +531,16 @@ export function formatCourseChoices<T>(
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output.map(item => item.text));
 }
-type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number> }>;
+type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number>;
+  sharedGroup?: string; mixedSharedGroups?: boolean }>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
 type PreviewSharedGroup = {
   shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">;
   firstStage: number;
   acrossStages: boolean;
+  unconditional?: boolean;
+  choiceGroups?: Set<string>;
   sourceOrigin?: CanonicalMeasure;
 };
 // Numeric source-member identities stay separate from authored string group IDs.
@@ -553,27 +556,33 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
   for (let index = 0; index < course.stages.length; index++) {
     const stage = course.stages[index];
     for (const member of stage.administrations) {
-      const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount;
+      const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
       if (sharedGroups && !stageRepeatsSharedAllowance(stage)) {
         const count = repeat?.countMax ?? repeat?.count;
         const sourceId = !shared && member.phaseOrigin && count !== undefined && Number.isFinite(count) && count > 0
           ? member.sourceMember : undefined;
         const groupId = shared?.groupId ?? sourceId;
         if (groupId !== undefined) {
-          const group = sharedGroups.get(groupId);
+          let group = sharedGroups.get(groupId);
           if (group) {
             if (shared || previewSourceAllowanceMatches(group, member)) group.acrossStages ||= group.firstStage !== index;
-          } else sharedGroups.set(groupId, {
+          } else sharedGroups.set(groupId, group = {
             shared: shared ?? { count: repeat?.count, countMax: repeat?.countMax },
             sourceOrigin: shared ? undefined : member.phaseOrigin,
             firstStage: index, acrossStages: false
           });
+          if (shared) {
+            if (choice) (group.choiceGroups ??= new Set()).add(choice.groupId);
+            else group.unconditional = true;
+          }
         }
       }
-      const choice = member.choice;
       if (!choice) continue;
       let group = groups.get(choice.groupId);
-      if (!group) groups.set(choice.groupId, group = { branches: new Set(), stages: new Set() });
+      if (!group) groups.set(choice.groupId, group = {
+        branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
+      });
+      else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
       group.branches.add(choice.branchId);
       group.stages.add(index);
     }
@@ -1355,8 +1364,7 @@ export function formatCanonicalCourse(
   }
   // Rendering needs each component's projection, not a persisted copy of
   // the whole course plus edit markers on every component.
-  const sharedGroups: PreviewSharedGroups | undefined = !customFormatter && oneOrCourse.stages.length > 1
-    ? new Map() : undefined;
+  const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;
   const groups = previewChoiceGroups(oneOrCourse, sharedGroups);
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
@@ -1371,7 +1379,13 @@ export function formatCanonicalCourse(
   let sharedLabels: Map<string | number, string> | undefined;
   const sharedPreambles: string[] = [];
   for (const [groupId, group] of sharedGroups ?? []) {
-    if (!group.acrossStages) continue;
+    // A mixed choice cannot be enclosed by an unconditional member's label:
+    // only its participating arm shares that same finite allowance.
+    let needsLabel = group.acrossStages;
+    if (!needsLabel && group.unconditional) for (const choice of group.choiceGroups ?? []) {
+      if (groups.get(choice)?.mixedSharedGroups) { needsLabel = true; break; }
+    }
+    if (!needsLabel) continue;
     const label = String(labelIndex++);
     (sharedLabels ??= new Map()).set(groupId, label);
     sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");

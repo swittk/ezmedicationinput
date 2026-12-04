@@ -9856,7 +9856,7 @@ describe("review6c current FHIR and formatter contracts", () => {
     expect(restored.extension).toContainEqual(plain);
   });
 
-  it.each(["first", "last"] as const)("states the shared total on the member and the only choice arm sharing its %s allowance", placement => {
+  it.each(["first", "last"] as const)("states one linked shared total on the member and its participating choice arm (%s)", placement => {
     const member = (clock: string, branchId?: string, shared = true): CanonicalCourse["stages"][number]["administrations"][number] => ({
       kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
       ...(branchId ? { choice: { groupId: "evening-choice", branchId } } : {}),
@@ -9867,7 +9867,11 @@ describe("review6c current FHIR and formatter contracts", () => {
     const input: CanonicalCourse = { kind: "course", stages: [{ administrations: placement === "first"
       ? [always, ...alternatives] : [...alternatives, always] }] };
     const text = formatCanonicalCourse(input, "long", { locale: "en" });
-    expect(text.match(/\b4\b/gu)).toHaveLength(2);
+    expect(text.match(/\b4\b/gu)).toHaveLength(1);
+    expect(text.match(/\(1\)/gu)).toHaveLength(3);
+    expect(text).toContain("(1) Use 1 tablet once daily at 8:00 am");
+    expect(text).toContain("(1) Use 1 tablet once daily at 8:00 pm");
+    expect(text).toContain("or Use 1 tablet once daily at 6:00 pm for 2 doses");
     expect(text).toContain("Choose one:");
     expect(text).toContain("8:00 am");
     expect(text).toContain("8:00 pm");
