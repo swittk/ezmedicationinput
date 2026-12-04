@@ -3114,7 +3114,8 @@ export function realizeClauseInstructions(
       const text = render(instruction);
       if (text) whole += (whole ? " " : "") + text;
     }
-    return { whole: whole || undefined, patient: clause.patientInstruction };
+    return { whole: whole || undefined,
+      patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction };
   }
   const source = clause.instructionGraph.sourceText.toLocaleLowerCase("en");
   const context: ClauseInstructionContext = {
@@ -3124,6 +3125,8 @@ export function realizeClauseInstructions(
     result: {}
   };
   realizeInstructionGraphInternal(clause.instructionGraph, locale, options, context);
+  if (context.result.patient && context.result.patient === clause.patientInstruction)
+    context.result.patient = localizedValue(clause.patientInstructionI18n, locale) ?? context.result.patient;
   return context.result;
 }
 

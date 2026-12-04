@@ -108,6 +108,7 @@ contract, not a datatype name or release tag absent from the JSON. Objects in
 the structural overlap are accepted, including text-only `renderedInstruction`
 objects and structured dosages using shared fields. Acceptance does not identify
 which release produced the object or add support for the September schema.
+
 TypeScript callers of the earlier R6 draft should replace `FhirR6DosageDetails`
 with `FhirR6DosageInstruction`. Its `step` property is optional, matching the
 current wire contract:
@@ -143,6 +144,49 @@ removing a step changes that predecessor; a first step has no predecessor and
 leaves the relation unresolved.
 The existing R5 course metadata preserves this boundary and its annotations
 through saves. Patient-facing wording comes from the course language facet.
+
+### Compose independently authored language versions
+
+`combineMultilingualDosages` accepts parsed batches, single R5 `Dosage` values,
+ordered R5 arrays, and current R6 `DosageInstruction` values in the same call.
+
+```ts
+import { combineMultilingualDosages, getPrimitiveTranslation, parseSig } from "ezmedicationinput";
+
+const result = combineMultilingualDosages({
+  "th-TH": parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th" }),
+  "en-US": parseSig("Take 1 tablet by mouth twice daily", { locale: "en" }),
+});
+
+if (result.ok) {
+  const { fhir, fhirNext } = result; // Strict R5 rows and one current R6 course
+  const english = getPrimitiveTranslation(fhirNext._renderedInstruction, "en-US");
+} else {
+  console.log(result.conflicts); // Locale, clinical path and submitted values
+}
+```
+
+The first locale key owns the original wording and authored quantities. Use
+`{ primaryLocale: "en-US" }` to select a different original. Stage order comes
+from the clinical course. Concurrent members need a unique correspondence, such
+as distinct coded sites or authored clock times. A missing clinical fact, a
+different fact, or an ambiguous match returns a conflict.
+
+The locale keys identify clinician-supplied language versions of the full SIG.
+Structured facts are compared independently of that wording. To associate opaque
+supplemental instructions or PRN wording, pass their conflict paths in `pairedText`, for example
+`["stages[0].administrations[0].additionalInstructions[0]"]`. Only use paths for
+wording you have confirmed conveys the same instruction. Both slots must have
+wording and their structured context must agree.
+
+Original wording and embedded translations travel on the relevant primitive
+companions, such as `_renderedInstruction`, `additionalInstruction[]._text`, or
+`asNeededFor[]._text`.
+Use `getPrimitiveTranslation` or `getPrimitiveTranslations` to read them.
+`withPrimitiveTranslation` and `withPrimitiveLanguage` return new companion
+values while preserving the other annotations. Pass `"markdown"` as the fourth
+argument of `withPrimitiveTranslation` when writing R6 `renderedInstruction`,
+or pass `undefined` as the content to clear one exact locale.
 
 ### R5 clocks alongside event-based timing
 

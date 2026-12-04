@@ -2,7 +2,7 @@ import { getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5 } from "./adapters/r5-course";
-import { projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
+import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
@@ -74,6 +74,14 @@ export type { CanonicalCourse, CanonicalStage, CanonicalAdministration,
   CanonicalDoseLimit, CanonicalMeasure, CanonicalRange, CanonicalRatio,
   CanonicalScheduleInput, CanonicalSupplyOptions } from "./canonical/course";
 export { importCanonicalCourse } from "./adapters/canonical-course";
+export { combineMultilingualDosages } from "./combine-multilingual-dosages";
+export type {
+  CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput
+} from "./combine-multilingual-dosages";
+export {
+  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage,
+  getPrimitiveTranslation, getPrimitiveTranslations, withPrimitiveLanguage, withPrimitiveTranslation
+} from "./fhir-translations";
 /** Apply the same normalized default as the other public formatting entry points. */
 export function formatCanonicalAdministration(
   administration: CanonicalAdministration,
@@ -162,7 +170,7 @@ import {
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
@@ -584,63 +592,6 @@ function hasMaximumDoseForDisplay(dosage: FhirDosage): boolean {
     dosage.maxDosePerAdministration ||
     dosage.maxDosePerLifetime
   );
-}
-
-/** Detach a structured R5 modifier marker without emitting non-JSON optional
- * fields. A missing optional property and an explicit undefined are identical
- * in FHIR, but in-memory consumers cannot validate the latter as JSON.
- * Recurses only for emitted course/activity markers, not ordinary single dosages.
- * @param value Source FHIR marker or nested datatype value.
- */
-function cloneDefinedExtensionValue<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(part => cloneDefinedExtensionValue(part)) as T;
-  if (value === null || typeof value !== "object") return value;
-  const result = { ...value };
-  for (const key of Object.keys(result) as (keyof T)[]) {
-    if (result[key] === undefined) delete result[key];
-    else result[key] = cloneDefinedExtensionValue(result[key]);
-  }
-  return result;
-}
-
-/** Normalize emitted course and activity-timing markers without touching
- * unfamiliar user-provided extensions. Ordinary R5 dosages cost only
- * cheap presence checks for these known semantic markers.
- * @param rows New FHIR dosage rows owned by the bridge.
- */
-function normalizeEmittedSemanticMarkers(rows: FhirDosage[], keepExtendedSource = false): FhirDosage[] {
-  let output = rows;
-  for (let index = 0; index < rows.length; index++) {
-    const source = rows[index];
-    const course = source.modifierExtension?.some(extension => extension.url === DOSAGE_DETAILS_R5_URL);
-    const activity = source.timing?.repeat?.extension?.some(extension =>
-      extension.url === TIMING_ACTIVITY_WINDOW_EXTENSION_URL);
-    if (!course && !activity) continue;
-    // Only known emitted markers need JSON-normalized copies. The extended
-    // preview may retain its original source annotations, so detach just
-    // those rows rather than deep-cloning an entire returned course.
-    if (keepExtendedSource) {
-      if (output === rows) output = rows.slice();
-      output[index] = { ...source };
-    }
-    const row = output[index];
-    if (course) {
-      row.modifierExtension = row.modifierExtension?.map(extension =>
-        extension.url === DOSAGE_DETAILS_R5_URL
-          ? cloneDefinedExtensionValue(extension) : extension
-      );
-    }
-    const repeat = row.timing?.repeat;
-    if (activity && repeat) {
-      row.timing = { ...row.timing, repeat: {
-        ...repeat,
-        extension: repeat.extension?.map(extension =>
-          extension.url === TIMING_ACTIVITY_WINDOW_EXTENSION_URL
-            ? cloneDefinedExtensionValue(extension) : extension)
-      } };
-    }
-  }
-  return output;
 }
 
 /** The public strict R5 converter must carry the same in-memory FHIR contract

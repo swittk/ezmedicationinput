@@ -1230,6 +1230,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   administrationTimingNote?: string): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
+  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
+    ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
   const condition = clause.clinicalAdjuncts?.condition;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
@@ -1246,7 +1248,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       const system = codingSystemWithSnomedDefault(instruction.coding);
       const definition = system !== undefined
         ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-      const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
+      const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
       return definition && isStockAdditionalInstructionWording(authored, definition);
     });
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
@@ -1402,7 +1404,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     clause.instructionGraph?.relations?.length ? [] : undefined;
   const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
   const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
-  const instructionPreview = realizeClauseInstructions(clause, locale, {
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
     includeWarnings: true,
     omitCanonicalAdministration: clause,
     instructionActionMap: options?.instructionActionMap,
@@ -1410,7 +1412,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     roundtripSafe: roundTrip,
     omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
     primaryConditions
-  }, instruction => formatAdditionalInstruction(instruction, baseVerb),
+  }, instruction => formatAdditionalInstruction(instruction, baseVerb, adviceLocale),
     integratedThinLayer ? [integratedThinLayer] : []);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
@@ -1511,18 +1513,19 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   return compose(`${verb} ${body}.`);
 }
 
-function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string): string | undefined {
+function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
+  const translation = localizedValue(instruction.i18n, locale);
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-    const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
-    text = definition && isStockAdditionalInstructionWording(authored, definition)
+    const authored = translation ?? instruction.text ?? instruction.coding.display;
+    text = !translation && definition && isStockAdditionalInstructionWording(authored, definition)
       ? verb ? `${verb} slowly` : "Slowly"
       : authored;
-  } else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
-  else text = instruction.i18n?.en ?? instruction.text ?? instruction.coding?.display ?? (
+  } else if (!translation && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
+  else text = translation ?? instruction.text ?? instruction.coding?.display ?? (
     instruction.coding?.code && system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)?.text : undefined
   );

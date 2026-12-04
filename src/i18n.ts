@@ -2226,15 +2226,16 @@ function applyThaiAdministrationModality(verb: string, clause: CanonicalSigClaus
 }
 
 function thaiIntegratedAdministrationQualifier(
-  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number]
+  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], locale: string
 ): string | undefined {
   const coding = instruction.coding;
   if (!coding?.code) return undefined;
   const system = codingSystemWithSnomedDefault(coding);
   const definition = system !== undefined
     ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
+  const translation = localizedValue(instruction.i18n, locale);
   if (definition && (!isStockAdditionalInstructionWording(instruction.text, definition) ||
-      instruction.i18n?.th && instruction.i18n.th !== definition.i18n?.th)) return undefined;
+      translation && translation !== definition.i18n?.th)) return undefined;
   const declaredSuffix = definition?.verbSuffixI18n?.th?.trim();
   if (declaredSuffix) return declaredSuffix;
   const concept = system !== undefined ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
@@ -2252,9 +2253,11 @@ function formatLongThai(
   resolvedMethod?: MedicationInstructionActionDefinition,
   authoredPrimary?: string,
   deferredDirections?: { text?: string; current?: string },
-  _requestedLocale = "th",
+  requestedLocale = "th",
   administrationTimingNote?: string
 ): string {
+  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
+    ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
@@ -2278,7 +2281,7 @@ function formatLongThai(
   >();
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
-      const qualifier = thaiIntegratedAdministrationQualifier(instruction);
+      const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
       if (qualifier) integratedQualifiers.set(instruction, qualifier);
     }
   }
@@ -2456,7 +2459,7 @@ function formatLongThai(
   const roundTrip = options?.realizationMode === "roundtrip";
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
     clause.instructionGraph?.relations?.length ? [] : undefined;
-  const instructionPreview = realizeClauseInstructions(clause, "th", {
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
     primaryConditions,
     includeWarnings: true,
     omitCanonicalAdministration: clause,
@@ -2464,7 +2467,7 @@ function formatLongThai(
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction
-  }, instruction => formatAdditionalInstructionThai(instruction, baseVerb),
+  }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
     Array.from(integratedQualifiers.keys()), formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
@@ -2599,7 +2602,7 @@ function reconstructAdditionalInstructionThai(text: string): string | undefined 
 }
 
 function formatAdditionalInstructionThai(
-  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string
+  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string, locale: string
 ): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
   const definition = instruction.coding?.code && system !== undefined
@@ -2609,17 +2612,18 @@ function formatAdditionalInstructionThai(
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
-  const selectedTranslation = instruction.i18n?.th && instruction.i18n.th !== definition?.i18n?.th;
+  const translation = localizedValue(instruction.i18n, locale);
+  const selectedTranslation = translation && translation !== definition?.i18n?.th;
   if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
-  if (!authoredWording && !instruction.i18n?.th && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
-  let text = instruction.i18n?.th ?? (authoredWording ? instruction.text : undefined) ??
+  if (!authoredWording && !translation && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
+  let text = translation ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??
     instruction.text ?? instruction.coding?.display;
-  if (!instruction.i18n?.th && !authoredWording && instruction.coding?.code) {
+  if (!translation && !authoredWording && instruction.coding?.code) {
     const concept = system !== undefined
       ? getMedicationInstructionConcept(instruction.coding.code, instruction.coding.system) : undefined;
     text = concept?.i18n?.th ?? definition?.i18n?.th ?? text;

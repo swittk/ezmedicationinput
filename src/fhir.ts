@@ -2242,7 +2242,7 @@ function clinicalAdjunctsFromFhir(dosage: FhirDosage): CanonicalSigClause["clini
  * Native-course import supplies an R6 CodeableReference's concept explicitly. */
 export function deserializeCanonicalContext(
   dosage: Pick<FhirR6Dosage, "text" | "route" | "method" | "asNeeded" |
-    "asNeededFor" | "additionalInstruction" | "patientInstruction" | "extension"> & { site?: FhirR6CodeableConcept },
+    "asNeededFor" | "additionalInstruction" | "patientInstruction" | "_patientInstruction" | "extension"> & { site?: FhirR6CodeableConcept },
   options?: ParseOptions
 ): CanonicalSigClause {
   const rawText = dosage.text ?? "";
@@ -2379,6 +2379,8 @@ export function deserializeCanonicalContext(
 
   if (dosage.patientInstruction) {
     clause.patientInstruction = dosage.patientInstruction;
+    if (dosage._patientInstruction)
+      clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
   }
 
   return clause;

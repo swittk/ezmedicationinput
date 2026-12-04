@@ -2361,6 +2361,8 @@ export interface CanonicalSigClause {
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
   instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange }>;
   patientInstruction?: string;
+  /** Explicit wording supplied on the FHIR patientInstruction primitive. */
+  patientInstructionI18n?: Record<string, string>;
   instructionGraph?: CanonicalInstructionGraph;
   additionalInstructions?: CanonicalAdditionalInstructionExpr[];
   leftovers: CanonicalSourceSpan[];
