@@ -705,7 +705,7 @@ function hasSlashDoseRange(
     const separated = /^\p{Nd}/u.test(surface.original)
       ? separatedFractionSurfaces(surface, surfaces, cursor + 1) : undefined;
     if (separated && separated.nextIndex <= limit) {
-      const parts = buildFractionTokens(separated.numerator, separated.divider, separated.denominator, input);
+      const parts = buildFractionTokens(separated.numerator, separated.divider, separated.denominator, input, options);
       if (parts?.[0]?.fractionNumeral) {
         window.push(...parts);
         cursor = separated.nextIndex;

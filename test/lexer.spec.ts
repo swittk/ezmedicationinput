@@ -1223,3 +1223,18 @@ describe("PR16 reviewed fraction continuations at a clock divider", () => {
     }
   });
 });
+
+
+describe("configured compound units in the clock-slash range lookahead", () => {
+  it("shares the configured unit policy with the separated upper fraction", () => {
+    const source = "Take 1 mg/kg at 08:00/1/4 to 1 /2clinicdose/kg at 20:00";
+    const options: ParseOptions = { unitMap: { "clinicdose/kg": "mg/kg" } };
+    const tokens = lexInput(source, options);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    const slash = tokens.findIndex(token => token.sourceText === "/");
+    expect(tokens[slash]).toMatchObject({ original: "/" });
+    expect(doseRangeNumberAt(tokens, slash + 1, tokens.length)).toMatchObject({ range: { low: 0.25, high: 0.5 } });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(options).toEqual({ unitMap: { "clinicdose/kg": "mg/kg" } });
+  });
+});
