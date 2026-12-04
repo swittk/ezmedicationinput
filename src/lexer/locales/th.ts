@@ -175,6 +175,7 @@ interface DeclarativeTerminologySource {
   concepts?: Array<{
     code?: string;
     aliases?: string[];
+    verbalAliases?: string[];
     localeAliases?: Record<string, string[]>;
     i18n?: Record<string, string>;
   }>;
@@ -184,13 +185,16 @@ const DECLARATIVE_THAI_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_PHRASES: LocalePhrase[] = [];
 function registerDeclarativeThaiAliases(
-  entries: Array<{ code?: string; aliases?: string[]; i18n?: Record<string, string> }> | undefined
+  entries: Array<{ code?: string; aliases?: string[]; verbalAliases?: string[]; i18n?: Record<string, string> }> | undefined
 ): void {
   for (const entry of entries ?? []) {
     if (!entry.code) continue;
     const candidates = entry.aliases ?? [];
     for (const candidate of candidates) {
       const normalized = candidate.trim().toLowerCase();
+      // A declared verbal form keeps its composable action and site tokens.
+      // The argument owner still resolves the complete Activity source span.
+      if ((entry.verbalAliases?.indexOf(normalized) ?? -1) >= 0) continue;
       if (
         normalized && /[\u0E00-\u0E7F]/.test(normalized) &&
         DECLARATIVE_THAI_CANONICAL[normalized] === undefined

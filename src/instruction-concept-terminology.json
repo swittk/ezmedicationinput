@@ -568,6 +568,7 @@
       "code": "eye_drop_administration",
       "coding": {"system": "http://snomed.info/sct", "code": "225698005", "display": "Instillation of eye drops to eye"},
       "role": "activity",
+      "verbalAliases": ["หยอดตา"],
       "display": "eye drops",
       "i18n": {
         "th": "การหยอดตา"
@@ -578,7 +579,8 @@
         "eyedrop",
         "eyedrops",
         "การหยอดตา",
-        "ยาหยอดตา"
+        "ยาหยอดตา",
+        "หยอดตา"
       ]
     },
     {

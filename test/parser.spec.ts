@@ -1,4 +1,4 @@
-import { resolveMedicationInstructionAction as resolveRC02Action } from "../src/index";
+import { resolveMedicationInstructionAction as resolveRC02Action, resolveMedicationInstructionConcept as resolveRC02Concept } from "../src/index";
 import { evaluateMedicationCondition as evaluateInclusiveGuard, getDosageCondition as readInclusiveGuard } from "../src/index";
 import { tokenize } from "../src/parser";
 import { nextDayOnsetAt } from "../src/hpsg/rule-context";
@@ -6090,6 +6090,12 @@ describe("RC02 registered eye-closing nominal ownership", () => {
   it("retains direct resolution of the original registered action aliases", () => {
     for (const alias of ["close", "close eyes", "หลับ", "หลับตา"])
       expect(resolveRC02Action(alias)?.code).toBe("close");
+    for (const alias of ["การหยอดตา", "ยาหยอดตา", "หยอดตา"])
+      expect(resolveRC02Concept(alias)).toMatchObject({
+        code: "eye_drop_administration", role: AdviceArgumentRole.Activity,
+        coding: { system: "http://snomed.info/sct", code: "225698005" }
+      });
+    expect(resolveRC02Concept("unregistered eye preparation")).toBeUndefined();
   });
   it.each(["Close eyes", "หลับตา", "Close eyes for 1 minute", "หลับตา 1 นาที"])(
     "retains the eye complement in the existing action and public views: %s", source => {
@@ -6132,11 +6138,19 @@ describe("RC02 registered eye-closing nominal ownership", () => {
       }));
       expect(close.sourceText).toBe("หลับตา");
       expect(source.slice(close.span.start, close.span.end)).toBe("หลับตา");
-      expect(graph.actions.some(action => action.predicate.lemma === "wash")).toBe(true);
+      const wash = graph.actions.find(action => action.predicate.lemma === "wash")!;
+      const activity = wash.args.find(argument => argument.role === AdviceArgumentRole.Activity)!;
+      expect(activity).toMatchObject({
+        text: "หยอดตา", conceptId: "eye_drop_administration", relation: AdviceRelation.Before,
+        coding: { system: "http://snomed.info/sct", code: "225698005" }, span: { start: 11, end: 17 }
+      });
+      expect(source.slice(activity.span!.start, activity.span!.end)).toBe(activity.text);
       const en = formatSig(input, "long", { locale: "en" });
       const th = formatSig(input, "long", { locale: "th" });
       expect(en.toLowerCase()).toMatch(/then close (?:the )?eyes?/u);
+      expect(en).toContain("Wash the hand before eye drops"); expect(en).not.toContain("หยอดตา");
       expect(en).toContain("right eye"); expect(en).toContain("1 drop");
+      expect(th).toContain("ล้างมือก่อนการหยอดตา");
       expect(th).toContain("ตาขวา"); expect(th).toContain("1 หยด");
       expect(th.split("หลับตา")).toHaveLength(2);
       expect(course.instruction).toBe(source);
