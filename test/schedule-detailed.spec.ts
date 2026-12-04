@@ -150,6 +150,34 @@ describe("detailed scheduled opportunities", () => {
     expect(first).toEqual(before);
   });
 
+  it("matches legacy condition evaluations across coalesced source periods", () => {
+    const first = member(1, {
+      frequency: 8, period: 1, periodUnit: "wk",
+      dayOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      clocks: ["00:30:00"], anchors: [EventTiming["After Dinner"]],
+    });
+    first.predicate = { kind: "text", text: "Only when directed" };
+    const before = structuredClone(first), legacyCalls: string[] = [], detailedCalls: string[] = [];
+    const options = { ...utc, from: "2026-01-11T00:00:00Z", limit: 1,
+      eventClock: { [EventTiming.Dinner]: "23:30" },
+      mealOffsets: { [EventTiming["After Dinner"]]: 60 },
+    };
+    const detailed = nextDueDosesDetailed(first, { ...options, evaluateCondition: (_, time) => {
+      detailedCalls.push(time); return true;
+    } });
+    const legacy = nextDueDoses(first, { ...options, evaluateCondition: (_, time) => {
+      legacyCalls.push(time); return true;
+    } });
+    expect(legacy).toEqual([at("2026-01-11", "00:30")]);
+    expect(detailed.map(dose => dose.time)).toEqual(legacy);
+    expect(detailed[0].origins).toEqual([
+      { kind: "anchor", code: EventTiming["After Dinner"], event: EventTiming.Dinner },
+      { kind: "clock", clock: "00:30:00" },
+    ]);
+    expect(detailedCalls, JSON.stringify({ legacyCalls, detailedCalls })).toEqual(legacyCalls);
+    expect(first).toEqual(before);
+  });
+
   it("supports matching authored or selected meal identities across medication schedules", () => {
     const eventClock = { [EventTiming.Breakfast]: "08:00", [EventTiming.Lunch]: "12:00" };
     const options = { ...utc, eventClock, mealOffsets: { [EventTiming["Before Meal"]]: -30 }, limit: 2 };

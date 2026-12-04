@@ -6075,7 +6075,7 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
       time: occurrenceTime(value),
       administration: administration as DueDose["administration"],
       source,
-      origins: occurrence?.origins,
+      origins: occurrence?.origins?.length ? occurrence.origins : undefined,
       asNeeded: !!administration.asNeeded,
       condition: getDosageCondition(administration) ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
     };
@@ -7887,7 +7887,9 @@ function collectClockCandidate<T extends Occurrence>(
   const iso = formatZonedIso(date, zone);
   if (!seen.has(iso)) {
     seen.add(iso);
-    if (!admission?.handled || admission.accepts(iso)) results.push(withOccurrenceOrigin(iso, origins) as T);
+    // A coalesced detail buffer may acquire origins after the first selector
+    // emits, before the visitor returns. Keep that occurrence-local reference.
+    if (!admission?.handled || admission.accepts(iso)) results.push((origins ? { time: iso, origins } : iso) as T);
   }
   return admission?.handled
     ? seen.size >= 10000 || results.length >= admission.limit
@@ -8036,7 +8038,9 @@ function visitClockOccurrences(
   // chronological merge before either the period allowance or result limit.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number>; origins?: DueDoseOrigin[] }>() : undefined;
-  const admit = (date: Date, at: number, allowance?: Set<number>, coalescing = false): boolean => {
+  const admit = (
+    date: Date, at: number, allowance?: Set<number>, coalescing = false, reuseAcceptedInstant = false
+  ): boolean => {
     const quota = allowance && periodAllowances?.get(allowance);
     // Applicable actual use replaces inferred past opportunities for this
     // period. Reserving it here does not spend the phase's separate count.
@@ -8047,36 +8051,31 @@ function visitClockOccurrences(
       if (allowance.has(at)) return coalescing && at >= fromTime;
       if (quota?.actualTimes?.has(at) ||
           !deferredCalendarAllowances && allowance.size + (quota?.actualTimes?.size ?? 0) >= periodFrequency!) return false;
-      if (calendarEligibility && !calendarEligibility(date)) return false;
-      if (deferredCalendarAllowances && (!coalescing || at < fromTime))
-        deferredCalendarAllowances.events.set(at, quota!);
-      allowance.add(at);
+      if (!reuseAcceptedInstant) {
+        if (calendarEligibility && !calendarEligibility(date)) return false;
+        if (deferredCalendarAllowances) deferredCalendarAllowances.events.set(at, quota!);
+        allowance.add(at);
+      }
     }
     return at >= fromTime;
   };
-  // Detail emission waits until every coincident queued selector has passed
-  // its own source-period admission. Timestamp-only walks keep their old path.
+  // Emit at the same accepted selector as the timestamp visitor. After its
+  // stop, reuse that instant's eligibility only to finish the origin buffer.
   const emitCoalesced = capture && pending ? (): boolean => {
     const first = pending.pop()!;
-    let next = first, accepted = false;
-    let origins: DueDoseOrigin[] | undefined;
-    let firstQuota: CalendarPeriodAllowance | undefined, lastQuota: CalendarPeriodAllowance | undefined;
+    let next = first, emitted = false, stop = false;
+    const origins: DueDoseOrigin[] = [];
     while (true) {
-      if (admit(next.date, next.at, next.allowance, true)) {
-        accepted = true;
-        if (next.origins?.length) mergeDueOrigins(origins ??= [], next.origins);
-        const quota = deferredCalendarAllowances && next.allowance ? periodAllowances?.get(next.allowance) : undefined;
-        firstQuota ??= quota;
-        if (quota) lastQuota = quota;
+      if (admit(next.date, next.at, next.allowance, true, stop)) {
+        mergeDueOrigins(origins, next.origins);
+        if (!emitted) {
+          stop = emit(next.date, origins);
+          emitted = true;
+        }
       }
       if (pending.first()?.at !== first.at) break;
       next = pending.pop()!;
     }
-    // A result-limit stop retains the first accepted source period, just as
-    // the timestamp visitor does; a continuing walk visits the later selector.
-    if (firstQuota) deferredCalendarAllowances!.events.set(first.at, firstQuota);
-    const stop = accepted && emit(first.date, origins);
-    if (!stop && lastQuota) deferredCalendarAllowances!.events.set(first.at, lastQuota);
     return stop;
   } : undefined;
   let serial = 0;
