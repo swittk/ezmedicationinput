@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
-import { AdvicePolarity, AdviceRelation } from "../src/types";
+import { AdviceModality, AdvicePolarity, AdviceRelation } from "../src/types";
 
 const phases = "เหน็บยา 1 เม็ด ทางช่องคลอด ก่อนนอนทุกวัน 14 วัน หลังจากนั้นเหน็บสัปดาห์ละ 2 ครั้ง วันจันทร์และพฤหัสบดี";
 const original = phases + " หากลืมเหน็บยาไม่ต้องเพิ่มขนาดยาเป็นสองเท่า.";
@@ -43,6 +43,18 @@ describe("Thai insertion loading and maintenance phases", () => {
     for (const course of courses(phases)) expectPhases(course);
   });
 
+  it("preserves non-requirement in the English counterpart without changing a prohibition", () => {
+    for (const course of courses("Need not double the dose.")) {
+      const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
+      expect(action).toMatchObject({ polarity: AdvicePolarity.Negate, modality: AdviceModality.Need,
+        predicate: { lemma: "double" } });
+      expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/need not double/i);
+    }
+    const action = courses("Do not double the dose.")[0].stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
+    expect(action?.polarity).toBe(AdvicePolarity.Negate);
+    expect(action?.modality).toBeUndefined();
+  });
+
   it("keeps missed-insertion no-double advice separate from both phase schedules", () => {
     for (const course of courses(original)) {
       expectPhases(course);
@@ -50,12 +62,13 @@ describe("Thai insertion loading and maintenance phases", () => {
       const doubleIndex = graph?.actions.findIndex(action => action.predicate.lemma === "double") ?? -1;
       expect(doubleIndex).toBeGreaterThanOrEqual(0);
       expect(graph?.actions[doubleIndex].polarity).toBe(AdvicePolarity.Negate);
+      expect(graph?.actions[doubleIndex].modality).toBe(AdviceModality.Need);
       const condition = graph?.relations?.find(relation =>
         relation.kind === AdviceRelation.If && relation.toActionIndex === doubleIndex);
       expect(condition).toBeDefined();
       expect(condition?.condition?.text ?? condition?.text).toContain("ลืมเหน็บยา");
       expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" }))
-        .toMatch(/do not double/i);
+        .toMatch(/need not double/i);
     }
   });
 });

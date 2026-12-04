@@ -2754,8 +2754,14 @@ function localizeConditionRelationText(
   if (sourceLanguage === targetLanguage) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
-  if (predicate) return targetAdapter.joinConditionLead(
-    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, predicate);
+  if (predicate) {
+    const timing = relation.conditionTiming;
+    const body = timing ? joinLocalizedTokens(targetLocale, [predicate,
+      timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
+      translatedArgument(timing, targetLocale)]) : predicate;
+    return targetAdapter.joinConditionLead(
+      localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
+  }
   const rawBody = conditionRelationBody(text, relation.kind);
   if (!rawBody) return undefined;
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);

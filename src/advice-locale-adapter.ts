@@ -333,7 +333,8 @@ const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.Might]: "Might",
   [AdviceModality.Could]: "Could",
   [AdviceModality.Should]: "Should",
-  [AdviceModality.Must]: "Must"
+  [AdviceModality.Must]: "Must",
+  [AdviceModality.Need]: "Need to"
 };
 
 const EN_ADAPTER: AdviceLocaleAdapter = {
@@ -358,7 +359,9 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
-      let text = `${frame.modality === AdviceModality.Must ? "Must not" : "Do not"} ${predicate}`;
+      const prefix = frame.modality === AdviceModality.Need ? "Need not"
+        : frame.modality === AdviceModality.Must ? "Must not" : "Do not";
+      let text = `${prefix} ${predicate}`;
       if (relationText) text += ` ${relationText}`;
       if (argText) text += ` ${argText}`;
       return text;
@@ -381,7 +384,8 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.Might]: "อาจ",
   [AdviceModality.Could]: "อาจ",
   [AdviceModality.Should]: "ควร",
-  [AdviceModality.Must]: "ต้อง"
+  [AdviceModality.Must]: "ต้อง",
+  [AdviceModality.Need]: "จำเป็นต้อง"
 };
 
 const TH_ADAPTER: AdviceLocaleAdapter = {

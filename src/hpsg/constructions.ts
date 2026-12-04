@@ -3,7 +3,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
-  medicationGuardClauseBoundary, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima,
+  medicationGuardClauseBoundary, medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, namedCycleTreatmentMaxima,
   type MedicationConditionLexicalFeatures, type MedicationGuardLeadLexeme
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
@@ -928,6 +928,7 @@ function guardPredicateConstituent(
   const surface = context.source.slice(start, end);
   const counted = context.lexicon.countedAdviceSituation?.(surface);
   if (counted && !surface.slice(counted.end).trim()) return atom(start, end);
+  if (context.proceduralList && instructionConditionAtom(surface, context.options)) return atom(start, end);
   const whole = medicationConditionAtomLexeme(surface, context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
@@ -1070,8 +1071,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   }
   const persistence = adapter.parseConditionPersistence(body);
   const worsening = !persistence.persists && adapter.parseConditionWorsening?.(body);
-  const surface = worsening || persistence.body;
-  const definition = resolveMedicationInstructionConcept(surface, options);
+  const authoredSurface = worsening || persistence.body;
+  const surface = normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale));
+  const definition = resolveMedicationInstructionConcept(authoredSurface, options) ??
+    (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined);
   let leaf: AdviceArgument | undefined;
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
@@ -1147,7 +1150,8 @@ export function closedInstructionPredicate(
     const activity = knownTemporalActivity(tokens, index + 1, last, source, options);
     if (!activity?.conceptId) continue;
     predicateEnd = tokens[index].sourceStart;
-    predicateTiming = { ...activity, relation };
+    predicateTiming = { ...activity, relation,
+      span: { start: tokens[index + 1].sourceStart, end: tokens[last - 1].sourceEnd } };
     break;
   }
   const context: GuardConstituentContext = { source, lexicon, range: { start, end: predicateEnd },

@@ -2199,7 +2199,7 @@
       "i18n": { "th": "เพิ่มเป็นสองเท่า" },
       "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า"],
       "procedural": true,
-      "realizer": "source-faithful"
+      "realizer": "default"
     },
     {
       "code": "adjust",

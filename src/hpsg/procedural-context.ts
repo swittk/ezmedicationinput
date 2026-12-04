@@ -1,6 +1,6 @@
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -489,16 +489,22 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       }
     }
     const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
-    const following = !frame || measuredFollowUp ? frames.find(candidate => candidate.span.start >= predicateEnd &&
-      (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
-      !hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) : undefined;
+    let overtConsequent = false;
+    const following = frames.find(candidate => {
+      if (candidate.span.start < predicateEnd ||
+          ownsGuardMarker && guard.alternative && candidate.span.start >= guard.alternative.start ||
+          hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) return false;
+      if (!frame) return true;
+      overtConsequent = actionFrameHasExplicitDirective(context.tokens, candidate, context.options);
+      return Boolean(measuredFollowUp || overtConsequent);
+    });
     if (!frame && following && ownsGuardMarker && !guard.alternative && guard.administrationStart === following.span.start &&
         hasMeasuredFirstAdministrationReference(following) &&
         measuredFollowUpAfterPostfixGuard(context, frames, following, index, guard.start, predicateEnd)) continue;
-    // A delimited consequent still owns a fronted condition, even when a
-    // measured follow-up precedes the complete conditional instruction.
-    if (measuredFollowUp && following &&
-        instructionActionsAreSequenced(context, predicateEnd, following.span.start)) {
+    // An overt directive closes the fronted condition even beside a prior
+    // procedure; a delimited measured follow-up keeps its existing license.
+    if (following && (overtConsequent || measuredFollowUp &&
+        instructionActionsAreSequenced(context, predicateEnd, following.span.start))) {
       frame = following;
       postfix = false;
     } else frame ??= following;

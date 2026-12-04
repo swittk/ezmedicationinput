@@ -3468,6 +3468,15 @@ export function isNegativeAdministrationAbility(parts: Lexeme[], options?: Parse
   return Boolean(action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
 }
 
+/** An overt, licensed directive prefix can close a fronted advice condition. */
+export function actionFrameHasExplicitDirective(
+  parts: Lexeme[], frame: AdviceFrame, options?: ParseOptions
+): boolean {
+  const start = parts.findIndex(part => part.sourceStart === frame.span.start);
+  const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
+  return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === true;
+}
+
 /** Preserve the lexical daughter while the conditional owner selects whether
  * its modal predicate belongs to an antecedent or an independent directive. */
 export function actionFrameHasEmbeddedModal(

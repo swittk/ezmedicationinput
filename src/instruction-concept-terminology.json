@@ -1689,6 +1689,109 @@
           }
         }
       ]
+    },
+    {
+      "code": "pregnancy-present",
+      "role": "condition",
+      "display": "pregnant",
+      "i18n": {
+        "th": "ตั้งครรภ์"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "77386006",
+        "display": "Pregnancy (finding)"
+      },
+      "aliases": [
+        "pregnant",
+        "currently pregnant",
+        "ตั้งครรภ์",
+        "กำลังตั้งครรภ์"
+      ]
+    },
+    {
+      "code": "possible-pregnancy",
+      "role": "condition",
+      "display": "possibly pregnant",
+      "i18n": {
+        "th": "สงสัยว่าตั้งครรภ์"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "146799005",
+        "display": "Possible pregnancy (situation)"
+      },
+      "aliases": [
+        "possibly pregnant",
+        "possible pregnancy",
+        "suspected pregnancy",
+        "สงสัยว่าตั้งครรภ์",
+        "สงสัยตั้งครรภ์"
+      ]
+    },
+    {
+      "code": "wound-redness-swelling",
+      "role": "condition",
+      "display": "the wound is swollen and red",
+      "i18n": {
+        "th": "แผลบวมแดง"
+      },
+      "aliases": [
+        "wound is swollen and red",
+        "the wound is swollen and red",
+        "wound is red and swollen",
+        "the wound is red and swollen",
+        "แผลบวมแดง",
+        "แผลแดงบวม"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "swelling",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "65124004",
+            "display": "Swelling"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "and"
+        },
+        {
+          "role": "head",
+          "text": "wound erythema",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "239163008",
+            "display": "Wound erythema"
+          }
+        }
+      ]
+    },
+    {
+      "code": "pus-present",
+      "role": "condition",
+      "display": "pus is present",
+      "i18n": {
+        "th": "มีหนอง"
+      },
+      "aliases": [
+        "pus is present",
+        "pus present",
+        "มีหนอง"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "pus",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "11311000",
+            "display": "Pus (substance)"
+          }
+        }
+      ]
     }
   ]
 }

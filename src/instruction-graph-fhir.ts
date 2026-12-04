@@ -309,6 +309,7 @@ export function buildActionExtension(frame: AdviceFrame): FhirExtension {
     add(localized, valueBoolean("directSiteObject", config.directSiteObject));
     add(localized, valueBoolean("directDose", config.directDose));
     add(localized, valueString("administrationDurationPrefix", config.administrationDurationPrefix));
+    add(localized, valueString("proceduralDurationPrefix", config.proceduralDurationPrefix));
     if (config.routePhrases) for (const route of Object.keys(config.routePhrases)) {
       localized.push({ url: "routePhrase", extension: [
         { url: "route", valueCode: route },
@@ -708,7 +709,7 @@ function parseRealizerLocale(extension:FhirExtension):{
 }|undefined {
   let locale:FhirExtension|undefined,fallback:FhirExtension|undefined,finite:FhirExtension|undefined,
     implicit:FhirExtension|undefined,direct:FhirExtension|undefined,
-    directDose:FhirExtension|undefined,durationPrefix:FhirExtension|undefined;
+    directDose:FhirExtension|undefined,durationPrefix:FhirExtension|undefined,proceduralDurationPrefix:FhirExtension|undefined;
   let routePhrases:Record<string,string>|undefined;
   const activities:string[]=[],sites:string[]=[];
   let annotated = hasFieldMetadata(extension, "extension");
@@ -724,6 +725,7 @@ function parseRealizerLocale(extension:FhirExtension):{
     case "directSiteObject":if(!direct)direct=field;break;
     case "directDose":if(!directDose)directDose=field;break;
     case "administrationDurationPrefix":if(!durationPrefix)durationPrefix=field;break;
+    case "proceduralDurationPrefix":if(!proceduralDurationPrefix)proceduralDurationPrefix=field;break;
     case "routePhrase": {
       if (field.extension?.some(part => part.url !== "route" && part.url !== "text" ||
           hasFieldMetadata(part, part.url === "route" ? "valueCode" : "valueString"))) annotated = true;
@@ -742,6 +744,7 @@ function parseRealizerLocale(extension:FhirExtension):{
     fallbackObject:fallback?.valueString,
     implicitMedicationObject:implicit?.valueBoolean,directSiteObject:direct?.valueBoolean,
     directDose:directDose?.valueBoolean,routePhrases,administrationDurationPrefix:durationPrefix?.valueString,
+    proceduralDurationPrefix:proceduralDurationPrefix?.valueString,
     suppressActivityConcepts:activities.length?activities:undefined,suppressSiteConcepts:sites.length?sites:undefined};
   if (finite?.valueString !== undefined) config.finiteUnmodalLabel = finite.valueString;
   return {locale:locale.valueCode,...(annotated ? { source: extension } : {}),config};

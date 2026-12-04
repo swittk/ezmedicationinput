@@ -190,7 +190,9 @@
       "grammar": {
         "preposedAction": true,
         "detectInActionGap": true,
-        "roundtripRichRelation": true
+        "roundtripRichRelation": true,
+        "activityFallback": true,
+        "negatedRelationTarget": true
       },
       "localeLexemes": {
         "th": [

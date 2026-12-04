@@ -1164,7 +1164,8 @@ export enum AdviceModality {
   Might = "might",
   Could = "could",
   Should = "should",
-  Must = "must"
+  Must = "must",
+  Need = "need"
 }
 
 export enum AdviceRelation {

@@ -330,12 +330,12 @@ function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
 const EN_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May not ", [AdviceModality.Can]: "Cannot ",
   [AdviceModality.Might]: "Might not ", [AdviceModality.Could]: "Could not ",
-  [AdviceModality.Should]: "Should not ", [AdviceModality.Must]: "Must not "
+  [AdviceModality.Should]: "Should not ", [AdviceModality.Must]: "Must not ", [AdviceModality.Need]: "Need not "
 };
 export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May ", [AdviceModality.Can]: "Can ",
   [AdviceModality.Might]: "Might ", [AdviceModality.Could]: "Could ",
-  [AdviceModality.Should]: "Should ", [AdviceModality.Must]: "Must "
+  [AdviceModality.Should]: "Should ", [AdviceModality.Must]: "Must ", [AdviceModality.Need]: "Need to "
 };
 
 // A selected clock choice can retain an opaque suffix. Its complete leading
@@ -758,7 +758,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
 const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
   [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
-  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม"
+  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม", [AdviceModality.Need]: "ไม่ต้อง"
 };
 /** Shared stock wording; registered advice/action callbacks keep their own output. */
 export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
@@ -770,7 +770,7 @@ export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
 export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจ", [AdviceModality.Can]: "สามารถ",
   [AdviceModality.Might]: "อาจ", [AdviceModality.Could]: "อาจ",
-  [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง"
+  [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง", [AdviceModality.Need]: "จำเป็นต้อง"
 };
 
 function thaiAsciiSeparated(value: string | undefined): string {
@@ -1080,7 +1080,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
       return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
     }
-    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
+      : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
@@ -1263,7 +1264,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
       return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
     }
-    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
+      : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
