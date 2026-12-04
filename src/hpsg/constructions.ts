@@ -679,10 +679,16 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
       const predicate = value.value;
       if (eligibility && predicate.kind === "state") {
         const options = eligibility.options;
-        // Extended state morphology belongs to a complete registered finding.
+        // Preserve an exact configured state before trying registered morphology.
         // Opaque history/activity predicates keep their existing name and text.
-        const name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
-        const coding = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap)?.coding;
+        let name = predicate.name;
+        let definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
+        if (!definition) {
+          name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
+          if (name !== predicate.name)
+            definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
+        }
+        const coding = definition?.coding;
         if (coding?.system && coding.code) {
           const { system, code, version, display } = coding;
           return { ...predicate, name: name.toLowerCase(), finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };

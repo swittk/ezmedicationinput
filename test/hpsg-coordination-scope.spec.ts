@@ -4807,6 +4807,31 @@ describe("current guard and postfix action ownership", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(saved);
+
+    const state = "you have a rash";
+    const stateSource = "Take 1 tablet daily only when " + state;
+    const configuredFinding = { system: "urn:clinic:findings", code: "selected-rash",
+      version: "2026", display: "Clinic rash" };
+    for (const configured of [false, true]) {
+      const options = configured ? { [map]: { [state]: { text: state, coding: configuredFinding } } } : {};
+      const optionsBefore = JSON.stringify(options);
+      const selected = parsePublicSig(stateSource, options), selectedBefore = JSON.stringify(selected);
+      const expectedFinding = configured ? configuredFinding
+        : { system: "http://snomed.info/sct", code: "271807003" };
+      for (const input of [selected.meta.canonical.course!, fresh(selected.fhir), fresh(selected.fhirNext)]) {
+        const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "state", name: configured ? state : "rash",
+          expected: true, text: state, finding: expectedFinding });
+        expect(member.asNeeded).not.toBe(true);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(selected.fhir[0].text).toBe(stateSource);
+      expect(selected.fhirNext.renderedInstruction).toBe(stateSource);
+      expect(JSON.stringify(selected)).toBe(selectedBefore);
+      expect(JSON.stringify(options)).toBe(optionsBefore);
+    }
   });
 
   it.each([", and ", "; "])("keeps each postfix condition with its own action across %j", join => {
