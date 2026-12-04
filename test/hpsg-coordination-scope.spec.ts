@@ -7152,7 +7152,8 @@ describe("selected provider circumstantial guard admission", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } });
       expect(members[0].schedule?.recurrence?.courseLength?.code ?? members[0].schedule?.recurrence?.courseLength?.unit).toBe("d");
-      expect(members[0].predicate).toEqual({ kind: "not", condition: { kind: "state", name: "dizziness", expected: true, text: "dizziness" } });
+      expect(members[0].predicate).toEqual({ kind: "not", condition: { kind: "state", name: "dizziness", expected: true, text: "dizziness",
+        finding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" } } });
       for (const dizziness of [true, false, undefined]) {
         const observations = dizziness === undefined ? {} : { dizziness }, expected = dizziness === undefined ? undefined : !dizziness;
         expect(evaluateMedicationCondition(members[0].predicate!, observations)).toBe(expected);
@@ -8261,7 +8262,9 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
         const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(thai).toContain("ยกเว้นวันจันทร์");
         expect(thai).not.toContain("กลั้น");
-        if (target !== "Hold 08:00 and 20:00") expect(thai).toContain("งดการให้ยา");
+        if (target === "Hold" || target === "Omit" || target === "Skip")
+          expect(thai).not.toContain("งดการให้ยา");
+        else if (target !== "Hold 08:00 and 20:00") expect(thai).toContain("งดการให้ยา");
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }

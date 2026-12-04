@@ -679,10 +679,13 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
       const predicate = value.value;
       if (eligibility && predicate.kind === "state") {
         const options = eligibility.options;
-        const coding = resolveSymptomDefinition(predicate.name, options?.prnReasonMap, options?.symptomMap)?.coding;
+        // Extended state morphology belongs to a complete registered finding.
+        // Opaque history/activity predicates keep their existing name and text.
+        const name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
+        const coding = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap)?.coding;
         if (coding?.system && coding.code) {
           const { system, code, version, display } = coding;
-          return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
+          return { ...predicate, name: name.toLowerCase(), finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
         }
       }
       return predicate;
@@ -1080,7 +1083,7 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   const persistence = adapter.parseConditionPersistence(body);
   const worsening = !persistence.persists && adapter.parseConditionWorsening?.(body);
   const authoredSurface = worsening || persistence.body;
-  const surface = normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale));
+  const surface = normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale), true);
   const definition = resolveMedicationInstructionConcept(authoredSurface, options) ??
     (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined);
   let leaf: AdviceArgument | undefined;

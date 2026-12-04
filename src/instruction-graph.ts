@@ -2770,7 +2770,13 @@ function canonicalWithholdingOccurrence(
     if (relation.fromActionIndex !== undefined) return undefined;
     incoming.push(relation);
   }
-  if (!frame.args.length && clinical.condition && incoming.length && incoming.every(relation => {
+  // The source condition grammar refines HOLD only after proving its
+  // medication nominal. Regimen partitioning carries that selected action
+  // and its inverse guard to the affected administration, including on wire.
+  const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
+    frame.args.length === 1 && !frame.args[0].relation &&
+    (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
+  if ((!frame.args.length || selectedMedicationTarget) && clinical.condition && incoming.length && incoming.every(relation => {
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && primaryConditionOwnsSource(clinical.condition!,

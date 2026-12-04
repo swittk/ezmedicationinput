@@ -22,6 +22,8 @@ export interface MedicationConditionLexicalFeatures {
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
+  /** Additional morphology only for a completely resolved registered finding. */
+  registeredStateLeads?: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
   activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */
@@ -91,8 +93,10 @@ function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFea
 }
 
 /** Remove registered state leads without interpreting the remaining predicate. */
-export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures): string {
+export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures,
+  registeredFinding = false): string {
   let result = value.trim();
+  if (registeredFinding) for (const prefix of lexicon.registeredStateLeads ?? []) result = result.replace(prefix, "");
   for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
   return result.replace(/[\s,.;]+$/gu, "").trim();
 }

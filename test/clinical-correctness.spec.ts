@@ -9343,7 +9343,9 @@ describe("selected withholding sense follows complete medication target proof", 
         .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
         .find(action => action.predicate.lemma === "hold");
       expect(hold?.predicate.semanticClass).toBe("withhold-administration");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("เว้นแต่");
+      expect(thai).not.toContain("กลั้น");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("call clinic");
       for (const [pulse, count] of [[50, fixture.held], [70, fixture.normal]]) {
         const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",

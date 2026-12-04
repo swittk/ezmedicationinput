@@ -4953,3 +4953,32 @@ describe("selected withholding occurrence realization", () => {
     }
   });
 });
+
+describe("selected targeted withholding display ownership", () => {
+  it("realizes the bedtime hold once without conditioning the morning dose or losing the callback", () => {
+    const source = "Take 1 tablet morning and at bedtime on Monday and Wednesday; hold the bedtime dose if pulse < 60; call the clinic.";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      const administrations = importCanonicalCourse(input).stages[0].administrations;
+      expect(administrations).toHaveLength(2);
+      expect(administrations[0].schedule?.recurrence).toMatchObject({ anchors: ["MORN"], dayOfWeek: ["mon", "wed"] });
+      expect(administrations[0].predicate).toBeUndefined();
+      expect(administrations[1].schedule?.recurrence).toMatchObject({ anchors: ["HS"], dayOfWeek: ["mon", "wed"] });
+      expect(administrations[1].predicate).toMatchObject({ kind: "not",
+        condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } });
+      for (const administration of administrations) expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale });
+        expect(text.split("pulse < 60")).toHaveLength(2);
+        expect(text.toLowerCase()).not.toContain("hold the bedtime dose");
+        expect(text.toLowerCase()).toContain("call the clinic");
+      }
+      expect(administrations[1].syntax?.instructionGraph?.actions).toHaveLength(2);
+      expect(administrations[1].syntax?.instructionGraph?.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

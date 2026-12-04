@@ -3289,8 +3289,11 @@
     "observationLead": "(?:in|over|within|during)",
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
     "unlessLead": "^(?:unless|เว้นแต่|ยกเว้น\\s*กรณี)",
+    "registeredStateLeads": [
+      "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|is|experiences|develops)\\s+(?:(?:a|an)\\s+)?"
+    ],
     "stateLeads": [
-      "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|is|experiences|develops)\\s+(?:(?:a|an)\\s+)?",
+      "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",
       "^(?:มีอาการ|มี)\\s*"
     ],
     "measurementCopula": "\\s+(?:is|are)$",
