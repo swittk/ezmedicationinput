@@ -1,5 +1,6 @@
 import { convertQuantityValue } from "../src/utils/units";
 import { getQuantityDurationUnit } from "../src/unit-lexicon";
+import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
 import { bodySiteSelectionIncludes, BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, lookupBodySite, getBodySiteCode } from "../src/index";
 import { describe, expect, it } from "vitest";
@@ -700,8 +701,10 @@ describe("selected anatomical laterality retains its administration count", () =
       }] } : {}) };
     const doseAndRate = [{ doseQuantity: { value: 1, unit: "drop" } }];
     const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } };
-    const row: FhirDosage = { site, doseAndRate, timing };
-    const wire: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing }] }] };
+    // Target counts describe anatomy; this execution fixture separately allocates the dose per target.
+    const modifierExtension = [{ url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target" }];
+    const row: FhirDosage = { site, doseAndRate, timing, modifierExtension };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing, modifierExtension }] }] };
     const input = version === "R5" ? [row] : wire, before = JSON.stringify(input);
     const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
     for (const current of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
@@ -1245,6 +1248,7 @@ describe("annotated missing body-site terminology system", () => {
     // Visit both cache orders; annotations and source text remain on the supplied site.
     for (const [annotated, text] of [[true, undefined], [false, undefined], [true, undefined], [true, "left hand"]] as const) {
       const row: FhirDosage = { method: { text: "Instill" },
+        modifierExtension: [{ url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target" }],
         doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
         site: { ...(text ? { text } : {}), coding: [{ code: "40638003", ...(annotated ? { _system: unknown } : {}) }] } };

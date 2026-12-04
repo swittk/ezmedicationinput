@@ -827,8 +827,7 @@ describe("calculateTotalUnits", () => {
   });
 
   it("infers administration target count from coded bilateral sites when no site extension is present", () => {
-    const res = calculateTotalUnits({
-      dosage: {
+    const dosage = {
         doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
         timing: { repeat: { period: 2, periodUnit: FhirPeriodUnit.Hour } },
         site: {
@@ -840,7 +839,11 @@ describe("calculateTotalUnits", () => {
             }
           ]
         }
-      },
+    };
+    const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(member.targetCount).toBe(2);
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+    const res = calculateTotalUnits({ dosage,
       from: "2024-01-01T09:00:00Z",
       durationValue: 1,
       durationUnit: FhirPeriodUnit.Day,
@@ -850,7 +853,7 @@ describe("calculateTotalUnits", () => {
       }
     });
 
-    expect(res.totalUnits).toBe(24);
+    expect(res.totalUnits).toBe(12);
   });
 
   it("caps count-limited fractional-hour intervals for calculateTotalUnits", () => {

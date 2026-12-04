@@ -551,6 +551,7 @@ describe("review semantic site identity and route labels", () => {
 
 import * as bodySitePublic from "../src/index";
 describe("declared bilateral anatomy survives compatible authored wording", () => {
+  // Anatomical multiplicity does not apportion a bare imported administration total.
   it.each([
     { text: "both knees", count: 2 },
     { text: "both knees", code: "36701003", count: 2 },
@@ -567,8 +568,9 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
     for (const dosage of [native, projected.fhir, projected.fhirNext]) {
       const snapshot = JSON.stringify(dosage);
       expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(config.count);
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
       const recovered = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0].site;
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(recovered)).toBe(config.count > 1 ? config.count : undefined);
       expect(recovered?.text).toBe(config.text);
       if (config.code) expect(recovered?.coding).toEqual(site.coding);
       if (config.explicit) expect(recovered?.extension).toEqual(site.extension);
@@ -601,8 +603,9 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
     for (const dosage of [row, course, r6]) {
       const before = JSON.stringify(dosage);
       expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: "d", context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(config.count);
+        timeZone: "UTC", durationValue: 1, durationUnit: "d", context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(1);
       const projected = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0];
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(projected.site)).toBe(config.count > 1 ? config.count : undefined);
       if (config.text) expect(projected.site?.text).toBe(config.text);
       if (!config.code) expect(projected.site?.coding).toBeUndefined();
       expect(JSON.stringify(dosage)).toBe(before);
@@ -768,7 +771,7 @@ describe("reviewd548 precise site identity and modifiers", () => {
       else expect(text).toContain("both eyes");
       expect(bodySitePublic.calculateTotalUnits({ dosage: input, from: "2026-12-01T00:00:00Z",
         orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d",
-        context: { dosageForm: "eye drops, solution" } }).totalUnits).toBe(kind === "unknown" ? 1 : 2);
+        context: { dosageForm: "eye drops, solution" } }).totalUnits).toBe(1);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -1084,8 +1087,10 @@ describe("registered bilateral identity before provider realization", () => {
       const native = bodySitePublic.importCanonicalCourse(source);
       const projected = bodySitePublic.projectCanonicalCourse(native);
       for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const recovered = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0].site;
+        expect(bodySitePublic.getBodySiteAdministrationTargetCount(recovered)).toBe(2);
         expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
-          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(4);
+          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2);
       }
       expect(JSON.stringify(source)).toBe(before);
     } finally { registerInstructionActionLocaleAdapter(original); }
@@ -1117,9 +1122,10 @@ describe("paired anatomy retains focused heads and registration changes", () => 
       expect(bodySitePublic.formatSig(input, "long", { locale: "en" })).toContain("only");
       const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
       expect(row.site?.coding?.[0].code).toBe(code);
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(row.site)).toBe(2);
       expect(row.doseAndRate?.[0].doseQuantity).toEqual({ value: 1, unit: "drop" });
       expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
-        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(4);
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2);
     }
     expect(JSON.stringify(source)).toBe(saved);
   });

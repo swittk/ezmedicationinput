@@ -4775,6 +4775,7 @@ describe("round57 retained range and standalone carrier previews", () => {
         ? { low: { value: 2, unit: "mL" }, high: { unit: "uL", _value: { id: "unvalued-high" } } }
         : { low: { value: 1, unit: "drop" }, high: { value: 2, unit: "drop" } };
     const source: FhirR6DosageInstruction = { step: [{ component: [{
+      ...(kind === "drops" ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }] } : {}),
       site: { concept: { text: kind === "drops" ? "both eyes" : "both nostrils" } },
       doseAndRate: [{ type: { text: "ordered" }, doseRange: range }]
     }] }] };
@@ -4888,7 +4889,7 @@ describe("round58 partial facts and independent timing text", () => {
     const range = { low: mixed ? { value: 1, unit: "mL" } : { id: "retained-low-note" },
       high: { value: 2, unit: "drop", extension: [{ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
         valueCoding: { system: EMA_QUANTITY_OPERATOR_SYSTEM, code: "100000000050" } }] } };
-    const input = inputFor({ site: { concept: { text: "both eyes" } },
+    const input = inputFor({ ...(!mixed ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }] } : {}), site: { concept: { text: "both eyes" } },
       doseAndRate: [{ type: { text: "ordered" }, doseRange: range }] });
     const rows = fresh(toFhirR5Dosages(input)), reopened = fresh(toDosageDetails(rows));
     for (const value of [input, rows, reopened])
@@ -5984,7 +5985,7 @@ describe("compatible anatomical refinements", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
       expect(calculateTotalUnits({ dosage: value, orderedAt: "2026-12-01T00:00:00Z",
         from: "2026-12-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d"
-      })).toMatchObject({ totalUnits: 8, unit: "drop" });
+      })).toMatchObject({ totalUnits: 4, unit: "drop" });
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = formatSig(value, style, { locale, realizationMode: "normalized" });
         const current = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
@@ -8643,9 +8644,9 @@ describe("fresh extension field ownership", () => {
 
 describe("compatible anatomical features at independent wire boundaries", () => {
   const cases = [
-    { text: "ear canal", code: "181178004:272741003=51440002", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, drops: 2 },
-    { text: "both ear canals", code: "181178004", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, drops: 2 },
-    { text: "ear canal", code: "181178004", en: /ear canal/u, th: /ช่องหู/u, drops: 1 },
+    { text: "ear canal", code: "181178004:272741003=51440002", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, targets: 2 },
+    { text: "both ear canals", code: "181178004", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, targets: 2 },
+    { text: "ear canal", code: "181178004", en: /ear canal/u, th: /ช่องหู/u, targets: 1 },
     { text: "left foot", code: "731075006", en: /left.*sole|sole.*left foot/u, th: /ฝ่าเท้าซ้าย/u },
     { text: "sole of foot", code: "22335008", en: /left.*sole|sole.*left foot/u, th: /ฝ่าเท้าซ้าย/u },
     { text: "right foot", code: "731075006", en: /right.*sole|sole.*right foot/u, th: /ฝ่าเท้าขวา/u },
@@ -8655,7 +8656,7 @@ describe("compatible anatomical features at independent wire boundaries", () => 
   for (const value of cases) it.each(["R5", "R6"] as const)(`${value.text} and ${value.code} preserve compatible features through %s`, boundary => {
     const site = { text: value.text, coding: [{ system: "http://snomed.info/sct", code: value.code,
       _code: { id: "authored-site-code" } }], extension: [{ url: "urn:clinic:site-note", valueString: "Keep original anatomy" }] };
-    const doseAndRate = [{ doseQuantity: { value: 1, unit: value.drops ? "drop" : "g" } }];
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: value.targets ? "drop" : "g" } }];
     const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } };
     const r5: FhirDosage[] = [{ site, doseAndRate, timing }];
     const r6: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing }] }] };
@@ -8665,16 +8666,17 @@ describe("compatible anatomical features at independent wire boundaries", () => 
       const en = formatSig(source, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(source, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toMatch(value.en); expect(th).toMatch(value.th);
-      if (value.drops === 1) { expect(en).not.toContain("both"); expect(th).not.toContain("ทั้งสอง"); }
+      if (value.targets === 1) { expect(en).not.toContain("both"); expect(th).not.toContain("ทั้งสอง"); }
       const projected = projectCanonicalCourse(importCanonicalCourse(source));
       expect(projected.fhir[0].site).toEqual(site);
       expect(projected.fhirNext.step[0].component[0].site?.concept).toEqual(site);
       expect(projected.fhir[0].doseAndRate).toEqual(doseAndRate);
       expect(projected.fhirNext.step[0].component[0].doseAndRate).toEqual(doseAndRate);
-      if (value.drops) {
+      if (value.targets) {
+        expect(importCanonicalCourse(source).stages[0].administrations[0].targetCount ?? 1).toBe(value.targets);
         const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
         expect(nextDueDoses(source, { ...query, limit: 1 })).toEqual(["2026-12-01T09:00:00+00:00"]);
-        expect(calculateTotalUnits({ dosage: source, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: value.drops, unit: "drop" });
+        expect(calculateTotalUnits({ dosage: source, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 1, unit: "drop" });
       }
     }
     expect(JSON.stringify(input)).toBe(before);
@@ -8834,6 +8836,7 @@ describe("selected anatomical refinements and localized sides", () => {
         : !translated && count === 1 ? "ส่วนล่างของเปลือกตาด้าน" + suffix : generic + suffix;
       for (const input of forms(source)) {
         const before = structuredClone(input), native = importCanonicalCourse(input);
+        expect(native.stages[0].administrations[0].targetCount ?? 1).toBe(count);
         expect(courseToR6(native).step[0].component[0].site).toStrictEqual(site);
         expect(projectCanonicalCourse(native).fhir[0].site).toStrictEqual(site.concept);
         const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
@@ -8841,7 +8844,7 @@ describe("selected anatomical refinements and localized sides", () => {
         expect(preview.split(expected)).toHaveLength(2);
         expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2026-01-05T09:00:00+00:00"]);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: count, unit: "drop" });
+          .toMatchObject({ totalUnits: 1, unit: "drop" });
         expect(input).toStrictEqual(before);
       }
     }
@@ -10407,9 +10410,10 @@ describe("fresh FHIR selected site and valued range ownership", () => {
     const before = JSON.stringify([row, r6]);
     for (const input of [row, r6]) {
       const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[0].targetCount).toBe(2);
       expect(formatSig(native, "long", { locale: "en", realizationMode: "normalized" })).toContain("both eyes");
       expect(calculateTotalUnits({ dosage: native, orderedAt: "2027-01-01T00:00:00Z",
-        from: "2027-01-01T00:00:00Z", durationValue: 2, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(4);
+        from: "2027-01-01T00:00:00Z", durationValue: 2, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(2);
       const wire = projectCanonicalCourse(native);
       expect(wire.fhir[0].site?.coding).toEqual(coding);
       expect(wire.fhirNext.step[0].component[0].site?.concept?.coding).toEqual(coding);

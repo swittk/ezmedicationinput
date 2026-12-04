@@ -2055,6 +2055,7 @@ describe("round41 graph duration endpoints", () => {
 describe("round41 live quantity, cadence and indication previews", () => {
   it.each(["mL", "spray"])("keeps total and per-target nasal doses distinct (%s)", unit => {
     const row: FhirDosage = {
+      ...(unit === "spray" ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }] } : {}),
       route: { text: "nasal" }, site: { text: "both nostrils" },
       doseAndRate: [{ doseQuantity: { value: 1, unit } }]
     };
@@ -3588,8 +3589,9 @@ describe("round55: current clinical facts and independent graph meaning", () => 
     { name: "matching bilateral", code: undefined, text: "both eyes", count: undefined, expected: 2 },
     { name: "independent count", code: "1290032005", text: "both eyes", count: 2, expected: 2 },
     { name: "unknown code", code: "clinic-eyes", text: "both eyes", count: undefined, expected: 2 }
-  ])("uses the resolved site for inferred discrete supply: $name", ({ code, text, count, expected }) => {
+  ])("uses the resolved site for explicit per-target discrete supply: $name", ({ code, text, count, expected }) => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       site: { concept: { text, ...(code ? { coding: [{ system: code === "clinic-eyes" ? "urn:clinic:site" : "http://snomed.info/sct", code }] } : {}),
         ...(count ? { extension: [{ url: BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, valueInteger: count }] } : {}) } },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],

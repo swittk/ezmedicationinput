@@ -4717,12 +4717,14 @@ describe("round70 current interchange annotations and limits", () => {
       timing: { repeat: daily } };
     const before = persist(row), wire = toDosageDetails([row]);
     for (const input of [row, wire, persist(toFhirR5Dosages(wire))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount).toBe(2);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/\b(?:both nostrils|each nostril)\b/);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC",
-        durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
     }
     const changed = persist(row);
     changed.site!.coding![0] = { system: "http://snomed.info/sct", code: "723609004", display: "Structure of right anterior naris" };
+    expect(importCanonicalCourse(changed).stages[0].administrations[0].targetCount ?? 1).toBe(1);
     expect(formatSig(changed, "long", { locale: "en" })).toContain("right");
     expect(calculateTotalUnits({ dosage: changed, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC",
       durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
@@ -6190,7 +6192,7 @@ describe("independent current FHIR field fidelity", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(code === "181178004" ? /both ear canals|each ear canal/u : /both ears|each ear/u);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC",
-        durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(8);
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(4);
     }
     expect(row).toEqual(before);
     expect(r6.step![0].component[0].site?.concept).toEqual(row.site);

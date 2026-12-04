@@ -1731,6 +1731,7 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
 
   it.each(["~", ">="] as const)("keeps the %s primary spray dose scoped to each nostril", comparator => {
     const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       route: { text: "intranasal" }, site: { concept: { text: "both nostrils" } },
       doseAndRate: [{ doseQuantity: simpleQuantityForR5({ value: 1, unit: "spray", comparator })! },
         { doseQuantity: simpleQuantityForR5({ value: 2, unit: "mg", comparator: "<" })! }]
@@ -4655,7 +4656,7 @@ describe("round33 complete native amount and cadence previews", () => {
     ];
     if (reverse) amounts.reverse();
     const raw: FhirR6DosageInstruction = { renderedInstruction: "Use approximately 1 spray in each nostril",
-      step: [{ component: [{ route: { text: "intranasal" },
+      step: [{ component: [{ modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }], route: { text: "intranasal" },
         site: { concept: { text: "both nostrils" } }, doseAndRate: amounts }] }] };
     const before = JSON.stringify(raw), rows = toFhirR5Dosages(raw);
     for (const locale of ["en", "th"]) {

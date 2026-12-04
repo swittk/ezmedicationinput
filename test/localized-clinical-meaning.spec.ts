@@ -15,7 +15,7 @@ import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExte
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { buildTranslationPrimitiveElement, getPrimitiveTranslation } from "../src/fhir-translations";
 import {
-  ADMINISTRATION_OFFSET_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
+  ADMINISTRATION_OFFSET_EXTENSION_URL, DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL
 } from "../src/fhir";
 
@@ -122,9 +122,9 @@ describe("typed dose and timing localization", () => {
   });
 
   it.each([
-    { name: "scalar spray", amount: { doseQuantity: { value: 1, unit: "spray" } },
+    { name: "scalar spray", allocation: "per-target", amount: { doseQuantity: { value: 1, unit: "spray" } },
       short: "1 spray (each nostril)", long: "1 spray (each nostril)", perTarget: true },
-    { name: "spray range", amount: { doseRange: {
+    { name: "spray range", allocation: "per-target", amount: { doseRange: {
       low: { value: 1, unit: "spray" }, high: { value: 2, unit: "spray" }
     } }, short: "1-2 spray (each nostril)", long: "1 to 2 sprays (each nostril)", perTarget: true },
     { name: "metric total", amount: { doseQuantity: { value: 1, unit: "mg" } },
@@ -134,7 +134,10 @@ describe("typed dose and timing localization", () => {
       type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
       ...fixture.amount
     }];
-    const source = wire({ doseAndRate, site: { concept: { text: "both nostrils" } } });
+    const source = wire({ doseAndRate, site: { concept: { text: "both nostrils" } },
+      ...(fixture.allocation ? { modifierExtension: [{
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+      }] } : {}) });
     const saved = fresh(source);
     const calls: Array<{ dose: unknown; scope: unknown }> = [];
     for (const input of views(source)) {
@@ -2592,23 +2595,26 @@ describe("independent finding-site and administration-target scope", () => {
   });
 
   it.each([
-    { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "pump", scope: true, total: 4 },
-    { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "pump", scope: true, total: 4 },
-    { site: "both eyes", thai: "ตาทั้งสองข้าง", unit: "drop", scope: false, total: 4 },
-    { site: "both ears", thai: "หูทั้งสองข้าง", unit: "drop", scope: false, total: 4 },
-    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
+    { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
+    { site: "both eyes", thai: "ตาทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: false, total: 4 },
+    { site: "both ears", thai: "หูทั้งสองข้าง", unit: "drop", allocation: "per-target", scope: false, total: 4 },
+    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both breasts", thai: "เต้านมทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
-    { site: "both elbows", thai: "ข้อศอกทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both breasts", thai: "เต้านมทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both elbows", thai: "ข้อศอกทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
     { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both nostrils", thai: "รูจมูกข้างละ", unit: "pump", scope: false, total: 4 }
+    { site: "both nostrils", thai: "รูจมูกข้างละ", unit: "pump", allocation: "per-target", scope: false, total: 4 }
   ])("retains one $unit per target at $site when its catalog already knows the count", fixture => {
     const quantity = { value: 1, unit: fixture.unit };
     const source = wire({ doseAndRate: [{ doseQuantity: quantity }],
       site: { concept: { text: fixture.site } },
+      ...(fixture.allocation ? { modifierExtension: [{
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+      }] } : {}),
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
     const saved = JSON.stringify(source);
     for (const input of views(source)) {
@@ -2641,6 +2647,7 @@ describe("independent finding-site and administration-target scope", () => {
     { text: "clinician-marked area", thai: "clinician-marked area", count: 2 }
   ])("keeps independent scope explicit for $text with $count targets", fixture => {
     const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      modifierExtension: [{ url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target" }],
       site: { concept: { text: fixture.text, coding: [{ system: SNOMED, code: "40638003" }],
         extension: [{ url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count }] } },
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
@@ -3051,7 +3058,10 @@ describe("spatial target dose scope and selected namespace", () => {
   const spatial = { relationText: "behind", targetText: "left ear", targetCoding: target };
   const countExtension = { url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: 2 };
 
-  for (const unit of ["pump", "g"]) {
+  for (const { unit, allocation } of [
+    { unit: "pump", allocation: "per-target" },
+    { unit: "g", allocation: undefined }
+  ]) {
     it.each([
       { relation: "behind", site: "left ear", en: "behind the left ear", th: "ด้านหลังหูซ้าย" },
       { relation: "back", site: "left ear", en: "back of the left ear", th: "ด้านหลังหูซ้าย" },
@@ -3061,6 +3071,9 @@ describe("spatial target dose scope and selected namespace", () => {
       const concept = { text: fixture.site,
         extension: [countExtension, buildBodySiteSpatialRelationExtension(relation)!] };
       const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit } }],
+        ...(allocation ? { modifierExtension: [{
+          url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: allocation
+        }] } : {}),
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, site: { concept } });
       const saved = JSON.stringify(source);
       for (const input of views(source)) {
@@ -3086,28 +3099,28 @@ describe("spatial target dose scope and selected namespace", () => {
 
   it.each([
     { name: "both eyes", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
     { name: "coding-only both eyes", targetText: undefined, coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
     { name: "both knees", targetText: "both knees", coding: undefined,
-      primary: undefined, unit: "pump", count: 2, en: "both knees", th: "เข่าทั้งสองข้าง", scope: false, showCount: false },
+      primary: undefined, unit: "pump", allocation: "per-target", count: 2, en: "both knees", th: "เข่าทั้งสองข้าง", scope: false, showCount: false },
     { name: "paired heels per target", targetText: "both heels", coding: undefined,
-      primary: undefined, unit: "pump", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: true, showCount: false },
+      primary: undefined, unit: "pump", allocation: "per-target", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: true, showCount: false },
     { name: "paired heels aggregate amount", targetText: "both heels", coding: undefined,
       primary: undefined, unit: "g", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: false, showCount: false },
     { name: "explicit count mismatch", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", count: 3, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 3, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
     { name: "independent broader site", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
-      primary: "head", unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+      primary: "head", unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
     { name: "independent opaque site", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
-      primary: "clinician-marked area", unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+      primary: "clinician-marked area", unit: "drop", allocation: "per-target", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
     { name: "opaque target with selected coding", targetText: "clinician-marked area", coding: { system: SNOMED, code: "40638003" },
-      primary: undefined, unit: "drop", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true },
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true },
     { name: "opaque target with unknown namespace", targetText: "clinician-marked area",
       coding: { code: "40638003", _system: { extension: [{
         url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
       }] } },
-      primary: undefined, unit: "drop", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true }
+      primary: undefined, unit: "drop", allocation: "per-target", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true }
   ])("uses the spatial-only target multiplicity without replacing primary meaning: $name", fixture => {
     const relation = { relationText: "around", targetText: fixture.targetText, targetCoding: fixture.coding };
     const concept = { ...(fixture.primary ? { text: fixture.primary } : {}), extension: [
@@ -3115,6 +3128,9 @@ describe("spatial target dose scope and selected namespace", () => {
     ] };
     const quantity = { value: 1, unit: fixture.unit };
     const source = wire({ doseAndRate: [{ doseQuantity: quantity }],
+      ...(fixture.allocation ? { modifierExtension: [{
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+      }] } : {}),
       route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, site: { concept } });
     const saved = JSON.stringify(source);
@@ -3409,17 +3425,17 @@ describe("selected procedural ownership before fallback", () => {
 
 describe("S36 complete spatial wording count scope", () => {
   const fixtures = [
-    { target: "both eyes", relation: "around", unit: "drop", code: "40638003",
+    { target: "both eyes", relation: "around", unit: "drop", allocation: "per-target", code: "40638003",
       thai: "รอบตาทั้งสองข้าง", count: 2, perTarget: false },
-    { target: "both knees", relation: "around", unit: "pump", code: undefined,
+    { target: "both knees", relation: "around", unit: "pump", allocation: "per-target", code: undefined,
       thai: "รอบเข่าทั้งสองข้าง", count: 2, perTarget: false },
-    { target: "both heels", relation: "around", unit: "pump", code: undefined,
+    { target: "both heels", relation: "around", unit: "pump", allocation: "per-target", code: undefined,
       thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: true },
     { target: "both heels", relation: "around", unit: "g", code: undefined,
       thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: false },
-    { target: "both knees", relation: "behind", unit: "pump", code: undefined,
+    { target: "both knees", relation: "behind", unit: "pump", allocation: "per-target", code: undefined,
       thai: "ด้านหลังเข่าทั้งสองข้าง", count: 2, perTarget: false },
-    { target: "both eyes", relation: "around", unit: "drop", code: "40638003",
+    { target: "both eyes", relation: "around", unit: "drop", allocation: "per-target", code: "40638003",
       thai: "รอบตาทั้งสองข้าง", count: 3, perTarget: true }
   ];
   it.each(fixtures)("uses the actual spatial target for $relation $target, $unit, count $count", fixture => {
@@ -3433,8 +3449,11 @@ describe("S36 complete spatial wording count scope", () => {
     const doseAndRate = [{ doseQuantity: { value: 1, unit: fixture.unit } }];
     const route = { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] };
     const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
-    const r5 = { doseAndRate, route, timing, site: concept };
-    const r6 = wire({ doseAndRate, route, timing, site: { concept } });
+    const allocation = fixture.allocation ? { modifierExtension: [{
+      url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+    }] } : {};
+    const r5 = { doseAndRate, route, timing, site: concept, ...allocation };
+    const r6 = wire({ doseAndRate, route, timing, site: { concept }, ...allocation });
     for (const input of [r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
       for (const style of ["short", "long"] as const) {
         const en = normalized(input, "en", style), th = normalized(input, "th", style);

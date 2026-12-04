@@ -4430,7 +4430,7 @@ describe("round56 execution respects retained public facts", () => {
       const high = kind === "absent" ? undefined : { id: "authored-upper", extension: [note],
         ...(kind === "measured" ? { value: 3, unit: "drop" } : {}) };
       const range = { low: { value: 1, unit: "drop", _value: { id: "authored-low" } }, ...(high ? { high } : {}) };
-      const source: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: { text: "both eyes" } },
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }], site: { concept: { text: "both eyes" } },
         doseAndRate: [{ doseRange: range }], timing: { repeat: { count: 1 } },
         safety: { doseLimit: [{ scope: "administration", valueQuantity: { value: 4, unit: "drop" } }] }, extension: [note] }] }] };
       const input = r6Wire(source, version), before = JSON.stringify(input);

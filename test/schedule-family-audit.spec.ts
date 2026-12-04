@@ -162,6 +162,7 @@ describe("typed calendar and relative timing composition", () => {
 describe("schedule/supply audit regressions", () => {
   it("schedules the bilateral suggestion while supply enforces aggregate maxima", () => {
     const bilateral = dailyDose({
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       site: { text: "both eyes" },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
       timing: { repeat: { frequency: 2, period: 1, periodUnit: "d" } }
@@ -3365,6 +3366,7 @@ describe("PR14 round 29 execution semantics", () => {
   it("resolves code-only per-target quantities for supply and rolling caps", () => {
     const site = parseSig("1 drop OU daily").fhirNext.step[0].component[0].site;
     const course: FhirR6DosageInstruction = { step: [{ component: [{
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       site, timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
         timeOfDay: ["08:00:00", "20:00:00"] } },
       doseAndRate: [{ doseQuantity: { value: 1, system: "http://standardterms.edqm.eu", code: "15022000" } }],
@@ -3388,6 +3390,7 @@ describe("PR14 round 29 execution semantics", () => {
       expect(calculateTotalUnits({ dosage, ...supplyOptions })).toMatchObject({ totalUnits: 2, unit: "drop" });
 
     const metric = JSON.parse(JSON.stringify(uncapped)) as FhirR6DosageInstruction;
+    delete metric.step[0].component[0].modifierExtension;
     metric.step[0].component[0].doseAndRate = [{
       doseQuantity: { value: 1, system: "http://unitsofmeasure.org", code: "mL" }
     }];
@@ -6172,6 +6175,7 @@ describe("coded target quantity identity", () => {
       { url: "urn:clinic:dose-note", valueString: "Retain the supplied dose identity" },
     ] };
     const row: FhirDosage = {
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       doseAndRate: [{ doseQuantity: quantity }],
       site: { text: "both eyes", coding: [
         { system: "http://snomed.info/sct", code: "40638003", display: "Structure of both eyes" },

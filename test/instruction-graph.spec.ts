@@ -3859,7 +3859,7 @@ describe("round56: authored administration and independent advice", () => {
     ["ตาทั้งสองข้าง", "81745001", "both eyes", 2],
     ["left eye", "81745001", "left eye", 1],
     ["both eyes", "1290032005", "right eye", 1]
-  ] as const)("keeps compatible site detail and correct multiplicity: %s / %s", (text, code, expected, total) => {
+  ] as const)("keeps compatible site detail and correct multiplicity: %s / %s", (text, code, expected, targets) => {
     const site = { text, coding: [{ system: "http://snomed.info/sct", code }], extension: [marker] };
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       site: { concept: fresh(site) }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
@@ -3867,9 +3867,10 @@ describe("round56: authored administration and independent advice", () => {
     }] }] };
     for (const input of [raw, fresh(toFhirR5Dosages(raw))]) {
       const before = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount ?? 1).toBe(targets);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(expected);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T08:00:00Z", from: "2026-01-01T08:00:00Z",
-        durationValue: 1, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(total);
+        durationValue: 1, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(1);
       expect(toFhirR5Dosages(input)[0].site).toEqual(site);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -6712,7 +6713,8 @@ describe("independent primary graph rendering owners", () => {
     const amount = action.args.find(arg => arg.role === AdviceArgumentRole.Amount)!;
     const frame: AdviceFrame = { ...action, sourceText: "", args: action.args.map(arg => arg === amount
       ? { ...arg, text: "1 " + unit, normalized: unit, quantity: { value: 1, unit } } : arg) };
-    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit } }], method: { text: "Spray" },
+    const row: FhirDosage = { ...(unit === "spray" ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }] } : {}),
+      doseAndRate: [{ doseQuantity: { value: 1, unit } }], method: { text: "Spray" },
       site: { text: "both nostrils" }, extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en",
         actions: [frame], primaryAdministrationSpan: frame.span })!] };
     for (const input of [[row], toDosageDetails([row])]) {

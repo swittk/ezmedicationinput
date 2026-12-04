@@ -2786,14 +2786,16 @@ describe("review source and interchange ownership", () => {
     const native = importCanonicalCourse(saved(row));
     const r6 = saved(toDosageDetails([saved(row)]));
     for (const input of [native, saved(row), r6]) {
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("into each nostril");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount).toBe(2);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("into both nostrils");
       expect(calculateTotalUnits({ dosage: input, from: start, orderedAt: start, timeZone: "UTC",
-        durationValue: 3, durationUnit: "d" })).toMatchObject({ totalUnits: 6, unit: "spray" });
+        durationValue: 3, durationUnit: "d" })).toMatchObject({ totalUnits: 3, unit: "spray" });
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site).toEqual(row.site);
     }
     expect(row).toEqual(before);
     const opposite: FhirDosage = { ...saved(row), site: { text: "left nostril",
       coding: [{ system: "http://snomed.info/sct", code: "723609004" }] } };
+    expect(importCanonicalCourse(opposite).stages[0].administrations[0].targetCount ?? 1).toBe(1);
     expect(formatSig(opposite, "long", { locale: "en", realizationMode: "normalized" })).toContain("right nostril");
     expect(calculateTotalUnits({ dosage: opposite, from: start, orderedAt: start, timeZone: "UTC",
       durationValue: 3, durationUnit: "d" })).toMatchObject({ totalUnits: 3, unit: "spray" });
@@ -2973,7 +2975,7 @@ describe("independent clinical conditions and coded quantity meaning", () => {
   ])("uses known presentation code %s/%s for target multiplication", (system, code, unit, measuredUnit) => {
     const amount = { value: 1, system, code, unit };
     const input: FhirR6DosageInstruction = {
-      step: [{ component: [{ timing: daily, doseAndRate: [{ doseQuantity: amount }], site: { concept: {
+      step: [{ component: [{ modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }], timing: daily, doseAndRate: [{ doseQuantity: amount }], site: { concept: {
         text: "two treatment sites", extension: [{ url: BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, valueInteger: 2 }],
       } } }] }],
     };
@@ -5476,6 +5478,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
     expect(thai.longText).toContain("ประมาณ 5 หยด");
     expect(thai.longText).toContain("max per period: ~15 mg / >=1 d");
     const perNostril = fromFhirDosage({
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       doseAndRate: [{ doseQuantity: {
         value: 5, unit: "spray", extension: coding("100000000055")
       } }], site: { text: "each nostril" }
@@ -7432,6 +7435,7 @@ describe("review89 public boundaries and shared site semantics", () => {
   it.each(["both nostrils", "both nostrils only", "only both nostrils"])(
     "retains focus modifiers in per-target previews: %s", text => {
       const source: FhirDosage[] = [{
+        modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
         doseAndRate: [{ doseQuantity: { value: 1, unit: "spray" } }],
         route: { coding: [{ system: "http://snomed.info/sct", code: RouteCode["Nasal route"] }] },
         site: { text }, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }

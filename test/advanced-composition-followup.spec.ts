@@ -5199,6 +5199,7 @@ describe("round39 metric totals and live event identity", () => {
 
   it("keeps a labelled discrete drop range per target beside a metric total", () => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       site: { concept: { text: "both eyes", coding: [{ system: "http://snomed.info/sct", code: "40638003" }] } },
       doseAndRate: [
         { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
@@ -5221,6 +5222,7 @@ describe("round39 metric totals and live event identity", () => {
 
   it("separates a rich current amount from following independent advice", () => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       site: { concept: { text: "both eyes", coding: [{ system: "http://snomed.info/sct", code: "40638003" }] } },
       doseAndRate: [
         { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },

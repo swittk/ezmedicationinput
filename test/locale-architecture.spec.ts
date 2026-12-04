@@ -9,6 +9,7 @@ import { planBoundaries } from "../src/regimen/planner";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
 import {
@@ -929,12 +930,15 @@ describe("complete registered locale defaults and authored route scope", () => {
   });
 
   it.each([
-    { unit: "pump", count: 2, total: 4, perTarget: true },
+    { unit: "pump", count: 2, total: 4, perTarget: true, allocation: "per-target" },
     { unit: "g", count: 2, total: 2, perTarget: false },
     { unit: "pump", count: 1, total: 2, perTarget: false },
   ])("distinguishes $unit dose scope across $count generic targets", fixture => {
     const source: FhirR6DosageInstruction = { step: [{ component: [{ timing,
       doseAndRate: [{ doseQuantity: { value: 1, unit: fixture.unit } }],
+      ...(fixture.allocation ? { modifierExtension: [{
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+      }] } : {}),
       site: { concept: { text: "affected area", extension: [{
         url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count
       }] } } }] }] };

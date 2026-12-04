@@ -2678,6 +2678,7 @@ describe("round54: current unit identity and graph argument ownership", () => {
         : { value: 1, ...(kind === "authored-spray-label" ? { unit: "metered spray" } : {}),
           system: "http://spor.ema.europa.eu/v1/lists/200000000014", code: "200000016451", id: "authored-dose", extension: [annotation] };
       const r6: FhirR6DosageInstruction = { step: [{ component: [{
+        ...(kind !== "metric-total" ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }] } : {}),
         site: { concept: { text: "both nostrils", extension: [annotation] } },
         doseAndRate: [{ doseQuantity: quantity }],
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, extension: [annotation]
