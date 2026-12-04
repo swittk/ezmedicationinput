@@ -799,23 +799,36 @@ describe("clinical SIG correctness and boundary promotion", () => {
     })).toEqual([]);
   });
 
-  it.each(["or unless", "or"])("shares one exception negation across %s measurement daughters", connector => {
+  it.each(["or unless", "or"])("preserves explicit exception-head scope across %s measurement daughters", connector => {
     const source = `Take 1 tablet unless systolic BP is below 100 ${connector} pulse is below 60`;
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const repeated = connector === "or unless";
+    // Independent truth table: repeated heads mean (NOT low BP) OR (NOT low pulse);
+    // a single head means NOT (low BP OR low pulse). Unknown comparisons remain unknown
+    // unless the known daughter already determines that Boolean expression.
+    const cases = [
+      { values: { "systolic bp": 110, pulse: 55 }, repeated: true, single: false },
+      { values: { "systolic bp": 90, pulse: 70 }, repeated: true, single: false },
+      { values: { "systolic bp": 110, pulse: 70 }, repeated: true, single: true },
+      { values: { "systolic bp": 90, pulse: 55 }, repeated: false, single: false },
+      { values: { "systolic bp": 110 }, repeated: true, single: undefined },
+      { values: { "systolic bp": 90 }, repeated: undefined, single: false }
+    ];
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       const condition = members[0].predicate;
-      expect(condition).toMatchObject({ kind: "not", condition: { kind: "any", conditions: [
+      expect(condition).toMatchObject(repeated ? { kind: "any", conditions: [
+        { kind: "not", condition: { kind: "measurement", name: "systolic bp", operation: "lt", value: 100 } },
+        { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } }
+      ] } : { kind: "not", condition: { kind: "any", conditions: [
         { kind: "measurement", name: "systolic bp", operation: "lt", value: 100 },
         { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
       ] } });
-      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110, pulse: 55 })).toBe(false);
-      expect(evaluateMedicationCondition(condition!, { "systolic bp": 90, pulse: 70 })).toBe(false);
-      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110, pulse: 70 })).toBe(true);
-      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110 })).toBeUndefined();
+      for (const row of cases)
+        expect(evaluateMedicationCondition(condition!, row.values)).toBe(repeated ? row.repeated : row.single);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
