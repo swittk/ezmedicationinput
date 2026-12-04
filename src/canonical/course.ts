@@ -394,9 +394,9 @@ function administrationHasCalendarOpening(
 ): boolean {
   const repeat = a.schedule?.recurrence, dates = a.schedule?.explicitEvents;
   const dated = resolvedStart || repeat?.calendarWindow?.start ||
-    repeat?.clocks?.length && dates?.length && dates.every(date => date.length === 10);
+    (repeat?.clocks?.length || repeat?.clockWindow) && dates?.length && dates.every(date => date.length === 10);
   return Boolean(dated &&
-    (repeat?.clocks?.length || !a.schedule?.explicitEvents?.length) &&
+    (repeat?.clocks?.length || repeat?.clockWindow || !a.schedule?.explicitEvents?.length) &&
     (!repeat?.anchors?.length || selectedEvent) && !a.calendarPredicate &&
     !a.choice && !a.choiceIssue);
 }
@@ -413,7 +413,7 @@ export function administrationHasDatedSelectedStart(
   a: CanonicalAdministration, resolvedStart?: Date | null, selectedEvent = false
 ): boolean {
   const repeat = a.schedule?.recurrence;
-  return Boolean((repeat?.clocks?.length ||
+  return Boolean((repeat?.clocks?.length || repeat?.clockWindow ||
     (repeat?.dayOfWeek?.length || repeat?.monthDays?.length || selectedEvent && repeat?.anchors?.length) &&
       !a.predicate && !a.asNeeded) && administrationHasCalendarOpening(a, resolvedStart, selectedEvent));
 }

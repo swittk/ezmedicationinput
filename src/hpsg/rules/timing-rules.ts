@@ -2193,6 +2193,12 @@ export function eventOffsetQuantityAt(
     bound: comparison?.comparator === ">=" || minimumLead ? "minimum"
       : comparison?.comparator === "<=" || maximumLead ? "maximum" : undefined, next: ranged.end
   };
+  if (ranged && !ranged.comparator) {
+    const minutes = eventOffsetMinutes(ranged.value, ranged.unit);
+    if (minutes === undefined) return undefined;
+    return { value: ranged.value, unit: ranged.unit, minutes,
+      bound: minimumLead ? "minimum" : maximumLead ? "maximum" : undefined, next: ranged.end };
+  }
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
     : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] ??

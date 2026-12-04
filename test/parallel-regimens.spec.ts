@@ -6810,3 +6810,18 @@ describe("calendar-conditioned already-linked exact event replacement", () => {
     }
   });
 });
+
+
+describe("review934 dated window replacement", () => {
+  it.each(["between 18:00 and 20:00", "at 18:00"])("retains morning doses before the selected %s opening", position => {
+    const source = "Instill 1 drop OD at 08:00 and 20:00 daily starting 2026-12-04, then starting 2026-12-05 instill 2 drops OD daily " + position;
+    const parsed = parseSig(source), before = JSON.stringify(parsed);
+    const options = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-05T00:00:00Z", timeZone: "UTC", limit: 3 };
+    for (const dosage of [parsed, parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(dosage, options)).toEqual(["2026-12-05T08:00:00+00:00", "2026-12-05T18:00:00+00:00", "2026-12-06T18:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+});

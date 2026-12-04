@@ -312,7 +312,7 @@ export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, 
 export function hasRecurringAdministrationSchedule(
   schedule: HpsgScheduleFeature | undefined, positionsRepeat = true
 ): boolean {
-  const datedPoint = (schedule?.boundsStart?.length === 10 || schedule?.calendarEvents?.length === 1) &&
+  const datedPoint = schedule?.calendarEvents?.length === 1 &&
     !schedule.openEndedStart && schedule.timeOfDay?.length === 1 &&
     !schedule.when?.length && !schedule.boundsEnd && schedule.duration === undefined &&
     schedule.durationMax === undefined && schedule.durationUnit === undefined;

@@ -456,6 +456,26 @@ function divideDoseRange(
   };
 }
 
+/** A divided preparation partitions its carrier, independently of runtime shape. */
+function dividedCarrierVolumes(quantity: HpsgDoseFeature["clinicalQuantity"], count: number) {
+  return {
+    ...(quantity?.rateNumerator ? { rateNumerator: {
+      ...quantity.rateNumerator, value: quantity.rateNumerator.value / count
+    } } : {}),
+    ...(quantity?.carrierVolume ? { carrierVolume: {
+      ...quantity.carrierVolume, value: quantity.carrierVolume.value / count
+    } } : {})
+  };
+}
+
+function dividedFrequency(schedule: HpsgScheduleFeature, count: number): HpsgScheduleFeature {
+  const frequencyWithinDay = schedule.periodUnit === FhirPeriodUnit.Day &&
+    schedule.period !== undefined && schedule.period > 1 && Number.isInteger(schedule.period) &&
+    (schedule.periodMax === undefined || schedule.periodMax === schedule.period);
+  return { ...schedule, frequency: count, timingCode: undefined,
+    ...(frequencyWithinDay ? { frequencyWithinDay: true as const } : {}) };
+}
+
 function mergeDose(
   left: HpsgDoseFeature | undefined,
   right: HpsgDoseFeature | undefined
@@ -553,9 +573,7 @@ function mergeDose(
         // A carrier preparation also divides its separate administered volume.
         // Its original total stays in numerator; an independent fixed flow-rate
         // numerator stays unchanged.
-        ...(clinicalQuantity.rateNumerator ? { rateNumerator: {
-          ...clinicalQuantity.rateNumerator, value: clinicalQuantity.rateNumerator.value / divisionCount
-        } } : {}),
+        ...dividedCarrierVolumes(clinicalQuantity, divisionCount),
         dividedDoseCount: divisionCount, projectedDose
       };
       if (!projectedDose) divisionCount = undefined;
@@ -564,9 +582,7 @@ function mergeDose(
       // its separate volume; an independent flow rate keeps its numerator.
       range = divideDoseRange(range, divisionCount);
       clinicalQuantity = { ...clinicalQuantity, dividedDoseCount: divisionCount,
-        ...(clinicalQuantity.rateNumerator ? { rateNumerator: {
-          ...clinicalQuantity.rateNumerator, value: clinicalQuantity.rateNumerator.value / divisionCount
-        } } : {}) };
+        ...dividedCarrierVolumes(clinicalQuantity, divisionCount) };
     }
   } else if (clinicalQuantity?.representation === "rate-quantity" && value !== undefined && unit) {
     // Independently supplied volume and rate are compatible arguments of one
@@ -959,17 +975,21 @@ export function unifySynsem(
   // and weight requirement; append only the already-selected schedule period.
   // Rates with a time denominator must never be divided here a second time.
   const quantity = dose?.clinicalQuantity;
-  if (dose?.divisionCount !== undefined &&
+  const hasDivisionPeriod = dose?.divisionCount !== undefined && schedule &&
+    (schedule.frequency ?? 1) === 1 && schedule.period !== undefined && schedule.periodUnit;
+  if (dose?.divisionCount !== undefined && quantity?.dividedDoseCount !== dose.divisionCount &&
       (!quantity || (quantity.representation === "dose" && quantity.status === "resolved" &&
         !quantity.denominators.some(term => term.dimension === "time"))) &&
       (dose.value !== undefined || dose.range !== undefined) && dose.unit &&
-      schedule && (schedule.frequency ?? 1) === 1 && schedule.period !== undefined && schedule.periodUnit) {
+      schedule && (hasDivisionPeriod || schedule.administrationDurationRange)) {
     const divisionCount = dose.divisionCount;
+    const periodTerms = hasDivisionPeriod ? [{
+      value: schedule.period!, unit: schedule.periodUnit!, dimension: "time" as const
+    }] : [];
+    const category = getUnitCategory(dose.unit);
+    const dimension: HpsgClinicalQuantityDimension = category === "other"
+      ? (dose.unit === "[iU]" ? "biologic-activity" : "administration-unit") : category;
     if (dose.value !== undefined) {
-      const category = getUnitCategory(dose.unit);
-      const dimension: HpsgClinicalQuantityDimension = category === "other"
-        ? (dose.unit === "[iU]" ? "biologic-activity" : "administration-unit")
-        : category;
       const projectedDose = { value: dose.value / dose.divisionCount, unit: dose.unit,
         ...(dose.comparator ? { comparator: dose.comparator } : {}) };
       dose = { ...dose, value: projectedDose.value, clinicalQuantity: {
@@ -977,28 +997,27 @@ export function unifySynsem(
         representation: "dose", status: "resolved",
         numerator: quantity?.numerator ?? { value: dose.value, unit: dose.unit, dimension,
           ...(dose.comparator ? { comparator: dose.comparator } : {}) },
-        denominators: [...(quantity?.denominators ?? []),
-          { value: schedule.period, unit: schedule.periodUnit, dimension: "time" }],
-        dailyTotal: true, dividedDoseCount: dose.divisionCount, projectedDose
+        denominators: [...(quantity?.denominators ?? []), ...periodTerms],
+        ...(hasDivisionPeriod ? { dailyTotal: true } : {}),
+        ...dividedCarrierVolumes(quantity, divisionCount),
+        dividedDoseCount: divisionCount, projectedDose
       } };
     } else if (dose.range) {
       // The projected range and recurrence own the completed division.
       // Consume its complement before a later independent rate can attach.
       dose = { ...dose, range: divideDoseRange(dose.range, divisionCount), divisionCount: undefined,
-        ...(quantity ? { clinicalQuantity: {
-          ...quantity, denominators: [...quantity.denominators,
-            { value: schedule.period, unit: schedule.periodUnit, dimension: "time" as const }],
-          dailyTotal: true, dividedDoseCount: divisionCount
+        ...(quantity || schedule.administrationDurationRange ? { clinicalQuantity: {
+          ...quantity, representation: "dose", status: "resolved",
+          numerator: quantity?.numerator ?? { range: dose.range, unit: dose.unit, dimension },
+          denominators: [...(quantity?.denominators ?? []), ...periodTerms],
+          ...(hasDivisionPeriod ? { dailyTotal: true } : {}),
+          ...dividedCarrierVolumes(quantity, divisionCount), dividedDoseCount: divisionCount
         } } : {})
       };
     }
     // A civil-day interval names treatment days; its divided total belongs
     // within each such day, not across the intervening untreated days.
-    const frequencyWithinDay = schedule.periodUnit === FhirPeriodUnit.Day &&
-      schedule.period > 1 && Number.isInteger(schedule.period) &&
-      (schedule.periodMax === undefined || schedule.periodMax === schedule.period);
-    schedule = { ...schedule, frequency: divisionCount, timingCode: undefined,
-      ...(frequencyWithinDay ? { frequencyWithinDay: true as const } : {}) };
+    if (hasDivisionPeriod) schedule = dividedFrequency(schedule, divisionCount);
   }
   // An independently owned rate may already have divided the separate dose.
   // Its count applies to the authored total's schedule, never the rate period.
@@ -1007,7 +1026,7 @@ export function unifySynsem(
       dose.clinicalQuantity.dividedDoseCount !== undefined &&
       (dose.clinicalQuantity.projectedDose || dose.range) && schedule &&
       (schedule.frequency ?? 1) === 1 && schedule.period !== undefined && schedule.periodUnit) {
-    schedule = { ...schedule, frequency: dose.clinicalQuantity.dividedDoseCount, timingCode: undefined };
+    schedule = dividedFrequency(schedule, dose.clinicalQuantity.dividedDoseCount);
   }
   // A divided total supplies its authored period. An independent rate
   // denominator belongs to the infusion and cannot create a recurrence.

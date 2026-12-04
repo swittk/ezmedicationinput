@@ -561,10 +561,11 @@ function weightQuantity(
   // As for fixed-time quantities, an unheaded period amount licenses an
   // explicit division. Unheaded one-day and 24-hour totals remain incomplete;
   // their original denominator still owns the projected division cadence.
+  const dailyPeriod = periodUnit === FhirPeriodUnit.Day && periodValue === 1 ||
+    periodUnit === FhirPeriodUnit.Hour && periodValue === 24;
   const periodTotal = Boolean(denominator &&
-    !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific);
-  const total = periodTotal && (periodUnit === FhirPeriodUnit.Day && periodValue === 1 ||
-    periodUnit === FhirPeriodUnit.Hour && periodValue === 24);
+    !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value, !dailyPeriod).rateSpecific);
+  const total = periodTotal && dailyPeriod;
 
   if (range) {
     if (!denominator || perDose) {
@@ -657,7 +658,8 @@ function rateRouteCode(context: HpsgClauseContext, index: number, before = false
 
 /** Shared lexical rate-head ownership, including a local route or AT marker. */
 export function clinicalRateHeadAt(
-  context: HpsgClauseContext, phraseStart: number, end: number, allowPrecedingDose = false, period = 1
+  context: HpsgClauseContext, phraseStart: number, end: number, allowPrecedingDose = false, period = 1,
+  routeIsRateHead = true
 ): { licensed: boolean; rateSpecific: boolean; marker: number | undefined } {
   const cueIndex = phraseStart - (context.tokens[phraseStart - 1]?.original === "," ? 2 : 1);
   const cue = context.tokens[cueIndex];
@@ -668,7 +670,7 @@ export function clinicalRateHeadAt(
   const maximum = MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[phraseStart])) ||
     cue && MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(cue));
   const markedRate = marker !== undefined || context.tokens[phraseStart].lower.startsWith("@") ||
-    !maximum && (rateRouteCode(context, cueIndex, true) === RouteCode["Intravenous route"] &&
+    routeIsRateHead && !maximum && (rateRouteCode(context, cueIndex, true) === RouteCode["Intravenous route"] &&
       (period <= 1 || allowPrecedingDose || !hasPrecedingMedicationAmount(context, phraseStart)) ||
       !maximumCountLeadAt(context, phraseStart) &&
         rateRouteCode(context, afterIndex) === RouteCode["Intravenous route"]);

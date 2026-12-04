@@ -31,7 +31,7 @@ import {
   attachedNumberUnitAt,
   doseComparatorNumberAt,
   doseRangeNumberAt,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS,
+  RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, INSTRUCTION_DURATION_UNITS,
   ACTION_SEQUENCE_MARKERS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -423,8 +423,9 @@ export function clinicalDurationAt(
 ): { value: number; maximum?: number; unit: FhirPeriodUnit; unitSurface: string;
   comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
   range?: CanonicalScheduleExpr["administrationDurationRange"]; end: number } | undefined {
-  const token = context.tokens[start];
+  let token = context.tokens[start];
   if (!token || !quantityTokenAvailable(context, start)) return undefined;
+  const pairedConnector = allowRange ? RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(token)) : undefined;
   // Runtime ranges select the same complete numeric daughter as medication
   // amounts. Denominators and limit periods continue to request a scalar.
   const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
@@ -440,6 +441,11 @@ export function clinicalDurationAt(
     return { value: ranged.range.low, maximum: ranged.range.high, unit, unitSurface,
       range: { low: { value: ranged.range.low, unit }, high: { value: ranged.range.high, unit } },
       end: unitIndex + 1 };
+  }
+  if (pairedConnector) {
+    start++;
+    token = context.tokens[start];
+    if (!token || !quantityTokenAvailable(context, start)) return undefined;
   }
   const qualified = token.kind === LexKind.Number ? undefined :
     doseComparatorNumberAt(context.tokens, start, context.limit ?? context.tokens.length, normalizeTokenLower(token), false);
@@ -476,7 +482,8 @@ export function clinicalDurationAt(
   // Compatible elapsed units share this range without changing either
   // authored endpoint; unrelated quantities retain their own constituents.
   if (allowRange && !qualified && quantityTokenAvailable(context, end) &&
-      RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end]))) {
+      (pairedConnector ? normalizeTokenLower(context.tokens[end]) === pairedConnector
+        : RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end])))) {
     const upper = clinicalDurationAt(context, end + 1);
     const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
     const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
@@ -486,7 +493,7 @@ export function clinicalDurationAt(
       return { value, maximum, unit, unitSurface,
         range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
   }
-  return { value, unit, unitSurface, comparator: qualified?.comparator, end };
+  return pairedConnector ? undefined : { value, unit, unitSurface, comparator: qualified?.comparator, end };
 }
 
 function maximumTokensAvailable(context: QuantityLexicalContext, start: number, span: number): Token[] | undefined {

@@ -141,8 +141,8 @@ export function dailyCodeFitsRecurrenceRange(
   if (repeat.frequencyMax === undefined && repeat.periodMax === undefined) return false;
   const seconds = repeat.periodUnit ? FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] : undefined;
   if (!seconds || repeat.period === undefined) return false;
-  const minimum = Math.max(repeat.frequency ?? 0, Math.ceil(daily * repeat.period * seconds / 86400));
-  const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency!,
+  const minimum = Math.max(repeat.frequency ?? 1, Math.ceil(daily * repeat.period * seconds / 86400));
+  const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency ?? 1,
     Math.floor(daily * (repeat.periodMax ?? repeat.period) * seconds / 86400));
   return minimum <= maximum;
 }

@@ -9530,3 +9530,105 @@ describe("typed count and interval ownership across fresh projections", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("review934 recurrence selection and finite count", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 3 };
+  it.each([[14, FhirPeriodUnit.Day, true], [2, FhirPeriodUnit.Week, true], [14, FhirPeriodUnit.Day, false]] as const)(
+    "spends the whole eligible period: %s %s weekday=%s", (period, periodUnit, weekday) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period, periodUnit, timeOfDay: ["09:00:00"],
+        ...(weekday ? { dayOfWeek: [FhirDayOfWeek.Monday] } : {}) } } };
+    for (const dosage of [row, { step: [{ component: [fresh(row)] }] }, importCanonicalCourse(row)]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-01-05", "2026-01-12", "2026-01-19"].map(day => day + "T09:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 14, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence).toMatchObject({ period, periodUnit });
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each([false, true])("resolves a coded range with frequency explicitly present=%s", explicit => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q4H" }] },
+        repeat: { ...(explicit ? { frequency: 1 } : {}), period: 2, periodMax: 4, periodUnit: FhirPeriodUnit.Hour } } };
+    for (const dosage of [row, { step: [{ component: [fresh(row)] }] }]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual(["00", "04", "08", "12"].map(hour => `2026-01-05T${hour}:00:00+00:00`));
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence?.frequency).toBe(explicit ? 1 : undefined);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+  const counted = (counts: Partial<NonNullable<NonNullable<FhirDosage["timing"]>["repeat"]>>): FhirDosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, ...counts } }
+  });
+  it.each(["_count", "_countMax"] as const)("retains unresolved %s without opening the finite recurrence", field => {
+    const row = counted({ [field]: unknown });
+    for (const dosage of [row, { step: [{ component: [fresh(row)] }] }, importCanonicalCourse(row)]) {
+      const before = JSON.stringify(dosage);
+      expect(() => nextDueDoses(dosage, query)).toThrow(expect.objectContaining({ code: "occurrence-count-unresolved" }));
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "occurrence-count-unresolved" }));
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it("retains ordinary open and numerically bounded recurrence controls", () => {
+    for (const counts of [{}, { count: 2, _count: unknown }, { countMax: 2, _count: unknown }]) {
+      const row = counted(counts), expected = "count" in counts || "countMax" in counts ? 2 : 7;
+      for (const dosage of [row, { step: [{ component: [fresh(row)] }] }]) {
+        expect(nextDueDoses(dosage, { ...query, limit: 7 })).toHaveLength(expected);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(expected);
+      }
+    }
+  });
+});
+
+
+describe("review934 selective target allocation", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  it.each(["2 g", "2-4 g"])("retains the whole %s amount without inventing its withheld share", amount => {
+    const source = "Apply " + amount + " to both knees daily; skip the left knee dose if the skin is irritated";
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    const course = parsed.meta.canonical.course!, members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    if (amount === "2 g") expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "g" });
+    else expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: 2, unit: "g" }, high: { value: 4, unit: "g" } });
+    expect(members[0].conditionAllocationUnresolved).toBe(true);
+    expect(members[0].predicate).toBeUndefined();
+    for (const dosage of [parsed, course, members[0], JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(dosage);
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d", evaluateCondition: () => false }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      const evaluations: { condition: unknown; at: string }[] = [];
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d",
+        evaluateCondition: (condition, at) => { evaluations.push({ condition, at }); return true; } }))
+        .toMatchObject({ totalUnits: amount === "2 g" ? 2 : 4, unit: "g" });
+      expect(evaluations).toContainEqual({ condition: members[0].conditionTarget?.condition,
+        at: "2027-01-01T08:00:00+00:00" });
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: (_condition, at) => at.startsWith("2027-01-01") }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => false }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(JSON.stringify(dosage)).toBe(saved);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+  it("retains explicit per-site amounts and an unconditional shared total", () => {
+    const independent = parsePublicSig("Apply 2 g to the left knee daily and 3 g to the right knee daily; skip the left knee dose if the skin is irritated");
+    for (const dosage of [independent, JSON.parse(JSON.stringify(independent.fhir)), JSON.parse(JSON.stringify(independent.fhirNext))]) {
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(5);
+      expect(calculateTotalUnits({ dosage, ...query, evaluateCondition: () => false, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+    const control = parsePublicSig("Apply 2 g to both knees daily");
+    expect(calculateTotalUnits({ dosage: control, ...query, durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit: "g" });
+  });
+});

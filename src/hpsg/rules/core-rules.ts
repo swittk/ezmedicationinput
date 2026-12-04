@@ -1555,6 +1555,10 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const unit = unitAfter(context, start + 1);
+    // A complete mixed duration owns its whole number; it cannot also be an
+    // omitted-unit dose beside a smaller offset starting at the fraction.
+    if (!unit && nextLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(nextLower) &&
+        eventOffsetQuantityAt(context, start)) return [];
     return [
       lexicalSign({
         type: "dose-sign",

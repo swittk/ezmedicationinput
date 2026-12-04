@@ -9144,3 +9144,83 @@ describe("metadata-only infusion denominator system", () => {
       expect(input).toEqual(saved);
     });
 });
+
+
+describe("review934 elapsed administration composition", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-05T00:00:00Z", timeZone: "UTC", limit: 3 };
+  it.each(["starting", "on"])("keeps the calendar meaning of an infusion %s a date", relation => {
+    const source = "Infuse 500 mL over 2 hours at 08:00 " + relation + " December 5, 2026";
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule?.count).toBe(relation === "on" ? 1 : undefined);
+    const expected = (relation === "on" ? [5] : [5, 6, 7]).map(day => `2026-12-0${day}T08:00:00+00:00`);
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(nextDueDoses(dosage, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: relation === "on" ? 500 : 1500, unit: "mL" });
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+  it.each(["", " daily"])("divides a ranged-runtime preparation and its carrier%s", cadence => {
+    const source = "Infuse 20 mg in 100 mL over 30 to 60 minutes" + cadence + " in 2 divided doses";
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(member.carrierVolume).toMatchObject({ value: 50, unit: "mL" });
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+        low: { value: 30, unit: "min" }, high: { value: 60, unit: "min" }
+      });
+      if (cadence) expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      else {
+        expect(member.schedule?.recurrence?.count).toBe(2);
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+      }
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+  it.each(["day", "24h"])("keeps a routed weight total per %s eligible for division", period => {
+    const source = `Give 10 mg/kg/${period} IV in 2 divided doses`, parsed = parsePublicSig(source);
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg/kg" });
+      expect(member.amounts?.[0].rate).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: period === "day" ? 1 : 24,
+        periodUnit: period === "day" ? "d" : "h" });
+    }
+    expect(parsed.meta.canonical.clauses[0].dose).toEqual(parsePublicSig(source.replace(" IV", "")).meta.canonical.clauses[0].dose);
+    const rate = parsePublicSig(source.replace("Give", "Infuse"));
+    expect(rate.meta.canonical.clauses[0].clinicalQuantity?.representation).toBe("rate-quantity");
+    expect(rate.fhir[0].doseAndRate?.[0].rateQuantity?.value).toBe(period === "day" ? 10 : 10 / 24);
+    expect(parsed.input).toBe(source);
+  });
+  it.each([
+    "Infuse 100 mL every other day in 2 divided doses at 30 mL/hr",
+    "Infuse 100 mL at 30 mL/hr every other day in 2 divided doses"
+  ])("keeps the divided rate on treatment days: %s", source => {
+    const parsed = parsePublicSig(source);
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+      frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(nextDueDoses(dosage, options)).toEqual([1, 3].flatMap(day => ["08:00", "20:00"]
+        .map(clock => `2027-01-0${day}T${clock}:00+00:00`)));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 200, unit: "mL" });
+    }
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.numerator).toMatchObject({ value: 30, unit: "mL" });
+  });
+  it.each(["between 30 minutes and 1 hour", "30 minutes to 1 hour"])("retains both duration daughters: %s", duration => {
+    const source = "Infuse 100 mL over " + duration, parsed = parsePublicSig(source);
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+        low: { value: 30, unit: "min" }, high: { value: 1, unit: "h" }
+      });
+      expect(member.schedule?.recurrence?.count).toBe(1);
+    }
+    expect(parsed.input).toBe(source);
+  });
+});

@@ -2090,3 +2090,18 @@ describe("registered activity across supplied codings", () => {
       .toMatchObject([{ relation: "after", offset: 60, activity: { text: expected } }]);
   });
 });
+
+
+describe("review934 complete mixed event offsets", () => {
+  it.each([["1 and a half hours", 90, "06:30"], ["1 hour", 60, "07:00"]] as const)(
+    "places the complete %s quantity before breakfast", (duration, offset, clock) => {
+    const source = "Take 1 tablet " + duration + " before breakfast", parsed = parsePublicSig(source);
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 1 };
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ when: ["ACM"], offset });
+    for (const dosage of [parsed, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))])
+      expect(nextDueDoses(dosage, options)).toEqual([`2027-01-01T${clock}:00+00:00`]);
+    expect(parsed.input).toBe(source);
+  });
+});
