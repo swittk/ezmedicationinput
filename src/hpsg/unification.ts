@@ -85,11 +85,20 @@ function mergeMethod(
   const leftClass = left.headClass ?? "administration";
   const rightClass = right.headClass ?? "administration";
   if (leftClass !== rightClass) return leftClass === "administration" ? left : right;
-  if (left.verb !== right.verb) return undefined;
+  if (left.verb !== right.verb) {
+    // A generic support head adds no competing administration method. The
+    // specific selected head owns the dose, including a later eligibility
+    // adjunct. Product-specialized heads and distinct specific methods keep
+    // their existing incompatibility.
+    if (left.supportVerb && !left.text && !right.supportVerb) return right;
+    if (right.supportVerb && !right.text && !left.supportVerb) return left;
+    return undefined;
+  }
   const preferred = (right.text?.length ?? 0) > (left.text?.length ?? 0) ? right : left;
   const other = preferred === left ? right : left;
   return {
     verb: left.verb,
+    supportVerb: left.supportVerb ?? right.supportVerb,
     headClass: leftClass,
     text: preferred.text ?? other.text,
     textElement: preferred.textElement ?? other.textElement,

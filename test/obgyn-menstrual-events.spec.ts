@@ -38,6 +38,32 @@ const graphs = (parsed: ReturnType<typeof parseSig>) => {
 };
 
 describe("scoped menstrual events", () => {
+  it("keeps the original primary dose under its later use-only eligibility", () => {
+    const source = "Take 2 tablets orally three times daily. ใช้เฉพาะวันที่มีประจำเดือนมามาก หยุดยาเมื่อเลือดประจำเดือนหยุด ห้ามรับประทานเกิน 5 วันต่อรอบเดือน.";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.method?.text).toBe("Take");
+    expect(clause.method?.coding?.code).toBe("738990001");
+    expect(clause.dose).toMatchObject({ value: 2, unit: "tab" });
+    expect(clause.schedule).toMatchObject({ frequency: 3, cycleDayConstraint: { maxTreatmentDays: 5 } });
+    expect(clause.clinicalAdjuncts?.condition).toMatchObject({ kind: "state", expected: true, finding: { code: "386692008" } });
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(course.stages[0].administrations[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/Take 2 tablets orally three times daily only if heavy menstrual bleeding/i);
+      expect(en).not.toMatch(/Take 2 tablets[.;]|[ก-๙]/iu);
+      expect(en).toMatch(/stop when menstruation ends/i);
+      expect(en).toContain("no more than 5 days per menstrual cycle");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it.each(holdSources)("links a scoped stop to a separate resumption: %s", source => {
     const parsed = parseSig(source);
     expect(parsed.meta.canonical.clauses).toHaveLength(1);

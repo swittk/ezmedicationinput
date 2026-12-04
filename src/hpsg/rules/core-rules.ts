@@ -358,6 +358,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           method: {
             verb,
             headClass,
+            supportVerb: methodDefinition.supportVerb ? true : undefined,
             coding: cloneMethodCoding(methodDefinition.administrationMethod)
           },
           route: route ? { code: route.code, text: route.text } : undefined

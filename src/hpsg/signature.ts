@@ -113,6 +113,8 @@ export interface HpsgConstruction {
 
 export interface HpsgMethodFeature {
   verb: string;
+  /** An unqualified registered support head admits a more specific method. */
+  supportVerb?: true;
   headClass?: "administration" | "procedure";
   text?: string;
   textElement?: FhirPrimitiveElement;
