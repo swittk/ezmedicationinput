@@ -39,7 +39,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
@@ -640,20 +640,19 @@ function qualifiedSiteArgumentFromParts(
       };
     }
 
-    const relativeEn = realizeBodySiteRestriction(restriction, "en");
-    const relativeTh = realizeBodySiteRestriction(restriction, "th");
-    const baseEn = localizedValue(base.i18n, "en") ?? base.normalized ?? base.text;
-    const baseTh = localizedValue(base.i18n, "th") ?? base.text;
-    const en = relativeEn ? joinLocalizedTokens("en", [baseEn, relativeEn]) : undefined;
-    const th = relativeTh ? joinLocalizedTokens("th", [baseTh, relativeTh]) : undefined;
+    const i18n: Record<string, string> = {};
+    const sourceLocale = baseLanguageTag(inferMedicationLocale(base.text, "en")) ?? "en";
+    for (const adapter of registeredInstructionActionLocaleAdapters()) {
+      const locale = adapter.locale;
+      const relative = realizeBodySiteRestriction(restriction, locale);
+      const baseText = localizedValue(base.i18n, locale) ?? (locale === sourceLocale ? base.text : undefined);
+      if (relative && baseText) i18n[locale] = joinLocalizedTokens(locale, [baseText, relative]);
+    }
     return {
       role: AdviceArgumentRole.Site,
       text,
-      normalized: en ?? text,
-      i18n: {
-        ...(en ? { en } : {}),
-        ...(th ? { th } : {})
-      }
+      normalized: i18n.en ?? text,
+      i18n
     };
   }
   return undefined;

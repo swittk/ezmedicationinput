@@ -479,7 +479,13 @@ export function resolveBodySiteSpatialTargetText(
   // A translation labels its own selected primitive, never a different
   // independently authored target or a coding-conflicting source label.
   const selectedConcept = resolved === conceptText &&
-    (targetText === conceptText || targetOrCoding === undefined);
+    (targetText === conceptText || targetOrCoding === undefined) ||
+    targetText === undefined && conceptText === undefined &&
+      (relation.targetCoding === undefined || !relation.targetCoding.display &&
+        relation.targetConcept?.coding?.some(coding => coding.code !== undefined &&
+          coding.code === relation.targetCoding?.code &&
+          codingSystemWithSnomedDefault(coding) === codingSystemWithSnomedDefault(relation.targetCoding) &&
+          coding.version === (relation.targetCoding as FhirCoding | undefined)?.version));
   if (locale && (resolved === targetText || selectedConcept)) {
     const translated = (resolved === targetText && targetText === relation.targetText
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??

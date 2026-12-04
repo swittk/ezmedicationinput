@@ -138,8 +138,8 @@ export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
 export function hasRegisteredAdviceWording(locale: string,
   hook?: "realize" | "realizeModality" | "siteArgument" | "joinArguments" | "finalize"): boolean {
   const adapter = getAdviceLocaleAdapter(locale);
-  const stock = STOCK_WORDING_ADAPTERS.get(adapter.locale);
-  return !stock || (hook ? adapter[hook] !== stock[hook] :
+  const stock = STOCK_WORDING_ADAPTERS.get(adapter.locale) ?? STOCK_WORDING_ADAPTERS.get("en")!;
+  return (hook ? adapter[hook] !== stock[hook] :
     adapter.realize !== stock.realize || adapter.realizeModality !== stock.realizeModality ||
     adapter.siteArgument !== stock.siteArgument || adapter.joinArguments !== stock.joinArguments ||
     adapter.finalize !== stock.finalize);

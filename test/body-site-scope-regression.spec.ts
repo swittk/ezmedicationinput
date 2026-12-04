@@ -1,8 +1,11 @@
+import { realizeInstructionAction } from "../src/instruction-graph";
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, hasRegisteredAdviceWording } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import {
   parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, evaluateMedicationCondition,
-  getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter
+  getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
+  parseInstructionActions, AdviceArgumentRole
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { buildBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
@@ -247,6 +250,98 @@ describe("authored metric total under selective anatomical withholding", () => {
         evaluateMedicationCondition(condition, { dizzy: true });
       expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }))
         .toMatchObject({ totalUnits: 3, unit: "g" });
+    }
+  });
+});
+
+
+describe("EC independent spatial target facts", () => {
+  it.each(["left eye", "right eye"])("keeps a display-only %s reason location distinct or deduplicated", reasonTarget => {
+    const relation = (display: string) => ({
+      relationText: "around", targetConcept: { coding: [{ display }] }
+    });
+    const row = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      site: { extension: [buildBodySiteSpatialRelationExtension(relation("left eye"))!] },
+      asNeededBoolean: true, asNeededFor: [{
+        text: "pain", coding: [{ system: snomed, code: "22253000" }],
+        extension: [buildBodySiteSpatialRelationExtension(relation(reasonTarget))!]
+      }]
+    };
+    const before = fresh(row), course = importCanonicalCourse(row), projected = projectCanonicalCourse(course);
+    expect(sameBodySiteSpatialRelation(relation("left eye"), relation(reasonTarget), resolveBodySiteSpatialTargetText))
+      .toBe(reasonTarget === "left eye");
+    for (const input of [row, course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("left eye");
+      if (reasonTarget === "right eye") expect(text).toContain("right eye");
+      else expect(text.split("left eye")).toHaveLength(2);
+    }
+    expect(projected.fhir[0].site).toEqual(row.site);
+    expect(projected.fhir[0].asNeededFor).toEqual(row.asNeededFor);
+    expect(row).toEqual(before);
+  });
+  it("uses an annotation-only target translation only for its selected concept", () => {
+    const coding = { system: snomed, code: "8205005" };
+    const targetConcept = { coding: [coding],
+      _text: buildTranslationPrimitiveElement({ th: "ข้อมือของคนไข้" }) };
+    const relation = { relationText: "around", targetCoding: coding, targetConcept };
+    expect(resolveBodySiteSpatialTargetText(relation, "th")).toBe("ข้อมือของคนไข้");
+    expect(resolveBodySiteSpatialTargetText({ ...relation, targetText: "left wrist" }, "th"))
+      .toBe("left wrist");
+    expect(resolveBodySiteSpatialTargetText({ ...relation,
+      targetCoding: { ...coding, display: "selected wrist" } }, "th")).toBe("selected wrist");
+    expect(resolveBodySiteSpatialTargetText({ ...relation,
+      targetCoding: { system: snomed, code: "22335008" } }, "th")).not.toBe("ข้อมือของคนไข้");
+    const row = { site: { extension: [buildBodySiteSpatialRelationExtension(relation)!] } };
+    const before = fresh(row), course = importCanonicalCourse(row), projected = projectCanonicalCourse(course);
+    for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const spatial = importCanonicalCourse(input).stages[0].administrations[0].siteSpatialRelation!;
+      expect(resolveBodySiteSpatialTargetText(spatial, "th")).toBe("ข้อมือของคนไข้");
+      expect(spatial.targetConcept?.text).toBeUndefined();
+    }
+    expect(projected.fhir[0].site).toEqual(row.site);
+    expect(row).toEqual(before);
+  });
+});
+
+
+describe("EC existing registered provider capabilities", () => {
+  it("offers the selected site restriction to a complete registered provider", () => {
+    const locale = "qsr", original = getInstructionActionLocaleAdapter(locale);
+    const source = "Apply 1 g to skin where itchy";
+    const options = { siteCodeMap: { skin: { coding: { system: snomed, code: "39937001" },
+      i18n: { en: "skin", [locale]: "PROVIDER-SKIN" } } } };
+    const parseSite = () => parseInstructionActions(source, 0, options).flatMap(frame => frame.args)
+      .find(arg => arg.role === AdviceArgumentRole.Site)!;
+    try {
+      registerInstructionActionLocaleAdapter({ ...original, locale,
+        bodySiteRestriction: () => "PROVIDER-RESTRICTION" });
+      const site = parseSite();
+      expect(site.text).toContain("skin where itchy");
+      expect(site.i18n?.[locale]).toBe("PROVIDER-SKIN PROVIDER-RESTRICTION");
+      registerInstructionActionLocaleAdapter({ ...original, locale, bodySiteRestriction: () => undefined });
+      expect(parseSite().i18n?.[locale]).toBeUndefined();
+      expect(parseSite().text).toContain("skin where itchy");
+    } finally { registerInstructionActionLocaleAdapter({ ...original, locale }); }
+  });
+  it("keeps action defaults for recognition-only registration and honors actual advice wording", () => {
+    const locale = "qmd", advice = getAdviceLocaleAdapter(locale), action = getInstructionActionLocaleAdapter(locale);
+    const frame = parseInstructionActions("May touch the affected area")[0];
+    try {
+      registerInstructionActionLocaleAdapter({ ...action, locale,
+        applyPositiveModality(text, _frame, modalityText) {
+          return (modalityText ?? "PROVIDER-DEFAULT") + " " + text;
+        } });
+      registerAdviceLocaleAdapter({ ...advice, locale, referentIdentity: text => text.toLowerCase() });
+      expect(hasRegisteredAdviceWording(locale)).toBe(false);
+      expect(realizeInstructionAction(frame, locale)).toContain("PROVIDER-DEFAULT");
+      registerAdviceLocaleAdapter({ ...advice, locale, realizeModality: () => "ADVICE-OVERRIDE" });
+      expect(hasRegisteredAdviceWording(locale, "realizeModality")).toBe(true);
+      expect(realizeInstructionAction(frame, locale)).toContain("ADVICE-OVERRIDE");
+    } finally {
+      registerAdviceLocaleAdapter({ ...advice, locale });
+      registerInstructionActionLocaleAdapter({ ...action, locale });
     }
   });
 });

@@ -935,7 +935,7 @@ export interface EzDosage extends Omit<FhirDosage, "doseAndRate"> {
   /** FHIR R6 Dosage.safety, alongside the R5 maximum fields. */
   safety?: FhirR6DosageSafety;
   /** FHIR R6 Dosage.site.reference, while site remains R5 CodeableConcept. */
-  siteReference?: FhirCodeableReference["reference"];
+  siteReference?: FhirR6Reference;
   /** EZMED-specific dates omitted from a repeating schedule; not an HL7 core field. */
   excludedDates?: string[];
 }

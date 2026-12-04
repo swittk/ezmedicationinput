@@ -18,7 +18,7 @@ import {
   importCanonicalCourse, projectCanonicalCourse, formatCanonicalCourse,
   nextDueDoses, calculateTotalUnits, MedicationQuantityCalculationError, getEmaQuantityComparator,
   EMA_QUANTITY_COMPARATOR_EXTENSION_URL, EMA_QUANTITY_OPERATOR_SYSTEM,
-  toDosageDetails, toFhirR5Dosages, toEzDosages, fromDosageDetails,
+  toDosageDetails, toFhirR5Dosages, toEzDosages, fromDosageDetails, projectEditableR5Course,
   getBodySiteText, getBodySiteCode, getBodySiteCodeAsync, buildBodySiteAdministrationTargetCountExtension, evaluateMedicationCondition, setDosageCondition, getDosageCondition,
   type FormatOptions, type FhirR6DoseLimit, type FhirR6Extension, type FhirR6DosageInstruction, type FhirR6Dosage, type FhirDosage, type FhirExtension, type EzDosage, type MedicationCondition,
   EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation, AdviceArgumentRole, AdviceForce, AdvicePolarity, type CanonicalInstructionGraph, parseInstructionActions, realizeInstructionGraph, cloneBodySiteSpatialRelation
@@ -11116,6 +11116,99 @@ describe("EC review explicit unknown frequency", () => {
     const expected = ["2026-12-01", "2026-12-02", "2026-12-03"].flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
     expect(nextDueDoses(input, options)).toEqual(expected);
     expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+
+describe("EC independent measurement and restriction facts", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] };
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T09:00:00Z", timeZone: "UTC", limit: 1 };
+  it.each(["text", "coding"] as const)("keeps the observation %s ahead of posture details", labelKind => {
+    const label = "Systolic blood pressure";
+    const condition = {
+      code: labelKind === "text" ? { text: label } : { coding: [{ system: "urn:clinic:observation", code: "sbp", display: label }] },
+      details: { coding: [{ system: "http://snomed.info/sct", code: "10904000", display: "Standing" }] },
+      operation: "gt" as const, valueQuantity: { value: 160, unit: "mmHg" }
+    };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ condition: [condition],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: daily }
+    }] }] };
+    const before = fresh(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+    for (const value of [input, importCanonicalCourse(input), fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const predicate = importCanonicalCourse(value).stages[0].administrations[0].predicate!;
+      expect(predicate).toMatchObject({ kind: "measurement", name: label, text: label, value: 160 });
+      expect(evaluateMedicationCondition(predicate, { [label]: 170 })).toBe(true);
+      expect(evaluateMedicationCondition(predicate, { [label]: 160 })).toBe(false);
+      expect(nextDueDoses(value, { ...query, evaluateCondition: p => evaluateMedicationCondition(p, { [label]: 170 }) }))
+        .toEqual(["2027-01-01T09:00:00+00:00"]);
+      expect(nextDueDoses(value, { ...query, evaluateCondition: p => evaluateMedicationCondition(p, { [label]: 160 }) }))
+        .toEqual([]);
+      expect(courseToR6(importCanonicalCourse(value)).step[0].component[0].condition).toEqual([condition]);
+    }
+    expect(input).toEqual(before);
+  });
+  it("keeps problem details as the state name", () => {
+    const condition = { code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+      details: { coding: [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain" }] },
+      operation: "eq" as const, valueBoolean: true };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ condition: [condition] }] }] };
+    for (const value of [input, fresh(toFhirR5Dosages(input))]) {
+      const predicate = importCanonicalCourse(value).stages[0].administrations[0].predicate!;
+      expect(predicate).toMatchObject({ kind: "state", name: "Pain", expected: true });
+      expect(evaluateMedicationCondition(predicate, { Pain: true })).toBe(true);
+      expect(courseToR6(importCanonicalCourse(value)).step[0].component[0].condition).toEqual([condition]);
+    }
+  });
+  it.each([undefined, "where the skin is red"])("serializes only authored restriction source %s", sourceText => {
+    const extension: FhirExtension = { url: BODY_SITE_RESTRICTION_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "where" }, { url: "predicateText", valueString: "the skin is red" },
+      ...(sourceText === undefined ? [] : [{ url: "sourceText", valueString: sourceText }])
+    ] };
+    const input: FhirDosage = { site: { text: "skin", extension: [extension] } }, before = fresh(input);
+    const projected = canonicalToFhir(canonicalFromFhir(input));
+    const restriction = projected.site!.extension!.find(value => value.url === BODY_SITE_RESTRICTION_EXTENSION_URL)!;
+    expect(restriction.extension).toContainEqual({ url: "predicateText", valueString: "the skin is red" });
+    if (sourceText === undefined) expect(restriction.extension?.some(field => field.url === "sourceText")).toBe(false);
+    else expect(restriction.extension).toContainEqual({ url: "sourceText", valueString: sourceText });
+    expect(input).toEqual(before);
+  });
+});
+
+
+describe("EC supplied R6 annotation contracts", () => {
+  it("lifts the R6 site Reference without changing its native quantity annotation", () => {
+    const reference: NonNullable<EzDosage["siteReference"]> = {
+      reference: "BodyStructure/left-knee",
+      extension: [{ url: "urn:clinic:reference-quantity", valueQuantity: { value: 2, comparator: "~" } }]
+    };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ site: { reference } }] }] };
+    const before = JSON.stringify(input), lifted = projectEditableR5Course(input).dosages;
+    expect(lifted[0].siteReference).toEqual(reference);
+    expect(toFhirR5Dosages(input)[0]).not.toHaveProperty("siteReference");
+    expect(toDosageDetails(JSON.parse(JSON.stringify(lifted))).step[0].component[0].site?.reference)
+      .toEqual(reference);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it.each([undefined, "swimming with a flotation aid"])("keeps supplied activity translation beside authored text %s", authored => {
+    const activity = { ...(authored ? { text: authored } : {}), coding: [{
+      system: "http://snomed.info/sct", code: "20461001",
+      _display: mergeTranslationPrimitiveElement(undefined, { th: "ว่ายน้ำตามโปรแกรม" })
+    }] };
+    const marker: FhirExtension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "after" }, { url: "activity", valueCodeableConcept: activity }
+    ] };
+    const input: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      timing: { repeat: { extension: [marker] } } };
+    const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+    for (const view of [input, importCanonicalCourse(input), JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const preview = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(authored ?? "ว่ายน้ำตามโปรแกรม");
+      if (authored) expect(preview).not.toContain("ว่ายน้ำตามโปรแกรม");
+    }
+    expect(projected.fhir[0].timing?.repeat?.extension).toContainEqual(marker);
     expect(JSON.stringify(input)).toBe(before);
   });
 });

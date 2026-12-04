@@ -881,7 +881,7 @@ function buildBodySiteRestrictionExtensions(
     url: BODY_SITE_RESTRICTION_EXTENSION_URL,
     extension: [
       { url: "relation", valueCode: restriction.relation },
-      { url: "sourceText", valueString: restriction.sourceText },
+      ...(restriction.sourceText ? [{ url: "sourceText", valueString: restriction.sourceText }] : []),
       { url: "predicateText", valueString: restriction.predicate.text },
       { url: "predicateForm", valueCode: restriction.predicate.form },
       ...(restriction.predicate.lemma
@@ -1131,7 +1131,10 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
       }
     }
     if ((relation !== "before" && relation !== "after") || !text) continue;
-    const i18n = getPrimitiveTranslations(activityConcept?._text) ?? {};
+    const i18n = {
+      ...(activityConcept?.text === undefined ? getPrimitiveTranslations(coding?._display) : undefined),
+      ...getPrimitiveTranslations(activityConcept?._text)
+    };
     result.push({
       relation,
       activity: {

@@ -91,6 +91,11 @@ function sameSpatialCoding(left: FhirCoding | undefined, right: FhirCoding | und
     system === codingSystemWithSnomedDefault(right) && left.version === right.version;
 }
 
+function spatialTargetLabel(relation: BodySiteSpatialRelation): string | undefined {
+  return relation.targetConcept?.text ?? relation.targetCoding?.display ??
+    relation.targetConcept?.coding?.find(coding => coding.display)?.display;
+}
+
 /** Exact typed relation equality shared by unification and realization.
  * Coding display/translation annotations do not change the relation; authored
  * relation, target and source text still have to agree completely. Rendering
@@ -105,8 +110,10 @@ export function sameBodySiteSpatialRelation(
     (left.targetText ?? "") === (right.targetText ?? "") &&
     sameSpatialCoding(left.targetCoding, right.targetCoding) &&
     (left.sourceText ?? "") === (right.sourceText ?? "") &&
-    (left.targetConcept?.text === right.targetConcept?.text ||
-      resolveTarget !== undefined && resolveTarget(left) === resolveTarget(right));
+    (left.targetConcept?.text !== undefined && left.targetConcept.text === right.targetConcept?.text ||
+      (resolveTarget !== undefined
+        ? resolveTarget(left) === resolveTarget(right)
+        : spatialTargetLabel(left) === spatialTargetLabel(right)));
 }
 
 export function cloneBodySiteSpatialRelation(
