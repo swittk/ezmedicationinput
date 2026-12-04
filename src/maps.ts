@@ -1664,6 +1664,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
+      names: ["vaginal opening", "vaginal introitus", "introitus of vagina", "ปากช่องคลอด", "บริเวณปากช่องคลอด"],
+      definition: {
+        coding: { code: "181446000", display: "Entire introitus of vagina" },
+        text: "vaginal opening",
+        i18n: { th: "ปากช่องคลอด" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
       names: ["vagina", "vaginal", "ช่องคลอด", "บริเวณช่องคลอด"],
       definition: {
         coding: { code: "76784001", display: "Vagina" },

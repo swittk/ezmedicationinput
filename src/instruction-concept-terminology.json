@@ -1912,6 +1912,61 @@
           "text": "abnormally heavy"
         }
       ]
+    },
+    {
+      "code": "vaginal-applicator",
+      "role": "object",
+      "display": "vaginal applicator",
+      "i18n": {
+        "th": "กระบอกสอดยา"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "336660008",
+        "display": "Vaginal applicator (physical object)"
+      },
+      "aliases": [
+        "vaginal applicator",
+        "vaginal applicators",
+        "กระบอกสอดยา",
+        "อุปกรณ์สอดยาทางช่องคลอด"
+      ]
+    },
+    {
+      "code": "latex-condom-deterioration",
+      "role": "object",
+      "display": "deterioration of latex condoms",
+      "i18n": {
+        "th": "การเสื่อมสภาพของถุงยางอนามัยชนิดลาเท็กซ์"
+      },
+      "aliases": [
+        "deterioration of latex condoms",
+        "latex condom deterioration",
+        "latex condoms to deteriorate",
+        "latex condoms deteriorate",
+        "ถุงยางอนามัยชนิดลาเท็กซ์เสื่อมสภาพ",
+        "ถุงยางอนามัยแบบลาเท็กซ์เสื่อมสภาพ"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "deterioration",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "390772001",
+            "display": "Deterioration of status (qualifier value)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "latex condom",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "706507009",
+            "display": "Latex condom (physical object)"
+          }
+        }
+      ]
     }
   ]
 }

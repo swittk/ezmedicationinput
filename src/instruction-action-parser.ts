@@ -2138,10 +2138,16 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
   let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
-    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail &&
-    relationHasGrammarFeature(c.relation, "timeComplement")
-      ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
-        argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail
+      ? relationHasGrammarFeature(c.relation, "timeComplement")
+        ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
+          argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+        // A temporal event nominal remains an Activity; it never becomes an
+        // executable clock or steals its governor's preceding object.
+        : relationHasSemanticClass(c.relation, "temporal") &&
+            relationHasGrammarFeature(c.relation, "activityFallback")
+          ? knownTemporalActivity(parts, relIndex + 1, c.relationTargetEnd, input, options)
+          : undefined
       : undefined;
   if (localTime?.role === AdviceArgumentRole.Time &&
       weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
@@ -3400,6 +3406,10 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
 
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
 
+const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
+  ACTION_DIRECTIVE_PREFIXES.filter(prefix => prefix.modality).map(prefix => prefix.parts[0])
+);
+
 /** A nominal governor does not turn an objectless relational complement
  * into a separate imperative merely because its noun also names an action. */
 function actionCandidateIsNominalComplement(
@@ -3438,7 +3448,11 @@ function prefixedActionAt(
   coordinated = false
 ): ActionDirectiveSelection | undefined {
   let unresolved: ActionDirectiveSelection | undefined;
-  const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
+  // The selected product can be the subject of a following modal effect.
+  // Check its registered identity only beside an existing directive prefix.
+  const productSubject = ACTION_MODAL_DIRECTIVE_LEADS.has(key(parts[index + 1])) &&
+    resolveMedicationInstructionConcept(key(parts[index]), options)?.code === "product";
+  const prefixStart = productSubject || ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
     ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
   for (const prefix of prefixes) {
@@ -3459,6 +3473,7 @@ function prefixedActionAt(
         unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
       continue;
     }
+    if (productSubject && (!prefix.modality || match.definition.semanticClass !== "effect")) continue;
     const nominalGovernor = actionMatchAt(parts, prefixStart, options);
     if (nominalGovernor?.length === prefix.parts.length &&
         actionCandidateIsNominalComplement(parts, actionIndex, nominalGovernor.definition, options)) continue;
