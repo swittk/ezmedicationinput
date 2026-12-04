@@ -22,6 +22,7 @@ import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } f
 import { AdviceForce } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
+import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
@@ -216,8 +217,26 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     Number.isFinite(cycle.value) &&
     cycle.value > 0 &&
     Boolean(unit);
+  // A single ordinary active interval followed by the next cycle has a
+  // medication-free tail. Keep uncertain/dated/member-relative starts in
+  // their existing window renderer instead of inventing a nominal pause.
+  const stage = course.stages.length === 1 ? course.stages[0] : undefined;
+  const member = stage?.administrations.length === 1 ? stage.administrations[0] : undefined;
+  const recurrence = member?.schedule?.recurrence;
+  const active = recurrence?.courseLength;
+  const cycleDays = exact && !course.cycleCountUnresolved ? exactCourseDays(cycle) : undefined;
+  const activeDays = active ? exactCourseDays(active) : undefined;
+  const pause = cycleDays !== undefined && activeDays !== undefined &&
+    activeDays > 0 && cycleDays > activeDays &&
+    (course.cycleCount === undefined || course.cycleCount > 1) &&
+    stage && !stage.start && !stage.end && stage.count === undefined && !stage.countUnresolved &&
+    member && !member.choice && !member.phaseStart && !member.phaseEnd &&
+    !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
+    !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
+    !recurrence?.calendarWindow && !recurrence?.courseLengthRange
+    ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
-    exact && !course.cycleCountUnresolved, course.cycleCount);
+    exact && !course.cycleCountUnresolved, course.cycleCount, pause);
   return unresolved ? repetition + " " + unresolved : repetition;
 }
 
@@ -1160,7 +1179,7 @@ function formatStageScope(
   rendered: string, oneOrCourse: CanonicalCourse, index: number,
   window: ReturnType<typeof previewCourseWindows>["windows"][number],
   style: "short" | "long", environment: CourseFormatEnvironment,
-  cycleStart: string | undefined, customFormatter: boolean
+  cycleStart: string | undefined, customFormatter: boolean, contextualSequence = false
 ): string {
   const words = environment.words;
   const step = oneOrCourse.stages[index];
@@ -1175,7 +1194,7 @@ function formatStageScope(
     ? oneOrCourse.stages[index - 1] : undefined;
   const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
     ? treatmentStepOffsetQuantity(previous.end) : undefined;
-  if (step.start || displayEnd || index > 0) {
+  if (step.start || displayEnd || index > 0 && !contextualSequence) {
     const reversedWindow = startAnchor === endAnchor &&
       startDays !== undefined && endDays !== undefined && endDays <= startDays;
     if (
@@ -1257,7 +1276,7 @@ function formatStageScope(
   // A successor can finish this stage before any open-ended continuation.
   // Show the known origin as a point; do not invent an end that could
   // contradict the member's earlier duration/count completion.
-  if (!displayEnd && index + 1 < oneOrCourse.stages.length &&
+  if (!contextualSequence && !displayEnd && index + 1 < oneOrCourse.stages.length &&
       (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
     const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
       : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
@@ -1428,8 +1447,15 @@ export function formatCanonicalCourse(
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
+  // In an ordinary sequence the transition already states phase order.
+  // Standalone policies and explicit windows retain their complete headings.
+  const contextualSequence = Boolean(words.sequentialPhase && !customFormatter &&
+    options?.separator === undefined && oneOrCourse.stages.length > 1 &&
+    !hasTimedStages && !groups.size && !oneOrCourse.cycleInterval &&
+    oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
+    let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
     const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
@@ -1443,6 +1469,9 @@ export function formatCanonicalCourse(
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
           ? undefined : stageSharedLabels?.get(groupId);
         const clause = compiled?.get(component) ?? clauseForAdministration(component, options);
+        if (contextualSequence && generatedPrimary)
+          generatedPrimary = Boolean(clause.dose && !clause.instructionGraph && !clause.patientInstruction &&
+            (!clause.method || resolveMedicationInstructionActionForMethod(clause.method, options)));
         const nativeDefault = (style: "short" | "long"): string => {
           const repeat = component.schedule?.recurrence;
           const hasOffsets = repeat?.startOffset !== undefined || repeat?.endOffset !== undefined;
@@ -1714,8 +1743,10 @@ export function formatCanonicalCourse(
       customFormatter,
       environment.localization
     );
-    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment, cycleStart, customFormatter);
-    if (scoped) stages.push(scoped);
+    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
+      cycleStart, customFormatter, contextualSequence);
+    if (scoped) stages.push(contextualSequence && stages.length
+      ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }
   const pauseText = (pause: { start: number; end: number }, anchor: CanonicalBoundary["anchor"] | undefined): string =>
     anchor === "treatment-day-start"
@@ -1739,7 +1770,7 @@ export function formatCanonicalCourse(
   }
   const repetition = formatCourseRepetition(oneOrCourse, words);
   if (repetition) stages.push(repetition);
-  const rendered = [...sharedPreambles, stages.join(options?.separator ??
+  const rendered = [...sharedPreambles, stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety

@@ -24,6 +24,7 @@ const UNITS: Readonly<Record<string, string>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
+  pulse: "ชีพจร", ชีพจร: "ชีพจร",
 };
 export const THAI_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations) => translations?.th ?? fallback,
@@ -53,6 +54,10 @@ export const THAI_COURSE: CourseLanguage = {
   exceptWeekdays: "ยกเว้น",
   choicePrefix: "เลือกอย่างใดอย่างหนึ่ง: ",
   stageSeparator: " จากนั้น ",
+  sequentialPhase(text, style) {
+    return style === "long" && this.stageSeparator === " จากนั้น "
+      ? " จากนั้น" + text : this.stageSeparator + text;
+  },
   doseLabel: "ขนาดยาต่อครั้ง: ",
   applicationSites: (count) => "รวม " + count + " จุด",
   amountRoleLabel: (kind, role, sourceRole) => {
@@ -118,12 +123,13 @@ export const THAI_COURSE: CourseLanguage = {
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
   phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,
   repeatCount: (count) => `จำนวน ${count} รอบ`,
-  repeatCycle: (interval, exact, count) => {
+  repeatCycle: (interval, exact, count, pause) => {
     if (count === 1) return exact ? `ใช้แผนการใช้ยานี้รวม 1 รอบ (ระยะรอบการใช้ยา: ${interval}).`
       : `รวม 1 รอบ; ระยะรอบการใช้ยา: ${interval}.`;
     const iterations = count === undefined ? "" : ` รวม ${count} รอบ (นับรวมรอบแรก)`;
     return exact
-      ? `ทำซ้ำแผนการใช้ยานี้ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
+      ? pause ? `จากนั้นเว้นยา ${pause} แล้วทำซ้ำทุก ${interval}${iterations}.`
+        : `ทำซ้ำแผนการใช้ยานี้ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
       : `ระยะรอบการใช้ยา: ${interval}${iterations}.`;
   },
 };

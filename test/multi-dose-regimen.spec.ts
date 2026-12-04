@@ -1,5 +1,6 @@
 import type { SigFormatContext } from "../src/i18n";
 import { parseAdditionalInstructions } from "../src/advice";
+import { getQuantityDurationUnit } from "../src/unit-lexicon";
 import { getTimingClocks } from "../src/fhir";
 import { describe, expect, it } from "vitest";
 import conditionBridgeDefinition from "../fhir/r5/medication-conditional-dose.json";
@@ -17,6 +18,7 @@ import {
   parseSig as parseProductionSig
 } from "../src/index";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
+import { corpus as obgynOriginalCorpus } from "./obgyn-original-corpus.fixture";
 import { AdviceArgumentRole, FhirDosage } from "../src/types";
 import { getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
 import { getCourseCycleCount } from "../src/dosage-course";
@@ -847,7 +849,17 @@ describe("established explicit-duration Parkinson phase controls", () => {
     {
       input: "Take 2 tablets three times daily for 7 days, then 1 tablet three times daily for 7 days, then half tablet three times daily for 7 days.",
       locale: undefined,
-      doses: [2, 1, 0.5], frequencies: [3, 3, 3], durations: [7, 7, 7], codes: ["d", "d", "d"]
+      doses: [2, 1, 0.5], frequencies: [3, 3, 3], durations: [7, 7, 7], codes: ["d", "d", "d"],
+      expected: {
+        en: {
+          short: "2 tab PO TID x7d then 1 tab PO TID x7d then 0.5 tab PO TID x7d",
+          long: "Take 2 tablets orally three times daily for 7 days. Then take 1 tablet orally three times daily for 7 days. Then take 0.5 tablets orally three times daily for 7 days."
+        },
+        th: {
+          short: "2 เม็ด PO วันละ 3 ครั้ง x7d จากนั้น 1 เม็ด PO วันละ 3 ครั้ง x7d จากนั้น 0.5 เม็ด PO วันละ 3 ครั้ง x7d",
+          long: "รับประทานครั้งละ 2 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 0.5 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน."
+        }
+      }
     },
     {
       input: "Take 1 tablet four times daily at 07:00, 11:00, 15:00 and 19:00 for 2 weeks, then take 1 tablet three times daily at 07:00, 13:00 and 19:00.",
@@ -857,7 +869,17 @@ describe("established explicit-duration Parkinson phase controls", () => {
     {
       input: "กินครึ่งเม็ดวันละสองครั้ง 7 วัน แล้วเพิ่มเป็น 1 เม็ดวันละสองครั้งอีก 7 วัน",
       locale: "th" as const,
-      doses: [0.5, 1], frequencies: [2, 2], durations: [7, 7], codes: ["d", "d"]
+      doses: [0.5, 1], frequencies: [2, 2], durations: [7, 7], codes: ["d", "d"],
+      expected: {
+        en: {
+          short: "0.5 tab PO BID x7d then 1 tab PO BID x7d",
+          long: "Take 0.5 tablets orally twice daily for 7 days. Then take 1 tablet orally twice daily for 7 days."
+        },
+        th: {
+          short: "0.5 เม็ด PO วันละ 2 ครั้ง x7d จากนั้น 1 เม็ด PO วันละ 2 ครั้ง x7d",
+          long: "รับประทานครั้งละ 0.5 เม็ด วันละ 2 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง เป็นเวลา 7 วัน."
+        }
+      }
     },
     {
       input: "รับประทานครึ่งเม็ดเวลา 7.00 12.00 และ 17.00 น. 1 สัปดาห์ จากนั้นเพิ่มเป็น 1 เม็ดเวลา 7.00 12.00 และ 17.00 น.",
@@ -865,7 +887,7 @@ describe("established explicit-duration Parkinson phase controls", () => {
       doses: [0.5, 1], frequencies: [undefined, undefined], durations: [1, undefined], codes: ["wk", undefined]
     }
   ])("preserves explicit phase membership: $input", ({
-    input, locale, doses, frequencies, durations, codes
+    input, locale, doses, frequencies, durations, codes, expected
   }) => {
     const parsed = parseSig(input, {
       ...(locale ? { locale } : {}),
@@ -883,6 +905,116 @@ describe("established explicit-duration Parkinson phase controls", () => {
       .toEqual(parsed.items.map((_item, index) => index + 1));
     expect(toDosageDetails(toFhirR5Dosages(parsed.fhirNext))).toEqual(parsed.fhirNext);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
+    if (expected) for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      for (const target of ["en", "th"] as const) for (const style of ["short", "long"] as const)
+        expect.soft(formatSig(view, style, { locale: target, realizationMode: "normalized" }))
+          .toBe(expected[target][style]);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("contextual phase wording ownership", () => {
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }] }] },
+    { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }] }] }
+  ] };
+
+  it("preserves complete custom callbacks, their defaults and explicit separators", () => {
+    const calls: string[] = [];
+    const callback = formatSig(course, "long", { realizationMode: "normalized", i18n: {
+      formatLong: ctx => {
+        calls.push(ctx.defaultText);
+        expect(ctx.formatDefault("long")).toBe(ctx.defaultText);
+        return ctx.clause.dose?.value === 1 ? "Clinic FIRST exactly!" : "eGFR-guided SECOND exactly!";
+      }
+    } });
+    expect(calls).toEqual(["Use 1 tablet.", "Use 2 tablets."]);
+    expect(callback).toBe("treatment start: Clinic FIRST exactly! then After the previous phase: eGFR-guided SECOND exactly!");
+    expect(formatSig(course, "long", { realizationMode: "normalized", separator: " | " }))
+      .toBe("treatment start: Use 1 tablet. | After the previous phase: Use 2 tablets.");
+    expect(formatSig(course, "long", { realizationMode: "normalized",
+      i18n: { course: { ...ENGLISH_COURSE, stageSeparator: " NEXT " } } }))
+      .toBe("Use 1 tablet. NEXT Use 2 tablets.");
+  });
+
+  it("retains authored and unknown method text without changing its capitalization", () => {
+    const opaque: CanonicalCourse = { ...course, stages: [course.stages[0],
+      { administrations: [{ kind: "administration", text: "eGFR-guided LOCAL plan." }] }] };
+    expect(formatSig(opaque, "long", { realizationMode: "normalized" }))
+      .toBe("Use 1 tablet. Then: eGFR-guided LOCAL plan.");
+    const unknown: CanonicalCourse = { ...course, stages: [course.stages[0],
+      { administrations: [{ ...course.stages[1].administrations[0], method: { text: "DNA-specific method" } }] }] };
+    const text = formatSig(unknown, "long", { realizationMode: "normalized" });
+    expect(text).toContain("DNA-specific method");
+    expect(text).not.toContain("dNA-specific");
+  });
+});
+
+describe("typed selected pulse measurement wording", () => {
+  it.each([
+    {
+      source: "Take 1 tablet morning and at bedtime on Monday and Wednesday; hold the bedtime dose if pulse < 60; call the clinic.",
+      name: "pulse"
+    },
+    {
+      source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน. หากชีพจร < 60 ห้ามรับประทานยาและพบแพทย์",
+      name: "ชีพจร"
+    }
+  ])("localizes the selected measurement without renaming its canonical identity: $name", ({ source, name }) => {
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(members.some(member => member.predicate?.kind === "not" &&
+        member.predicate.condition.kind === "measurement" && member.predicate.condition.name === name)).toBe(true);
+      expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("unless pulse < 60");
+      expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เว้นแต่ ชีพจร < 60");
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("ordinary typed active and rest cycle presentation", () => {
+  it("shows the existing 21-day course and seven-day pause in native and saved forms", () => {
+    const source = obgynOriginalCorpus.find(([name]) => name === "OCP 21/7")![1];
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view);
+      expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
+      expect(course.stages).toHaveLength(1);
+      const activeLength = course.stages[0].administrations[0].schedule?.recurrence?.courseLength;
+      expect(activeLength).toMatchObject({ value: 21 });
+      expect(getQuantityDurationUnit(activeLength!)).toBe("d");
+      expect(course.instruction).toBe(source);
+      expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days.");
+      expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน.");
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("ordinary cycle pause scope", () => {
+  it("retains a finite cycle count and avoids subtracting calendar months as days", () => {
+    const source = obgynOriginalCorpus.find(([name]) => name === "OCP 21/7")![1];
+    const native = parseProductionSig(source).meta.canonical.course!;
+    const counted = { ...native, cycleCount: 3 };
+    expect(formatSig(counted, "long", { realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days for 3 cycles total, including the first cycle.");
+    const monthly: CanonicalCourse = { ...native, cycleInterval: { value: 1, unit: "mo" } };
+    const text = formatSig(monthly, "long", { realizationMode: "normalized" });
+    expect(text).toContain("Repeat this schedule every 1 month");
+    expect(text).not.toContain("Then stop");
   });
 });
 

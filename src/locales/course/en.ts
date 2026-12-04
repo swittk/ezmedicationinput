@@ -26,6 +26,7 @@ const UNITS: Readonly<Record<string, readonly [string, string]>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
+  pulse: "pulse", ชีพจร: "pulse",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
@@ -55,6 +56,12 @@ export const ENGLISH_COURSE: CourseLanguage = {
   exceptWeekdays: "except ",
   choicePrefix: "Choose one: ",
   stageSeparator: " then ",
+  sequentialPhase(text, style, generatedPrimary) {
+    if (style === "short" || this.stageSeparator !== " then ") return this.stageSeparator + text;
+    return generatedPrimary
+      ? " Then " + text.charAt(0).toLowerCase() + text.slice(1)
+      : " Then: " + text;
+  },
   doseLabel: "Dose: ",
   applicationSites: (count) => "across " + count + " sites",
   amountRoleLabel: (kind, role, sourceRole) => {
@@ -115,12 +122,13 @@ export const ENGLISH_COURSE: CourseLanguage = {
   unresolvedPhaseCount: "Phase repetition count is unspecified",
   phaseCount: (count) => `Perform this phase ${count} ${count === 1 ? "time" : "times"}`,
   repeatCount: (count) => `for ${count} ${count === 1 ? "cycle" : "cycles"}`,
-  repeatCycle: (interval, exact, count) => {
+  repeatCycle: (interval, exact, count, pause) => {
     if (count === 1) return exact ? `Perform this schedule for 1 cycle total (cycle interval: ${interval}).`
       : `1 cycle total; repeat-cycle interval: ${interval}.`;
     const iterations = count === undefined ? "" : ` for ${count} cycles total, including the first cycle`;
     return exact
-      ? `Repeat this schedule every ${interval}${iterations} (offsets are measured from each cycle start).`
+      ? pause ? `Then stop for ${pause}. Repeat this schedule every ${interval}${iterations}.`
+        : `Repeat this schedule every ${interval}${iterations} (offsets are measured from each cycle start).`
       : `Repeat-cycle interval: ${interval}${iterations}.`;
   },
 };
