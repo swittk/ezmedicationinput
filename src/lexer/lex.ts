@@ -564,7 +564,11 @@ function clockWithFollowingMeridiem(
   token: LexToken | undefined, surface: SurfaceToken | undefined, input: string, locale: string
 ): ReturnType<typeof parseClockToken> {
   if (!token || !isSurfaceText(surface)) return undefined;
-  const meridiem = buildToken(surface.original, [surface], input);
+  // An intermediate meridiem can touch the slash that leads to the next clock.
+  const divider = surface.original.indexOf("/");
+  if (divider === 0) return undefined;
+  const meridiem = divider < 0 ? buildToken(surface.original, [surface], input) :
+    buildToken(surface.original.slice(0, divider), [surface], input, surface.start, surface.start + divider, true);
   const clock = parseClockToken(token, meridiem) ??
     parseClockToken(token, boundedLocaleToken(meridiem, input, locale));
   return clock?.tokens.length === 2 ? clock : undefined;

@@ -1,5 +1,5 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { importCanonicalCourse, parseSig as parseClockRegressionSig } from "../src/index";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -508,6 +508,25 @@ describe("compact slash clock lists", () => {
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].schedule?.recurrence?.clocks).toEqual(clocks);
+    }
+  });
+
+  it.each(["7 AM/1 PM/9 PM", "7 AM/ 1 PM/ 9 PM"])("retains the dose, three clocks and finite course in %s", times => {
+    const source = `Take 1 tablet at ${times} for 2 days`;
+    const parsed = reviewedClockSig(source);
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    const expected = ["01", "02"].flatMap(day => ["07", "13", "21"].map(hour => `2026-12-${day}T${hour}:00:00+00:00`));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        clocks: ["07:00:00", "13:00:00", "21:00:00"], courseLength: { value: 2 },
+      });
+      expect(nextDueDoses(input, { ...timing, limit: 7 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
     }
   });
 
