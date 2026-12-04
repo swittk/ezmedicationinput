@@ -2193,7 +2193,9 @@ export function eventOffsetQuantityAt(
     bound: comparison?.comparator === ">=" || minimumLead ? "minimum"
       : comparison?.comparator === "<=" || maximumLead ? "maximum" : undefined, next: ranged.end
   };
-  if (ranged && !ranged.comparator) {
+  // Complete mixed quantities keep the existing offset unit vocabulary.
+  // Procedure-only seconds must not take ownership of an adjacent meal event.
+  if (ranged && !ranged.comparator && mapIntervalUnit(ranged.unitSurface)) {
     const minutes = eventOffsetMinutes(ranged.value, ranged.unit);
     if (minutes === undefined) return undefined;
     return { value: ranged.value, unit: ranged.unit, minutes,
