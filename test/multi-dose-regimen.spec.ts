@@ -5091,7 +5091,7 @@ describe("selected withholding occurrence realization", () => {
     { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", expected: 1, water: true },
     { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", expected: 1 },
     { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", expected: 1 },
-    { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "systolic", expected: 1 },
+    { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "sbp", expected: 1 },
     { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
     { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
   ])("realizes one selected withholding occurrence: $source", fixture => {
@@ -5120,6 +5120,12 @@ describe("selected withholding occurrence realization", () => {
         expect.soft(formatSig(input, "short", { locale: "th" })).not.toContain("จันทร์");
       } else {
         expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: { kind: fixture.kind } });
+      }
+      if (fixture.kind === "measurement") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 90 }
+        });
+        expect.soft(th.split("SBP < 90")).toHaveLength(2);
       }
       if (fixture.needle === "rash") {
         expect.soft(administration.predicate).toMatchObject({
