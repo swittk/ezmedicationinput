@@ -153,7 +153,7 @@ describe("published package entrypoints", () => {
       localizeAdviceRelationType: "function",
       resolveActionRelationSurfaceType: "function",
       listBodySiteRelationDefinitionsType: "function",
-      adviceRelationCount: 18,
+      adviceRelationCount: 19,
       thaiBeforeRelation: "ก่อน",
       nearRelationThai: "ใกล้",
       timingFrequencyMinExtensionUrl: "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min",
