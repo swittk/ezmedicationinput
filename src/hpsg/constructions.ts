@@ -1079,7 +1079,8 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   selection?: InstructionConditionSelection): InstructionConditionLeaf | undefined {
   const locale = inferMedicationLocale(body, options?.locale);
   const adapter = getInstructionActionLocaleAdapter(locale);
-  const counted = medicationConditionLexicalFeatures(locale).countedAdviceSituation?.(body);
+  const lexicon = medicationConditionLexicalFeatures(locale);
+  const counted = lexicon.countedAdviceSituation?.(body);
   if (counted && !body.slice(counted.end).trim()) {
     const concept = resolveMedicationInstructionConcept(counted.conceptId, options);
     if (concept?.role === AdviceArgumentRole.Condition) {
@@ -1109,11 +1110,14 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   // An exact configured finding, including an uncoded one, owns its whole
   // proposition before registered onset or aspect morphology is considered.
   const completeSymptom = resolveSymptomDefinition(body, options?.symptomMap);
-  const persistence = completeSymptom ? { body, persists: false } : adapter.parseConditionPersistence(body);
-  const worsening = !completeSymptom && !persistence.persists && adapter.parseConditionWorsening?.(body);
-  const authoredSurface = worsening || persistence.body;
+  // Exact identity owns wording, while the same lexical morphology still
+  // distinguishes a bare nominal from an already finite configured predicate.
+  const morphology = !completeSymptom || Boolean(selection);
+  const persistence = morphology ? adapter.parseConditionPersistence(body) : { body, persists: false };
+  const worsening = morphology && !persistence.persists && adapter.parseConditionWorsening?.(body);
+  const authoredSurface = completeSymptom ? body : worsening || persistence.body;
   const surface = completeSymptom ? body
-    : normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale), true);
+    : normalizeMedicationConditionStateText(authoredSurface, lexicon, true);
   const definition = completeSymptom ? undefined : resolveMedicationInstructionConcept(authoredSurface, options) ??
     (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined);
   let leaf: AdviceArgument | undefined;
@@ -1131,9 +1135,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     }
   }
   if (!leaf) return undefined;
-  const aspect = persistence.persists ? "persists" : worsening ? "worsens" : undefined;
+  const aspect = completeSymptom ? undefined : persistence.persists ? "persists" : worsening ? "worsens" : undefined;
   if (selection) {
-    selection.bareNominal = !aspect && surface === body;
+    selection.bareNominal = !persistence.persists && !worsening &&
+      (completeSymptom ? normalizeMedicationConditionStateText(body, lexicon, true) : surface) === body;
     // The locale provider already selected the nominal and aspect. A leading
     // qualifier (for example Thai ยัง) cannot govern earlier conjuncts.
     if (aspect && authoredSurface === surface && body.length > authoredSurface.length && body.startsWith(authoredSurface))
