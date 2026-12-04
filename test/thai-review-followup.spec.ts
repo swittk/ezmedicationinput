@@ -1027,6 +1027,30 @@ describe("review65 route qualifier and Thai clock fidelity", () => {
     }
   });
 
+  it.each([
+    { text: "Otic (right ear)", coded: false },
+    { text: "Otic (right ear)", coded: true },
+    { text: "via  otic (right ear)", coded: false }
+  ])("keeps $text once and admits Thai otic grammar with a code (coded=$coded)", ({ text, coded }) => {
+    const label = text.replace(/\s+/gu, " ");
+    const route = { text, ...(coded ? { coding: [{ system: SNOMED, code: RouteCode["Otic route"] }] } : {}) };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      ...core, route, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }]
+    }] }] };
+    for (const input of views(wire)) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const english = formatSig(input, "long", { realizationMode, locale: "en" });
+        const thai = formatSig(input, "long", { realizationMode, locale: "th" });
+        expect(english).toMatch(/^Instill 1 drop in the ear/u);
+        expect(thai).toMatch(coded ? /^หยอด(?:ครั้งละ)? 1 หยด ที่หู/u : /^ใช้(?:ครั้งละ)? 1 หยด/u);
+        expect(english.split(label)).toHaveLength(2);
+        expect(thai.split(label)).toHaveLength(2);
+        expect(thai).toContain("วันละครั้ง");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].route).toEqual(route);
+    }
+  });
+
   it("keeps declared infusion route wording beside an authored catheter qualifier", () => {
     const text = "IV infusion through the left forearm catheter";
     const route = { text, coding: [{ system: SNOMED, code: RouteCode["Intravenous route"] }] };

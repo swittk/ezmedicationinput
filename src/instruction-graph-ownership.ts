@@ -768,11 +768,16 @@ export function primaryInstructionOwnership(
   return graph.primaryOwnership ?? inferPrimaryOwnership(graph, clause, options);
 }
 
+export interface PrimaryDoseAmountOwner {
+  action: AdviceFrame;
+  argument: AdviceArgument;
+}
+
 export function primaryDoseAmountOwner(
   graph: CanonicalInstructionGraph,
   clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
   options?: Pick<ParseOptions, "instructionActionMap">
-): { action: AdviceFrame; argument: AdviceArgument } | undefined {
+): PrimaryDoseAmountOwner | undefined {
   if (!clause.dose && clause.sourceProjectionVerified !== false) return undefined;
   const owner = primaryInstructionOwnership(graph, clause, options).dose;
   if (!owner) return undefined;

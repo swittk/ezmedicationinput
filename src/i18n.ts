@@ -7,7 +7,7 @@ import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
-import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "./locales/course/en";
+import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
@@ -21,7 +21,6 @@ import {
   describeClockWindow,
   dayOfMonthUsesSingleMonth,
   richGraphAdministrationTail,
-  instructionGraphMatchesDose,
   instructionGraphActionHasSequenceSuccessor,
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
@@ -79,6 +78,7 @@ import {
   attachInstructionGraphPrimaryConditions,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
+import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
 import {
   AdviceArgumentRole,
   type AdviceFrame,
@@ -1038,13 +1038,14 @@ function shouldSuppressRoutePhraseThai(
   clause: CanonicalSigClause,
   verb: string,
   hasSite: boolean,
-  explicitDosePart: string | undefined
+  explicitDosePart: string | undefined,
+  retained: RetainedRouteDisplay | undefined
 ): boolean {
   if (
     (clause.route?.code === RouteCode["Sublingual route"] && verb === "อมใต้ลิ้น") ||
     (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม")
   ) {
-    return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+    return !retained;
   }
   if (hasSite || explicitDosePart) {
     return false;
@@ -1055,7 +1056,7 @@ function shouldSuppressRoutePhraseThai(
   switch (clause.route?.code) {
     case RouteCode["Topical route"]:
     case RouteCode["Transdermal route"]:
-      return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+      return !retained;
     default:
       return false;
   }
@@ -1065,12 +1066,11 @@ function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
-function resolveRouteGrammarThai(clause: CanonicalSigClause): ThaiRouteGrammar {
+function resolveRouteGrammarThai(clause: CanonicalSigClause, textRoute?: RouteCode): ThaiRouteGrammar {
   const routeCode = clause.route?.code;
   if (routeCode && THAI_ROUTE_GRAMMAR[routeCode]) {
     return THAI_ROUTE_GRAMMAR[routeCode] ?? DEFAULT_THAI_ROUTE_GRAMMAR;
   }
-  const textRoute = routeCodeFromDisplayText(clause.route?.text, false);
   const grammar = textRoute ? THAI_ROUTE_GRAMMAR[textRoute] : undefined;
   if (grammar) {
     return grammar;
@@ -1508,9 +1508,9 @@ function buildRoutePhraseThai(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
   hasSite: boolean,
+  retained: RetainedRouteDisplay | undefined,
   configuredRoutePhrase?: string
 ): string | undefined {
-  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
   if (retained?.kind === "authored" || retained?.kind === "technique" && configuredRoutePhrase === undefined) {
     return retained.text;
   }
@@ -1526,7 +1526,7 @@ function buildRoutePhraseThai(
       const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
       const normalized = text?.toLowerCase();
       if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
-        phrase = text;
+        return retained?.text ?? text;
       } else if (normalized === "oral") {
         phrase = "ทางปาก";
       } else if (normalized === "intravenous") {
@@ -1542,7 +1542,8 @@ function buildRoutePhraseThai(
       } else if (normalized === "intranasal" || normalized === "nasal") {
         phrase = "ทางจมูก";
       } else if (!normalized?.includes("inhal")) {
-        phrase = text;
+        // The fallback already renders the authored label in full.
+        return retained?.text ?? text;
       }
     }
   }
@@ -2125,9 +2126,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
-  if (retained) {
-    parts.push(retained.text);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  if (routeDisplay?.kind) {
+    parts.push(routeDisplay.text);
   } else if (clause.route?.code) {
     const short = ROUTE_SHORT[clause.route.code];
     if (short) {
@@ -2139,7 +2140,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause), words, perTargetSiteThai(clause)) : undefined;
+  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause)) : undefined;
   if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -2218,7 +2219,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(asNeeded);
   }
   if (!parts.length && clause.method)
-    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause), resolvedMethod));
+    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
@@ -2285,7 +2286,9 @@ function formatLongThai(
     return clause.instructionGraph.sourceText.trim();
   }
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
-  const grammar = resolveRouteGrammarThai(clause);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  const grammar = resolveRouteGrammarThai(clause, routeDisplay?.code);
+  const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");
   const methodLocaleConfig = medicationInstructionActionLocaleRealizerConfig(
     methodDefinition?.realizerConfig,
@@ -2330,10 +2333,11 @@ function formatLongThai(
     clause,
     baseVerb,
     Boolean(sitePart),
-    explicitDosePart
+    explicitDosePart,
+    retainedRoute
   )
     ? undefined
-    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), configuredRoutePhrase);
+    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2432,8 +2436,10 @@ function formatLongThai(
     : instructionGraphRichPrimaryAction(clause);
   const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
     ? { singleScheduledEvent: false } : undefined;
+  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
+    ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -2468,7 +2474,7 @@ function formatLongThai(
   );
   const richRoutePart = routePart ?? (
     richPrimaryGraphText && clause.route?.code && !richPrimaryEncodesRoute
-      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart))
+      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute)
       : undefined
   );
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
@@ -2489,6 +2495,7 @@ function formatLongThai(
     primaryConditions,
     includeWarnings: true,
     omitCanonicalAdministration: clause,
+    amountOwner,
     instructionActionMap: options?.instructionActionMap,
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
@@ -2530,9 +2537,8 @@ function formatLongThai(
     return parts.join(" ").trim() || `${verb}.`;
   }
 
-  const graphRepresentsDose = instructionGraphMatchesDose(clause);
   const graphCanStandAlone = instructionGraphCanStandAlone(
-    clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,
+    clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     wholeGraphInstruction, primaryConditions
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) {

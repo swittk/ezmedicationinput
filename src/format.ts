@@ -578,11 +578,15 @@ export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boo
 export function instructionGraphCanStandAlone(
   clause: CanonicalSigClause,
   timingText: string | undefined,
-  graphRepresentsDose: boolean,
   richPrimaryAction: AdviceFrame | undefined,
   graphText: string | undefined,
-  primaryConditions: InstructionGraphPrimaryCondition[] | undefined
+  primaryConditions: InstructionGraphPrimaryCondition[] | undefined,
+  preparationSuppliesDose = false
 ): boolean {
+  if (richPrimaryAction || !graphText || !clause.instructionGraph?.actions.length ||
+      hasExplicitAdministrationMethod(clause) || clause.prn?.enabled || clause.route || clause.site ||
+      clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length ||
+      primaryConditions?.length) return false;
   const schedule = scheduleOf(clause);
   const hasAdministrationTiming = Boolean(
     timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
@@ -598,12 +602,7 @@ export function instructionGraphCanStandAlone(
     schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
     Boolean(schedule.activityTiming?.length) || schedule.occurrenceCap !== undefined
   );
-  return Boolean(
-    !richPrimaryAction && !hasExplicitAdministrationMethod(clause) && graphText &&
-    clause.instructionGraph?.actions.length && !clause.prn?.enabled && !clause.route && !clause.site &&
-    !hasAdministrationTiming && !clause.clinicalAdjuncts?.excludedDates?.length &&
-    !clause.clinicalAdjuncts?.excludedWeekdays?.length && graphRepresentsDose && !primaryConditions?.length
-  );
+  return !hasAdministrationTiming && (preparationSuppliesDose || instructionGraphMatchesDose(clause));
 }
 
 /** Calendar qualifiers use locale-owned labels and stay on their medication

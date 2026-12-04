@@ -137,17 +137,7 @@ export const ENGLISH_CLAUSE_TIMING = {
 // exact label licenses their route meaning; a longer phrase retains its text.
 const EXACT_ONLY_ROUTE_ABBREVIATIONS = new Set(["in", "top"]);
 
-/** English route labels retain their existing lexical specificity in every locale. */
-export function routeCodeFromDisplayText(text: string | undefined, includeOtic: boolean): RouteCode | undefined {
-  if (!text) {
-    return undefined;
-  }
-  const normalized = text.trim().toLowerCase().replace(/\s+/gu, " ").replace(/^via /u, "");
-  if (!normalized) {
-    return undefined;
-  }
-  const registered = DEFAULT_ROUTE_SYNONYMS[normalized]?.code;
-  if (registered && (includeOtic || registered !== RouteCode["Otic route"])) return registered;
+function qualifiedRouteHeadCode(normalized: string): RouteCode | undefined {
   // Match the route head of a qualified label; anatomical modifiers cannot
   // replace it with another route. Longest registered heads retain specificity.
   const qualifier = normalized.search(/[,;:(]/u);
@@ -157,25 +147,37 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
     const head = routeHead.slice(0, end);
     if (EXACT_ONLY_ROUTE_ABBREVIATIONS.has(head)) continue;
     const code = DEFAULT_ROUTE_SYNONYMS[head]?.code;
-    if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;
+    if (code) return code;
   }
   return undefined;
 }
 
-/** Retain authored route detail while leaving recognized route grammar in its owner. */
-export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): {
+export interface RetainedRouteDisplay {
   text: string;
   kind: "technique" | "qualified" | "authored";
-} | undefined {
+}
+
+type RouteDisplayMatch = { code?: RouteCode } & (RetainedRouteDisplay | { kind?: undefined });
+
+/** Classify a display label once for both route grammar and authored wording. */
+export function matchRouteDisplay(
+  text: string | undefined, suppliedCode: RouteCode | undefined, includeOtic: boolean
+): RouteDisplayMatch | undefined {
   const label = text?.trim().replace(/\s+/gu, " ");
   if (!label) return undefined;
   const normalized = label.toLowerCase();
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
+  const head = normalized.startsWith("via ") ? normalized.slice(4) : normalized;
+  const direct = (head === normalized ? registered : DEFAULT_ROUTE_SYNONYMS[head])?.code;
+  // Omit an inferred otic route from Thai grammar while retaining its label.
+  // An excluded exact match can still expose a registered qualified head.
+  const admitted = !includeOtic && direct === RouteCode["Otic route"] ? undefined : direct;
+  const selected = admitted ?? qualifiedRouteHeadCode(head);
+  const code = !includeOtic && selected === RouteCode["Otic route"] ? undefined : selected;
   if (registered) return registered.text === ROUTE_TEXT[registered.code]
-    ? undefined : { text: label, kind: "technique" };
-  const recognized = routeCodeFromDisplayText(label, true);
-  const identity = code ?? recognized;
-  if (!identity) return { text: label, kind: "authored" };
-  if (normalized === ROUTE_TEXT[identity]?.toLowerCase()) return undefined;
-  return { text: label, kind: recognized === identity ? "qualified" : "authored" };
+    ? { code } : { code, text: label, kind: "technique" };
+  const recognized = direct ?? selected;
+  const identity = suppliedCode ?? recognized;
+  if (identity && normalized === ROUTE_TEXT[identity]?.toLowerCase()) return { code };
+  return { code, text: label, kind: identity && recognized === identity ? "qualified" : "authored" };
 }

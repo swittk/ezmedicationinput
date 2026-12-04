@@ -116,6 +116,7 @@ import {
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
   primaryDoseAmountOwner,
+  type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
   frameWithReconciledAmount,
@@ -2616,11 +2617,12 @@ export function realizeInstructionAction(
 export function realizeRichPrimaryWithCanonicalDose(
   frame: AdviceFrame, clause: CanonicalSigClause, locale: string,
   options?: Pick<ParseOptions, "instructionActionMap" | "realizationMode">,
-  coverage?: { singleScheduledEvent: boolean }
+  coverage?: { singleScheduledEvent: boolean },
+  amountOwner: PrimaryDoseAmountOwner | null | undefined =
+    clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined
 ): string {
   const sourceFrame = frame;
-  const owner = clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined;
-  const sourceAmount = owner?.action === sourceFrame ? owner.argument : undefined;
+  const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause);
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
@@ -2669,7 +2671,7 @@ export function realizeRichPrimaryWithCanonicalDose(
     (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause);
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
-  if (owner && owner.action !== sourceFrame)
+  if (amountOwner && amountOwner.action !== sourceFrame)
     return realizeAction(frame, locale, false, coverage, clause);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
@@ -3176,6 +3178,7 @@ interface ClauseInstructionContext {
   presentGraphAction?: (text: string) => string | undefined;
   result: ClauseInstructionRealization;
   source: string;
+  amountOwner?: PrimaryDoseAmountOwner | null;
 }
 
 /** Internal clause preview uses the same selected node walk as the public graph
@@ -3183,7 +3186,10 @@ interface ClauseInstructionContext {
 export function realizeClauseInstructions(
   clause: CanonicalSigClause,
   locale: string,
-  options: Parameters<typeof realizeInstructionGraph>[2],
+  options: NonNullable<Parameters<typeof realizeInstructionGraph>[2]> & {
+    /** Null records a completed lookup with no owner. */
+    amountOwner?: PrimaryDoseAmountOwner | null;
+  },
   render: (instruction: CanonicalAdditionalInstructionExpr) => string | undefined,
   alreadyRendered: readonly CanonicalAdditionalInstructionExpr[] = [],
   presentGraphAction?: (text: string) => string | undefined
@@ -3201,7 +3207,7 @@ export function realizeClauseInstructions(
   }
   const source = clause.instructionGraph.sourceText.toLocaleLowerCase("en");
   const context: ClauseInstructionContext = {
-    clause, source,
+    clause, source, amountOwner: options.amountOwner,
     bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source, locale),
     render, presentGraphAction,
     result: {}
@@ -3285,8 +3291,9 @@ function realizeInstructionGraphInternal(
       if (rows) rows.push(binding); else rowByAction.set(index, [binding]);
     }
   }
-  const doseOwner = options?.omitCanonicalAdministration
-    ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
+  const doseOwner = preview?.amountOwner !== undefined ? preview.amountOwner
+    : options?.omitCanonicalAdministration
+      ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
   const amountOwner = doseOwner?.action;
   const primaryAction = graph.primaryOwnership
     ? graph.primaryOwnership.administrationActionIndex ?? -1

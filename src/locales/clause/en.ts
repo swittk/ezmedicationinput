@@ -8,7 +8,7 @@ import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
-import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "../../locales/course/en";
+import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
@@ -29,7 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { injectionSiteConveysRoute } from "../../instruction-graph-ownership";
+import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -216,12 +216,11 @@ function explicitRoundTripRoutePhrase(route: RouteCode | undefined): string | un
   }
 }
 
-function resolveRouteGrammar(clause: CanonicalSigClause): RouteGrammar {
+function resolveRouteGrammar(clause: CanonicalSigClause, textRoute?: RouteCode): RouteGrammar {
   const routeCode = clause.route?.code;
   if (routeCode && ROUTE_GRAMMAR[routeCode]) {
     return ROUTE_GRAMMAR[routeCode] ?? DEFAULT_ROUTE_GRAMMAR;
   }
-  const textRoute = routeCodeFromDisplayText(clause.route?.text, true);
   return (textRoute ? ROUTE_GRAMMAR[textRoute] : undefined) ?? DEFAULT_ROUTE_GRAMMAR;
 }
 
@@ -636,9 +635,9 @@ function combineFrequencyAndEvents(
 function buildRoutePhrase(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
-  hasSite: boolean
+  hasSite: boolean,
+  retained: RetainedRouteDisplay | undefined
 ): string | undefined {
-  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
   if (!retained || retained.kind === "qualified") {
     const phrase = typeof grammar.routePhrase === "function"
       ? grammar.routePhrase({ hasSite, clause }) : grammar.routePhrase;
@@ -1024,7 +1023,6 @@ function shouldSuppressRoutePhrase(
   grammar: RouteGrammar,
   verb: string
 ): boolean {
-  if (retainedRouteDisplayText(clause.route?.text, clause.route?.code)) return false;
   if (
     clause.route?.code === RouteCode["Topical route"] &&
     resolveMedicationInstructionAction(verb)?.code === "shampoo"
@@ -1070,9 +1068,9 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   }
   const routeCode = clause.route?.code;
   const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
-  const retained = retainedRouteDisplayText(clause.route?.text, routeCode);
-  if (retained) {
-    parts.push(retained.text);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true);
+  if (routeDisplay?.kind) {
+    parts.push(routeDisplay.text);
   } else if (routeCode) {
     const short = ROUTE_SHORT[routeCode];
     if (short) {
@@ -1083,7 +1081,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (routeText) {
     parts.push(routeText);
   }
-  const renderedSite = clause.site ? formatSite(clause, resolveRouteGrammar(clause), false, words, locale) : undefined;
+  const renderedSite = clause.site ? formatSite(clause, resolveRouteGrammar(clause, routeDisplay?.code), false, words, locale) : undefined;
   const sitePart = renderedSite?.text;
   if (sitePart) parts.push(sitePart);
   if (schedule.frequencyWithinDay && frequencyDisplay(schedule, true)?.mode === "treatment-day-count") {
@@ -1215,7 +1213,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       parts.push("PRN");
     }
   }
-  if (!parts.length && clause.method) parts.push(resolveMethodVerb(clause, resolveRouteGrammar(clause), resolvedMethod));
+  if (!parts.length && clause.method) parts.push(resolveMethodVerb(clause, resolveRouteGrammar(clause, routeDisplay?.code), resolvedMethod));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
@@ -1240,7 +1238,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
-  const grammar = resolveRouteGrammar(clause);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true);
+  const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
@@ -1270,10 +1269,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
-  let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)
+  const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
+  let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined
-    : buildRoutePhrase(clause, grammar, Boolean(sitePart));
-  if (roundTrip && clause.route?.code && !retainedRouteDisplayText(clause.route.text, clause.route.code)) {
+    : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
+  if (roundTrip && clause.route?.code && !retainedRoute) {
     routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
   }
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
@@ -1330,7 +1330,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
   const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
   const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
-  const graphRepresentsDose = preparationSuppliesDose || instructionGraphMatchesDose(clause);
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
     baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
   const primaryGraphAction = roundTrip
@@ -1341,15 +1340,17 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const needsCurrentPrimary = Boolean(primaryGraphAction && (
     !graphSourceMatchesLocale || !primaryGraphAction.sourceText.trim() || clause.sourceProjectionVerified === false ||
     schedule.clockWindow || administrationTimingNote ||
-    !graphRepresentsDose && instructionGraphSourceConflictsWithDose(clause, options)
+    !preparationSuppliesDose && !instructionGraphMatchesDose(clause) && instructionGraphSourceConflictsWithDose(clause, options)
   ));
   const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
     ? instructionGraphRichPrimaryAction(clause)
     : needsCurrentPrimary ? primaryGraphAction : undefined;
   const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
     ? { singleScheduledEvent: false } : undefined;
+  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
+    ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage, amountOwner)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const hasOnset = clause.prn?.reasons?.length
@@ -1412,6 +1413,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
     includeWarnings: true,
     omitCanonicalAdministration: clause,
+    amountOwner,
     instructionActionMap: options?.instructionActionMap,
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
@@ -1457,8 +1459,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       ? formatPatientInstructionSentence(preGraphInstruction, !clause.instructionGraph)
       : undefined;
   const graphCanStandAlone = instructionGraphCanStandAlone(
-    clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,
-    trailingInstructionText, primaryConditions
+    clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
+    trailingInstructionText, primaryConditions, preparationSuppliesDose
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) return condition
     ? appendClinicalConditionText(trailingInstructionText as string, condition, words)
