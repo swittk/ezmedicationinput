@@ -40,6 +40,9 @@ reviews:
     - "!test/positive-procedural-complements.spec.ts"
     - "!test/governed-route-ownership.spec.ts"
     - "!test/selected-site-adjuncts.spec.ts"
+    # New Review934 regression suites remain in full local qualification.
+    - "!test/body-site-scope-regression.spec.ts"
+    - "!test/review934-locale.spec.ts"
     # Documentation and supporting material are excluded; every changed
     # production source and handwritten FHIR definition stays in the review.
     - "!.coderabbit.yaml"
