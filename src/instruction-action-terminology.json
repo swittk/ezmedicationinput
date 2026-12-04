@@ -2725,6 +2725,87 @@
           }
         }
       ]
+    },
+    {
+      "code": "start-medication-use",
+      "semanticClass": "course",
+      "display": "Start taking the medication",
+      "i18n": {
+        "th": "เริ่มรับประทานยา"
+      },
+      "aliases": [
+        "start taking the medication",
+        "start taking medication",
+        "start taking",
+        "begin taking the medication",
+        "เริ่มรับประทาน",
+        "เริ่มรับประทานยา",
+        "เริ่มกินยา"
+      ],
+      "procedural": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity",
+      "externalCodings": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "306807008",
+          "display": "Recommendation to start drug treatment (procedure)"
+        }
+      ],
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        }
+      ]
+    },
+    {
+      "code": "start-new-medication-pack",
+      "semanticClass": "administration_pattern",
+      "display": "Start a new pack",
+      "i18n": {
+        "th": "เริ่มแผงใหม่"
+      },
+      "aliases": [
+        "start a new pack",
+        "start the next pack",
+        "เริ่มแผงใหม่",
+        "เริ่มยาแผงใหม่"
+      ],
+      "procedural": true,
+      "adviceClauseHead": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity",
+      "continuationLicenses": [
+        {
+          "candidateAction": "stop-medication-use",
+          "previousConcepts": [
+            "after"
+          ]
+        }
+      ],
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        },
+        {
+          "role": "target-object",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "287011000036106",
+            "display": "Blister pack"
+          }
+        }
+      ]
     }
   ]
 }

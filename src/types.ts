@@ -1184,6 +1184,7 @@ export enum AdviceRelation {
   On = "on",
   To = "to",
   If = "if",
+  EvenIf = "even-if",
   Unless = "unless",
   When = "when",
   While = "while"
@@ -1674,6 +1675,8 @@ export interface MedicationInstructionConceptDefinition {
   localAdministrationReference?: true;
   /** The registered activity can itself close an instruction predicate. */
   conditionEvent?: true;
+  /** An authored following duration measures this selected activity. */
+  measuredActivity?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed

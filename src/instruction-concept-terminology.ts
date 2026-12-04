@@ -51,6 +51,7 @@ interface ConceptSource {
   code: string;
   role: AdviceArgumentRole;
   conditionEvent?: true;
+  measuredActivity?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
   display: string;
@@ -165,6 +166,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     role: sourceDefinition.role,
     localInstructionObject: sourceDefinition.localInstructionObject,
     conditionEvent: sourceDefinition.conditionEvent,
+    measuredActivity: sourceDefinition.measuredActivity,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
     display: sourceDefinition.display,
@@ -188,6 +190,7 @@ function normalizeCustomDefinition(
     role: input.role ?? AdviceArgumentRole.Free,
     localInstructionObject: input.localInstructionObject,
     conditionEvent: input.conditionEvent,
+    measuredActivity: input.measuredActivity,
     administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,
     display: input.display?.trim() || surface.trim() || normalizedSurface,

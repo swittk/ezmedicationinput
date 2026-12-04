@@ -718,13 +718,17 @@ function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusiv
 /** A temporal governor can select a complete registered Activity nominal
  * without introducing an executable clock or an opaque connector Time. */
 export function knownTemporalActivity(
-  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions,
+  measuredOnly = false
 ): AdviceArgument | undefined {
   if (start >= end) return undefined;
   const text = trimSemanticText(sourceFor(parts, start, end, input));
-  const argument = internalArgument(text, text, options) ??
-    internalArgument(parts.slice(start, end).map(key).join(" "), text, options);
-  if (argument?.role === AdviceArgumentRole.Activity) return argument;
+  const definition = resolveMedicationInstructionConcept(text, options) ??
+    resolveMedicationInstructionConcept(parts.slice(start, end).map(key).join(" "), options);
+  if (definition?.role === AdviceArgumentRole.Activity)
+    return !measuredOnly || definition.measuredActivity ? argumentFromConceptDefinition(definition, text) : undefined;
+  if (measuredOnly) return undefined;
+  const argument = definition && argumentFromConceptDefinition(definition, text);
   // A complete administration head can declare its event nominal independently
   // of its imperative alias (including compounds supplied by a locale lexer).
   if (!argument && start + 1 === end) {
@@ -2813,7 +2817,25 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // Keep the existing full extent for unresolved or internally modified activities.
   let activityEnd = c.segmentEnd;
   let activity: AdviceArgument | undefined;
-  if (activityStart !== undefined && activityStart < c.segmentEnd) {
+  let measuredActivity = false;
+  if (duration?.span && duration.quantity && activityStart !== undefined &&
+      relationHasSemanticClass(c.relation, "temporal")) {
+    // The selected event nominal, not the advised administration, owns this
+    // following measure. Consult its registered valence at this bounded span.
+    for (let index = activityStart + 1; index < c.segmentEnd; index++) {
+      const start = c.offset + c.parts[index].sourceStart;
+      if (start < duration.span.start) continue;
+      if (start === duration.span.start) {
+        activity = knownTemporalActivity(c.parts, activityStart, index, c.input, c.options, true);
+        if (activity) {
+          activityEnd = index;
+          measuredActivity = true;
+        }
+      }
+      break;
+    }
+  }
+  if (!activity && activityStart !== undefined && activityStart < c.segmentEnd) {
     if (activityStart === c.relIndex + 1 && c.relationTargetEnd < c.segmentEnd &&
         relationHasGrammarFeature(actionArgumentRelation(key(c.parts[c.relationTargetEnd])), "activityFallback")) {
       activity = knownTemporalActivity(c.parts, activityStart, c.relationTargetEnd, c.input, c.options);
@@ -2853,7 +2875,11 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (activity) activity.role = configured?.implicitMatchedRole ?? AdviceArgumentRole.Activity;
     }
   }
-  const args = parsedArgs(duration, localTime, activity);
+  if (measuredActivity && activity && duration?.quantity) {
+    activity = { ...activity, quantity: duration.quantity,
+      span: { start: activity.span!.start, end: duration.span!.end } };
+  }
+  const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
   return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {

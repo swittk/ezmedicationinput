@@ -1792,6 +1792,70 @@
           }
         }
       ]
+    },
+    {
+      "code": "medication-break",
+      "role": "activity",
+      "measuredActivity": true,
+      "display": "a medication break",
+      "i18n": {
+        "th": "เว้นยา"
+      },
+      "aliases": [
+        "medication break",
+        "break from medication",
+        "เว้นยา"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "medication administration",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "interruption",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "422117008",
+            "display": "Stop (qualifier value)"
+          }
+        }
+      ]
+    },
+    {
+      "code": "menstruation-continuing",
+      "role": "condition",
+      "display": "menstrual bleeding continues",
+      "i18n": {
+        "th": "ยังมีประจำเดือนอยู่"
+      },
+      "aliases": [
+        "ยังมีประจำเดือนอยู่",
+        "ยังมีประจำเดือน",
+        "menstrual bleeding continues",
+        "menstruation continues",
+        "still menstruating"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "menstrual bleeding present",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "289894009",
+            "display": "Menstrual bleeding present (finding)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "continues"
+        }
+      ]
     }
   ]
 }
