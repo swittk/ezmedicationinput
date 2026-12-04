@@ -1069,6 +1069,12 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       return {...result,i18n};
     }
   }
+  // A complete registered proposition owns its full wording, including an
+  // authored continuation such as "bleeding continues". Aspect extraction
+  // applies only when the whole proposition has no registered identity.
+  const complete = resolveMedicationInstructionConcept(body, options);
+  if (complete?.role === AdviceArgumentRole.Condition || complete?.conditionEvent)
+    return { ...argumentFromConceptDefinition(complete, body), role: AdviceArgumentRole.Condition };
   const persistence = adapter.parseConditionPersistence(body);
   const worsening = !persistence.persists && adapter.parseConditionWorsening?.(body);
   const authoredSurface = worsening || persistence.body;
@@ -1229,6 +1235,10 @@ function parseMedicationGuardAt(
   if (!lead) return undefined;
   if (!scope && searchFrom) lead = { ...lead, start: lead.start + searchFrom, end: lead.end + searchFrom };
   const tokens = existingTokens ?? annotateLexTokens(lexInput(source, options));
+  // A concessive lead owns instruction scope, never medication eligibility.
+  const markerToken = tokens.find(token => token.sourceStart <= lead!.start && token.sourceEnd > lead!.start);
+  if (markerToken && relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(markerToken)), "concessive"))
+    return { markerEnd: markerToken.sourceEnd };
   const administrationAt = (index: number) => {
     if (index < 0 || index >= tokens.length) return undefined;
     const match = actionMatchAt(tokens, index, options), action = match?.definition;

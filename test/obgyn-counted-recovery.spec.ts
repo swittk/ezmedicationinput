@@ -68,6 +68,21 @@ describe("counted medication-situation advice",()=>{
       expect(en).toContain("take as soon as you remember, then take the next pill at the usual time");
     }
   });
+  it("keeps an authored action alternative under one counted condition",()=>{
+    const source="Take 1 tablet daily. If you miss 2 doses, call your doctor, or consult your prescriber.";
+    const parsed=parseSig(source);
+    for(const input of [parsed.meta.canonical.course!,clone(parsed.fhir),clone(parsed.fhirNext)]) {
+      const before=JSON.stringify(input), course=importCanonicalCourse(input);
+      const graph=course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions.map(action=>action.predicate.lemma)).toEqual(["call","consult"]);
+      expect(graph?.relations.filter(relation=>relation.kind==="if").map(relation=>relation.toActionIndex)).toEqual([0,1]);
+      const en=normal(course);
+      expect(en.match(/if you miss/giu)).toHaveLength(1);
+      expect(en).toMatch(/call[^.]+ or consult/iu);
+      expect(en).not.toMatch(/call[^.]+ and consult/iu);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it("keeps a count of doses distinct from a count of tablets",()=>{
     const p=parseSig("Take 1 tablet daily. If you miss 2 doses, consult a doctor.");
     const c=p.meta.canonical.clauses[0];

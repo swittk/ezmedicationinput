@@ -8,7 +8,7 @@ import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruc
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
-import { AdviceArgumentRole, AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
   findMedicationDateListSpans,
   MedicationDateListMatch,
@@ -22,7 +22,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -373,6 +373,8 @@ function withholdsMedicationAdministration(
   frame: AdviceFrame
 ): boolean {
   const action = frameActionDefinition(frame, context.options);
+  // Absence of a requirement does not prohibit the selected dose.
+  if (frame.polarity === AdvicePolarity.Negate && frame.modality === AdviceModality.Need) return false;
   const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
     (action?.semanticClass === "administration" || action?.semanticClass === "ingest") &&
     (action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
@@ -703,6 +705,7 @@ function withholdingAdjunct(
   markerEnd: number,
   selectedGuard?: ParsedMedicationGuard
 ): HpsgClinicalAdjunctFeature | undefined {
+  if (relationHasSemanticClass(scope.relation, "concessive")) return undefined;
   const range = { start: scope.sourceStart, end: scope.sourceEnd };
   let applicable: ParsedMedicationGuard | undefined;
   let guardSelected = false;
@@ -1215,7 +1218,8 @@ function postfixConditionEnd(
   for (let index = start + 1; index < context.limit; index += 1) {
     const current = context.tokens[index];
     if (!current || current.sourceStart >= end) break;
-    if (/^[.;!?]$/u.test(current.original.trim())) {
+    if (/^[.;!?]$/u.test(current.original.trim()) ||
+        isIndependentAdviceConditionLead(context, index, predicateEnd)) {
       end = current.sourceStart;
       break;
     }
@@ -1258,10 +1262,11 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       a.span.start - b.span.start || a.span.end - b.span.end
     );
 
-    let guard = medicationGuardForContext(context);
+    const concession = relationHasSemanticClass(relation, "concessive");
+    let guard = concession ? undefined : medicationGuardForContext(context);
     const markerEnd = lexicalConditional?.start === 0
       ? lead.sourceStart + lexicalConditional.end : lead.sourceEnd;
-    if (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd) {
+    if (!concession && (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd)) {
       // The registered conditional lead uses the same predicate/consequent
       // composition as other clinical guards, with or without an activity.
       guard = parseMedicationGuard(context.state.input, context.tokens, undefined, context.options,
@@ -1281,7 +1286,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (hasConditionalAdviceBoundary(context, lead.sourceEnd, frame.span.start, countedAntecedent ?? guard?.end ?? lead.sourceEnd, start)) break;
       // Select the positive dose before procedural eligibility can skip it.
       // Its clinical condition cannot transfer to later counseling.
-      if (targetHasClinicalCondition(context, start, frame, guard)) {
+      if (!concession && targetHasClinicalCondition(context, start, frame, guard)) {
         const sign = selectedClinicalGuardSign(context, start, relation, frame, guard, frames);
         return sign ? [sign] : [];
       }
@@ -1330,12 +1335,12 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     const previous = postfixOwner ?? frames
       .filter((frame) => frame.span.end <= lead.sourceStart &&
-        (targetHasClinicalCondition(context, start, frame, guard) || isScopeTarget(context, frame)))
+        ((!concession && targetHasClinicalCondition(context, start, frame, guard)) || isScopeTarget(context, frame)))
       .sort((a, b) => b.span.end - a.span.end)[0];
     if (!previous) return [];
     const gap = context.state.input.slice(previous.span.end, lead.sourceStart);
     if (hasStrongBoundary(gap) && (!guard || !dottedDoseCadenceBeforeGuard(context, previous.span.end, start))) return [];
-    if (targetHasClinicalCondition(context, start, previous, guard)) {
+    if (!concession && targetHasClinicalCondition(context, start, previous, guard)) {
       const sign = selectedClinicalGuardSign(context, start, relation, previous, guard, frames);
       return sign ? [sign] : [];
     }

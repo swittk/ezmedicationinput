@@ -256,6 +256,20 @@ export function instructionActionsAreSequenced(
     token.sourceEnd <= endSource && ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)));
 }
 
+/** A later conditional head begins its own instruction. Repeated heads
+ * joined inside a Boolean predicate retain their shared predicate owner. */
+export function isIndependentAdviceConditionLead(
+  context: HpsgClauseContext, index: number, predicateEnd: number
+): boolean {
+  const token = context.tokens[index];
+  if (!token || token.sourceStart < predicateEnd) return false;
+  const relation = resolveActionRelationSurface(normalizeTokenLower(token));
+  if (!relationHasGrammarFeature(relation, "conditionalTail") ||
+      !(relationHasSemanticClass(relation, "conditional") || relationHasSemanticClass(relation, "concessive"))) return false;
+  const previous = context.tokens[index - 1];
+  return !previous || coordinationConnectorKind(normalizeTokenLower(previous)) === "unknown";
+}
+
 /** An independent typed maximum closes the same conditional source scope
  * as a hard clause boundary. Incomplete and predicate-owned counts do not. */
 export function hasConditionalAdviceBoundary(
@@ -265,7 +279,8 @@ export function hasConditionalAdviceBoundary(
     const token = context.tokens[index];
     if (token.sourceEnd > end) break;
     if (token.sourceStart < start) continue;
-    if (/^[;.!?]$/u.test(token.original)) return true;
+    if (/^[;.!?]$/u.test(token.original) ||
+        isIndependentAdviceConditionLead(context, index, predicateEnd)) return true;
     if (token.sourceStart < predicateEnd || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(token))) continue;
     const head = maximumCountLeadAt(context, index);
     const maximum = head && (maximumDosePerPeriodAt(context, index, head) ?? maximumOccurrenceAt(context, index, head));

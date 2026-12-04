@@ -20,7 +20,7 @@ import { normalizeAdministrationTargetCount } from "./body-site-target";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
-import { normalizeUnit } from "./unit-lexicon";
+import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
@@ -2033,6 +2033,12 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
     if (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined ||
         arg.quantity.range?.high !== undefined) {
       const amount = translatedQuantity(arg.quantity, locale);
+      if (arg.role === AdviceArgumentRole.Activity && arg.conceptId &&
+          getQuantityDurationUnit(arg.quantity)) {
+        const profile = localeRealizationProfile(locale);
+        return translatedArgumentConcept(arg, locale) + profile.quantitySeparator +
+          (profile.durationPrefix ? profile.durationPrefix + profile.quantitySeparator : "") + amount;
+      }
       // A measured nominal keeps its entity; a bare quantity's normalized
       // unit is already part of the amount realization.
       const nominal = arg.normalized ?? localizedValue(arg.i18n, locale);
@@ -3582,6 +3588,24 @@ function realizeInstructionGraphInternal(
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
           sourceTextCoversFrameMeaning(frame))) representedActions?.add(actionIndex);
+      const previousAction = nodes[nodes.length - 1];
+      if (previousAction?.understood && previousAction.actionIndex !== undefined &&
+          !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&
+          !graph.relations?.some(relation => relation.fromActionIndex === previousAction.actionIndex &&
+            relation.toActionIndex === actionIndex)) {
+        const left = graph.actions[previousAction.actionIndex];
+        if (left.span.end <= frame.span.start) {
+          const gap = graph.sourceText.slice(left.span.end, frame.span.start);
+          if (!/[.;!?]/u.test(gap) &&
+              coordinationConnectorKind(normalizedInstructionSurface(gap)) !== "unknown") {
+            // These two emitted action daughters own the intervening connective.
+            // It is realized with them below, not repeated as opaque advice.
+            const range = { start: left.span.end, end: frame.span.start };
+            (directRanges ??= []).push(range);
+            coveredRanges?.push(range);
+          }
+        }
+      }
       nodes.push({
         start: direct && binding?.range ? binding.range.start : frame.span.start,
         end: direct && binding?.range ? binding.range.end : frame.span.end,
@@ -3896,15 +3920,15 @@ function realizeInstructionGraphInternal(
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
           }
         }
-        if (node.sharedGuardContinuation && previous.emittedGuard &&
+        if (actionConnector) {
+          // An explicit connective also governs a shared counted antecedent;
+          // its disjunction must survive the default coordinated wording.
+          output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
+        } else if (node.sharedGuardContinuation && previous.emittedGuard &&
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
           const moreSiblings = sameCountedInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
           output += localeAdapter.continuationText(node.text, true);
-        } else if (actionConnector) {
-          // Plain authored coordination has no temporal edge. Preserve its
-          // registered connective so realization cannot manufacture THEN.
-          output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
         } else if (previous.understood && node.understood && node.warning &&
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
