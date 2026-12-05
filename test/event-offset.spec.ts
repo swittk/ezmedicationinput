@@ -2460,3 +2460,42 @@ describe("FULL6201939459 selected event boundary ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("item FHIR preserves selected Activity course boundaries", () => {
+  it.each(["Start", "End"] as const)("retains the event course %s without inventing a date", edge => {
+    const source = edge === "Start"
+      ? "Take 1 tablet every 6 hours starting at physiotherapy at 10 am"
+      : "Take 1 tablet daily until physiotherapy at 10 am";
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy" },
+        i18n: { en: "physiotherapy", th: "กายภาพบำบัด" } }
+    } };
+    const parsed = parsePublicSig(source, options), original = JSON.stringify(parsed);
+    expect(parsed.items).toHaveLength(1);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(parsed.items[0].fhir))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const stage = course.stages[0], member = stage.administrations[0];
+      expect(course.stages.flatMap(value => value.administrations)).toHaveLength(1);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject(edge === "Start"
+        ? { period: 6, periodUnit: "h" } : { frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(edge === "Start" ? stage.start ?? member.phaseStart : member.phaseEnd).toMatchObject({
+        anchor: "coded-event", contextCode: { text: "physiotherapy at 10 am",
+          coding: [{ system: "https://example.test/procedures", code: "physiotherapy" }] }
+      });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+        .toContain("physiotherapy at 10 am");
+      expect(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/treatment-start offset|resolve|event/iu);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

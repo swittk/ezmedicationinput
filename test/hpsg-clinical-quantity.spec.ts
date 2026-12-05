@@ -9584,3 +9584,26 @@ describe("FULL6201939459 Thai registered numeric units and caps", () => {
     }
   });
 });
+
+
+describe("Thai clock suffix between repeated administration heads", () => {
+  it.each([".", ".;"])("retains each amount and clock after the suffix %s", punctuation => {
+    const source = `รับประทานครั้งละ 1 เม็ด เวลา 8:00 น${punctuation} รับประทานครั้งละ 2 เม็ด เวลา 20:00 น.`;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations).map(member =>
+        [member.amounts?.[0].quantity?.value, member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, "tab", ["08:00:00"]], [2, "tab", ["20:00:00"]]]);
+      expect(nextDueDosesDetailed(input, query).map(due => [due.time, due.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["2027-01-01T08:00:00+00:00", 1], ["2027-01-01T20:00:00+00:00", 2],
+          ["2027-01-02T08:00:00+00:00", 1], ["2027-01-02T20:00:00+00:00", 2]]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
