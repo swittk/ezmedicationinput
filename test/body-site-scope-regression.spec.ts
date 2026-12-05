@@ -4,7 +4,7 @@ import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, hasRegisteredAdvic
 import { describe, expect, it } from "vitest";
 import {
   parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
-  calculateTotalUnits, nextDueDoses, evaluateMedicationCondition,
+  calculateTotalUnits, nextDueDoses, evaluateMedicationCondition, toFhirR5Dosages, RouteCode,
   getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
   parseInstructionActions, AdviceArgumentRole, FhirPeriodUnit, type FhirDosage
 } from "../src/index";
@@ -485,5 +485,35 @@ describe("EC coded spatial identity followthrough", () => {
       { ...first, targetText: "upper left eyelid", targetConcept: { ...first.targetConcept, text: "upper left eyelid" } },
       { ...first, targetText: "lower left eyelid", targetConcept: { ...first.targetConcept, text: "lower left eyelid" } },
       resolveBodySiteSpatialTargetText)).toBe(false);
+  });
+});
+
+
+describe("independent nasal administrations retain their selected sides", () => {
+  it.each(["พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน; พ่นจมูกข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน", "Spray 2 puffs into the right nostril in the morning for 3 days; spray 1 puff into the left nostril at bedtime for 3 days."])("retains both amounts, sides and explicit three-day bounds: %s", source => {
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const nasalQuery = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
+      timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "puff" }, { value: 1, unit: "puff" }
+      ]);
+      expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["723609004", "723608007"]);
+      expect(members.map(member => member.route?.coding?.[0].code))
+        .toEqual([RouteCode["Nasal route"], RouteCode["Nasal route"]]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect(members.map(member => member.schedule?.recurrence?.courseLength?.value)).toEqual([3, 3]);
+      expect(nextDueDoses(input, { ...nasalQuery, limit: 20 })).toEqual([5, 6, 7].flatMap(day => [
+        "2026-01-0" + day + "T08:00:00+00:00", "2026-01-0" + day + "T22:00:00+00:00"
+      ]));
+      expect(calculateTotalUnits({ ...nasalQuery, dosage: input, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 9, unit: "puff" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
