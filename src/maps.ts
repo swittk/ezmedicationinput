@@ -744,8 +744,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left knee"],
-      definition: { coding: { code: "82169009", display: "Left knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["left knee", "เข่าซ้าย"],
+      definition: { coding: { code: "82169009", display: "Left knee" },
+        i18n: { en: "left knee", th: "เข่าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["right knee"],
