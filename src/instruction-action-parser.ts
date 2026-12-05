@@ -5335,6 +5335,10 @@ export function parseInstructionActionProgram(
       const followingAction = ACTION_COORDINATION_CONNECTORS.has(key(parts[end])) ? end + 1 : end;
       if (!pendingOpaque && (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "avoidance") &&
           frame.args.some(argument => !argument.relation && unresolvedObjectArgument(argument)) &&
+          // A complete selected dose-slot nominal has source proof even when
+          // its authored surface has no independent concept coding.
+          !(startingMatch?.definition.argumentParserConfig?.medicationConditionEffect &&
+            isMedicationDoseSlotNominal(parts.slice(argumentStart, end).map(key), options)) &&
           followingAction < parts.length &&
           !prefixedActionAt(parts, followingAction, options) && actionMatchAt(parts, followingAction, options) &&
           withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[followingAction].sourceStart, baseOffset)) {

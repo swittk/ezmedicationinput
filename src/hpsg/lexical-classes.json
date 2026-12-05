@@ -28,6 +28,8 @@
   "measurementNameAliases": {
     "systolic blood pressure": "sbp",
     "systolic bp": "sbp",
+    "ความดันตัวบน": "sbp",
+    "ความดันโลหิตตัวบน": "sbp",
     "diastolic blood pressure": "dbp",
     "diastolic bp": "dbp",
     "น้ำตาล": "glucose",

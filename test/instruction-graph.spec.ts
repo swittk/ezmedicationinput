@@ -1,3 +1,4 @@
+import { evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
@@ -1333,6 +1334,105 @@ describe("source-backed duration valence for procedural rinsing", () => {
   });
 });
 
+
+describe("selected bilingual conditional safety actions", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 4, eventClock: { MORN: "08:00", HS: "22:00" } };
+  it.each([
+    [
+        "Take 1 tablet in the morning and 1 tablet at bedtime. If systolic BP is below 90, hold the morning dose and contact the clinic.",
+        true
+    ],
+    [
+        "กินยา 1 เม็ด เช้า และ 1 เม็ด ก่อนนอน หากความดันตัวบนต่ำกว่า 90 ให้งดยามื้อเช้าและติดต่อคลินิก",
+        true
+    ],
+    [
+        "กินยา 1 เม็ด เช้า และ 1 เม็ด ก่อนนอน ถ้าความดันโลหิตตัวบนต่ำกว่า 90 ให้งดมื้อเช้าและติดต่อคลินิก",
+        true
+    ],
+    [
+        "กินยา 1 เม็ด เช้า และ 1 เม็ด ก่อนนอน หาก SBP < 90 ให้งดยามื้อเช้า",
+        false
+    ]
+] as const)("keeps the morning-only SBP hold and its conditional successor: %s", (source, hasCall) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
+      ]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect(members[0].predicate).toMatchObject({
+        kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 90 }
+      });
+      expect(members[1].predicate).toBeUndefined();
+      const graph = members[1].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(hasCall ? 2 : 1);
+      if (hasCall) {
+        expect(graph.actions[1].predicate.lemma).toBe("call");
+        expect(graph.actions[1].polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      for (let index = 0; index < graph.actions.length; index++) {
+        expect(graph.relations?.find(relation => relation.kind === AdviceRelation.If &&
+          relation.toActionIndex === index)?.condition).toMatchObject({
+          measurement: { kind: "measurement", name: "sbp", operation: "lt", value: 90 }
+        });
+      }
+      const low = nextDueDosesDetailed(input, { ...query,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 85 }) });
+      expect(low.map(due => [due.time, due.administration.amounts?.[0].quantity?.value])).toEqual([
+        ["2027-01-01T22:00:00+00:00", 1], ["2027-01-02T22:00:00+00:00", 1],
+        ["2027-01-03T22:00:00+00:00", 1], ["2027-01-04T22:00:00+00:00", 1]
+      ]);
+      expect(nextDueDoses(input, { ...query,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 95 }) })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T22:00:00+00:00"
+      ]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "หยอดตาทั้งสองข้าง ครั้งละ 1 หยด ก่อนนอน หากตาแดงหรือปวดตาให้หยุดยาและมาพบแพทย์",
+    "Instill 1 drop in each eye at bedtime. If the eyes become red or painful, stop using the drops and see a doctor."
+])("keeps both eye-safety actions inside the authored condition: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(members[0].predicate).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["stop", "consult"]);
+      const first = graph.relations?.find(relation => relation.kind === AdviceRelation.If && relation.toActionIndex === 0);
+      const second = graph.relations?.find(relation => relation.kind === AdviceRelation.If && relation.toActionIndex === 1);
+      expect(first?.condition).toMatchObject({ operator: "any", operands: [{ role: "condition" }, { role: "condition" }] });
+      expect(second?.condition).toEqual(first?.condition);
+      expect(graph.actions[0].args.some(argument => argument.text.includes("และมา"))).toBe(false);
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00",
+        "2027-01-03T22:00:00+00:00", "2027-01-04T22:00:00+00:00"
+      ]);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).not.toMatch(/และมา|then consult|จากนั้นปรึกษา/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
 
 describe("qualified medication withholding remains source-faithful", () => {
   it.each([

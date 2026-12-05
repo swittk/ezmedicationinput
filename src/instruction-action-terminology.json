@@ -2208,7 +2208,9 @@
         "seek medical attention",
         "ปรึกษาแพทย์",
         "พบแพทย์",
-        "ไปพบแพทย์"
+        "ไปพบแพทย์",
+        "มาพบแพทย์",
+        "see a doctor"
       ],
       "procedural": true,
       "safetyScopeTarget": true
@@ -2646,7 +2648,8 @@
       },
       "aliases": [
         "call",
-        "contact"
+        "contact",
+        "ติดต่อ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
