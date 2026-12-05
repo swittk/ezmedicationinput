@@ -3,7 +3,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
-import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective } from "./action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A completed procedure after a separately selected recurring administration
@@ -441,8 +441,15 @@ export function selectEventDaughters(
         daughter.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
           !(event.source.start <= clock.sourceRange.start && clock.sourceRange.end <= event.source.end))));
     const unboundActivity = event.timing.schedule.activityTiming?.length && !scope.owner && !availableAdministration;
-    const representation = conditional || preparedActivity || unboundActivity || scope.attachmentClass === "procedure"
-      ? "instruction" : "schedule";
+    const elapsedOwner = scope.owner && selectedActionLocalDuration(scope.owner)
+      ? selectedActionOrigin(scope.owner) : undefined;
+    // An elapsed procedure keeps its local Time unless an actual preceding
+    // cadence of that same head licenses the event as medication timing.
+    const localElapsedTime = elapsedOwner && ![source, sibling].some(daughter =>
+      daughter?.valence.temporal?.recurrenceRanges?.some(range =>
+        elapsedOwner.span.start <= range.start && range.end <= event.source.start));
+    const representation = conditional || preparedActivity || unboundActivity || localElapsedTime ||
+      scope.attachmentClass === "procedure" ? "instruction" : "schedule";
     const owner = scope.owner;
     const administrationSelected = representation === "schedule" && owner
       ? Boolean(event.administration && sameRange(event.administration.head, selectedActionOrigin(owner).span)) : !event.administration;
