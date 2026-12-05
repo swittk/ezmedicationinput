@@ -423,14 +423,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left nostril", "left naris", "จมูกข้างซ้าย"],
+      names: ["left nostril", "left naris", "จมูกข้างซ้าย", "รูจมูกซ้าย"],
       definition: {
         coding: { code: "723608007", display: "Structure of left anterior naris" },
         routeHint: RouteCode["Nasal route"]
       }
     },
     {
-      names: ["right nostril", "right naris", "จมูกข้างขวา"],
+      names: ["right nostril", "right naris", "จมูกข้างขวา", "รูจมูกขวา"],
       definition: {
         coding: { code: "723609004", display: "Structure of right anterior naris" },
         routeHint: RouteCode["Nasal route"]

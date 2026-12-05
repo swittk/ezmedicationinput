@@ -517,3 +517,77 @@ describe("independent nasal administrations retain their selected sides", () => 
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("common naris nominals retain nasal route and authored side", () => {
+  it.each([
+  {
+    "id": "thai-right",
+    "site": "รูจมูกขวา",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "พ่นรูจมูกขวา 2 พัฟ ตอนเช้า"
+  },
+  {
+    "id": "thai-left",
+    "site": "รูจมูกซ้าย",
+    "code": "723608007",
+    "amount": 1,
+    "anchor": "HS",
+    "thaiSite": "รูจมูกซ้าย",
+    "source": "พ่นรูจมูกซ้าย 1 พัฟ ก่อนนอน"
+  },
+  {
+    "id": "thai-into-right",
+    "site": "รูจมูกขวา",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "พ่นเข้ารูจมูกขวา 2 พัฟ ตอนเช้า"
+  },
+  {
+    "id": "english-right-control",
+    "site": "right nostril",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "Spray 2 puffs into the right nostril in the morning"
+  },
+  {
+    "id": "english-left-control",
+    "site": "left nostril",
+    "code": "723608007",
+    "amount": 1,
+    "anchor": "HS",
+    "thaiSite": "รูจมูกซ้าย",
+    "source": "Spray 1 puff into the left nostril at bedtime"
+  }
+])("keeps the selected dose, naris and daypart: $id", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect.soft(member.amounts).toHaveLength(1);
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: fixture.amount, unit: "puff" });
+      expect.soft(member.route?.coding?.[0].code).toBe(RouteCode["Nasal route"]);
+      expect.soft(member.target?.coding?.[0]).toMatchObject({ system: snomed, code: fixture.code });
+      expect.soft(member.target?.text).toBe(fixture.site);
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual([fixture.anchor]);
+      expect.soft(course.instruction).toBe(fixture.source);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toContain("Spray " + fixture.amount + " puff");
+      expect.soft(en).toContain(fixture.anchor === "MORN" ? "in the morning" : "at bedtime");
+      expect.soft(th).toContain(fixture.thaiSite);
+      expect.soft(th).toContain(fixture.anchor === "MORN" ? "ตอนเช้า" : "ก่อนนอน");
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
