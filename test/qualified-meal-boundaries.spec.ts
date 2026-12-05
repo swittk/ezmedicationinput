@@ -450,7 +450,19 @@ describe("registered accompaniment alternatives", () => {
     { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหารหรือนม", locale: "th", alternative: true, en: "food or milk", th: "อาหารหรือนม" },
     { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร", locale: "th", alternative: false, en: "", th: "" },
     { source: "Take 1 tablet daily with milk or food", locale: "en", alternative: true, en: "milk or food", th: "นมหรืออาหาร" },
-    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมนมหรืออาหาร", locale: "th", alternative: true, en: "milk or food", th: "นมหรืออาหาร" }
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมนมหรืออาหาร", locale: "th", alternative: true, en: "milk or food", th: "นมหรืออาหาร" },
+    { source: "Take 1 tablet daily with food or with milk.", locale: "en", alternative: true,
+      en: "food or milk", th: "อาหารหรือนม", nominal: "food or with milk" },
+    { source: "Take 1 tablet daily with milk or with food.", locale: "en", alternative: true,
+      en: "milk or food", th: "นมหรืออาหาร", nominal: "milk or with food" },
+    { source: "รับประทาน 1 เม็ดทุกวันพร้อมนมหรือพร้อมอาหาร", locale: "th", alternative: true,
+      en: "milk or food", th: "นมหรืออาหาร", nominal: "นมหรือพร้อมอาหาร" },
+    { source: "รับประทาน 1 เม็ดทุกวันพร้อมอาหารหรือพร้อมนม", locale: "th", alternative: true,
+      en: "food or milk", th: "อาหารหรือนม", nominal: "อาหารหรือพร้อมนม" },
+    { source: "รับประทาน 1 เม็ดทุกวัน พร้อมนม หรือ พร้อมอาหาร", locale: "th", alternative: true,
+      en: "milk or food", th: "นมหรืออาหาร", nominal: "นม หรือ พร้อมอาหาร" },
+    { source: "รับประทาน 1 เม็ดทุกวัน พร้อมอาหาร หรือ พร้อมนม", locale: "th", alternative: true,
+      en: "food or milk", th: "อาหารหรือนม", nominal: "อาหาร หรือ พร้อมนม" }
   ])("preserves the complete accompaniment and independent daily dose: $source", fixture => {
     const parsed = parseSig(fixture.source, { locale: fixture.locale }), snapshot = JSON.stringify(parsed);
     if (fixture.alternative) {
@@ -461,7 +473,7 @@ describe("registered accompaniment alternatives", () => {
         .map(component => component.coding?.code)).toEqual(fixture.en === "milk or food"
           ? ["70813002", "255620007"] : ["255620007", "70813002"]);
       expect.soft(argument?.span && fixture.source.slice(argument.span.start, argument.span.end))
-        .toBe(fixture.locale === "en" ? fixture.en : fixture.th);
+        .toBe(fixture.nominal ?? (fixture.locale === "en" ? fixture.en : fixture.th));
     }
     for (const input of [parsed.meta.canonical.course!,
       structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {

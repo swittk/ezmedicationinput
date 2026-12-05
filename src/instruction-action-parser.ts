@@ -1034,11 +1034,13 @@ export function coordinatedTypedArgumentFromParts(
   start: number,
   endExclusive: number,
   input: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  selectedMembers?: readonly { start: number; end: number; connector: string }[]
 ): AdviceArgument | undefined {
   // A typed coordination is a list of nominal daughters, not a series of
-  // new imperatives. Commas and the final and/or preserve their own scope.
-  const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // new imperatives. A governor owner may already have selected their bounds.
+  const members = selectedMembers ? selectedMembers.map(member => ({ ...member }))
+    : argumentCoordinationMembers(parts, start, endExclusive);
   // Thai may juxtapose two complete substance nouns without a conjunction.
   // License that construction only with adjacent source characters AND typed
   // substance atoms; arbitrary Thai compounds must stay opaque.
