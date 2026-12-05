@@ -125,7 +125,7 @@ import {
   medicationInstructionActionCodings,
   normalizeActionSurface,
   resolveMedicationInstructionAction,
-  resolveConfiguredMedicationInstructionAction,
+  resolveMedicationInstructionActionCandidates,
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
   hasMedicationInstructionSeparableActionLead,
@@ -329,14 +329,14 @@ export function actionMatchAt(
   const afterSequence = Boolean(previous && ACTION_SEQUENCE_MARKERS.has(key(previous)));
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
-    const configured = options?.instructionActionMap
-      ? resolveConfiguredMedicationInstructionAction(candidates, options.instructionActionMap, afterSequence) : undefined;
-    if (configured) {
-      candidates[0] = configured.surface;
+    const selected = options?.instructionActionMap
+      ? resolveMedicationInstructionActionCandidates(candidates, options.instructionActionMap, afterSequence) : undefined;
+    if (selected) {
+      candidates[0] = selected.surface;
       candidates.length = 1;
     }
     for (const candidate of candidates) {
-      const lexical = configured?.definition ?? (afterSequence
+      const lexical = selected?.definition ?? (afterSequence && !options?.instructionActionMap
         ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionAction(candidate)
         : resolveMedicationInstructionAction(candidate));
       const joined = length === 1 && lexical?.supportVerb && current

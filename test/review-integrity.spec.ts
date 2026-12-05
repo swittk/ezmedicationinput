@@ -2060,6 +2060,25 @@ describe("shared HPSG active/rest duration daughters", () => {
 
   it("uses the shared cardinal and singular duration grammar for a longer course", () => {
     const source = "Take 1 tablet at 08:00 for two weeks then off for a week and repeat for two cycles.";
+    const ordinary = { code: "ordinary-off", display: "Ordinary off", procedural: true };
+    const sequence = { code: "sequence-off", display: "Sequence off", procedural: true,
+      sequenceAliases: ["off"], coding: { system: "urn:test:actions", code: "sequence-off" } };
+    const instructionActionMap = {
+      off: ordinary,
+      contextual: sequence,
+      later: { ...sequence, code: "later-sequence-off" }
+    };
+    const offAction = (text: string, map: typeof instructionActionMap | { off: typeof ordinary }) =>
+      parseInstructionActions(text, 0, { instructionActionMap: map })
+        .find(action => action.sourceText?.startsWith("off"));
+    const configured = offAction(source, instructionActionMap);
+    expect.soft(configured?.predicate.lemma).toBe("sequence-off");
+    expect.soft(configured?.predicate.codings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ system: "urn:test:actions", code: "sequence-off" })
+    ]));
+    expect.soft(offAction(source, { off: ordinary })?.predicate.lemma).toBe("stop");
+    const ordinarySource = source.slice(source.indexOf("off"), source.indexOf(" and repeat"));
+    expect.soft(offAction(ordinarySource, instructionActionMap)?.predicate.lemma).toBe("ordinary-off");
     const parsed = parseSig(source);
     const dates = [0, 21].reduce<string[]>((values, cycle) => values.concat(
       Array.from({ length: 14 }, (_, day) =>

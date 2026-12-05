@@ -467,25 +467,39 @@ function customDefinitionMatchesSurface(
   return false;
 }
 
-/** Resolve the existing candidate surfaces together before stock aliases.
- * Configured insertion order stays authoritative when several forms match. */
-export function resolveConfiguredMedicationInstructionAction(
+/** Resolve configured candidates in one map traversal. Sequence-only aliases
+ * retain priority over ordinary forms, including the stock sequence fallback. */
+export function resolveMedicationInstructionActionCandidates(
   surfaces: readonly string[],
   map: NonNullable<ParseOptions["instructionActionMap"]>,
   includeSequence = false
 ): { surface: string; definition: MedicationInstructionActionDefinition } | undefined {
   const targets = surfaces.map(normalizeActionSurface);
+  let ordinary: { surface: string; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
   for (const configuredSurface of Object.keys(map)) {
     const input = map[configuredSurface];
     for (let index = 0; index < targets.length; index++) {
       const target = targets[index];
-      if (customDefinitionMatchesSurface(configuredSurface, input, target) ||
-          includeSequence && (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
+      if (includeSequence && (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
         return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+      }
+      if (!ordinary && customDefinitionMatchesSurface(configuredSurface, input, target)) {
+        if (!includeSequence)
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+        ordinary = { surface: surfaces[index], configuredSurface, input };
       }
     }
   }
-  return undefined;
+  if (includeSequence) {
+    for (const surface of surfaces) {
+      const definition = resolveMedicationInstructionSequenceAction(surface);
+      if (definition) return { surface, definition };
+    }
+  }
+  return ordinary && {
+    surface: ordinary.surface,
+    definition: normalizeCustomDefinition(ordinary.configuredSurface, ordinary.input)
+  };
 }
 
 export function resolveMedicationInstructionSequenceAction(
