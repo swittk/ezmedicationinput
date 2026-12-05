@@ -998,7 +998,8 @@ function intrinsicConditionSign(
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const selected = guard ? {
     sign: guard.sign, predicate: selectedGuardInstructionPredicate(context.state.input, guard),
-    clinicalCondition: guard.condition, clinicalGuard: true as const
+    clinicalCondition: guard.condition, clinicalGuard: true as const,
+    calendarDayCondition: guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition
   } : instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd, lexicon, context.options);
   if (!selected.sign || !selected.predicate) return undefined;
   const daughter: HpsgInstructionConditionDaughter = {
@@ -1010,8 +1011,7 @@ function intrinsicConditionSign(
     ...(guard || selected.clinicalGuard || relation === AdviceRelation.Unless ||
       medicationGuardLeadLexeme(context.state.input.slice(first.sourceStart, markerEnd), true, lexicon)?.marker === "only-if"
       ? { clinicalGuard: true as const } : {}),
-    ...(guard?.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition
-      ? { calendarDayCondition: guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition } : {})
+    ...(selected.calendarDayCondition ? { calendarDayCondition: selected.calendarDayCondition } : {})
   };
   const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
   const base = lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.condition.predicate",

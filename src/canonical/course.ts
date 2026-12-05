@@ -65,6 +65,14 @@ export interface CanonicalConcept {
   text?: string;
   coding?: Array<{ system?: string; code?: string; display?: string; version?: string }>;
 }
+/** The standard semantic role shared by amount realization and wording audit. */
+export function standardAmountRoleCode(
+  coding: NonNullable<CanonicalConcept["coding"]>[number]
+): "ordered" | "calculated" | undefined {
+  return coding.system === "http://terminology.hl7.org/CodeSystem/dose-rate-type" &&
+    (coding.code === "ordered" || coding.code === "calculated") ? coding.code : undefined;
+}
+
 /** An amount role needs clinical wording or coding; wire annotations alone
  * do not turn an ordinary scalar dose into a role-bearing amount. */
 export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
@@ -78,8 +86,7 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
 export function primaryAdministrationAmount(administration: CanonicalAdministration): CanonicalAmount | undefined {
   if (administration.amounts?.length !== 1) return undefined;
   const amount = administration.amounts[0], role = amount.role;
-  return !hasAmountRole(role) || role?.coding?.some(coding =>
-    coding.system === "http://terminology.hl7.org/CodeSystem/dose-rate-type" && coding.code === "ordered")
+  return !hasAmountRole(role) || role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered")
     ? amount : undefined;
 }
 /** One clinical quantity limit retains its scope, independent value choice,

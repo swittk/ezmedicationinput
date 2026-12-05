@@ -286,6 +286,7 @@ export function administrationWindowTemplateAt(
   const limit = context.limit ?? context.tokens.length;
   candidate: for (const definition of candidates) {
     if ((use !== "offset" && definition.offsetOnly) ||
+        (use === "instruction" && definition.relation && definition.activity) ||
         (use !== "instruction" && (!definition.relation || !definition.activity)) ||
         start + definition.parts.length > limit) continue;
     for (let offset = 1; offset < definition.parts.length; offset++) {

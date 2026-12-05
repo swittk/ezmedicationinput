@@ -1,6 +1,9 @@
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse, unchangedR6SourceDisplay } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
+import { standardAmountRoleCode } from "./canonical/course";
+import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
+import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
@@ -104,8 +107,13 @@ function untranslatedUnit(unit: string | undefined, locale: string,
   if (label?.long.trim() || label?.short.trim()) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
   // that physical UCUM coding alone cannot cover (for example "% BSA").
-  if (getStandardDoseUnitCoding(text, (canonical, code) => {
+  if (getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     const factorLabel = labels?.[canonical.toLowerCase()];
+    // An unregistered compound label is retained whole. A normalized factor's
+    // translation cannot cover a different authored word inside that label.
+    if (authoredLabel !== text && authoredLabel !== factorLabel?.long &&
+        authoredLabel !== factorLabel?.short && authoredLabel !== code &&
+        authoredLabel.toLowerCase() !== canonical.toLowerCase()) return false;
     if (factorLabel?.long.trim() || factorLabel?.short.trim() || baseLanguageTag(locale) === "en") return true;
     const kind = getDoseUnitKind(canonical);
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
@@ -125,6 +133,7 @@ function untranslatedArgument(argument: AdviceArgument, locale: string, sourceLo
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
     if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
       return true;
+    if (instructionArgumentNeedsAuthoredDirections(argument, locale)) return true;
     const nominal = argument.normalized;
     const entity = argument.role === "destination" || argument.role === "substance" ||
       argument.role === "object" || argument.role === "theme" ||
@@ -152,8 +161,12 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     case "all": case "any":
       return condition.conditions.some(item => untranslatedCondition(item, locale, sourceLocale));
     case "measurement": {
-      if (!resolveSigLocalization(locale) ||
-          !resolveCourseLanguage(locale).measurementName(condition.name.toLowerCase())?.trim()) return true;
+      if (!resolveSigLocalization(locale)) return true;
+      const words = resolveCourseLanguage(locale);
+      const name = condition.name.toLowerCase();
+      const translated = words.lookupMeasurementName
+        ? words.lookupMeasurementName(name) : words.measurementName(name);
+      if (!translated?.trim()) return true;
       const unit = condition.unit?.trim();
       if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
       // The measurement realizer retains this exact unit; dose-label translations
@@ -226,17 +239,41 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
     untranslatedLimits(safety.limits, locale);
 }
 
+function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
+  let source = role?.text?.trim() || undefined;
+  for (const coding of role?.coding ?? []) {
+    const standardRole = standardAmountRoleCode(coding);
+    if (standardRole) {
+      const selected = source ?? coding.display?.trim() ?? standardRole;
+      if (selected.toLowerCase() === standardRole) return false;
+      break;
+    }
+    source ??= coding.display?.trim() || coding.code;
+  }
+  return untranslatedWording(role, locale);
+}
+
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
-  if (untranslatedWording(a.route, locale, "route") ||
-      untranslatedWording(a.method, locale, "method") ||
-      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n) ||
+  if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
+      untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
+      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
+
+  const reference = a.siteReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
+  if (reference?.display) {
+    const siteCode = selectPreferredSiteCoding(a.target);
+    const targetSuppliesWording = a.target?.text !== undefined ||
+      Boolean(siteCode?.code && (getBodySiteText(siteCode) ?? siteCode.display) !== undefined) ||
+      Boolean(a.target?.coding?.some(coding => coding.display));
+    if (!targetSuppliesWording && untranslatedWording({ text: reference.display, _text: reference._display },
+        locale, "site", undefined, sourceLocale)) return true;
+  }
 
   const patient = a.patientInstruction;
   const patientTranslated = suppliedTranslation(locale,
@@ -304,7 +341,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         locale, "concept", activity.i18n, sourceLocale)) return true;
   }
   for (const amount of a.amounts ?? [])
-    if (untranslatedWording(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
+    if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
         untranslatedExpression(amount.rateExpression, locale) ||
         untranslatedMeasure(amount.quantity, locale) ||
         untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale) ||

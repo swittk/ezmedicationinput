@@ -1092,7 +1092,8 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
   const daughter: HpsgInstructionConditionDaughter = {
     relation, text, sourceStart: range.start, sourceEnd: range.end,
     predicate: selected.predicate, predicateTiming: selected.predicateTiming,
-    clinicalCondition: selected.clinicalCondition, clinicalGuard: selected.clinicalGuard, prnReading: prn
+    clinicalCondition: selected.clinicalCondition, calendarDayCondition: selected.calendarDayCondition,
+    clinicalGuard: selected.clinicalGuard, prnReading: prn
   };
   const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
   const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);

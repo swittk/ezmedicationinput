@@ -427,6 +427,7 @@ export function projectHpsgSignToState(
   const method = sign.synsem.head.method;
   state.temporalValence = sign.synsem.valence.temporal;
   state.selectedInstructionConditions = sign.synsem.valence.instructionConditionAntecedents;
+  state.selectedEventConstituents = sign.synsem.cont.eventSelections;
   if (method && method.headClass !== "procedure") {
     state.selectedAdministrationHeadRange = method.sourceRange;
     state.selectedAdministrationHeadRanges = method.sourceRanges;

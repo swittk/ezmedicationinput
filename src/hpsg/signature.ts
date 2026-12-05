@@ -1023,6 +1023,8 @@ export interface ProbeSummary extends Range {
   clocks: readonly string[];
   conditionStarts: readonly number[];
   selectedConditions?: ParserState["selectedInstructionConditions"];
+  /** Actual chart event constituents, retained by reference for bounded probes. */
+  selectedEventConstituents?: ParserState["selectedEventConstituents"];
   targets: readonly string[];
   hasTargets: boolean;
   siteCoordinations: Array<Range & {

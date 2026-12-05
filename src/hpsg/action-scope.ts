@@ -3,7 +3,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
-import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment } from "./action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A completed procedure after a separately selected recurring administration
@@ -359,7 +359,8 @@ function eventScheduleAtMother(
 ): HpsgScheduleFeature | undefined {
   const owned = previous.filter(event => event.timing);
   const admitted = selected.filter(event => event.timing && event.representation === "schedule");
-  const schedule: HpsgScheduleFeature = { ...source.head.schedule };
+  const schedule: HpsgScheduleFeature = { ...source.head.schedule,
+    ...(admitted.length ? { attachmentClass: "administration" as const } : {}) };
   const directAnchors = source.valence.temporal?.eventAnchors?.filter(anchor =>
     !owned.some(event => event.timing!.anchors?.some(value =>
       value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange))));
@@ -407,7 +408,7 @@ function eventScheduleAtMother(
 export function selectEventDaughters(
   source: HpsgSynsem, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
-  condition?: HpsgConditionFeature
+  condition?: HpsgConditionFeature, sibling?: HpsgSynsem
 ): HpsgSynsem {
   const events = source.cont.eventSelections;
   if (!events?.some(event => event.timing)) return source;
@@ -422,7 +423,15 @@ export function selectEventDaughters(
     const preparedActivity = scope.owner && binding?.preparation && binding.administration &&
       selectedActionOrigin(scope.owner) === selectedActionOrigin(binding.administration) &&
       event.daughters.some(daughter => daughter.quantity && daughter.nominal.temporalActivity);
-    const representation = conditional || preparedActivity || scope.attachmentClass === "procedure"
+    const availableAdministration = dose?.attachmentClass !== "procedure" && Boolean(dose) ||
+      method?.headClass !== "procedure" && Boolean(method) ||
+      [source, sibling].some(daughter => daughter && (
+        daughter.head.route && daughter.head.route.attachmentClass !== "procedure" ||
+        daughter.valence.temporal?.recurrenceRanges?.length ||
+        daughter.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+          !(event.source.start <= clock.sourceRange.start && clock.sourceRange.end <= event.source.end))));
+    const unboundActivity = event.timing.schedule.activityTiming?.length && !scope.owner && !availableAdministration;
+    const representation = conditional || preparedActivity || unboundActivity || scope.attachmentClass === "procedure"
       ? "instruction" : "schedule";
     const owner = scope.owner;
     const administrationSelected = representation === "schedule" && owner
@@ -482,7 +491,13 @@ export function selectedActivityCondition(
   if (!source || !first || !last || event.source.end > first.sourceStart) return undefined;
   const owner = actions?.find(frame => frame.args.some(argument =>
     argument.role === AdviceArgumentRole.Activity && argument.span && sameRange(argument.span, source))) ??
-    actions?.find(frame => frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd);
+    actions?.find(frame => {
+      const directive = intrinsicActionDirective(frame);
+      // An overt directive prefix supplies this fronted-condition license.
+      // A bare following action does not steal an earlier head's Activity.
+      return frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd &&
+        directive?.explicit && directive.head.start > frame.span.start;
+    });
   if (!owner) return undefined;
   const scope = selectedActionScope(event.source, actions, targetSign.synsem.head.dose,
     targetSign.synsem.head.method, owner);

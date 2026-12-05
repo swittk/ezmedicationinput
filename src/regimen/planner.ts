@@ -513,6 +513,7 @@ class EvidenceContext {
       siteCoordinations,
       // Conditions are typed action/clinical-adjunct relations, never
       // inferred from HPSG lexical production names.
+      selectedEventConstituents: state.selectedEventConstituents,
       selectedConditions: state.selectedInstructionConditions,
       conditionStarts: [
         ...(state.selectedInstructionConditions ?? []).map(condition => condition.sourceStart + start),
@@ -1678,12 +1679,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           // A fronted Activity can qualify its first explicit dose. Its prefix
           // alone is not an administration; require the whole HPSG constituent.
           const activityCandidate = !prefix.hasDose && !prefix.method && !prefix.hasTargets &&
-            Boolean(prefix.clause.schedule?.activityTiming?.length || prefix.clause.patientInstruction) &&
+            Boolean(prefix.selectedEventConstituents?.some(event =>
+              event.daughters.some(daughter => daughter.nominal.kind === "activity"))) &&
             explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined;
           const fronted = inheritedFronted || activityCandidate ? evidence.probe(start, end) : undefined;
-          const ownsFrontedActivity = activityCandidate && fronted?.clause.schedule?.activityTiming?.length &&
-            fronted.clause.schedule.evidence?.some(item => item.scheduleFields && item.scheduleFields.indexOf('activityTiming') >= 0 &&
-              item.spans.some(span => span.start < site.start - start && span.end <= site.start - start));
+          const ownsFrontedActivity = activityCandidate && fronted?.selectedEventConstituents?.some(event =>
+            event.representation === "schedule" && event.timing?.schedule.activityTiming?.length &&
+            event.source.start < site.start - start && event.source.end <= site.start - start);
           const guarded = prefix.prn || Boolean(guardLead && fronted && hasFrontedCondition(fronted, site.start));
           if (fronted?.complete && (inheritedFronted || ownsFrontedActivity) && (!guardLead || guarded) &&
               (fronted.hasDose || guarded && fronted.hasOffset && Boolean(fronted.clause.schedule?.when?.length))) {

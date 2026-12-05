@@ -19,7 +19,9 @@ import {
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
-import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../relation-terminology";
+import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations } from "../relation-terminology";
+import { composeLocalizedRecords } from "../localization";
+import { joinLocalizedTokens } from "../locale-realization";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames } from "./procedural-context";
@@ -506,6 +508,14 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
     return { text, attachment: "administration", frames: [frame] };
   }
   const first = daughters[0];
+  const activity = selection.arguments?.length === 1 && selection.arguments[0].role === AdviceArgumentRole.Activity
+    ? selection.arguments[0] : undefined;
+  if (activity && daughters.length > 1 && (first.relation === "before" || first.relation === "after") &&
+      daughters.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === first.relation)) {
+    const i18n = composeLocalizedRecords([getAdviceRelationRealizations(first.relation as AdviceRelation), activity.i18n],
+      ([relation, nominal], locale) => joinLocalizedTokens(locale, [relation, nominal]));
+    return { text, attachment: "administration", ...(i18n ? { i18n } : {}) };
+  }
   if (daughters.length === 1 && first.nominal.argument &&
       (first.nominal.kind === "qualified-meal" || first.relation === "without")) {
     const frame = selectedNominalFrame(context, first);
@@ -627,8 +637,14 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
     });
     const arguments_ = activity ? selectedEventArguments(context, selection) ?? [] : localTimingArguments(context, selection);
     selection.timing = { schedule, arguments: arguments_, instruction: eventInstruction(context, selection, arguments_), anchors };
-    selection.representation = "schedule";
-    return { head: { schedule }, valence: { temporal: {
+    const needsAdministration = Boolean(activity) && !context.inheritedAdministration;
+    selection.representation = needsAdministration ? "instruction" : "schedule";
+    if (needsAdministration) {
+      selection.arguments = arguments_;
+      selection.instruction = selection.timing.instruction;
+    }
+    return { head: { schedule: needsAdministration ? { ...schedule, attachmentClass: "procedure" } : schedule }, valence: {
+      ...(needsAdministration ? { instructions: [selection.timing.instruction] } : {}), temporal: {
       ...(selection.daughters.some(daughter => daughter.recurring) ? { recurrenceRanges: [selection.source] } : {}),
       ...(anchors ? { eventAnchors: anchors } : {})
     } }, cont };
@@ -646,7 +662,10 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   // it cannot collapse an Activity/calendar choice into one instruction row.
   if (syntax.kind === "phrase" && syntax.selection.kind === "coordination" &&
       syntax.selection.coordination === "disjunction" &&
-      syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity)) return undefined;
+      syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity) &&
+      !syntax.selection.daughters.every((daughter, index, daughters) =>
+        daughter.nominal.kind === "activity" && daughter.relation === daughters[0].relation &&
+        (!index || daughter.bare && !LIST_SEPARATORS.has(daughter.connector)))) return undefined;
   if (syntax.kind === "phrase" && syntax.selection.coordination === "conjunction") {
     const daughters = syntax.selection.daughters, first = daughters[0].quantity;
     // Different overt timing measures require the existing regimen conjunction
@@ -956,13 +975,18 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           (mealAnchorForDaypart(daughter.nominal.event.timing) ||
            MEAL_TIMING_BY_RELATION.get("with")?.has(daughter.nominal.event.timing)))) return undefined;
     const governing = first[first.length - 1], inherited = governing.relation;
+    // Bare selected Activity nouns coordinate under the same overt temporal
+    // head; a separately headed Activity retains its independent construction.
+    const sharedActivity = !LIST_SEPARATORS.has(r.connector) && (inherited === "before" || inherited === "after") &&
+      first.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === inherited) &&
+      following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity");
     const daughters = [...first, ...following.map((daughter, index) => {
       const mealEllipsis = !daughter.relation && daughter.bare &&
         daughter.nominal.event && inherited && inherited !== "without" &&
         governing.nominal.event?.nominalEllipsis
         ? governing.nominal.event.nominalEllipsis[daughter.nominal.event.timing] : undefined;
       const relation = !daughter.relation && daughter.bare && inherited &&
-        (inherited === "with" || inherited === "without" || mealEllipsis || daughter.nominal.event &&
+        (inherited === "with" || inherited === "without" || sharedActivity || mealEllipsis || daughter.nominal.event &&
           eventTimingForRelation(daughter.nominal.event, daughter.nominal.lead, inherited))
         ? inherited : daughter.relation;
       return { ...daughter, nominal: governedEventNominal(context, daughter.nominal, relation),
@@ -978,7 +1002,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // Qualified/opaque AND daughters with their own governors are independent
     // clauses; only an actual alternative or a licensed material/negative list
     // forms one non-executable event constituent.
-    if (r.coordination === "conjunction" && !daughters.every(daughter => daughter.nominal.kind === "event") &&
+    if (r.coordination === "conjunction" && !sharedActivity && !daughters.every(daughter => daughter.nominal.kind === "event") &&
         !daughters.every(daughter => daughter.relation === "without") &&
         !daughters.every(daughter => daughter.relation === "with" &&
           daughter.nominal.argument?.role === AdviceArgumentRole.Substance)) return undefined;

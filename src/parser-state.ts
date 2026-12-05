@@ -42,6 +42,8 @@ export class ParserState {
   selectedInstructionActions?: import("./types").AdviceFrame[];
   selectedInstructionRelations?: readonly import("./hpsg/signature").HpsgInstructionRelation[];
   selectedInstructionConditions?: readonly import("./hpsg/signature").HpsgClosedInstructionCondition[];
+  /** Actual event constituents remain available to bounded source-ownership probes. */
+  selectedEventConstituents?: readonly import("./hpsg/event-constituents").HpsgEventSelection[];
   selectedAdministrationHeadRange?: import("./types").TextRange;
   selectedAdministrationHeadRanges?: import("./types").TextRange[];
   selectedInstructionDoseBinding?: import("./hpsg/signature").HpsgDoseFeature["actionBinding"];

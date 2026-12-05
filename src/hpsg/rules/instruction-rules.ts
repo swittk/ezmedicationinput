@@ -16,7 +16,6 @@ import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
-  getAdviceRelationRealizations,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
   relationHasGrammarFeature,
@@ -44,8 +43,6 @@ import {
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
-  ACTION_COORDINATION_CONNECTORS,
-  ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ACTIVITY_DAY_ADJUNCTS,
@@ -397,7 +394,9 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // binds the referenced head; the bare method alternative stays available.
       const referenceComplement = frame.args.some(argument => isFirstAdministrationReference(argument) ||
         argument.role === AdviceArgumentRole.Activity && argument.conceptId === "medication-administration");
-      if (!isProceduralInstructionFrame(context, frame) && !referenceComplement) {
+      const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
+        preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
+      if (!isProceduralInstructionFrame(context, frame) && !referenceComplement && !preposedProcedure) {
         if (frame.modality && frame.polarity !== AdvicePolarity.Negate) {
           // The typed modal prefix composes with the ordinary registered
           // method daughter. Dose and timing remain separate chart daughters.
@@ -606,8 +605,24 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
                 kind: complement.role === AdviceArgumentRole.Activity ? "activity" : "opaque",
                 lead: complement.text, argument: complement, specificity: 2 }
             } } } });
-          const fs = combineSignFeatureStructures(nominal.fs, head.fs, "head-adjunct-phrase", "right", sign.synsem);
-          if (fs) sign = { ...sign, type: "head-adjunct-phrase", fs,
+          const nominalSyntax = nominal.synsem.cont.eventSyntax;
+          const relation = complement.relation ?? frame.relation;
+          const selectedEvent = complement.role === AdviceArgumentRole.Activity && nominalSyntax?.kind === "nominal" &&
+              (relation === AdviceRelation.Before || relation === AdviceRelation.After) ? {
+            kind: "complement" as const,
+            start: nominalTokens[0].index, end: nominalEnd,
+            source: { start: nominalTokens[0].sourceStart, end: complement.span.end },
+            daughters: [{ start: nominalTokens[0].index, end: nominalEnd,
+              relation, nominal: nominalSyntax.nominal, connector: "" }],
+            owner: frame, arguments: [complement], representation: "instruction" as const,
+            instruction: sign.synsem.valence.instructions?.[0]
+          } : undefined;
+          // These actual nominal/head daughters close the local Activity. Keep
+          // the same selected occurrence available to ordinary chart comparison.
+          const synsem = selectedEvent ? { ...sign.synsem, cont: { ...sign.synsem.cont,
+            eventSelections: [selectedEvent] } } : sign.synsem;
+          const fs = combineSignFeatureStructures(nominal.fs, head.fs, "head-adjunct-phrase", "right", synsem);
+          if (fs) sign = { ...sign, type: "head-adjunct-phrase", synsem, fs,
             construction: { kind: "head-adjunct", operation: "unify", headSide: "right",
               leftType: nominal.type, rightType: head.type },
             evidence: [...sign.evidence, { rule: "hpsg.cx.action.preposed-adjunct", tokenIndices: tokens.map(token => token.index) }] };
@@ -667,6 +682,10 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const firstFrame = frames.find((frame) =>
       frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
     );
+    // The registered complete head is already a lexical action daughter.
+    // Its sequels and connective must compose in the chart, not in an opaque
+    // workflow phrase that independently owns the same authored prose.
+    if (firstFrame?.span.start === first.sourceStart && isProceduralInstructionFrame(context, firstFrame)) return [];
     const firstDefinition = firstFrame
       ? frameActionDefinition(firstFrame, context.options)
       : undefined;
@@ -1061,48 +1080,7 @@ function styleInstructionEndsBeforeSite(
 
 
 
-function coordinatedAdministrationWindowInstructionAt(
-  context: HpsgClauseContext,
-  start: number
-) {
-  const relationToken = context.tokens[start];
-  if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
-  const relation = resolveActionRelationSurface(normalizeTokenLower(relationToken));
-  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  const left = activityConceptAt(context, start + 1);
-  if (!left) return undefined;
-  const connectorIndex = start + 1 + left.length;
-  const connectorToken = context.tokens[connectorIndex];
-  const connector = connectorToken ? normalizeTokenLower(connectorToken) : "";
-  if (!connectorToken || !ACTION_COORDINATION_CONNECTORS.has(connector)) return undefined;
-  const right = activityConceptAt(context, connectorIndex + 1);
-  if (!right) return undefined;
-  const end = connectorIndex + 1 + right.length;
-  const tokens = tokensAvailable(context, start, end - start);
-  if (!tokens) return undefined;
-  const relationRealizations = getAdviceRelationRealizations(relation);
-  const i18n = composeLocalizedRecords(
-    [relationRealizations, left.i18n, ACTION_COORDINATION_CONNECTOR_I18N[connector], right.i18n],
-    ([relationText, leftText, connectorText, rightText], locale) =>
-      joinLocalizedTokens(locale, [relationText, leftText, connectorText, rightText])
-  );
-  return lexicalSign({
-    type: "instruction-sign",
-    rule: "hpsg.lex.instruction.coordinatedAdministrationWindow",
-    tokens,
-    synsem: {
-      head: {},
-      valence: {
-        instructions: [{
-          text: `${relation} ${left.display} ${connector} ${right.display}`,
-          i18n
-        }]
-      },
-      cont: { clauseKind: "administration" }
-    },
-    score: 27 + tokens.length
-  });
-}
+
 
 const ACTIVITY_DAY_FRAMES_BY_FIRST = new Map<string, typeof ACTIVITY_DAY_ADJUNCTS.frames>();
 for (const frame of ACTIVITY_DAY_ADJUNCTS.frames) {
@@ -1196,38 +1174,9 @@ function administrationWindowInstructionAt(
 ) {
   const first = context.tokens[start];
   if (!first || context.state.consumed.has(first.index)) return undefined;
-  const coordinated = coordinatedAdministrationWindowInstructionAt(context, start);
-  if (coordinated) return coordinated;
   const definition = administrationWindowTemplateAt(context, start, "instruction");
   if (!definition) return undefined;
   const tokens = context.tokens.slice(start, start + definition.parts.length);
-  if (definition.relation && definition.activity) {
-    const activity = resolveMedicationInstructionConcept(definition.activity, context.options);
-    if (activity) {
-      return lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.activityTiming",
-        tokens,
-        synsem: {
-          head: {
-            schedule: {
-              activityTiming: [{
-                relation: definition.relation,
-                activity: {
-                  text: activity.display,
-                  i18n: activity.i18n ? { ...activity.i18n } : undefined,
-                  coding: medicationInstructionConceptCodings(activity)[0]
-                }
-              }]
-            }
-          },
-          valence: {},
-          cont: { clauseKind: "administration" }
-        },
-        score: 26 + tokens.length
-      });
-    }
-  }
   return lexicalSign({
     type: "instruction-sign",
     rule: "hpsg.lex.instruction.administrationWindow",

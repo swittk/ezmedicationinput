@@ -1593,8 +1593,8 @@ export function unifySynsem(
   if (method === undefined && left.head.method && right.head.method) return undefined;
   let dose = referenced?.dose ?? mergeDose(left.head.dose, right.head.dose, method?.sourceRange);
   if (dose === undefined && left.head.dose && right.head.dose) return undefined;
-  left = selectEventDaughters(left, instructionActions, dose, method);
-  right = selectEventDaughters(right, instructionActions, dose, method);
+  left = selectEventDaughters(left, instructionActions, dose, method, undefined, right);
+  right = selectEventDaughters(right, instructionActions, dose, method, undefined, left);
   const manners = left.valence.instructionManners?.length || right.valence.instructionManners?.length
     ? composeInstructionManners(left.valence.instructionManners, right.valence.instructionManners, instructionActions, method)
     : undefined;
@@ -2430,9 +2430,9 @@ export function combineSigns(
   if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
-  // An actual independent head cannot close another head's pending nominal.
-  // Each selected lexical valence must be contained by its own daughter before
-  // those daughters form a procedure sequence or another headed construction.
+  // A following independent head cannot close the preceding head's nominal.
+  // The active rightmost head may still receive its own following complement;
+  // earlier heads must already be closed before another head is selected.
   const selectedHeads = (sign: HpsgSign) => sign.synsem.valence.instructionDirectives?.filter(head =>
     sign.tokens.some(token => token.sourceStart === head.head.start) &&
     sign.tokens.some(token => token.sourceEnd === head.head.end)) ?? [];
@@ -2441,7 +2441,7 @@ export function combineSigns(
     const closed = (sign: HpsgSign, heads: typeof leftActualHeads) => heads.every(head => head.frame.args.every(argument =>
       !argument.span || sign.tokens[0]?.sourceStart <= argument.span.start &&
       argument.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd));
-    if (!closed(left, leftActualHeads) || !closed(right, rightActualHeads)) return undefined;
+    if (!closed(left, leftActualHeads)) return undefined;
   }
   for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
     const prn = prnSign.synsem.valence.prn;

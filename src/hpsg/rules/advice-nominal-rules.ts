@@ -67,7 +67,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (owner && !selectedArgument && owner.frame.span.end <= argumentSpan.start &&
         isInstructionSeparator(context, start - 1)) return [];
     const argumentText = context.state.input.slice(argumentSpan.start, argumentSpan.end);
-    const actionStyle = owner && style && !selectedArgument && nominal.role === AdviceArgumentRole.Free
+    const actionStyle = style && !selectedArgument && nominal.role === AdviceArgumentRole.Free
       ? resolveAdviceActionStyleArgument(tokens.map(normalizeTokenLower).join(" "), argumentText) : undefined;
     const argument: AdviceArgument = selectedArgument ?? {
       ...(actionStyle ?? nominal), text: argumentText, span: argumentSpan };

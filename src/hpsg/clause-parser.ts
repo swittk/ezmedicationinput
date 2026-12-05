@@ -433,6 +433,37 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
+/** A complete authored fragment can retain an unfinished condition as opaque
+ * source. The actual terminal delimiter closes an utterance, not a dose guard. */
+const CONDITION_FRAGMENT_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.phrase.condition-fragment",
+  right: "connector-sign",
+  combine(context, condition, boundary) {
+    const daughter = condition.synsem.valence.instructionCondition;
+    const first = condition.tokens[0], last = condition.tokens[condition.tokens.length - 1];
+    if (!daughter?.predicate || daughter.alternative || condition.span.start !== 0 ||
+        boundary.span.end !== context.limit || boundary.tokens.length !== 1 ||
+        !/^[,;:.!?]$/u.test(boundary.tokens[0].original) ||
+        !first || !last || first.sourceStart !== daughter.sourceStart || last.sourceEnd !== daughter.sourceEnd ||
+        Object.keys(condition.synsem.head).some(key => condition.synsem.head[key as keyof HpsgSign["synsem"]["head"]] !== undefined) ||
+        condition.synsem.valence.instructionActions?.length || condition.synsem.cont.scopedAdministrations?.length)
+      return undefined;
+    const end = boundary.tokens[0].sourceEnd;
+    const text = context.state.input.slice(daughter.sourceStart, end);
+    const synsem: HpsgSign["synsem"] = { head: {}, valence: { instructions: [{ text,
+      attachment: "independent", evidence: [{ rule: this.id, lexicalCategory: "instruction",
+        spans: [{ start: daughter.sourceStart, end, text }] }] }] }, cont: {} };
+    const fs = combineSignFeatureStructures(condition.fs, boundary.fs, "head-marker-phrase", "left", synsem);
+    if (!fs) return undefined;
+    return { type: "head-marker-phrase", span: { start: condition.span.start, end: boundary.span.end },
+      tokens: [...condition.tokens, ...boundary.tokens], synsem, fs,
+      consumedTokenIndices: [...condition.consumedTokenIndices, ...boundary.consumedTokenIndices],
+      construction: { kind: "head-marker", operation: "unify", headSide: "left",
+        leftType: condition.type, rightType: boundary.type },
+      evidence: [...condition.evidence, ...boundary.evidence], score: condition.score + boundary.score };
+  }
+};
+
 const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.partial-clause",
   acrossUnparsed: true,
@@ -531,7 +562,7 @@ const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   combine: (context, left, right) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
 }, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
-  SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, PARTIAL_CLAUSE_RULE];
+  SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...BOUND_LEXICAL_RULES],
   phraseRules: PHRASE_RULES

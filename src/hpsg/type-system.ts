@@ -591,7 +591,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     RELATION: { valueType: "string", required: true },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PREDICATE: { valueType: "json" }, TIMING: { valueType: "action-argument-feature" },
-    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" }, PRN_READING: { valueType: "json" },
+    CLINICAL: { valueType: "json" }, CALENDAR: { valueType: "json" },
+    CLINICAL_GUARD: { valueType: "boolean" }, PRN_READING: { valueType: "json" },
     ALTERNATIVE: { valueType: "boolean" }, ANTECEDENT: { valueType: "instruction-condition-daughter-feature" },
     TARGET_START: { valueType: "number" }, TARGET_END: { valueType: "number" }, ACTIONS: { valueType: "action-valence-feature" }
   } },

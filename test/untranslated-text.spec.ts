@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
-  toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
+  resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseInstructionActions } from "../src/instruction-action-parser";
@@ -530,6 +530,113 @@ describe("hasUntranslatedText", () => {
           canonical: { clauses: [], course: importCanonicalCourse(dosages) }, segments: [] }
       };
       expect(hasUntranslatedText(source, "en-US")).toBe(expected);
+    });
+  });
+
+  describe("FULL6203855486 selected wording owners", () => {
+    const nativeAndWire = (source: FhirDosage): MultilingualDosageInput[] =>
+      [...wireInputs(source), importCanonicalCourse(fresh(source))];
+    const referenceViews = (source: FhirR6DosageInstruction): MultilingualDosageInput[] =>
+      [fresh(source), fresh(toFhirR5Dosages(source)), importCanonicalCourse(fresh(source))];
+
+    it.each(["en", "th"])("preserves the public measurement-name string fallback in %s", locale => {
+      const name: string = resolveSigLocalization(locale)!.course!.measurementName("temperature");
+      expect(name.trim()).toBe("temperature");
+    });
+
+    it.each([
+      ["milligrams/kilogram", true], ["mg/kilogram", true], ["mg/kg", false]
+    ] as const)("audits the retained dimensional label %s", (unit, expected) => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        doseQuantity: { value: 1, unit, system: "http://unitsofmeasure.org", code: "mg/kg" }
+      }] };
+      for (const input of nativeAndWire(source)) {
+        expect(formatSig(input, "long", { locale: "th" })).toContain(unit);
+        expect(hasUntranslatedText(input, "th")).toBe(expected);
+      }
+      source.doseAndRate![0].doseQuantity!._unit = withPrimitiveLanguage(undefined, "en");
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "en")).toBe(false);
+    });
+
+    it.each([
+      ["200 mL custom liquid", true], ["200 mL", false]
+    ] as const)("checks a measured Material without normalized: %s", (text, expected) => {
+      const sourceText = "Mix with " + text;
+      const frame = parseInstructionActions("Mix 1 tablet")[0];
+      expect(frame).toBeDefined();
+      frame.args = [{ role: AdviceArgumentRole.Material, text, quantity: { value: 200, unit: "mL" } }];
+      frame.sourceText = sourceText;
+      frame.span = { start: 0, end: sourceText.length };
+      const graph = { sourceText, actions: [frame] };
+      const course = fresh(parseSig("1 tab").meta.canonical.course!);
+      course.stages[0].administrations[0].syntax!.instructionGraph = graph;
+      expect(hasUntranslatedText(course, "th")).toBe(expected);
+      for (const input of wireInputs({ ...tablet(), extension: [buildInstructionGraphExtension(graph)!] }))
+        expect(hasUntranslatedText(input, "th")).toBe(expected);
+      frame.args[0].i18n = { th: "ของเหลวเฉพาะ 200 มล." };
+      expect(hasUntranslatedText(course, "th")).toBe(false);
+    });
+
+    it.each(["route", "method", "site"] as const)("uses source locale for the selected %s wording", field => {
+      const text = field === "route" ? "by mouth using the blue cup" :
+        field === "method" ? "Take using the blue cup" : "left arm at the blue mark";
+      const concept = { text };
+      const source: FhirDosage = { ...tablet(), [field]: concept, extension: [
+        buildInstructionGraphExtension({ sourceText: "Take 1 tablet " + text, sourceLocale: "en",
+          actions: parseInstructionActions("Take 1 tablet") })!
+      ] };
+      for (const input of nativeAndWire(source)) {
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
+      Object.assign(concept, { _text: withPrimitiveLanguage(undefined, "th") });
+      for (const input of nativeAndWire(source)) {
+        expect(hasUntranslatedText(input, "en")).toBe(true);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+      }
+    });
+
+    it("checks the selected site reference display and its primitive translation", () => {
+      const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark" };
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: { reference } }] }] };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      Object.assign(reference, { _display: withPrimitiveTranslation(undefined, "th", "ท่อนแขนซ้ายตรงจุดสีฟ้า") });
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+      source.step![0].component![0].site = { reference: { reference: "BodyStructure/forearm" } };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it.each([
+      { coding: [{ system: SNOMED, code: "368208006", display: "Left upper arm structure" }] },
+      { coding: [{ display: "Selected clinic site label",
+        _display: withPrimitiveTranslation(undefined, "th", "ตำแหน่งที่คลินิกเลือก") }] }
+    ])("does not audit an unused site reference when the selected concept supplies wording %#", concept => {
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: {
+        concept, reference: { reference: "BodyStructure/forearm", display: "Unused clinic site label" }
+      } }] }] };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it.each(["ordered", "calculated"])("recognizes the formatter's standard %s amount role", code => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code,
+          display: code[0].toUpperCase() + code.slice(1) }] },
+        doseQuantity: { value: 1, unit: "tab" }
+      }] };
+      for (const input of nativeAndWire(source))
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+      source.doseAndRate![0].type!.text = "Dose selected for the loading phase";
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      source.doseAndRate![0].type!._text = withPrimitiveTranslation(undefined, "th", "ขนาดยาที่เลือกสำหรับระยะเริ่มต้น");
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it("keeps a custom role code subject to wording coverage", () => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        type: { coding: [{ system: "urn:clinic:amount-role", code: "ordered", display: "Ordered" }] },
+        doseQuantity: { value: 1, unit: "tab" }
+      }] };
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
     });
   });
 });

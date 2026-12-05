@@ -412,6 +412,7 @@ function instructionConditionFeature(value: NonNullable<HpsgSynsem["valence"]["i
     ...(value.predicate ? { PREDICATE: featureAtom(value.predicate, "json") } : {}),
     ...(value.predicateTiming ? { TIMING: selectedActionArgumentFeature(value.predicateTiming) } : {}),
     ...(value.clinicalCondition ? { CLINICAL: featureAtom(value.clinicalCondition, "json") } : {}),
+    ...(value.calendarDayCondition ? { CALENDAR: featureAtom(value.calendarDayCondition, "json") } : {}),
     ...(value.clinicalGuard ? { CLINICAL_GUARD: featureAtom(true, "boolean") } : {}),
     ...(value.prnReading ? { PRN_READING: featureAtom(value.prnReading, "json") } : {}),
     ...(value.alternative ? { ALTERNATIVE: featureAtom(true, "boolean") } : {}),

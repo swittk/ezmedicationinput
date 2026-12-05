@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -109,17 +110,22 @@ function countSynsemFeatures(sign: HpsgSign): number {
  * reading of that exact occurrence. Other event readings remain admissible
  * when no selected action daughter closes the same source and relation. */
 function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
-  const scopes = sign.synsem.cont.scopedAdministrations;
   const events = other.synsem.cont.eventSelections;
-  if (!scopes?.length || !events?.length) return false;
-  return scopes.some(scope => {
+  if (!events?.length) return false;
+  const competing = (source: { start: number; end: number }, relation: string | undefined, owner?: import("../types").AdviceFrame) =>
+    events.some(event => !event.condition && (!event.owner || event.representation === "schedule") &&
+      !(owner && event.owner && selectedActionOrigin(owner) === selectedActionOrigin(event.owner)) &&
+      event.source.start === source.start && event.source.end === source.end &&
+      event.daughters.length === 1 && event.daughters[0].nominal.kind === "activity" &&
+      event.daughters[0].relation === relation);
+  if (sign.synsem.cont.scopedAdministrations?.some(scope => {
     const condition = scope.condition;
-    if (condition.predicateTiming?.role !== "activity" || !condition.frames.length) return false;
-    return events.some(event => !event.condition && event.representation === "schedule" &&
-      event.source.start === condition.sourceStart && event.source.end === condition.sourceEnd &&
-      event.daughters.length === 1 && event.daughters[0].nominal.temporalActivity &&
-      event.daughters[0].relation === condition.relation);
-  });
+    return condition.predicateTiming?.role === "activity" && condition.frames.length > 0 &&
+      competing({ start: condition.sourceStart, end: condition.sourceEnd }, condition.relation);
+  })) return true;
+  return Boolean(sign.synsem.cont.eventSelections?.some(event => event.owner &&
+    event.representation === "instruction" && event.daughters.length === 1 &&
+    event.daughters[0].nominal.kind === "activity" && competing(event.source, event.daughters[0].relation, event.owner)));
 }
 
 function isBetterSign(

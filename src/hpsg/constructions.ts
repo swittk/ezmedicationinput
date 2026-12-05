@@ -1290,7 +1290,7 @@ export function selectedGuardInstructionPredicate(
 export function instructionConditionDaughter(
   source: string, tokens: Token[], start: number, end: number,
   lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions
-): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; clinicalGuard?: true } {
+): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; calendarDayCondition?: MedicationCondition; clinicalGuard?: true } {
   // A terminal, explicitly governed registered activity is the event
   // adjunct of the entire closed predicate. Reuse the action valence's
   // exact lexical resolver; do not infer a time from an unknown phrase.
@@ -1319,6 +1319,7 @@ export function instructionConditionDaughter(
   return expression && clinicalCondition ? { sign,
     predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
     clinicalCondition,
+    ...(guardExpressionHasDayDomain(expression) ? { calendarDayCondition: clinicalCondition } : {}),
     ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(clinicalCondition)
       ? { clinicalGuard: true as const } : {}),
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
