@@ -1110,9 +1110,30 @@ describe("reviewd548 Thai quantity and route identity", () => {
     }
   });
   it("keeps the sentence boundary before independent Thai advice", () => {
-    const parsed = parsePublicSig("กิน 1 เม็ด. ห้ามขับรถ", { locale: "th" });
+    const source = "กิน 1 เม็ด. ห้ามขับรถ";
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const parsedBefore = JSON.stringify(parsed);
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
     expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(parsed.longText).toContain("1 เม็ด. งดขับรถ.");
+    for (const input of [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "drive" }), polarity: "negate",
+        sourceText: "ห้ามขับรถ", span: { start: source.indexOf("ห้าม"), end: source.length }
+      }));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("1 เม็ด. ห้ามขับรถ.");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("1 tablet orally. Do not drive.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
   it.each(["unknown", "explicit", "legacy", "local"])("preserves the %s route system without inferring an unknown namespace", kind => {
     const annotation = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };

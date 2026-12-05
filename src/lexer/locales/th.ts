@@ -177,6 +177,7 @@ interface DeclarativeTerminologySource {
   }>;
   concepts?: Array<{
     code?: string;
+    role?: string;
     aliases?: string[];
     verbalAliases?: string[];
     localeAliases?: Record<string, string[]>;
@@ -184,11 +185,12 @@ interface DeclarativeTerminologySource {
   }>;
 }
 
+const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 const DECLARATIVE_THAI_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_PHRASES: LocalePhrase[] = [];
 function registerDeclarativeThaiAliases(
-  entries: Array<{ code?: string; aliases?: string[]; verbalAliases?: string[]; i18n?: Record<string, string> }> | undefined
+  entries: Array<{ code?: string; role?: string; aliases?: string[]; verbalAliases?: string[]; i18n?: Record<string, string> }> | undefined
 ): void {
   for (const entry of entries ?? []) {
     if (!entry.code) continue;
@@ -198,6 +200,12 @@ function registerDeclarativeThaiAliases(
       // A declared verbal form keeps its composable action and site tokens.
       // The argument owner still resolves the complete Activity source span.
       if ((entry.verbalAliases?.indexOf(normalized) ?? -1) >= 0) continue;
+      // A Time alias composed from a registered relation and another alias
+      // of the same concept keeps both lexical daughters. Direct concept
+      // resolution still accepts the complete registered surface.
+      if (entry.role === "time" && THAI_GRAMMAR_PREFIXES.some(prefix =>
+          normalized.startsWith(prefix) && candidates.indexOf(normalized.slice(prefix.length)) >= 0 &&
+          relationHasGrammarFeature(resolveActionRelationSurface(THAI_LEXEME_ALIASES[prefix]), "timeComplement"))) continue;
       if (
         normalized && /[\u0E00-\u0E7F]/.test(normalized) &&
         DECLARATIVE_THAI_CANONICAL[normalized] === undefined
@@ -424,7 +432,6 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
   }
 }
 
-const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
   .filter(surface => resolveActionRelationSurface(THAI_LEXEME_ALIASES[surface]) === "until")
   .sort((left, right) => right.length - left.length);
