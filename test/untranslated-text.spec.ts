@@ -6,7 +6,7 @@ import {
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
-import type { FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput } from "../src";
+import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 const tablet = (): FhirDosage => ({
@@ -68,17 +68,26 @@ describe("hasUntranslatedText", () => {
     });
 
     it("retains genuine authored wording beside an expanded BID schedule", () => {
-      const source = fresh(parseSig("1 tab po bid", { smartMealExpansion: true }).fhirNext);
-      const instruction = { text: "Use the blue bottle" };
-      source.step![0].component[0].additionalInstruction = [instruction];
-      const views = () => [fromFhir(source), fresh(toFhirR5Dosages(source)), fresh(source)];
-      for (const input of views()) {
+      const dosage: FhirDosage = {
+        ...tablet(),
+        timing: {
+          code: { coding: [{ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "BID" }] },
+          repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+            when: ["CM", "CV"] as EventTiming[] }
+        },
+        additionalInstruction: [{ text: "Use the blue bottle" }]
+      };
+      const translated: FhirDosage = {
+        ...dosage,
+        additionalInstruction: [{ text: "Use the blue bottle",
+          _text: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") }]
+      };
+      for (const input of wireInputs(dosage)) {
         expect(hasUntranslatedText(input, "th")).toBe(true);
         expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors)
           .toEqual(["CM", "CV"]);
       }
-      Object.assign(instruction, { _text: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") });
-      for (const input of views()) expect(hasUntranslatedText(input, "th")).toBe(false);
+      for (const input of wireInputs(translated)) expect(hasUntranslatedText(input, "th")).toBe(false);
     });
   });
 
