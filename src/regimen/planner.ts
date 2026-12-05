@@ -64,9 +64,10 @@ function listConnector(token: Token | undefined): boolean {
 }
 
 /** Claims prevent only external segmentation; all internal tokens still reach clause HPSG. */
-function recognizeStructures(context: PlanningInput): StructuralClaim[] {
+function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[]; clockEnds?: ReadonlyMap<number, number> } {
   const { input, options, tokens } = context;
   const claims: StructuralClaim[] = [];
+  let clockEnds: Map<number, number> | undefined;
   const add = (kind: StructuralClaim['kind'], start: number, end: number, producer: string, resolved = true) => {
     if (end > start) claims.push({ id: `${kind}:${start}:${end}`, kind, start, end, producer, resolved, policy: 'no-external-split' });
   };
@@ -88,9 +89,13 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
   for (const cycle of recognizeCycles(input, options, tokens)) add('cycle-schedule', cycle.start, cycle.end, 'hpsg.lex.schedule.finiteCycle', !cycle.error);
   // List constructions compose typed atoms and canonical coordinators, not medication phrases.
   for (const kind of ['clock-list', 'weekday-list'] as const) {
-    const atomEnd = (index: number): number | undefined => kind === 'clock-list'
-      ? clockEnd(tokens, index, options)
-      : getDayOfWeekMeaning(tokens[index])?.length ? index + 1 : undefined;
+    const atomEnd = (index: number): number | undefined => {
+      if (kind === 'weekday-list') return getDayOfWeekMeaning(tokens[index])?.length ? index + 1 : undefined;
+      const end = clockEnd(tokens, index, options);
+      // Keep each selected clock extent for boundary discovery and arbitration.
+      if (end !== undefined) (clockEnds ??= new Map()).set(index, end);
+      return end;
+    };
     for (let start = 0; start < tokens.length; start++) {
       let end = atomEnd(start);
       if (end === undefined) continue;
@@ -130,7 +135,8 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
   }
   // Match the existing unmatched-parenthesis scope without swallowing text before the opener.
   if (parens.length) add('parenthesized', parens[0], input.length, 'structure.open-parenthesis', false);
-  return claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
+  claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
+  return { claims, clockEnds };
 }
 
 /** Immutable interval index with prefix maxima: queries work for overlapping and nested claims. */
@@ -189,7 +195,7 @@ function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean 
 }
 
 /** Lexical seams are candidates, never decisions. Owned structures can veto every seam kind. */
-function candidateSites(input: string, tokens: Token[], options?: ParseOptions): BoundarySite[] {
+function candidateSites(input: string, tokens: Token[], options: ParseOptions | undefined, clockEnds: ReadonlyMap<number, number> | undefined): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const maximumContext = { tokens, options };
   for (let i = 0; i < tokens.length; i++) {
@@ -202,7 +208,7 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     if (maximum) { i = maximum.headStart + maximum.tokens.length - 1; continue; }
     // A registered clock suffix is internal to its clock daughter. Its
     // punctuation cannot hide the next amount or absorb its coordinator.
-    const clock = clockEnd(tokens, i, options);
+    const clock = clockEnds?.get(i);
     if (clock !== undefined) { i = clock - 1; continue; }
     // A typed phase-adjustment predicate supplies a candidate boundary;
     // its complete dosage daughter is still checked by the boundary grammar.
@@ -294,7 +300,7 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     // A clock followed by a new complete amount keeps the original connector
     // outside both daughters. Whole quantity-range claims still veto this seam.
     if (adjacent && previous?.original.length === 1 && RANGE_CONNECTORS.has(lexeme(previous)) &&
-        (clockEnd(tokens, i - 2, options) === i - 1 || clockEnd(tokens, i - 3, options) === i - 1)) {
+        (clockEnds?.get(i - 2) === i - 1 || clockEnds?.get(i - 3) === i - 1)) {
       sites.push({ start: previous.sourceStart, end: previous.sourceEnd,
         tokenIndex: i - 1, lastTokenIndex: i - 1, rightIndex: i,
         kind: 'adjacent-dose', surface: previous.original });
@@ -656,10 +662,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const metrics = { lexicalPasses: 1, dateScans: 1, actionScans: 0, clauseProbes: 0,
     siteCoordinationProbes: 0, probeCacheHits: 0,
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };
+  const dateSpans = findMedicationDateListSpans(input, options);
+  const { claims, clockEnds } = recognizeStructures({ input, options, tokens, dateSpans });
   let sites = withOrdinalWeekStageBoundaries(
     input,
     tokens,
-    candidateSites(input, tokens, options)
+    candidateSites(input, tokens, options, clockEnds)
   );
   const ordinalWeekStageByToken = new Map(
     ordinalWeekStageSequence(tokens).slice(1).map(header => [header.tokenStart, header] as const)
@@ -727,8 +735,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
   }
   if (withholdingBranches) sites.sort((left, right) => left.start - right.start || left.end - right.end);
-  const dateSpans = findMedicationDateListSpans(input, options);
-  const claims = recognizeStructures({ input, options, tokens, dateSpans });
   if (withholdingAlternatives) for (const range of withholdingAlternatives) claims.push({
     id: `withholding-alternative:${range.start}:${range.end}`, kind: 'fronted-conditional-clause', ...range,
     producer: 'hpsg.conditional-attachment', resolved: true, policy: 'no-external-split'
@@ -842,7 +848,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         claim.start === owner.span.start && claim.end === ownerEnd
       )) continue;
       if (site.kind === 'coordination' &&
-          clockEnd(tokens, site.rightIndex, options) === undefined) {
+          clockEnds?.get(site.rightIndex) === undefined) {
         const selectedNominal = owner.args.some(argument => {
           if (argument.role === 'amount' || argument.role === 'duration') return false;
           const span = actionArgumentSpan(input, owner, argument);
@@ -1548,7 +1554,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (site.kind === 'comma' && !procedural) {
         const right = tokens[site.rightIndex];
         const following = tokens[site.rightIndex + 1];
-        if (clockEnd(tokens, site.rightIndex, options) !== undefined) {
+        if (clockEnds?.get(site.rightIndex) !== undefined) {
           proposals.push(keep('structure.clock-continuation', 500, 'right.type', 'clock'));
         } else if (right?.kind === LexKind.Number || right?.kind === LexKind.NumberRange) {
           // A typed route alone modifies the following quantity; it is not an
