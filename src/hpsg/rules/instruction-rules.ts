@@ -1008,13 +1008,17 @@ function selectInstructionRows(
     selected.text = realizeSelectedInstructionAction(frames[0], "en") || text;
   if (!frames.length && selected.coding?.code) {
     const owner = selectedActionValenceAt(context, range.start, range.end);
-    const manner = owner?.complements.find(complement =>
-      complement.argument.role === AdviceArgumentRole.Manner &&
+    const nominal = owner?.complements.find(complement =>
       complement.span?.start === range.start && complement.span.end === range.end);
-    if (owner && manner) selected.frames = [preserveSelectedActionOrigin(owner.frame, {
-      ...owner.frame, relation: manner.argument.relation,
-      args: [manner.argument], span: { ...range }, sourceText: text
-    })];
+    // The chosen head owns this complete opaque object. Its wording cannot
+    // independently select stock advice with a different predicate.
+    if (nominal?.argument.role === AdviceArgumentRole.Object ||
+        nominal?.argument.role === AdviceArgumentRole.Theme) return [];
+    if (owner && nominal?.argument.role === AdviceArgumentRole.Manner)
+      selected.frames = [preserveSelectedActionOrigin(owner.frame, {
+        ...owner.frame, relation: nominal.argument.relation,
+        args: [nominal.argument], span: { ...range }, sourceText: text
+      })];
   }
   // These are authored lexical candidates wholly contained in this constituent.
   // A modal or connector before their head does not turn them into an adjunct.

@@ -3174,7 +3174,8 @@ describe("registered advice respects the selected action provider", () => {
     const actions = parseInstructionActions(tail, 0, options);
     expect(actions).toHaveLength(1);
     expect(actions[0].predicate).toMatchObject(expectedPredicate);
-    expect(actions[0].args).toEqual([{ role: AdviceArgumentRole.Object, text: "minimal", normalized: "minimal" }]);
+    const expectedArgument = { role: AdviceArgumentRole.Object, text: "minimal", normalized: "minimal" };
+    expect(actions[0].args).toEqual([{ ...expectedArgument, span: { start: 4, end: 11 } }]);
     expect(actions[0].sourceText).toBe(tail);
 
     const source = "Take 1 tablet daily; " + tail, parsed = parsePublicSig(source, options);
@@ -3183,7 +3184,9 @@ describe("registered advice respects the selected action provider", () => {
       const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
       expect(graph.actions).toHaveLength(1);
       expect(graph.actions[0].predicate).toMatchObject(expectedPredicate);
-      expect(graph.actions[0].args).toMatchObject(actions[0].args);
+      expect(graph.actions[0].args).toMatchObject([{
+        ...expectedArgument, span: { start: source.indexOf("minimal"), end: source.length }
+      }]);
       const argument = graph.actions[0].args[0];
       expect(argument.conceptId).toBeUndefined();
       expect(argument.quantity).toBeUndefined();
