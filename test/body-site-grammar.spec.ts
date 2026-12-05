@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RouteCode } from "../src/types";
 import {
   resolveBodySitePhrase, resolveBodySiteRestrictionPredicate,
-  formBodySiteRestriction, realizeBodySiteRestriction
+  formBodySiteRestriction, realizeBodySiteRestriction, composeBodySiteNominalModifiers
 } from "../src/body-site-grammar";
 import { formatCanonicalClause } from "../src/format";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
@@ -899,6 +899,9 @@ describe("review5564 selected anatomy and localized focus", () => {
       const actions = bodySitePublic.parseInstructionActions(source);
       expect(bodySitePublic.realizeInstructionGraph({ sourceText: source, sourceLocale: "en", actions }, "th"))
         .toBe("ทำความสะอาดตาซ้าย [only]");
+      expect(composeBodySiteNominalModifiers("ตาซ้าย", ["only"])).toBe("ตาซ้าย [only]");
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      expect(composeBodySiteNominalModifiers("ตาซ้าย", ["only"])).toBeUndefined();
     } finally { registerInstructionActionLocaleAdapter(stock); }
   });
 

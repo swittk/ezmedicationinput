@@ -399,7 +399,7 @@ export function bodySiteTextWithInheritedLaterality(
     resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
   );
   return lateralized && resolved?.nominalModifiers?.length
-    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
+    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) ?? text : lateralized ?? text;
 }
 
 function codingCoversWordingTarget(

@@ -1,4 +1,4 @@
-import { applyBodySiteNominalModifiersEnglish } from "./instruction-action-locale-adapter";
+import { inferMedicationLocale } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
@@ -860,10 +860,11 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
 }
 
-/** Position already resolved nominal modifiers through their registered class. */
-export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string {
-  return getInstructionActionLocaleAdapter("en").bodySiteNominalModifiers?.(text, modifiers) ??
-    applyBodySiteNominalModifiersEnglish(text, modifiers);
+/** Compose resolved modifiers in the selected wording's registered locale.
+ * A missing capability leaves the caller's complete authored wording intact. */
+export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string | undefined {
+  return getInstructionActionLocaleAdapter(inferMedicationLocale(text))
+    .bodySiteNominalModifiers?.(text, modifiers);
 }
 
 /** Exact anatomy retains precedence over focus-only modifier inheritance. */
