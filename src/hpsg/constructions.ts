@@ -1180,18 +1180,20 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
   if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
-    let precedingNominals = true;
+    let trailingNominalStart = 0;
     for (let index = 0; index < expression.parts.length; index++) {
       const member = instructionConditionValue(expression.parts[index], evidence);
       if (!member) return undefined;
-      if (index === expression.parts.length - 1 && member.closingAspect && precedingNominals) {
-        for (let prior = 0; prior < operands.length; prior++) {
+      if (index === expression.parts.length - 1 && member.closingAspect) {
+        for (let prior = trailingNominalStart; prior < operands.length; prior++) {
           const nominal = operands[prior];
           if (!("operator" in nominal))
             operands[prior] = withInstructionConditionAspect(nominal, member.closingAspect);
         }
       }
-      precedingNominals = precedingNominals && Boolean(member.bareNominal);
+      // A complete predicate ends the preceding nominal group; a closing
+      // aspect can still govern the bare nominal daughters that follow it.
+      if (!member.bareNominal) trailingNominalStart = operands.length + 1;
       operands.push(member.condition);
     }
     return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;

@@ -3429,6 +3429,26 @@ describe("FULL f2 complete adjunct ownership", () => {
       persist(parsed.fhirNext)];
   };
 
+  it("shares closing persistence with trailing nominals after a complete measurement", () => {
+    const source = "Call your doctor if temperature is over 38 C or rash or itching persists";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const condition = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition;
+      expect(condition).toMatchObject({ operator: "any", operands: [
+        { measurement: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } },
+        { text: "rash", aspect: "persists", coding: { code: "271807003" } },
+        { text: "itching persists", aspect: "persists" }
+      ] });
+      if (!condition || !("operator" in condition)) throw new Error("Expected the selected disjunction");
+      expect(condition.operands[0]).not.toHaveProperty("aspect");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("rash"); expect(en).toContain("itching");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ยังมีผื่น"); expect(th).toContain("ยังคัน");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("retains shared closing persistence beside an exact configured finding", () => {
     const source = "Call your doctor if rash or itching persists";
     const coding = { system: "urn:clinic:findings", code: "persistent-itching" };
