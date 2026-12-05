@@ -420,11 +420,16 @@ function clockOperandBeforeNumericFold(
   const rangeUnit = rangeEnd && (splitNumericRangeEndpoint(rangeEnd.original)[1] ?? followingUnit?.original);
   if (rangeUnit && /^[^0-9.\s/]/u.test(rangeUnit) && rangeUnit.includes("/")) return undefined;
   const token = buildToken(surface.original, [surface], input);
-  if (!parseClockToken(token)) return undefined;
+  const rawClock = parseClockToken(token);
   // A declared dose unit owns a range after a list separator. A direct
   // clock head still owns its clock before a following medication amount.
-  return hasClockListContext(preceding, input, locale, undefined,
-    !rangeUnit || !normalizeClinicalDoseUnit(rangeUnit, options)) ? token : undefined;
+  if (!hasClockListContext(preceding, input, locale, undefined,
+      !rangeUnit || !normalizeClinicalDoseUnit(rangeUnit, options))) return undefined;
+  if (rawClock) return token;
+  // Before splitting a compound slash unit, read this one licensed clock
+  // operand through the same registered provider as the ordinary clock list.
+  const localized = boundedLocaleToken(token, input, locale);
+  return parseClockToken(localized) ? { ...token, canonical: localized?.canonical } : undefined;
 }
 
 /** The same typed head/list context licenses a preserved atom and a compact list. */

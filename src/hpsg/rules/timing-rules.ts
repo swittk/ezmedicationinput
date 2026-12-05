@@ -3213,7 +3213,7 @@ export function durationNominalAt(
   const ranged = following?.range ? undefined : doseRangeNumberAt(tokens, cursor, limit, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   const range = following?.range ?? ranged?.range;
-  const pairedConnector = headed && !range && RANGE_HEAD_CONNECTORS.get(valueWord);
+  const pairedConnector = !range && RANGE_HEAD_CONNECTORS.get(valueWord);
   if (pairedConnector) {
     // The shared-unit reading has no connector after its lower number when
     // that endpoint has its own unit. Select the two complete measures.

@@ -1,4 +1,5 @@
 import { lexInput } from "../src/lexer/lex";
+import { normalizeUnit } from "../src/unit-lexicon";
 import { getDoseQuantityUnit } from "../src/maps";
 import { parseMedicationGuard } from "../src/medication-condition";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
@@ -9605,5 +9606,77 @@ describe("Thai clock suffix between repeated administration heads", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("FULL6202827684 Thai complete clock unit and duration constituents", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))];
+
+  it.each(["8 นาฬิกา", "8:00 นาฬิกา"])("retains the registered clock in %s", clock => {
+    const source = `รับประทาน 1 เม็ด เวลา ${clock}`, parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00 am");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("08:00");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("recognizes the complete attached FTU after the administration head", () => {
+    const source = "ทา1หน่วยปลายนิ้ว วันละ 2 ครั้ง", parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "FTU" });
+      expect(members[0].site).toBeUndefined();
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("1 FTU");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "FTU" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(normalizeUnit("หน่วย")).toBeUndefined();
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["รับประทานวันละครั้ง", "รับประทาน 1 เม็ด วันละครั้ง"])("retains both unheaded duration endpoints after %s", lead => {
+    const source = `${lead} ระหว่าง 5 วัน กับ 1 สัปดาห์`, parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed), hasDose = lead.includes("1 เม็ด");
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const recurrence = members[0].schedule?.recurrence, range = recurrence?.courseLengthRange;
+      expect(recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(recurrence?.courseLength).toBeUndefined();
+      expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+        range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([5, "d", 1, "wk"]);
+      if (hasDose) {
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 10, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 7, unit: "tab" });
+      } else expect(members[0].amounts).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("5 days to 1 week");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("5 วัน ถึง 1 สัปดาห์");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });

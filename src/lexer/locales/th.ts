@@ -575,7 +575,7 @@ function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): Le
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    const numericParts = splitThaiCompactNumericToken(token, input);
+    const numericParts = splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
       continue;
@@ -819,11 +819,22 @@ function isClinicalNumericUnit(canonical: string | undefined): boolean {
   ));
 }
 
-function hasClinicalCompactNumericNeighbor(original: string): boolean {
-  const nonNumericParts = original
+function hasClinicalCompactNumericNeighbor(tokens: readonly LexToken[], start: number, input: string): boolean {
+  const token = tokens[start];
+  const nonNumericParts = token.original
     .split(/[0-9๐-๙]+(?:\.[0-9๐-๙]+)?/u)
     .filter(Boolean);
-  return nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part) ?? normalizeUnit(part)));
+  if (nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part) ?? normalizeUnit(part)))) return true;
+  const suffix = nonNumericParts[nonNumericParts.length - 1];
+  if (!suffix || !token.original.endsWith(suffix) ||
+      tokens[start + 1]?.sourceStart !== token.sourceEnd) return false;
+  // ICU can leave the beginning of a complete registered unit attached to
+  // the amount. Reuse the bounded compound lookup on that exact suffix;
+  // an incomplete unit fragment never licenses numeric splitting by itself.
+  const unitTokens = [fragmentToken(token, input, token.sourceEnd - suffix.length, token.sourceEnd),
+    ...tokens.slice(start + 1, start + 8)];
+  const compound = knownDomainCompoundAt(unitTokens, 0, input)?.token;
+  return Boolean(compound && isClinicalNumericUnit(canonicalLocaleLexeme(compound.lower) ?? normalizeUnit(compound.lower)));
 }
 
 function fragmentToken(token: LexToken, input: string, start: number, end: number, value?: number): LexToken {
@@ -908,15 +919,17 @@ function thaiNumericTokenAt(
  * consume the resulting daughters.
  */
 function splitThaiCompactNumericToken(
-  token: LexToken,
+  tokens: readonly LexToken[],
+  start: number,
   input: string
 ): LexToken[] | undefined {
+  const token = tokens[start];
   if (
     token.kind !== LexKind.Word ||
     !/[\u0E00-\u0E7F]/u.test(token.original) ||
     !/[0-9๐-๙]/u.test(token.original) ||
     (medicationNumberValue(token.original) === undefined &&
-     !hasClinicalCompactNumericNeighbor(token.original) &&
+     !hasClinicalCompactNumericNeighbor(tokens, start, input) &&
      !/^[0-9๐-๙]+(?:\.[0-9๐-๙]+)?[-–—][0-9๐-๙]+(?:\.[0-9๐-๙]+)?$/u.test(token.original))
   ) {
     return undefined;
