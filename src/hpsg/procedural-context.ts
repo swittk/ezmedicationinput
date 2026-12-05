@@ -1,10 +1,11 @@
+import { argumentEventTiming } from "../instruction-graph-ownership";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
-import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
@@ -18,7 +19,7 @@ import { dottedDoseUnitAt } from "../lexer/lex";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
-import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
+import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
 type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
@@ -337,17 +338,34 @@ function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
 }
 
-/** A measured procedure's independently selected cadence licenses exact
- * elapsed coverage. Without that proof, retain ordinary primary selection.
- * Methods with registered administration runtime keep their timing owner. */
+/** The primary procedure's duration stays with its action. Methods with
+ * registered administration runtime keep the independent timing owner. */
+function localProcedureDurationSpan(
+  frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
+) {
+  if (!definition?.procedural || definition.argumentParser !== "amount-duration" ||
+      definition.administrationDurationIntroducers?.length ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality || !frameHasQuantifiedAmount(frame)) return undefined;
+  return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
+}
+
+/** Independent selected cadence licenses administration coverage; other heads retain primary selection. */
 export function localAdministrationDurationSpan(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>, program: InstructionActionProgram
 ) {
   if (!program.interleavedCadences?.has(frame)) return undefined;
-  if (!definition?.procedural || !definition.primaryAdministrationHead || !definition.administrationMethod?.code ||
-      definition.argumentParser !== "amount-duration" || definition.administrationDurationIntroducers?.length ||
-      frame.polarity === AdvicePolarity.Negate || frame.modality || !frameHasQuantifiedAmount(frame)) return undefined;
-  return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
+  if (!definition?.primaryAdministrationHead || !definition.administrationMethod?.code) return undefined;
+  return localProcedureDurationSpan(frame, definition);
+}
+
+/** A selected relative clock belongs to its measured Time argument. */
+export function procedureOwnsRelativeClock(
+  context: HpsgClauseContext, sourceStart: number, value: string, relation: AdviceRelation
+): boolean {
+  return getProceduralFrames(context).some(frame => frame.span.start < sourceStart &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
+      arg.span?.start === sourceStart && arg.normalized === value) &&
+    localProcedureDurationSpan(frame, frameActionDefinition(frame, context.options)));
 }
 
 /** Quantified heads and their supported dose-led counterpart prove the
@@ -386,6 +404,20 @@ function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.quantity !== undefined && isFirstAdministrationReference(argument));
 }
 
+/** One complete cadence may sit between an action and its postfix condition.
+ * Independent source material and punctuation do not complete this daughter. */
+function completeCadenceBeforeCondition(
+  context: HpsgClauseContext, actionEnd: number, markerIndex: number
+): boolean {
+  const { tokens } = context;
+  let cadenceStart = markerIndex;
+  while (cadenceStart > 0 && tokens[cadenceStart - 1].sourceStart >= actionEnd) cadenceStart--;
+  if (cadenceStart === markerIndex) return true;
+  if (cadenceStart + 1 === markerIndex &&
+      FREQUENCY_SIMPLE_WORDS_DATA[normalizeTokenLower(tokens[cadenceStart])] !== undefined) return true;
+  return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
+}
+
 /** A guard joined to the preceding quantified dose can close before an
  * independently sequenced, non-executing follow-up instruction. */
 function measuredFollowUpAfterPostfixGuard(
@@ -409,12 +441,7 @@ function measuredFollowUpAfterPostfixGuard(
   // cadence still joins this marker to that dose. Punctuation and independent
   // source material leave the existing fronted analysis in control.
   while (markerIndex > 0 && tokens[markerIndex - 1].sourceStart >= markerStart) markerIndex--;
-  let cadenceStart = markerIndex;
-  while (cadenceStart > 0 && tokens[cadenceStart - 1].sourceStart >= previous.span.end) cadenceStart--;
-  if (cadenceStart === markerIndex) return true;
-  if (cadenceStart + 1 === markerIndex &&
-      FREQUENCY_SIMPLE_WORDS_DATA[normalizeTokenLower(tokens[cadenceStart])] !== undefined) return true;
-  return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
+  return completeCadenceBeforeCondition(context, previous.span.end, markerIndex);
 }
 
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] | "procedure-prn">>();
@@ -425,10 +452,20 @@ const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] |
 function elapsedProcedureOwnsPrn(
   context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram
 ): boolean {
-  return Boolean(frame.polarity !== AdvicePolarity.Negate && program.interleavedCadences?.has(frame) &&
-    frameHasQuantifiedAmount(frame) && frame.span.end <= context.tokens[index].sourceStart &&
-    !context.state.input.slice(frame.span.end, context.tokens[index].sourceStart).trim() &&
-    hasKnownPrnNominalBefore(context, index, context.state.input.length));
+  const cadence = program.interleavedCadences?.get(frame);
+  if (!cadence || frame.polarity === AdvicePolarity.Negate || !frameHasQuantifiedAmount(frame)) return false;
+  const end = cadence.measuredReference?.end ?? frame.span.end;
+  const lead = context.tokens[index].sourceStart;
+  if (end > lead || context.state.input.slice(end, lead).trim()) return false;
+  const reasonEnd = knownPrnNominalEndBefore(context, index, context.state.input.length);
+  if (reasonEnd === undefined) return false;
+  if (!cadence.measuredReference) return true;
+  const next = program.frames.find(candidate => candidate.span.start >= reasonEnd);
+  // A following conditional directive can use this known symptom as its
+  // own antecedent. An expel step completes the measured oral procedure.
+  return !next || frame.predicate.semanticClass === "cleanse" &&
+    next.predicate.semanticClass === "expel" && next.polarity !== AdvicePolarity.Negate ||
+    !instructionActionsAreSequenced(context, reasonEnd, next.span.start);
 }
 
 /** One source ownership map shared by PRN, timing and conditional-advice
@@ -490,14 +527,15 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     for (const candidate of frames) {
       if (candidate.span.end > token.sourceStart) continue;
       const measuredFollowUp = hasMeasuredFirstAdministrationReference(candidate);
-      const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
-      if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) : gap.trim()) continue;
       const definition = frameActionDefinition(candidate, context.options);
       if (candidate.polarity !== AdvicePolarity.Negate &&
           !definition?.adviceClauseHead &&
           !(definition?.procedural && !definition.primaryAdministrationHead) &&
-          !measuredFollowUp &&
+          !measuredFollowUp && !isSupplementalHydrationInstruction(candidate) &&
           !undosedProcedureAfterMedication(context, frames, candidate, token.sourceStart)) continue;
+      const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
+      if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) :
+          gap.trim() && !completeCadenceBeforeCondition(context, candidate.span.end, index)) continue;
       if (!frame || candidate.span.end > frame.span.end) {
         frame = candidate;
         postfix = true;
@@ -543,6 +581,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // advice about an already selected medication administration.
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
       definition?.procedural && !definition.primaryAdministrationHead ||
+      isSupplementalHydrationInstruction(frame) ||
       undosedProcedureAfterMedication(context, frames, frame, token.sourceStart) ||
       hasMeasuredFirstAdministrationReference(frame);
     // A registered rate administration owns its duration even when the action
@@ -675,14 +714,19 @@ export function preparedUseOwnsActivity(
 export function followingProcedureOwnsTemporalAdjunct(
   context: HpsgClauseContext,
   start: number,
-  end: number
+  end: number,
+  referencesAdministration = false
 ): boolean {
   const frames = getProceduralFrames(context);
   if (frames.some(frame => frame.span.start <= start && end <= frame.span.end)) return false;
   const following = frames.find(frame => frame.span.start >= end &&
     /^[\s,:]*$/u.test(context.state.input.slice(end, frame.span.start)));
-  return Boolean(following &&
-    sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure");
+  if (!following) return false;
+  // A selected reference to the preceding administration licenses its undosed
+  // procedural consequent even when that verb can otherwise be a dose head.
+  if (referencesAdministration && !frameHasQuantifiedAmount(following) &&
+      frameActionDefinition(following, context.options)?.procedural) return true;
+  return sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure";
 }
 
 /** A later unquantified meal directive describes the existing fixed doses.
@@ -746,7 +790,15 @@ export function sourceRangeAttachmentClass(
   let preceding: AdviceFrame | undefined;
   for (let index = 0; index < frames.length; index++) {
     const frame = frames[index];
-    if (frame.span.start > start || end > frame.span.end) continue;
+    if (frame.span.start > start) continue;
+    if (end > frame.span.end) {
+      // Clock lexical coverage includes the registered suffix punctuation.
+      // The selected reference frame keeps its semantic span without it.
+      const reference = selectedSchedule && program.interleavedCadences?.get(frames[index - 1])?.measuredReference;
+      if (reference && reference.clockTiming?.sourceEnd === end && reference.timing && start >= reference.timing.start &&
+          frame.span.start === reference.start && frame.span.end === reference.end) return "procedure";
+      continue;
+    }
     if (!enclosing || frame.span.end - frame.span.start < enclosing.span.end - enclosing.span.start) {
       enclosing = frame;
       preceding = frames[index - 1];
@@ -802,6 +854,37 @@ export function sourceRangeAttachmentClass(
   if (reference?.start === enclosing.span.start && reference.end === enclosing.span.end &&
       frameHasQuantifiedAmount(enclosing)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
+  // A selected Immediate daughter of an auxiliary procedure stays local even
+  // when that procedure also has a Site. It cannot make the standing dose STAT.
+  if (definition?.procedural && !definition.definesDose && !definition.primaryAdministrationHead &&
+      enclosing.args.some(arg => arg.span && arg.span.start <= start && end <= arg.span.end &&
+        isImmediateTime(context, arg))) return "procedure";
+  // The selected elapsed Duration and following related Time are daughters of
+  // this measured administration. Admit the exact registered event, while
+  // local elapsed quantities and independently scoped procedures stay local.
+  if (definition?.argumentParser === "amount-duration" && definition.definesDose &&
+      enclosing.span.start === context.tokens[0]?.sourceStart && end === enclosing.span.end && !enclosing.modality &&
+      frameHasQuantifiedAmount(enclosing)) {
+    const duration = enclosing.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+    if (duration?.span && duration.span.end <= start) {
+      let time: (typeof enclosing.args)[number] | undefined;
+      for (const arg of enclosing.args) {
+        if (arg.role !== AdviceArgumentRole.Time) continue;
+        if (time || !arg.span || start > arg.span.start || end !== arg.span.end) {
+          time = undefined;
+          break;
+        }
+        time = arg;
+      }
+      const relation = time?.relation;
+      if (time && (relation === "before" || relation === "after" || relation === "with")) {
+        const event = argumentEventTiming(time);
+        if (event && (MEAL_TIMING_BY_RELATION.get(relation)?.has(event) ||
+            relation === "before" && event === EventTiming["Before Sleep"] ||
+            relation === "after" && event === EventTiming.Wake)) return "administration";
+      }
+    }
+  }
   const preparedAmount = selectedNominal && !definition?.definesDose && selectedPreparationAmount(context, enclosing, program);
   if (preparedAmount && preparedAmount.span && start <= preparedAmount.span.start &&
       preparedAmount.span.end <= end) return "administration";
@@ -913,9 +996,12 @@ export function sourceRangeAttachmentClass(
       // administration; its hygiene verb must not become an omitted dose head.
       const headIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.start);
       const previous = headIndex > 0 ? context.tokens[headIndex - 1] : undefined;
-      if (previous && (previous.original === "," ||
+      const adjacentAction = preceding && preceding.span.end <= enclosing.span.start &&
+        !context.state.input.slice(preceding.span.end, enclosing.span.start).trim() &&
+        !enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration);
+      if ((adjacentAction || previous && (previous.original === "," ||
           ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(previous)) ||
-          coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction") &&
+          coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction")) &&
           hasAdministrationBefore(context, frames, enclosing.span.start, true)) return "procedure";
       // An explicit BEFORE/AFTER event link keeps the hygiene action local;
       // its following medication event owns its own dose or anatomical site.

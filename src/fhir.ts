@@ -1595,12 +1595,12 @@ export function serializeCanonicalContext(
   if (clause.site?.text || clause.site?.coding?.code || clause.site?.spatialRelation ||
       clause.site?.restrictions?.length) {
     const siteCoding = selectCanonicalSiteCoding(clause.site, options);
-    // A typed site coordination carries its own bilingual constituent meaning.
-    // Keep that meaning in the standard FHIR primitive translation extension
-    // even when the caller did not request additional translation metadata:
-    // FHIR has only one Dosage.site and cannot encode disjunction via codings.
+    // A typed coordination or selected uncoded Site carries its own wording;
+    // no single site code can recover that complete selected meaning. Preserve
+    // it through the existing primitive translation path even without optional
+    // coding translations.
     const siteTextElement = options?.includeTranslationExtensions ||
-      (clause.administrationTargetGroup && clause.site?.i18n)
+      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount =

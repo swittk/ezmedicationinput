@@ -6,10 +6,10 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview } from "./canonical/format-course";
+  rateRangePreview, formatDoseLimits } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
-import type { CanonicalCourse, CanonicalAdministration } from "./canonical/course";
+import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
 import { hasAmountRole } from "./canonical/course";
 import { cloneStructuredValue } from "./stable-structure";
 import { getDoseQuantityUnit } from "./maps";
@@ -78,6 +78,7 @@ export { compareDosages, areDosagesEquivalent } from "./canonical/dosage-agreeme
 export type { DosageComparisonInput, DosageComparisonMode, DosageComparisonOptions,
   DosageComparisonPolicy, DosageComparisonResult, DosageDifference } from "./canonical/dosage-agreement";
 export { combineMultilingualDosages } from "./combine-multilingual-dosages";
+export { hasUntranslatedText } from "./untranslated-text";
 export type {
   CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput
 } from "./combine-multilingual-dosages";
@@ -155,7 +156,7 @@ import {
 } from "./regimen/parallel-course";
 import {
   applyCoordinatedCadenceScopes, composeCoordinatedTimingAnchors,
-  materializeTypedContinueCourseDuration,
+  materializeTypedContinueCourseDuration, eventAlternativeScheduleProjections,
   scopeTrailingSharedDuration,
   scopeTrailingSharedNegativeInstructions, scopeMedicationConditionTargets
 } from "./regimen/coordination-scope";
@@ -211,7 +212,6 @@ import {
   ParseOptions,
   ParseResult,
   CanonicalSigClause,
-  CanonicalSiteExpr,
   TextRange
 } from "./types";
 export {
@@ -772,17 +772,78 @@ function retainComposedMembers<T>(values: readonly T[], absorbed: ReadonlySet<nu
   return values.filter((_value, index) => !absorbed.has(index));
 }
 
+interface CanonicalMemberProjection {
+  clauses: CanonicalSigClause[];
+  choice?: CanonicalAdministration["choice"];
+}
+
+/** Expand typed sites and event alternatives once, before either course owner. */
+function projectCanonicalMembers(
+  state: ParserState,
+  choice?: CanonicalAdministration["choice"],
+  sourceMember = 0
+): CanonicalMemberProjection[] {
+  const targets = administrationTargetProjections(state.clauses);
+  const selected = state.eventAlternativeProjection;
+  const schedule = state.primaryClause.schedule;
+  const alternatives = !selected && schedule ? eventAlternativeScheduleProjections(schedule) : undefined;
+  const projections: CanonicalMemberProjection[] = [];
+  for (let index = 0; index < (alternatives?.length || 1); index++) {
+    const alternative = alternatives?.[index];
+    const alternativeIndex = selected ? selected.alternativeIndex : alternative?.alternativeIndex;
+    // Independent positions remain concurrent within the parent choice; only
+    // the selected event daughter acquires its nested event-choice membership.
+    const eventChoice = alternativeIndex !== undefined ? {
+      groupId: "event-choice-" + (sourceMember + 1),
+      branchId: "branch-" + (alternativeIndex + 1)
+    } : undefined;
+    const membership = choice && eventChoice
+      ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
+    for (const target of targets) {
+      const clauses = projectAdministrationTargetClauses(state.clauses, target);
+      projections.push({
+        clauses: alternative ? clauses.map(clause => clause.schedule?.eventAlternatives
+          ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule } }
+          : clause) : clauses,
+        choice: membership
+      });
+    }
+  }
+  return projections;
+}
+
+/** A shared coordination copies the alternative array while retaining its
+ * immutable selected daughters. Equal independently authored choices keep
+ * distinct daughter identities and therefore remain independent. */
+function projectCanonicalBatchMembers(
+  states: readonly ParserState[],
+  choices?: readonly CanonicalAdministration["choice"][]
+): CanonicalMemberProjection[][] {
+  let sourceChoices: WeakMap<object, number> | undefined;
+  return states.map((state, index) => {
+    const sourceChoice = state.eventAlternativeProjection?.source ??
+      state.primaryClause.schedule?.eventAlternatives?.[0];
+    let sourceMember = index;
+    if (sourceChoice && states.length > 1) {
+      sourceChoices ??= new WeakMap();
+      const prior = sourceChoices.get(sourceChoice);
+      if (prior === undefined) sourceChoices.set(sourceChoice, index);
+      else sourceMember = prior;
+    }
+    return projectCanonicalMembers(state, choices?.[index], sourceMember);
+  });
+}
+
 /**
- * Parallel-course construction consumes projected canonical HPSG members,
- * never already-lowered FHIR. Site conjunctions are expanded only through
- * the typed administration-target group, with a matching typed regimen graph.
+ * Parallel-course construction consumes the same projected canonical HPSG
+ * members as standalone results, with a matching expanded regimen graph.
  */
 function prepareCanonicalParallel(
   states: readonly ParserState[],
   segments: HpsgSigSegment[],
   plan: BoundaryPlan,
   graph: ReturnType<typeof buildRegimenGraph>,
-  choices?: readonly CanonicalAdministration["choice"][]
+  projections: readonly (readonly CanonicalMemberProjection[])[]
 ) {
   if (graph.phases.length < 2 || !plan.relations.some(edge => edge.kind === 'independent') ||
       !graph.sequences.length && !graph.phases.some(phase => phase.repeatCycle)) {
@@ -790,24 +851,23 @@ function prepareCanonicalParallel(
   }
   const clauses: CanonicalSigClause[] = [];
   const projectedSegments: HpsgSigSegment[] = [];
-  const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
+  const projectedChoices: Array<CanonicalAdministration["choice"]> = [];
   let memberStarts: Array<ParserState["relativePhaseStart"]> | undefined;
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
     const state = states[index];
-    const targets = administrationTargetProjections(state.clauses);
-    counts.push(targets.length);
-    for (const target of targets) {
+    const members = projections[index];
+    counts.push(members.length);
+    for (const member of members) {
       if (state.relativePhaseStart) (memberStarts ??= [])[clauses.length] = state.relativePhaseStart;
-      clauses.push(getPrimaryClause(
-        projectAdministrationTargetClauses(state.clauses, target), state.input
-      ));
+      clauses.push(getPrimaryClause(member.clauses, state.input));
       projectedSegments.push(segments[index]);
-      projectedChoices?.push(choices![index]);
+      projectedChoices.push(member.choice);
     }
   }
   return buildCanonicalParallelRegimen(
-    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices, memberStarts
+    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts),
+    projectedChoices.some(choice => choice) ? projectedChoices : undefined, memberStarts
   );
 }
 
@@ -949,7 +1009,8 @@ function finishParsedBatch(
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
-  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, alternativeChoices);
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
+  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, memberProjections);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
   const rawResults: ParseResult[] = [];
@@ -957,7 +1018,7 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, alternativeChoices?.[index]);
+      !hasParallel, memberProjections[index]);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -973,7 +1034,7 @@ function finishParsedBatch(
     : canonicalParallel.kind === "unresolved" && canonicalParallel.tracks
       ? courseFromPartialParallel(canonicalParallel, rawResults.map(result => result.longText), input, nativeDefaultText)
       : undefined;
-  if (parallel && alternativeChoices) {
+  if (parallel) {
     for (const stage of parallel.stages) for (const administration of stage.administrations) {
       const member = administration.sourceMember;
       if (member === undefined) continue;
@@ -1019,6 +1080,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const results: LintResult[] = [];
   const resultSegments: typeof segments = [];
 
@@ -1038,7 +1100,8 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         range: shiftedRange
       };
     });
-    const projected = buildParseResults(state, options, phaseSequences[index], true, alternativeChoices?.[index]);
+    const projected = buildParseResults(state, options, phaseSequences[index], true,
+      memberProjections[index]);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
       rebaseParseResult(result, input, segment.start, shiftedSpans);
@@ -1350,8 +1413,15 @@ export function formatSigBatch(
       defaultFormatOptions(options, hasCourse ? undefined : separator));
   }
   const text:string[]=[];
-  for(const dosage of dosages){const value=formatSig(dosage,style,options);if(value.trim())text.push(value);}
-  return text.join(separator);
+  let completeSentences=style==="long"&&options?.separator===undefined;
+  for(const dosage of dosages){
+    const value=formatSig(dosage,style,options),trimmed=value.trim();
+    if(!trimmed)continue;
+    text.push(value);
+    if(completeSentences&&!/[.!?]$/.test(trimmed))completeSentences=false;
+  }
+  // Keep each row's wording intact, including custom fragments and punctuation.
+  return text.join(completeSentences ? " " : separator);
 }
 
 // Retain the native renderer's presentation decision on its immutable result.
@@ -1512,20 +1582,18 @@ function provisionalFhirDisplay(
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
   const prefix=words.incompleteInterpretation;
   const maximums: string[] = [];
-  const readableQuantity = (quantity: FhirQuantity | undefined): string | undefined => {
-    if (quantity?.value === undefined || !Number.isFinite(quantity.value)) return undefined;
-    const unit = quantity.unit ?? quantity.code;
-    const comparator = getQuantityComparator(quantity);
-    return `${comparator ?? ""}${quantity.value}${unit ? " " + unit : ""}`;
-  };
-  const perAdministration = readableQuantity(dosage.maxDosePerAdministration);
-  const lifetime = readableQuantity(dosage.maxDosePerLifetime);
-  if (perAdministration) maximums.push(words.maxAdministrationLabel+perAdministration);
-  if (lifetime) maximums.push(words.maxLifetimeLabel+lifetime);
+  const limits: CanonicalDoseLimit[] = [];
+  const hasValue = (quantity: FhirQuantity | undefined): quantity is FhirQuantity =>
+    quantity?.value !== undefined && Number.isFinite(quantity.value);
+  // Keep the provisional display's existing admission policy. The shared
+  // native renderer supplies wording without changing the retained wire.
+  if (hasValue(dosage.maxDosePerAdministration))
+    limits.push({ scope: "administration", amount: dosage.maxDosePerAdministration });
+  if (hasValue(dosage.maxDosePerLifetime))
+    limits.push({ scope: "lifetime", amount: dosage.maxDosePerLifetime });
   for (const period of dosage.maxDosePerPeriod ?? []) {
-    const numerator = readableQuantity(period.numerator);
-    const denominator = readableQuantity(period.denominator);
-    if (numerator && denominator) maximums.push(words.maxPeriodLabel+numerator+" / "+denominator);
+    if (hasValue(period.numerator) && hasValue(period.denominator))
+      limits.push({ scope: "period", amount: period.numerator, period: period.denominator });
   }
   for (const amount of (dosage as EzDosage).doseAndRate ?? []) {
     if (amount.doseExpression)
@@ -1535,7 +1603,8 @@ function provisionalFhirDisplay(
   }
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
-    const body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
+    const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words }) : "";
+    const body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
   };
@@ -1775,15 +1844,12 @@ function buildNormalizedMetaFromClause(
 function buildParseResult(
   state: ReturnType<typeof parseClauseState>,
   options?: ParseOptions,
-  projectedTarget?: CanonicalSiteExpr,
+  projection?: CanonicalMemberProjection,
   sequence?: number,
-  compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  compileStandaloneAdministration = true
 ): ParseResult {
-  const canonicalClauses = projectAdministrationTargetClauses(
-    state.clauses,
-    projectedTarget
-  );
+  const canonicalClauses = projection?.clauses ?? state.clauses.slice();
+  const choice = projection?.choice;
   const clause = getPrimaryClause(canonicalClauses, state.input);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   const graphUnderstoodSpans: TextRange[] = [];
@@ -1879,9 +1945,10 @@ function buildParseResult(
     if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
     if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
   }
-  // Branch identity and administration-scoped maxima already have a complete
-  // native R5 lowering owner, including retained multiple-limit metadata.
-  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart);
+  // Branches, scoped maxima and event boundaries use the complete native R5
+  // lowering owner, including non-calendar start/end and multiple-limit metadata.
+  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart ||
+    clause.clinicalAdjuncts?.courseStart || clause.clinicalAdjuncts?.courseEnd);
   const administration = compileStandaloneAdministration || nativeProjection
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
   if (choice) administration!.choice = choice;
@@ -1975,11 +2042,10 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state)
 ): ParseResult[] {
-  return administrationTargetProjections(state.clauses).map((target) =>
-    buildParseResult(state, options, target, sequence, compileStandaloneAdministration, choice)
-  );
+  return projections.map(projection =>
+    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
 }
 
 function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
@@ -2091,6 +2157,8 @@ function rebaseParseResult(
   const rebaseRequest = <T extends { inputText: string; sourceText?: string; range?: TextRange }>(
     request: T
   ) => {
+    if (shiftedSpans.has(request)) return;
+    shiftedSpans.add(request);
     request.inputText = fullInput;
     if (request.range) {
       request.range = shiftRange(request.range, offset);

@@ -570,6 +570,30 @@ describe("indefinite singular course quantities", () => {
 
 describe("coordinated meal events keep explicit relation scope", () => {
   it.each([
+    ["Take 1 tablet twice daily 30 minutes before breakfast and dinner", "en"],
+    ["Take 1 tablet before breakfast and dinner 30 minutes twice daily", "en"],
+    ["กินยา 1 เม็ด วันละสองครั้ง 30 นาที ก่อนอาหารเช้าและเย็น", "th"],
+    ["กินยา 1 เม็ด วันละสองครั้ง ก่อนอาหารเช้าและเย็น 30 นาที", "th"]
+  ])("applies the authored offset to both meal events: %s", (source, locale) => {
+    const parsed = parsePublicSig(source, { locale });
+    const start = "2027-01-01T00:00:00Z";
+    const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 2,
+      eventClock: { CM: "08:00", CV: "18:30" } };
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "d", anchors: ["ACM", "ACV"], offset: 30
+      });
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2027-01-01T07:30:00+00:00", "2027-01-01T18:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+    }
+  });
+
+  it.each([
     ["Take 1 tablet before breakfast and after dinner for 7 days.", ["ACM", "PCV"], ["07:30", "19:00"], 14],
     ["Take 1 tablet after breakfast and before dinner for 7 days.", ["PCM", "ACV"], ["08:30", "18:00"], 14],
     ["รับประทาน 1 เม็ดก่อนอาหารเช้าและหลังอาหารเย็น 7 วัน", ["ACM", "PCV"], ["07:30", "19:00"], 14],
@@ -929,6 +953,8 @@ describe("ranged event source without an independent cadence", () => {
     ["Take 1 tablet 15 to 30 minutes before breakfast", "15 to 30 minutes before breakfast"],
     ["Take 1 tablet between 30 and 60 minutes before breakfast", "between 30 and 60 minutes before breakfast"],
     ["รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร", "30-60 นาที ก่อนอาหาร"],
+    ["กิน 1 เม็ด ระหว่าง 30 ถึง 60 นาที ก่อนอาหารเช้า", "ระหว่าง 30 ถึง 60 นาที ก่อนอาหารเช้า"],
+    ["กิน 1 เม็ด ระหว่าง 30 และ 60 นาที ก่อนอาหารเช้า", "ระหว่าง 30 และ 60 นาที ก่อนอาหารเช้า"],
     ["Take 1 tablet after meals within 30-60 minutes", "after meals within 30-60 minutes"],
     ["Take 1 tablet within 1-2 hours after taking", "within 1-2 hours after taking"],
     ["Take 1 tablet within 1-2 hours before taking", "within 1-2 hours before taking"]
@@ -1449,9 +1475,13 @@ describe("registered Activity articles retain complete temporal ownership", () =
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming)
         .toEqual(importCanonicalCourse(controls[index]).stages[0].administrations[0].schedule?.recurrence?.activityTiming);
-      for (const locale of ["en", "th"])
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-          .toBe(formatSig(controls[index], "long", { locale, realizationMode: "normalized" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(formatSig(controls[index], "long", { locale: "en", realizationMode: "normalized" }));
+      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : activity;
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
+      expect(formatSig(controls[index], "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(`รับประทาน 1 เม็ด ก่อน${thaiActivity}.`);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }
@@ -1602,7 +1632,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
     { source: "Take 2 tablets once if pulse < 60, then take 1 tablet 7 days after the first dose for severe pain.",
       predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: true, purpose },
     { source: "รับประทาน 2 เม็ด ครั้งเดียว ถ้าความดันตัวบน > 160 แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน",
-      predicateText: "ความดันตัวบน > 160", name: "ความดันตัวบน", operation: "gt", value: 160, governsInitial: true },
+      predicateText: "ความดันตัวบน > 160", name: "sbp", operation: "gt", value: 160, governsInitial: true },
     { source: "Take 2 tablets once; if pulse < 60, take 1 tablet 7 days after the first dose for severe pain.",
       predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: false, purpose }
   ])("keeps the measured guard with its authored dose: $source", fixture => {
@@ -1751,7 +1781,7 @@ describe("complete maximum separates PRN from later advice", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/as needed for (?:in )?pain/u);
-      expect(en).toContain("max per period: 4 tab / 1 d");
+      expect(en).toContain("maximum: 4 tablets per 1 day");
       if (!source.endsWith("per day")) expect(en.toLowerCase()).toContain("alcohol");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -2181,4 +2211,291 @@ describe("selected product on a measured repeat", () => {
     }
   });
 
+});
+
+describe("selected Activity labels on course boundaries", () => {
+  it("retains configured care-review translations and foreign identity through native and fresh wire", () => {
+    const source = "Take 1 tablet BID starting on care review";
+    const coding = { system: "https://example.test/activity", code: "review" };
+    const i18n = { en: "the scheduled care review", th: "การทบทวนการดูแลตามนัด" };
+    const options: ParseOptions = { instructionConceptMap: {
+      "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity, coding, i18n }
+    } };
+    const optionsBefore = JSON.stringify(options);
+    const parsed = parsePublicSig(source, options), parsedBefore = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect.soft(course.stages).toHaveLength(1);
+      expect.soft(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      const boundary = member.phaseStart ?? course.stages[0].start;
+      expect.soft(boundary).toMatchObject({ anchor: "coded-event", description: "starting on care review",
+        contextCode: { text: "care review", coding: [coding], i18n } });
+      expect.soft(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect.soft(member.schedule?.recurrence?.calendarWindow).toBeUndefined();
+      expect.soft(member.onsetDays).toBeUndefined();
+      for (const locale of ["en", "th"] as const) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(preview.split(i18n[locale])).toHaveLength(2);
+        if (locale === "th") expect.soft(preview).not.toContain("care review");
+      }
+      expect.soft(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect.soft(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/treatment-start offset|resolve|event/iu);
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+});
+
+
+describe("selected activity timing alternatives", () => {
+  it.each([
+    { id: "mixed", source: "Inhale 2 puffs before exercise or at bedtime",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
+    { id: "mixed-reversed", source: "Inhale 2 puffs at bedtime or before exercise",
+      expected: [{ anchors: ["HS"], activities: [] }, { anchors: [], activities: [["before", "256235009"]] }] },
+    { id: "mixed-thai", source: "สูด 2 พัฟ ก่อนออกกำลังกายหรือก่อนนอน",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
+    { id: "activity-only", source: "Inhale 2 puffs before exercise or after exercise",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: [], activities: [["after", "256235009"]] }] },
+    { id: "clock-control", source: "Inhale 2 puffs in the morning or at bedtime",
+      expected: [{ anchors: ["MORN"], activities: [] }, { anchors: ["HS"], activities: [] }] }
+  ])("keeps each selected timing branch and requires a choice: $id", ({ source, expected }) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" }, limit: 1 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "puff" }, { value: 2, unit: "puff" }
+      ]);
+      expect(members.map(member => ({
+        anchors: member.schedule?.recurrence?.anchors ?? [],
+        activities: member.schedule?.recurrence?.activityTiming?.map(item => [item.relation, item.activity.coding?.code]) ?? []
+      }))).toEqual(expected);
+      expect(members.every(member => Boolean(member.choice?.groupId && member.choice?.branchId))).toBe(true);
+      expect(new Set(members.map(member => member.choice!.groupId)).size).toBe(1);
+      expect(new Set(members.map(member => member.choice!.branchId)).size).toBe(2);
+      expect(() => nextDueDoses(input, query)).toThrow(/alternativeChoices/);
+      for (const member of members) {
+        const choice = member.choice!, anchor = member.schedule?.recurrence?.anchors?.[0];
+        expect(nextDueDoses(input, { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } }))
+          .toEqual(anchor ? ["2027-01-01T" + (anchor === "MORN" ? "08" : "22") + ":00:00+00:00"] : []);
+      }
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain(" or ");
+      expect(thai).toContain("หรือ");
+      const beforeExerciseCount = expected.flatMap(branch => branch.activities).filter(([relation]) => relation === "before").length;
+      expect(english.split("before exercise")).toHaveLength(beforeExerciseCount + 1);
+      expect(thai.split("ก่อนออกกำลังกาย")).toHaveLength(beforeExerciseCount + 1);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("complete alternate cadence before a guarded follow-up", () => {
+  it.each(["every other breakfast", "every 8 hours"])("keeps the standing guard across %s", cadence => {
+    const source = `Take 2 tablets ${cadence} if pulse < 60, then take 1 tablet 7 days after the first dose for severe pain.`;
+    const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+      expect(member.schedule?.recurrence).toMatchObject(cadence === "every other breakfast"
+        ? { period: 2, periodUnit: "d", anchors: ["CM"] } : { period: 8, periodUnit: "h" });
+      const graph = member.syntax?.instructionGraph;
+      const followUp = graph?.actions.find(action => action.args.some(arg => arg.conceptId === "after-first-administration"));
+      expect(followUp?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          quantity: { value: 7, unit: "d" } })
+      ]));
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-03T00:00:00Z",
+        timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2 };
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual([]);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+});
+
+describe("selected Activity identity with a course-end clock", () => {
+  it("keeps the end-of phase and its clock inside the course boundary", () => {
+    const source = "Take 1 tablet daily until the end of physiotherapy at 10 am";
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy" },
+        i18n: { en: "physiotherapy", th: "กายภาพบำบัด" } }
+    } };
+    const optionsBefore = JSON.stringify(options), parsed = parsePublicSig(source, options), snapshot = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC", limit: 3,
+      eventClock: { CM: "08:00", ACM: "08:00", PCM: "08:00", HS: "22:00", MORN: "08:00" } };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.phaseEnd).toMatchObject({ anchor: "unresolved", description: "until the end of physiotherapy at 10 am" });
+      expect(member.phaseEnd?.contextCode).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toContain("the end of physiotherapy at 10 am");
+      }
+      expect(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+
+  it.each(["", " at 10 am"])("keeps the configured event and authored clock%s", clock => {
+    const source = `Take 1 tablet daily until physiotherapy${clock}`;
+    const coding = { system: "https://example.test/procedures", code: "physiotherapy" };
+    const i18n = { en: "physiotherapy", th: "กายภาพบำบัด" };
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy", coding, i18n }
+    } };
+    const optionsBefore = JSON.stringify(options), parsed = parsePublicSig(source, options), snapshot = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(member.phaseEnd).toMatchObject({ anchor: "coded-event", description: `until physiotherapy${clock}`,
+        contextCode: { text: `physiotherapy${clock}`, coding: [coding] } });
+      if (clock) {
+        expect(member.phaseEnd?.contextCode?.i18n).toBeUndefined();
+        expect(member.phaseEnd?.contextCode?.coding?.[0]).toMatchObject({ display: "physiotherapy", i18n });
+      } else expect(member.phaseEnd?.contextCode?.i18n).toEqual(i18n);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      if (clock) for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toMatch(/10(?::00)?\s*am/iu);
+      }
+      expect(() => nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 })).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+});
+
+
+describe("FULL6201939459 selected event boundary ownership", () => {
+  it.each(["exercise", "the exercise"])("keeps the end of %s unresolved without inventing continuation", nominal => {
+    const source = `Take 1 tablet daily until the end of ${nominal}`;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.phaseEnd).toMatchObject({ anchor: "unresolved", description: `until the end of ${nominal}` });
+      expect(member.phaseEnd?.contextCode).toBeUndefined();
+      expect(() => nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 3 })).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["", " at 10 am"])("keeps the configured start event and its clock%s", clock => {
+    const source = `Take 1 tablet every 6 hours starting at physiotherapy${clock}`;
+    const coding = { system: "https://example.test/procedures", code: "physiotherapy" };
+    const labels = { en: "physiotherapy", th: "กายภาพบำบัด" };
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy", coding, i18n: labels }
+    } };
+    const optionsBefore = JSON.stringify(options), parsed = parsePublicSig(source, options), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const stage = course.stages[0], [member] = stage.administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(stage.start).toMatchObject({ anchor: "coded-event", description: `starting at physiotherapy${clock}`,
+        contextCode: { text: `physiotherapy${clock}`, coding: [coding] } });
+      if (clock) {
+        expect(stage.start?.contextCode?.i18n).toBeUndefined();
+        expect(stage.start?.contextCode?.coding?.[0]).toMatchObject({ display: "physiotherapy", i18n: labels });
+        for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("physiotherapy at 10 am");
+      } else expect(stage.start?.contextCode?.i18n).toEqual(labels);
+      expect(() => nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 3 })).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("item FHIR preserves selected Activity course boundaries", () => {
+  it.each(["Start", "End"] as const)("retains the event course %s without inventing a date", edge => {
+    const source = edge === "Start"
+      ? "Take 1 tablet every 6 hours starting at physiotherapy at 10 am"
+      : "Take 1 tablet daily until physiotherapy at 10 am";
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy" },
+        i18n: { en: "physiotherapy", th: "กายภาพบำบัด" } }
+    } };
+    const parsed = parsePublicSig(source, options), original = JSON.stringify(parsed);
+    expect(parsed.items).toHaveLength(1);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(parsed.items[0].fhir))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const stage = course.stages[0], member = stage.administrations[0];
+      expect(course.stages.flatMap(value => value.administrations)).toHaveLength(1);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject(edge === "Start"
+        ? { period: 6, periodUnit: "h" } : { frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(edge === "Start" ? stage.start ?? member.phaseStart : member.phaseEnd).toMatchObject({
+        anchor: "coded-event", contextCode: { text: "physiotherapy at 10 am",
+          coding: [{ system: "https://example.test/procedures", code: "physiotherapy" }] }
+      });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+        .toContain("physiotherapy at 10 am");
+      expect(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/treatment-start offset|resolve|event/iu);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
 });

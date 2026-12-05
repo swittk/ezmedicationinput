@@ -160,7 +160,7 @@ describe("OPD clinician dogfood grammar", () => {
     const chew = parsed.meta.canonical.clauses[0].instructionGraph?.actions
       .find(action => action.predicate.lemma === "chew");
     expect(chew?.relation).toBeUndefined();
-    expect(parsed.longText).toMatch(/Chew 1 tablet.*Swallow 2 tablets/);
+    expect(parsed.longText).toMatch(/Chew 1 tablet.*Then swallow 2 tablets/);
   });
 
   it.each([
@@ -1133,7 +1133,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let row = persist(withDosageEditProvenance([raw], text)[0]);
     expect(formatSig(row, "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(row)).toContain("SBP > 160 mmHg");
-    expect(formatSig(row)).toContain("max per administration: 2 tab");
+    expect(formatSig(row)).toContain("maximum per administration: 2 tab");
     row = persist(row);
     const root = row.modifierExtension!.find(item => item.url === DOSAGE_CONDITION_R5_URL)!.extension![0];
     const leaf = compound ? root.extension!.find(item => item.url === "conditions")! : root;
@@ -1152,7 +1152,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let row = persist(withDosageEditProvenance([raw], text)[0]);
     expect(formatSig(row, "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(row)).toContain("only if dizziness");
-    expect(formatSig(row)).toContain("max per administration: 2 tab");
+    expect(formatSig(row)).toContain("maximum per administration: 2 tab");
     row = persist(row);
     const leaf = row.modifierExtension!.find(item => item.url === DOSAGE_CONDITION_R5_URL)!.extension![0];
     leaf.extension!.find(item => item.url === "expected")!.valueBoolean = false;
@@ -1172,7 +1172,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let rows = persist(toFhirR5Dosages(withDosageEditProvenance(input, "Initial dose, then maintenance")));
     expect(formatSig(rows[1], "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(rows[1])).toContain("Rate: 5 mL/h");
-    expect(formatSig(rows[1])).toContain("max per administration: 10 mL");
+    expect(formatSig(rows[1])).toContain("maximum per administration: 10 mL");
     rows = persist(rows);
     rows[1].doseAndRate![0].rateQuantity!.value = 6;
     const preview = formatSig(rows[1]);
@@ -1781,13 +1781,13 @@ describe("round30 interchange meaning", () => {
       const [current, original] = actual.split("; ข้อความเดิม: ");
       expect(current).toMatch(/1 เม็ด/u);
       expect(current).toContain("วันละครั้ง");
-      expect(current).toContain(scope === "administration" ? "max per administration: 2 tab" :
-        scope === "lifetime" ? "max lifetime: 2 tab" : "max per period: 2 tab / 1 d");
+      expect(current).toContain(scope === "administration" ? "สูงสุดต่อครั้ง: 2 เม็ด" :
+        scope === "lifetime" ? "สูงสุดตลอดชีวิต: 2 เม็ด" : "สูงสุด 2 เม็ดต่อ 1 วัน");
       expect(current).not.toMatch(/Take one tablet/u);
       expect(original).toBe(row.text);
     }
-    const currentCap = scope === "administration" ? "max per administration: 2 tab" :
-      scope === "lifetime" ? "max lifetime: 2 tab" : "max per period: 2 tab / 1 d";
+    const currentCap = scope === "administration" ? "maximum per administration: 2 tablets" :
+      scope === "lifetime" ? "maximum lifetime: 2 tablets" : "maximum: 2 tablets per 1 day";
     for (const text of [formatSig(row, "long", { realizationMode: "roundtrip" }),
       fromFhirDosage(row, { realizationMode: "roundtrip" }).longText])
       expect(text.split("; original directions: ")).toEqual([`Current: Use 1 tablet once daily; ${currentCap}`, row.text]);
@@ -4151,13 +4151,13 @@ describe("round56 interop current ownership", () => {
       for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale: "en" });
         if (variant === "R6 safety header") {
-          expect(text).toBe("Across this course: max per administration: 2 tab");
+          expect(text).toBe(style === "long" ? "Across this course: maximum per administration: 2 tablets" : "Across this course: maximum per administration: 2 tab");
           expect(native.stages).toEqual([]);
           expect(native.safety?.limits?.[0].amount).toEqual(q(2));
         } else {
           expect(text).toContain("except 2026-12-25");
           expect(native.stages[0].administrations[0].excludedDates).toEqual(["2026-12-25"]);
-          if (variant === "date and safety") expect(text).toContain("max per administration: 2 tab");
+          if (variant === "date and safety") expect(text).toContain("maximum per administration: 2 tab");
         }
       }
       expect(input).toEqual(before);

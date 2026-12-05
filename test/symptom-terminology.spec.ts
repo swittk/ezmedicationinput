@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { listSymptomDefinitions, resolveSymptomDefinition, suggestSig } from "../src";
+import { listSymptomDefinitions, resolveSymptomDefinition, suggestSig, parseSig as parsePublicSig,
+  importCanonicalCourse, formatSig, toFhirR5Dosages } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey } from "../src/symptom-terminology";
 
@@ -129,5 +130,39 @@ describe("shared symptom terminology", () => {
       system: "https://example.test/prn",
       code: "PRN"
     });
+  });
+});
+
+
+describe("registered condition wording preserves the selected symptom", () => {
+  it.each([
+    ["271939006", "vaginal discharge", "ตกขาว"],
+    ["34363003", "vaginal itching", "คันช่องคลอด"],
+    ["301822002", "abnormal vaginal bleeding", "เลือดออกผิดปกติทางช่องคลอด"]
+  ])("retains Thai condition wording for %s / %s", (code, english, thai) => {
+    const source = "Take 1 tablet daily; do not take if you have " + english;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].predicate).toMatchObject({ kind: "not", condition: {
+        kind: "state", expected: true, finding: { system: SNOMED, code }
+      } });
+      expect(members[0].asNeeded).not.toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain(english);
+      expect(th).toContain(thai);
+      expect(th).not.toContain("you have");
+      expect(th.toLowerCase()).not.toContain(english);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

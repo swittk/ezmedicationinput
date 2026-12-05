@@ -403,6 +403,7 @@ function appendGraphSourceSpans(
       { url: "text", valueString: span.text }
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
+    if (span.coordination) add(fields, valueCode("coordination", span.coordination));
     addFieldSources(fields, span.sourceExtensions);
     nested.push({ url, ...(span.sourceId !== undefined ? { id: span.sourceId } : {}), extension: fields });
   }
@@ -463,6 +464,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueString("text", relation.text));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
+    add(relationNested, valueBoolean("targetBindingComplete", relation.targetBindingComplete));
     if (relation.span) {
       add(relationNested, valueInteger("spanStart", relation.span.start));
       add(relationNested, valueInteger("spanEnd", relation.span.end));
@@ -930,6 +932,22 @@ function buildConditionExtension(condition: CanonicalInstructionCondition): Fhir
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
   if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
+  if (condition.measurement) {
+    const measurement = condition.measurement;
+    const fields: FhirExtension[] = [
+      { url: "name", valueString: measurement.name },
+      { url: "operation", valueCode: measurement.operation },
+      { url: "value", valueDecimal: measurement.value },
+      { url: "text", valueString: measurement.text }
+    ];
+    add(fields, valueString("unit", measurement.unit));
+    const sourceIndex = nested.findIndex(field => field.url === "measurement");
+    const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
+    addFieldSources(fields, source?.extension);
+    const node: FhirExtension = { ...source, url: "measurement", extension: fields };
+    if (sourceIndex >= 0) nested[sourceIndex] = node;
+    else nested.push(node);
+  }
   return {...leaf, url: "condition", extension: nested};
 }
 
@@ -949,9 +967,42 @@ function parseConditionExtension(extension: FhirExtension): CanonicalInstruction
   const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
     ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
-  return leaf?.role === AdviceArgumentRole.Condition
-    ? {...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})}
-    : undefined;
+  if (leaf?.role !== AdviceArgumentRole.Condition) return undefined;
+  const condition: CanonicalInstructionCondition = {
+    ...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})
+  };
+  const node = extension.extension?.find(field => field.url === "measurement");
+  if (node) {
+    let name: string | undefined, operation: string | undefined, value: number | undefined;
+    let unit: string | undefined, text: string | undefined;
+    let retainSource = hasFieldMetadata(node, "extension");
+    for (const field of node.extension ?? []) {
+      switch (field.url) {
+        case "name": name ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "operation": operation ??= field.valueCode;
+          retainSource ||= hasFieldMetadata(field, "valueCode"); break;
+        case "value": value ??= field.valueDecimal;
+          retainSource ||= hasFieldMetadata(field, "valueDecimal"); break;
+        case "unit": unit ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "text": text ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        default: retainSource = true;
+      }
+    }
+    if (name !== undefined && value !== undefined &&
+        (operation === "gt" || operation === "ge" || operation === "lt" ||
+         operation === "le" || operation === "eq" || operation === "ne")) {
+      condition.measurement = { kind: "measurement", name, operation, value,
+        ...(unit !== undefined ? { unit } : {}), text: text ?? leaf.text };
+      if (!retainSource) {
+        const source = condition.sourceExtensions?.filter(field => field !== node);
+        condition.sourceExtensions = source?.length ? source : undefined;
+      }
+    }
+  }
+  return condition;
 }
 
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {
@@ -960,6 +1011,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let sourceExtensions:FhirExtension[]|undefined;
   let condition: CanonicalInstructionCondition | undefined;
   let conditionTiming: AdviceArgument | undefined;
+  let targetBindingComplete: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -986,6 +1038,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
       break;
+    case "targetBindingComplete":
+      targetBindingComplete ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
     case "conditionTiming": {
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
       if (argument?.role === AdviceArgumentRole.Activity && argument.relation) conditionTiming = argument;
@@ -1007,6 +1063,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
     ...(condition ? { condition } : {}),
     ...(conditionTiming ? { conditionTiming } : {}),
+    ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
@@ -1015,6 +1072,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
+  let coordination: CanonicalSourceSpan["coordination"];
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1025,6 +1083,12 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "coordination":
+        if (field.valueCode === "conjunction" || field.valueCode === "disjunction") {
+          coordination ??= field.valueCode;
+          valueKey = "valueCode";
+        }
+        break;
     }
     if (!valueKey || hasFieldMetadata(field, valueKey)) (sourceExtensions ??= []).push(field);
   }
@@ -1032,6 +1096,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
     return undefined;
   const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
   if (tokens) span.tokenIndices = tokens;
+  if (coordination) span.coordination = coordination;
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;
   return span;

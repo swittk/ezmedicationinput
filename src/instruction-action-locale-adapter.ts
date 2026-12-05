@@ -1,7 +1,7 @@
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
-  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
@@ -11,12 +11,13 @@ import {
   getUniqueAdviceRelationByGrammarFeature,
   localizeAdviceRelation,
   relationHasGrammarFeature,
-  relationHasSemanticClass
+  relationHasSemanticClass,
+  resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
-import { baseLanguageTag, localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
 import {
@@ -29,6 +30,9 @@ import {
   AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
+  type MedicationCondition,
+  type MedicationInstructionConceptDefinition,
+  type CanonicalAdditionalInstructionExpr,
   MedicationInstructionActionRealizer
 } from "./types";
 
@@ -71,7 +75,7 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee";
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive";
 
 export interface InstructionActionLocaleAdapter {
   locale: string;
@@ -90,8 +94,12 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
+  /** Selected symptom subject and its resolution, without assigning a composite code. */
+  parseConditionResolution?(body: string): { subject: string; nominalSubject?: string } | undefined;
+  renderConditionResolution?(body: string): string;
   renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
   joinConditionOperands?(operator: "all" | "any" | "not", operands: string[]): string;
   joinConditionLead(lead: string, body: string): string;
@@ -122,6 +130,65 @@ export interface InstructionActionLocaleAdapter {
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
   bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
+}
+
+/** A typed measurement supplies its live operator, value and unit. The
+ * language provider owns only the registered observation name. */
+export function realizeMedicationMeasurement(
+  condition: Extract<MedicationCondition, { kind: "measurement" }>,
+  words: Pick<CourseLanguage, "measurementName">
+): string {
+  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
+  return words.measurementName(condition.name) + " " + operator + " " + condition.value +
+    (condition.unit ? " " + condition.unit : "");
+}
+
+/** A complete registered governor can introduce the same selected Time head.
+ * The whole remaining nominal must match; additional authored qualifiers stay intact. */
+function isRegisteredTemporalInstructionText(
+  text: string, concept: MedicationInstructionConceptDefinition
+): boolean {
+  const exact = resolveMedicationInstructionConcept(text);
+  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept);
+}
+
+function isGovernedTemporalInstructionText(
+  text: string, concept: MedicationInstructionConceptDefinition
+): boolean {
+  const source = text.trim(), boundary = source.search(/\s/u);
+  if (boundary < 0) return false;
+  const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
+  return relationHasGrammarFeature(relation, "directTimeRealization") &&
+    resolveMedicationInstructionConcept(source.slice(boundary).trim()) === concept;
+}
+
+/** A registered Time qualifier joins the administration's existing timing
+ * phrase. Unknown authored instructions retain their separate source row. */
+export function localizedTemporalInstruction(
+  instruction: CanonicalAdditionalInstructionExpr, locale: string
+): { text: string; placement: "inline" | "independent" } | undefined {
+  const coding = instruction.coding;
+  if (!coding?.code || !coding.system) return undefined;
+  const concept = getMedicationInstructionConcept(coding.code, coding.system);
+  if (concept?.role !== AdviceArgumentRole.Time) return undefined;
+  const selectedWording = localizedValue(instruction.i18n, locale);
+  // A concept identifies the time head, not every authored qualification.
+  // Keep complete supplied wording when exact registered wording does not cover it.
+  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
+    // An already governed head is complete wording only when the source has
+    // no further qualification; keep its governor without realizing it twice.
+    const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept);
+    if (instruction.text && selectedHead && !isRegisteredTemporalInstructionText(instruction.text, concept))
+      return { text: instruction.text, placement: "independent" };
+    return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
+  }
+  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept))
+    return { text: instruction.text, placement: "independent" };
+  const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
+  const time = selectedWording ?? localizedValue(argument.i18n, locale);
+  const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
+    : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
+  return text ? { text, placement: "inline" } : undefined;
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
@@ -212,7 +279,7 @@ export function instructionFrameRelationOwnsTemporalArgument(frame: AdviceFrame,
     return (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
       (!arg.relation || arg.relation === frame.relation);
   }
-  return arg.role === AdviceArgumentRole.Time && !arg.relation &&
+  return arg.role === AdviceArgumentRole.Time && (!arg.relation || arg.relation === frame.relation) &&
     relationHasGrammarFeature(frame.relation, "timeComplement");
 }
 
@@ -221,8 +288,21 @@ export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceAr
   const target = site ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
   const relation = target?.relation ?? frame.relation;
   if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
-  if (!target?.relation && frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg)))
-    return undefined;
+  if (!target?.relation) {
+    let explicitTemporalOwner = false;
+    for (const arg of frame.args) {
+      if (!instructionFrameRelationOwnsTemporalArgument(frame, arg)) continue;
+      if (!target || !arg.relation) return undefined;
+      explicitTemporalOwner = true;
+    }
+    if (explicitTemporalOwner) {
+      // A separate direct nominal proves that the Site is locative. A Site
+      // alone is the direct target, so the temporal owner keeps the relation.
+      const nominal = frame.args.find(arg => arg.role === AdviceArgumentRole.Theme) ??
+        frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
+      if (!nominal || nominal.relation) return undefined;
+    }
+  }
   return relation;
 }
 
@@ -688,11 +768,13 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const object = siteRelationObject(c);
       const relation = c.material ? materialRelation(c) : undefined;
       const lead = relation && (localizeAdviceRelation(relation, c.locale, "complement") ?? relation);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;
@@ -863,12 +945,14 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const lead = c.material ? thaiAccompanimentRelation(materialRelation(c), c.locale) : undefined;
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
+      const time = realizeTimeArgument(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
-      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;
@@ -1009,6 +1093,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
   bodySiteDisplay: featureDisplayText,
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
   bodySiteLaterality: (text, laterality) => laterality === "both"
     ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`,
   bodySiteSpatialText(relation, target, kind) {
@@ -1030,12 +1115,16 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (/^as\s+directed$/iu.test(source)) return "bare";
   },
   qualifiedObjectNominal(source) {
-    const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
+    const match = /^(your|the|an?|that)\s+(.+)$/iu.exec(source);
     if (!match) return undefined;
     const word = match[1].toLowerCase();
-    return { head: match[2], determiner: word === "your" ? "addressee" : word === "the" ? "definite" : "indefinite" };
+    return { head: match[2], determiner: word === "your" ? "addressee" :
+      word === "that" ? "distal" : word === "the" ? "definite" : "indefinite" };
   },
   realizeObjectDeterminer(head, determiner) {
+    if (determiner === "restrictive") return `only ${head}`;
+    // A site-reference label may already carry its default definite article.
+    if (determiner === "distal") return `that ${head.replace(/^(?:the|an?)\s+/iu, "")}`;
     const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
     return `${word} ${head}`;
   },
@@ -1049,7 +1138,14 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
       input.label === getMedicationInstructionAction("withhold-administration")?.display
       ? "Withhold" : undefined;
-    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? finiteLabel ?? transitiveWithhold;
+    // A bare oral Take prohibition must remain distinguishable from a
+    // prohibition of the non-oral administration beside it. Explicit objects
+    // and caller-selected action wording keep their existing realization.
+    const bareOralProhibition = input.frame.polarity === AdvicePolarity.Negate &&
+      !input.selectedObject && !input.theme && !input.site && !input.amount &&
+      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale)
+      ? "Take by mouth" : undefined;
+    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
@@ -1103,14 +1199,19 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);
     return match ? { body: match[1].trim(), persists: true } : { body, persists: false };
   },
-  renderConditionBody(base, _conditionForm, persists) {
-    const normalized = lowerInitial(base);
-    return persists ? `${normalized} persists` : normalized;
+  renderConditionBody(base, conditionForm, persists) {
+    return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, ENGLISH_COURSE); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
   renderConditionWorsening(body) { return `${body} worsens`; },
+  parseConditionResolution(body) {
+    const match = body.trim().match(/^(.+?)\s+(?:resolves?|subsides?)$/iu);
+    return match ? { subject: match[1].trim() } : undefined;
+  },
+  renderConditionResolution(body) { return `${lowerInitial(body)} resolves`; },
   renderCountedAdviceSituation(condition) {
     const count=condition.quantity?.value;
     if (count===undefined) return undefined;
@@ -1156,6 +1257,13 @@ export function selectThaiApplyLabel(
 }
 
 /** Reuse the registered nominal classes for both site and action realization. */
+export function applyBodySiteNominalModifiersEnglish(text: string, modifiers: readonly string[]): string {
+  const before: string[] = [], after: string[] = [];
+  for (const modifier of modifiers)
+    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
+  return [...before, text, ...after].join(" ");
+}
+
 export function applyBodySiteNominalModifiersThai(
   translatedBase: string,
   modifierWords: readonly string[] | undefined
@@ -1207,13 +1315,18 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (source === "ตามคำแนะนำ") return "bare";
   },
   qualifiedObjectNominal(source, actionHead) {
+    const distal = /^(.+?)\s*นั้น$/u.exec(source);
+    if (distal) return { head: distal[1].trim(), determiner: "distal" };
     const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
     if (!match) return undefined;
     if (match[1]) return { head: match[1], determiner: "addressee" };
     const head = "แพทย์";
     return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
   },
-  realizeObjectDeterminer(head, determiner) { return determiner === "addressee" ? `${head}ของคุณ` : head; },
+  realizeObjectDeterminer(head, determiner) {
+    if (determiner === "restrictive") return `เฉพาะ${head}`;
+    return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
+  },
   selectLexicalRealization(input) {
     // Whole-unit manner agrees with the already typed dosage form.
     // For solid tablets/capsules, use the registered Thai unit classifier;
@@ -1226,7 +1339,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     )?.quantity?.unit;
     let classifier: string | undefined;
     if (whole) {
-      const nominal = input.selectedObject?.conceptId;
+      const heads = input.selectedObject?.components?.filter(component => component.role === "head");
+      const headCoding = heads?.length === 1 ? heads[0].coding : undefined;
+      const nominal = input.selectedObject?.conceptId ?? (headCoding?.code
+        ? getMedicationInstructionConcept(headCoding.code, headCoding.system)?.code : undefined);
       const solidUnit = unit === "tab" || unit === "cap" ? unit
         : nominal === "medication-tablet" ? "tab"
           : nominal === "medication-capsule" ? "cap" : undefined;
@@ -1291,10 +1407,18 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, THAI_COURSE); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },
   renderConditionWorsening(body) { return body + "มากขึ้น"; },
+  parseConditionResolution(body) {
+    const match = body.trim().match(/^(.+?)(?:จะ)?หาย$/u);
+    if (!match) return undefined;
+    const subject = match[1].trim();
+    return { subject, nominalSubject: subject.startsWith("อาการ") ? subject.slice("อาการ".length).trim() : undefined };
+  },
+  renderConditionResolution(body) { return (body.startsWith("อาการ") ? body : "อาการ" + body) + "จะหาย"; },
   renderCountedAdviceSituation(condition) {
     const count=condition.quantity?.value;
     if(count===undefined)return undefined;

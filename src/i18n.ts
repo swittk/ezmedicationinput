@@ -7,7 +7,7 @@ import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
-import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "./locales/course/en";
+import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
@@ -21,15 +21,14 @@ import {
   describeClockWindow,
   dayOfMonthUsesSingleMonth,
   richGraphAdministrationTail,
-  instructionGraphMatchesDose,
   instructionGraphActionHasSequenceSuccessor,
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  frequencyDisplay, registeredMethodManner
+  frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import {
@@ -77,8 +76,10 @@ import {
   realizeInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
+  instructionGraphPrimaryConditionBody,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
+import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
 import {
   AdviceArgumentRole,
   type AdviceFrame,
@@ -113,10 +114,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     case "measurement": {
       // Live typed predicate values own the generated instruction. Its
       // authored text remains source data and may describe an older value.
-      const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-      return (
-        words.measurementName(condition.name) + " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "")
-      );
+      return realizeMedicationMeasurement(condition, words);
     }
     case "state": {
       const finding = condition.finding;
@@ -147,9 +145,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
   }
 }
 /** Compose the existing typed guard with its selected administration text. */
-export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage): string {
+export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, selectedBody?: string): string {
   const negated = condition.kind === "not";
-  const body = medicationConditionBody(negated ? condition.condition : condition, words);
+  const body = selectedBody ?? medicationConditionBody(negated ? condition.condition : condition, words);
   const trimmed = text.trim().replace(/[.!?]+$/u, "");
   return (trimmed ? trimmed + " " : "") + (negated ? words.unless : words.onlyIf) + " " + body + ".";
 }
@@ -214,12 +212,15 @@ interface NativeClauseRendering {
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
   dose: NonNullable<SigLocalization["formatDose"]>;
+  /** An amount without administration or per-target wording, for scoped limits. */
+  quantity: NonNullable<SigLocalization["formatDose"]>;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
-  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish
+  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
+  quantity: formatDoseEnglish
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
@@ -415,7 +416,9 @@ registerInstructionActionLocaleAdapter({
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   course: THAI_COURSE,
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
-  dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!
+  dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
+  quantity: (dose, style) => typeof dose === "string" ? dose
+    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiPerTarget(dose)
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;
@@ -1038,13 +1041,14 @@ function shouldSuppressRoutePhraseThai(
   clause: CanonicalSigClause,
   verb: string,
   hasSite: boolean,
-  explicitDosePart: string | undefined
+  explicitDosePart: string | undefined,
+  retained: RetainedRouteDisplay | undefined
 ): boolean {
   if (
     (clause.route?.code === RouteCode["Sublingual route"] && verb === "อมใต้ลิ้น") ||
     (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม")
   ) {
-    return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+    return !retained;
   }
   if (hasSite || explicitDosePart) {
     return false;
@@ -1055,7 +1059,7 @@ function shouldSuppressRoutePhraseThai(
   switch (clause.route?.code) {
     case RouteCode["Topical route"]:
     case RouteCode["Transdermal route"]:
-      return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+      return !retained;
     default:
       return false;
   }
@@ -1065,12 +1069,11 @@ function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
-function resolveRouteGrammarThai(clause: CanonicalSigClause): ThaiRouteGrammar {
+function resolveRouteGrammarThai(clause: CanonicalSigClause, textRoute?: RouteCode): ThaiRouteGrammar {
   const routeCode = clause.route?.code;
   if (routeCode && THAI_ROUTE_GRAMMAR[routeCode]) {
     return THAI_ROUTE_GRAMMAR[routeCode] ?? DEFAULT_THAI_ROUTE_GRAMMAR;
   }
-  const textRoute = routeCodeFromDisplayText(clause.route?.text, false);
   const grammar = textRoute ? THAI_ROUTE_GRAMMAR[textRoute] : undefined;
   if (grammar) {
     return grammar;
@@ -1250,6 +1253,7 @@ function formatUnitThai(unit: string, _value: number, style: "short" | "long"): 
     packet: { short: "ซอง", long: "ซอง" },
     sachet: { short: "ซอง", long: "ซอง" },
     "stick-pack": { short: "ซองแท่ง", long: "ซองแท่ง" },
+    pessary: { short: "เม็ด", long: "เม็ด" },
     suppository: { short: "ยาเหน็บ", long: "ยาเหน็บ" },
     suppositories: { short: "ยาเหน็บ", long: "ยาเหน็บ" }
   };
@@ -1508,9 +1512,9 @@ function buildRoutePhraseThai(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
   hasSite: boolean,
+  retained: RetainedRouteDisplay | undefined,
   configuredRoutePhrase?: string
 ): string | undefined {
-  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
   if (retained?.kind === "authored" || retained?.kind === "technique" && configuredRoutePhrase === undefined) {
     return retained.text;
   }
@@ -1526,7 +1530,7 @@ function buildRoutePhraseThai(
       const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
       const normalized = text?.toLowerCase();
       if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
-        phrase = text;
+        return retained?.text ?? text;
       } else if (normalized === "oral") {
         phrase = "ทางปาก";
       } else if (normalized === "intravenous") {
@@ -1542,7 +1546,8 @@ function buildRoutePhraseThai(
       } else if (normalized === "intranasal" || normalized === "nasal") {
         phrase = "ทางจมูก";
       } else if (!normalized?.includes("inhal")) {
-        phrase = text;
+        // The fallback already renders the authored label in full.
+        return retained?.text ?? text;
       }
     }
   }
@@ -1651,8 +1656,14 @@ function formatSiteThai(
         ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
+  // A complete registered instruction Site may be composite, without one
+  // anatomy code. Explicit wording and typed anatomy keep their precedence.
+  const registeredSite = text && !clause.site?.coding && !clause.site?.spatialRelation
+    ? resolveMedicationInstructionConcept(text) : undefined;
+  const registeredSiteTranslation = registeredSite?.role === AdviceArgumentRole.Site
+    ? localizedValue(registeredSite.i18n, "th") : undefined;
   let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
-    resolvedSite?.siteI18n?.th ?? (text
+    resolvedSite?.siteI18n?.th ?? registeredSiteTranslation ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated && clause.site?.spatialRelation) {
@@ -2125,9 +2136,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
-  if (retained) {
-    parts.push(retained.text);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  if (routeDisplay?.kind) {
+    parts.push(routeDisplay.text);
   } else if (clause.route?.code) {
     const short = ROUTE_SHORT[clause.route.code];
     if (short) {
@@ -2139,7 +2150,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause), words, perTargetSiteThai(clause)) : undefined;
+  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause)) : undefined;
   if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -2179,7 +2190,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (schedule.dayOfMonth?.length) {
     parts.push(describeDayOfMonthThai(schedule)!);
   }
-  if (schedule.dayOfWeek?.length) {
+  if (schedule.dayOfWeek?.length && !calendarExclusionOwnsWeekdayDisplay(clause)) {
     const days: string[] = [];
     for (const day of schedule.dayOfWeek) {
       days.push(DAY_NAMES_THAI[day]?.replace(/^วัน/, "") ?? day);
@@ -2218,7 +2229,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(asNeeded);
   }
   if (!parts.length && clause.method)
-    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause), resolvedMethod));
+    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
@@ -2275,6 +2286,8 @@ function formatLongThai(
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
+  const conditionBody = clause.clinicalAdjuncts?.condition &&
+    instructionGraphPrimaryConditionBody(clause, clause.clinicalAdjuncts.condition, adviceLocale, words);
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
@@ -2285,7 +2298,9 @@ function formatLongThai(
     return clause.instructionGraph.sourceText.trim();
   }
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
-  const grammar = resolveRouteGrammarThai(clause);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  const grammar = resolveRouteGrammarThai(clause, routeDisplay?.code);
+  const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");
   const methodLocaleConfig = medicationInstructionActionLocaleRealizerConfig(
     methodDefinition?.realizerConfig,
@@ -2296,8 +2311,19 @@ function formatLongThai(
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string
   >();
+  let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
+  let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
+      const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+      if (temporal?.placement === "independent") {
+        (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
+        continue;
+      }
+      if (temporal && hasCanonicalAdministration) {
+        (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
+        continue;
+      }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
       if (qualifier) integratedQualifiers.set(instruction, qualifier);
     }
@@ -2330,10 +2356,11 @@ function formatLongThai(
     clause,
     baseVerb,
     Boolean(sitePart),
-    explicitDosePart
+    explicitDosePart,
+    retainedRoute
   )
     ? undefined
-    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), configuredRoutePhrase);
+    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2344,6 +2371,7 @@ function formatLongThai(
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
+  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   if (timingText) eventParts.push(timingText);
@@ -2361,7 +2389,7 @@ function formatLongThai(
     }
   }
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
-  const dayPart = describeDayOfWeekThai(schedule);
+  const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
   const monthDayPart = describeDayOfMonthThai(schedule);
   const calendarEventPart = describeCalendarEventsThai(schedule);
   const calendarBoundsPart = describeCalendarBoundsThai(schedule);
@@ -2432,8 +2460,11 @@ function formatLongThai(
     : instructionGraphRichPrimaryAction(clause);
   const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
     ? { singleScheduledEvent: false } : undefined;
+  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
+    ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
+  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -2468,19 +2499,21 @@ function formatLongThai(
   );
   const richRoutePart = routePart ?? (
     richPrimaryGraphText && clause.route?.code && !richPrimaryEncodesRoute
-      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart))
+      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute)
       : undefined
   );
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: richRoutePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: timingText, clock: clockPart, asNeeded: asNeeded,
+        independentTiming: temporalQualifiers
+          ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
+        clock: clockPart, asNeeded: asNeeded,
         site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];
   const richGraphAdministrationText = richPrimaryGraphText
-    ? [richPrimaryGraphText, ...graphRegimenTail].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
   const roundTrip = options?.realizationMode === "roundtrip";
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
@@ -2489,12 +2522,17 @@ function formatLongThai(
     primaryConditions,
     includeWarnings: true,
     omitCanonicalAdministration: clause,
+    amountOwner,
     instructionActionMap: options?.instructionActionMap,
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction
-  }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
-    Array.from(integratedQualifiers.keys()), formatPatientInstructionSentence);
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
+    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const wholeGraphInstruction = instructionPreview.whole;
@@ -2524,38 +2562,39 @@ function formatLongThai(
     if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
         clause.clinicalAdjuncts?.excludedWeekdays?.length) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
-        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause);
+        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
   }
 
-  const graphRepresentsDose = instructionGraphMatchesDose(clause);
   const graphCanStandAlone = instructionGraphCanStandAlone(
-    clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,
+    clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     wholeGraphInstruction, primaryConditions
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) {
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
     return clause.clinicalAdjuncts?.condition
-      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words) : text;
+      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, conditionBody) : text;
   }
 
   let administrationText = richGraphAdministrationText ??
     joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix));
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
-    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause);
+    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
   // Current amount fragments retain punctuation supplied by their qualifiers.
   if (!deferredDirections?.current) administrationText = administrationText.replace(/[.!?]+$/u, "");
   // Independent graph conditions remain alongside the structured guard.
   if (primaryConditions?.length)
     administrationText = attachInstructionGraphPrimaryConditions(administrationText, primaryConditions, "th", Boolean(clause.clinicalAdjuncts?.condition));
   if (preFlowsIntoAdministration && preGraphInstruction) {
-    administrationText = `${preGraphInstruction} ${sequenceSurface}${administrationText}`;
+    const separator = instructionPreview.preAdministrationSeparator ?? ` ${sequenceSurface}`;
+    administrationText = `${preGraphInstruction}${separator}${administrationText}`;
   }
   if (postFlowsFromAdministration && postGraphInstruction) {
-    administrationText = `${administrationText.replace(/[.!?]+$/u, "")} ${sequenceSurface}${postGraphInstruction}`;
+    const separator = instructionPreview.postAdministrationSeparator ?? ` ${sequenceSurface}`;
+    administrationText = `${administrationText.replace(/[.!?]+$/u, "")}${separator}${postGraphInstruction}`;
   }
   const baseSentence = (deferredDirections?.current && !trailingInstructionText &&
     !(postFlowsFromAdministration && postGraphInstruction)) || /[.!?]$/u.test(administrationText)
@@ -2588,7 +2627,11 @@ function translateCoordinatedActivityWindowThai(text: string): string | undefine
 
 function realizeAdviceFramesThai(frames: AdviceFrame[]): string | undefined {
   const selected = frames.length === 1 ? frames[0] : undefined;
+  // A selected object and manner are distinct valence roles even when the
+  // action uses the default realizer; the legacy argument list would conjoin them.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
+      selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&
+        selected.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&
         selected.args.some(arg => arg.role === AdviceArgumentRole.Free)))
     return realizeInstructionAction(selected, "th");

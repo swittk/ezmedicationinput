@@ -188,6 +188,45 @@ values while preserving the other annotations. Pass `"markdown"` as the fourth
 argument of `withPrimitiveTranslation` when writing R6 `renderedInstruction`,
 or pass `undefined` as the content to clear one exact locale.
 
+### Identify clinical text that still needs translation
+
+`hasUntranslatedText(dosage, locale)` returns `true` when clinically meaningful
+authored text lacks a supported localization for the requested locale. It accepts
+parsed batches, single R5 `Dosage` values, ordered R5 arrays, and current R6
+`DosageInstruction` values.
+
+The check uses existing structured meaning, registered terminology and explicit
+translations. It includes uncoded instructions, PRN reasons, leftover text and
+authored qualifiers that their codes do not fully represent. Generated narrative
+summaries do not by themselves set the flag.
+
+```ts
+import {
+  hasUntranslatedText, parseSig, withPrimitiveTranslation, type FhirDosage
+} from "ezmedicationinput";
+
+const structured = parseSig("Take 1 tablet daily");
+hasUntranslatedText(structured, "th"); // false: the structured instruction localizes
+
+const advice: FhirDosage = {
+  patientInstruction: "Keep your symptom diary with you"
+};
+hasUntranslatedText(advice, "th"); // true: this authored advice needs translation
+
+const translatedAdvice: FhirDosage = {
+  ...advice,
+  _patientInstruction: withPrimitiveTranslation(
+    undefined, "th", "เก็บสมุดบันทึกอาการไว้กับตัว"
+  )
+};
+hasUntranslatedText(translatedAdvice, "th"); // false
+```
+
+Use the boolean alongside `combineMultilingualDosages` to indicate whether a
+language version still needs authored text translated. Explicit translations on
+primitive companions, canonical translations and compatible locale tags follow
+the same localization conventions as the other dosage APIs.
+
 ### Compare dosages without composing or executing them
 
 `compareDosages` uses the same complete clinical agreement traversal as

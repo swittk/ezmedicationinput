@@ -23,7 +23,6 @@ import {
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
   multiplicativeDoseFrequencyRule,
-  separatedFrequencyRangeRule,
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
@@ -47,6 +46,7 @@ import { resolveOpaquePrnNominals, sourceRangeAttachmentClass } from "./procedur
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
+  configuredRouteCoveringSplit,
   directiveMarkerLexicalRule,
   phaseAdjustmentLexicalRule,
   doseLexicalRule,
@@ -95,8 +95,9 @@ function withScopeRequirements(
             merged.push(requirement);
           }
         }
-        const attachmentClass = sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined
-          ? "administration" : sourceRangeAttachmentClass(
+        const attachmentClass = sign.synsem.head.schedule?.attachmentClass ??
+          (sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined ? "administration" : undefined) ??
+          sourceRangeAttachmentClass(
           context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
             sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
             sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
@@ -105,6 +106,9 @@ function withScopeRequirements(
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
+          if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
+            (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
+          }
         }
         // These are plain immutable feature records. Native shallow copies
         // retain every field without per-property descriptor construction.
@@ -142,11 +146,12 @@ const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const SCOPED_WEEKDAY_COMPLEMENT_RULE = withScopeRequirements(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
+const ROUTE_RULE = routeLexicalRule();
 const LEXICAL_RULES = [
   directiveMarkerLexicalRule(),
   phaseAdjustmentLexicalRule(),
   methodLexicalRule(),
-  routeLexicalRule(),
+  ROUTE_RULE,
   productLexicalRule(),
   clinicalQuantityLexicalRule(),
   maximumDosePerPeriodRule(),
@@ -160,7 +165,6 @@ const LEXICAL_RULES = [
   separatedIntervalRule(),
   cadenceFirstImplicitSingleDoseRule(),
   cadenceFirstFrequencyRule(),
-  separatedFrequencyRangeRule(),
   singleOccurrencePhraseRule(),
   countFrequencyRule(),
   alternateEventCadenceRule(),
@@ -195,6 +199,36 @@ const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   phraseRules: PHRASE_RULES
 };
 
+function withConfiguredRouteOwnership(
+  grammar: HpsgGrammar<HpsgClauseContext>
+): HpsgGrammar<HpsgClauseContext> {
+  let configuredRoutes: Map<number, HpsgSign[]> | undefined;
+  return {
+    lexicalRules: grammar.lexicalRules.map(rule => rule.id !== ROUTE_RULE.id ? rule : {
+      ...rule,
+      match(context, start) {
+        const signs = rule.match(context, start);
+        if (signs.some(sign => sign.evidence[0].configuredRoute && sign.tokens.length > 1))
+          (configuredRoutes ??= new Map()).set(start, signs);
+        return signs;
+      }
+    }),
+    phraseRules: grammar.phraseRules.map(rule => rule !== PHRASE_RULES[0] ? rule : {
+      ...rule,
+      combine(context, left, right) {
+        const combined = rule.combine(context, left, right);
+        if (combined && configuredRoutes) {
+          const compound = configuredRouteCoveringSplit(configuredRoutes, left, right);
+          // Preserve alternatives and source coverage without rewarding the
+          // same configured constituent with duplicate lexical/join credit.
+          if (compound) combined.score -= compound.score - compound.tokens.length + 1;
+        }
+        return combined;
+      }
+    })
+  };
+}
+
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
@@ -209,7 +243,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
-    return BASE_GRAMMAR;
+    return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
   const lexicalRules = [CONDITION_RULE];
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
@@ -223,7 +257,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
       ? withScopeRequirements(rule, opaqueSpans)
       : SCOPED_LEXICAL_RULES[index]);
   }
-  return { lexicalRules, phraseRules: PHRASE_RULES };
+  const grammar = { lexicalRules, phraseRules: PHRASE_RULES };
+  return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {

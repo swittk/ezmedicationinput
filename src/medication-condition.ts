@@ -19,9 +19,13 @@ export interface CountedAdviceSituation {
 }
 
 export interface MedicationConditionLexicalFeatures {
+  /** Complete object references; medication meaning still requires a selected action and dose target. */
+  medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
+  /** Additional morphology only for a completely resolved registered finding. */
+  registeredStateLeads?: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
   activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */
@@ -83,6 +87,12 @@ const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
     [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])
 );
+const MEASUREMENT_OBSERVATION_ALIASES = new Map<string, string[]>();
+MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {
+  const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(name);
+  if (aliases) aliases.push(alias);
+  else MEASUREMENT_OBSERVATION_ALIASES.set(name, [alias]);
+});
 
 function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFeatures): "gt" | "ge" | "lt" | "le" | "eq" {
   const term = value.toLowerCase().replace(/\s+/gu, " ").trim();
@@ -91,8 +101,10 @@ function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFea
 }
 
 /** Remove registered state leads without interpreting the remaining predicate. */
-export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures): string {
+export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures,
+  registeredFinding = false): string {
   let result = value.trim();
+  if (registeredFinding) for (const prefix of lexicon.registeredStateLeads ?? []) result = result.replace(prefix, "");
   for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
   return result.replace(/[\s,.;]+$/gu, "").trim();
 }
@@ -256,7 +268,16 @@ export function evaluateMedicationCondition(
 ): boolean | undefined {
   switch (condition.kind) {
     case "measurement": {
-      const value = observed[condition.name];
+      let value = observed[condition.name];
+      // Keep exact caller values authoritative. Only an absent canonical key
+      // falls back to that measurement's registered source names.
+      if (value === undefined) {
+        const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(condition.name);
+        if (aliases) for (const alias of aliases) {
+          value = observed[alias];
+          if (value !== undefined) break;
+        }
+      }
       if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
       switch (condition.operation) {
         case "gt": return value > condition.value;

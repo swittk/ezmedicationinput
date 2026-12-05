@@ -7,7 +7,7 @@ import { resolveEventTimingExpression } from "../event-timing-expression";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -730,6 +730,8 @@ function mergeSchedule(
     ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
     : left.cycleDayConstraint ?? right.cycleDayConstraint;
   if (
+    (left.eventAlternatives && right.eventAlternatives &&
+      !equalStructuredValues(left.eventAlternatives, right.eventAlternatives)) ||
     (left.cycleDayConstraint && right.cycleDayConstraint && !cycleConstraint) ||
     !sameOptionalScalar(left.timingCode, right.timingCode) ||
     !sameOptionalScalar(left.timingReference, right.timingReference) ||
@@ -774,6 +776,7 @@ function mergeSchedule(
   }
   return {
     attachmentClass: mergedClass,
+    eventAlternatives: left.eventAlternatives ?? right.eventAlternatives,
     cycleDayConstraint: cycleConstraint,
     sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
@@ -882,7 +885,13 @@ function mergeClinicalAdjunct(
       !equalStructuredValues(left.calendarDayCondition, right.calendarDayCondition)) return undefined;
   if (left.treatmentPause && right.treatmentPause &&
       !equalStructuredValues(left.treatmentPause, right.treatmentPause)) return undefined;
+  if (left.courseStart && right.courseStart &&
+      !equalStructuredValues(left.courseStart, right.courseStart)) return undefined;
+  if (left.courseEnd && right.courseEnd &&
+      !equalStructuredValues(left.courseEnd, right.courseEnd)) return undefined;
   return {
+    courseStart: left.courseStart ?? right.courseStart,
+    courseEnd: left.courseEnd ?? right.courseEnd,
     treatmentPause: left.treatmentPause ?? right.treatmentPause,
     condition: left.condition ?? right.condition,
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,
@@ -981,8 +990,14 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
     return undefined;
   }
+  // A complete postfix cadence can bridge the procedure to its condition.
+  // Its selected administration ownership remains outside that procedure's scope.
+  const schedule = target.head.schedule;
+  const administrationCadence = schedule?.attachmentClass === "administration" &&
+    condition.targetEnd <= condition.sourceStart && condition.frames.length > 0 &&
+    condition.frames.every(frame => frame.span.end < condition.targetEnd);
   return {
-    head: {},
+    head: administrationCadence ? { schedule } : {},
     valence: {
       instructions: scopedInstruction(condition, target),
       patientInstruction: condition.safety ? target.valence.patientInstruction : { text: condition.fullText }
@@ -1340,6 +1355,68 @@ function refinedDefaultCadenceSynsem(
   };
 }
 
+/** A more specific registered event qualifies one broad daypart occurrence.
+ * Coordinated anchors and separately quantified heads retain their occurrences. */
+function daypartEventAdjunctSynsem(
+  daypartSign: HpsgSign, eventSign: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const daypart = daypartSign.synsem.head.schedule, event = eventSign.synsem.head.schedule;
+  if (daypart?.when?.length !== 1 || event?.when?.length !== 1 ||
+      !context.sourceText || daypart.offset !== undefined ||
+      daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
+      (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
+  const broad = daypart.when[0], specific = event.when[0];
+  if (broad === specific ||
+      !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
+  const eventRange = (sign: HpsgSign) => {
+    const indices = new Set<number>();
+    for (const evidence of sign.evidence)
+      if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0)
+        for (const index of evidence.tokenIndices) indices.add(index);
+    let start = Infinity, end = -Infinity, coordinated = false;
+    for (const token of sign.tokens) {
+      if (!indices.has(token.index)) continue;
+      start = Math.min(start, token.sourceStart);
+      end = Math.max(end, token.sourceEnd);
+      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
+    }
+    return { start, end, coordinated };
+  };
+  const daypartRange = eventRange(daypartSign), specificRange = eventRange(eventSign);
+  if (daypartRange.start === Infinity || specificRange.start === Infinity ||
+      daypartRange.coordinated || specificRange.coordinated) return undefined;
+  const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;
+  const end = daypartRange.end <= specificRange.start ? specificRange.start : daypartRange.start;
+  if (start > end) return undefined;
+  if (!/^\s*$/u.test(context.sourceText(start, end))) {
+    // A selected meal-state instruction can intervene within the same dose.
+    // Its existing frame owns the words; grammar particles do not add an event.
+    const mealStateSpans: AdviceFrame["span"][] = [];
+    for (const sign of [daypartSign, eventSign])
+      for (const instruction of sign.synsem.valence.instructions ?? [])
+        for (const frame of instruction.frames ?? [])
+          if (frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
+            mealStateSpans.push(frame.span);
+    if (!mealStateSpans.length) return undefined;
+    let sawBridge = false;
+    for (const sign of [daypartSign, eventSign]) {
+      for (const token of sign.tokens) {
+        if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
+        sawBridge = true;
+        const lower = token.canonical ?? token.lower;
+        if (coordinationConnectorKind(lower) !== "unknown" ||
+            !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
+            !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))
+          return undefined;
+      }
+    }
+    if (!sawBridge) return undefined;
+  }
+  return { ...daypartSign.synsem, head: { ...daypartSign.synsem.head,
+    schedule: { ...daypart, when: undefined } } };
+}
+
 /** A meal relation or matching daypart qualifies the same fixed-clock administrations.
  * Explicit coordination or separate quantified heads retain their event union.
  * @param clockSign Daughter supplying exact clock anchors.
@@ -1545,9 +1622,9 @@ function scheduleRefinementSynsems(
   const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
   if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
     qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
-  const refinedLeft = refinedDefaultCadenceSynsem(left, right);
+  const refinedLeft = daypartEventAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
   if (refinedLeft) return { left: refinedLeft, right: right.synsem, refined: true };
-  const refinedRight = refinedDefaultCadenceSynsem(right, left);
+  const refinedRight = daypartEventAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
   if (refinedRight) return { left: left.synsem, right: refinedRight, refined: true };
   return { left: left.synsem, right: right.synsem, refined: false };
 }

@@ -28,6 +28,17 @@ export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
+/** The explicit exclusion owns a complete weekday-complement label.
+ * Keep the full schedule for cadence and execution; only its list is redundant. */
+export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause): boolean {
+  const schedule = clause.schedule, days = schedule?.dayOfWeek;
+  const excluded = clause.clinicalAdjuncts?.excludedWeekdays;
+  if (!days?.length || !excluded?.length || schedule?.weekdayOrdinal !== undefined) return false;
+  const allowedSet = new Set(days), excludedSet = new Set(excluded);
+  return allowedSet.size + excludedSet.size === 7 &&
+    days.every(day => !excludedSet.has(day));
+}
+
 /** A method can name a registered manner rather than an action head. */
 export function registeredMethodManner(
   method: CanonicalSigClause["method"],
@@ -527,7 +538,7 @@ export function appendLongAdministrationTiming(
   }
   if (timing.eventWindow) parts.push(timing.eventWindow);
   if (timing.clockWindow) parts.push(timing.clockWindow);
-  for (const activity of timing.activities) parts.push(activity);
+  if (!richTiming) for (const activity of timing.activities) parts.push(activity);
   if (timing.calendarEvents) parts.push(timing.calendarEvents);
   if (timing.dayOfWeek) parts.push(timing.dayOfWeek);
   if (timing.dayOfMonth) parts.push(timing.dayOfMonth);
@@ -552,6 +563,9 @@ export function richGraphAdministrationTail(
   const actionHasSite = !canonicalSiteOwnsPrimaryPhrase(clause) &&
     action.args.some((arg) => arg.role === AdviceArgumentRole.Site);
   if (parts.site && !actionHasSite) result.push(parts.site);
+  // Finish this administration's regimen/site before an event's own wording,
+  // so the cadence cannot be read as modifying the preparatory activity.
+  for (const activity of timing.activities) result.push(activity);
   return result;
 }
 
@@ -578,11 +592,15 @@ export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boo
 export function instructionGraphCanStandAlone(
   clause: CanonicalSigClause,
   timingText: string | undefined,
-  graphRepresentsDose: boolean,
   richPrimaryAction: AdviceFrame | undefined,
   graphText: string | undefined,
-  primaryConditions: InstructionGraphPrimaryCondition[] | undefined
+  primaryConditions: InstructionGraphPrimaryCondition[] | undefined,
+  preparationSuppliesDose = false
 ): boolean {
+  if (richPrimaryAction || !graphText || !clause.instructionGraph?.actions.length ||
+      hasExplicitAdministrationMethod(clause) || clause.prn?.enabled || clause.route || clause.site ||
+      clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length ||
+      primaryConditions?.length) return false;
   const schedule = scheduleOf(clause);
   const hasAdministrationTiming = Boolean(
     timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
@@ -598,12 +616,7 @@ export function instructionGraphCanStandAlone(
     schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
     Boolean(schedule.activityTiming?.length) || schedule.occurrenceCap !== undefined
   );
-  return Boolean(
-    !richPrimaryAction && !hasExplicitAdministrationMethod(clause) && graphText &&
-    clause.instructionGraph?.actions.length && !clause.prn?.enabled && !clause.route && !clause.site &&
-    !hasAdministrationTiming && !clause.clinicalAdjuncts?.excludedDates?.length &&
-    !clause.clinicalAdjuncts?.excludedWeekdays?.length && graphRepresentsDose && !primaryConditions?.length
-  );
+  return !hasAdministrationTiming && (preparationSuppliesDose || instructionGraphMatchesDose(clause));
 }
 
 /** Calendar qualifiers use locale-owned labels and stay on their medication
@@ -630,9 +643,9 @@ export function appendClinicalCalendarText(
 
 function qualifyNativePrimaryDirections(
   text: string, condition: MedicationCondition | undefined, words: CourseLanguage,
-  calendar?: CanonicalSigClause["clinicalAdjuncts"]
+  calendar?: CanonicalSigClause["clinicalAdjuncts"], selectedConditionBody?: string
 ): string {
-  if (condition) text = appendClinicalConditionText(text, condition, words);
+  if (condition) text = appendClinicalConditionText(text, condition, words, selectedConditionBody);
   return appendClinicalCalendarText(text, calendar?.excludedDates, calendar?.excludedWeekdays, words);
 }
 
@@ -642,7 +655,7 @@ export function composeNativePrimaryDirections(
   rendered: string, authored: string | undefined,
   condition: MedicationCondition | undefined, words: CourseLanguage,
   deferredDirections?: { text?: string; current?: string },
-  clause?: CanonicalSigClause
+  clause?: CanonicalSigClause, selectedConditionBody?: string
 ): string {
   const calendar = clause?.clinicalAdjuncts;
   const qualified = condition || calendar?.excludedDates?.length || calendar?.excludedWeekdays?.length;
@@ -652,19 +665,19 @@ export function composeNativePrimaryDirections(
     const primary = rendered.trim().replace(/[.!?]+$/u, "");
     const current = (primary ? primary + "; " : "") + deferredDirections.current;
     if (authored) deferredDirections.text = qualified
-      ? qualifyNativePrimaryDirections(authored, condition, words, calendar) : authored;
-    return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar) : current;
+      ? qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody) : authored;
+    return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar, selectedConditionBody) : current;
   }
-  if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar) : rendered;
+  if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar, selectedConditionBody) : rendered;
   const current = rendered.trim().replace(/[.!?]+$/u, "");
   const source = authored.trim().replace(/[.!?]+$/u, "");
-  if (!current) return qualified ? qualifyNativePrimaryDirections(authored, condition, words, calendar)
+  if (!current) return qualified ? qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody)
     : /[.!?]$/u.test(authored.trim()) ? authored.trim() : authored.trim() + ".";
   if (qualified) {
     // The typed caller selected the authored primary. Qualify that dose
     // before suppressing duplicate wording or composing independent advice.
-    const directions = qualifyNativePrimaryDirections(authored, condition, words, calendar);
-    const qualifiedCurrent = qualifyNativePrimaryDirections(rendered, condition, words, calendar);
+    const directions = qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody);
+    const qualifiedCurrent = qualifyNativePrimaryDirections(rendered, condition, words, calendar, selectedConditionBody);
     if (qualifiedCurrent.trim().replace(/[.!?]+$/u, "") === directions.trim().replace(/[.!?]+$/u, ""))
       return directions;
     // A current administration carries the same live qualifier as its authored

@@ -1,0 +1,285 @@
+import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
+import { importCanonicalCourse } from "./adapters/canonical-course";
+import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression } from "./canonical/course";
+import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
+import { findAdditionalInstructionDefinitionByCoding } from "./advice";
+import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
+import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, ROUTE_TEXT } from "./maps";
+import { getBodySiteText } from "./body-site-lookup";
+import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { findSymptomDefinitionByCoding } from "./symptom-terminology";
+import { getPrnReasonTextFallbackI18n, resolveWholePrnSymptom } from "./prn";
+import { codingSystemWithSnomedDefault } from "./snomed";
+import { normalizeLoosePhraseKey } from "./utils/text";
+import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
+import { normalizeUnit } from "./unit-lexicon";
+import { FHIR_GTS_TIMING_CODES, isCompactIntervalTimingCode } from "./timing-summary";
+import type {
+  AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition
+} from "./types";
+
+type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
+type Kind = "advice" | "prn" | "method" | "site" | "route" | "concept";
+
+function compatibleLocale(source: string | undefined, target: string): boolean {
+  const normalized = normalizeLocaleTag(source);
+  return Boolean(normalized && (normalized === target || target.startsWith(normalized + "-") ||
+    normalized.startsWith(target + "-")));
+}
+
+function suppliedTranslation(locale: string, element?: FhirR6PrimitiveElement,
+  i18n?: Record<string, string>, sourceLocale?: string): boolean {
+  return compatibleLocale(getPrimitiveLanguage(element) ?? sourceLocale, locale) ||
+    Boolean(getPrimitiveTranslation(element, locale)?.trim() || localizedValue(i18n, locale));
+}
+
+function registeredTranslation(locale: string, i18n?: Record<string, string>): boolean {
+  // The terminology's default labels are English; arbitrary authored text has no default language.
+  return baseLanguageTag(locale) === "en" || localizedValue(i18n, locale) !== undefined;
+}
+
+function untranslatedWording(value: Wording | undefined, locale: string, kind: Kind = "concept",
+  i18n?: Record<string, string>, sourceLocale?: string): boolean {
+  if (!value) return false;
+  const text = value.text?.trim();
+  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, sourceLocale)) return false;
+  const coding = value.coding?.[0] as FhirCoding | undefined;
+  const system = codingSystemWithSnomedDefault(coding);
+  let definition: { i18n?: Record<string, string> } | undefined;
+  let complete = false;
+  if (kind === "advice") {
+    complete = adviceUsesStockWording(value);
+    definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
+  } else if (kind === "prn") {
+    complete = prnUsesStockWording(value);
+    definition = coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : resolveWholePrnSymptom(text);
+    complete ||= Boolean(!coding?.code && definition);
+  } else if (kind === "method") {
+    definition = resolveMedicationInstructionActionForMethod({ text, coding });
+    complete = Boolean(definition);
+  } else if (kind === "route") {
+    const key = text && normalizeLoosePhraseKey(text);
+    const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
+    const route = routeCodeFromCodings(value.coding) ?? registered?.code;
+    complete = Boolean(route && (!text || key === normalizeLoosePhraseKey(ROUTE_TEXT[route]) ||
+      key === normalizeLoosePhraseKey(ROUTE_SNOMED[route].display) ||
+      registered?.code === route && registered.text === ROUTE_TEXT[route]));
+    if (complete && resolveSigLocalization(locale)) return false;
+  } else if (kind === "site") {
+    const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
+    const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
+    definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
+    complete = Boolean(definition);
+  } else {
+    const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
+    const coded = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
+    definition = authored ?? coded;
+    complete = Boolean(authored && (!coded || authored.code === coded.code) ||
+      coded && (!text || text === coded.display));
+    if (!definition && text) {
+      definition = resolveWholePrnSymptom(text);
+      complete = Boolean(definition);
+    }
+  }
+  if (complete && (registeredTranslation(locale, definition?.i18n) ||
+      suppliedTranslation(locale, coding?._display, coding?.i18n))) return false;
+  // A display translation belongs to the complete display, never to an added qualifier.
+  if ((!text || text === coding?.display) &&
+      suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
+  return Boolean(text || coding?.display?.trim());
+}
+
+function untranslatedArgument(argument: AdviceArgument, locale: string, sourceLocale?: string): boolean {
+  if (suppliedTranslation(locale, undefined, argument.i18n, sourceLocale)) return false;
+  if (argument.quantity && (argument.quantity.value !== undefined ||
+      argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
+    const nominal = argument.normalized;
+    const entity = argument.role === "destination" || argument.role === "substance" ||
+      argument.role === "object" || argument.role === "theme" ||
+      argument.role === "material" || argument.role === "container";
+    const nominalUnit = nominal && normalizeUnit(nominal);
+    if (entity && nominal && nominal !== argument.quantity.unit &&
+        (!nominalUnit || nominalUnit !== normalizeUnit(argument.quantity.unit ?? "")))
+      return untranslatedWording({ text: nominal, coding: argument.coding ? [argument.coding] : argument.codings },
+        locale, "concept", argument.i18n, sourceLocale);
+    return false;
+  }
+  const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
+  // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.
+  if (definition && resolveMedicationInstructionConcept(argument.text)?.code === definition.code &&
+      registeredTranslation(locale, definition.i18n)) return false;
+  return untranslatedWording({ text: argument.text, coding: argument.coding ? [argument.coding] : argument.codings },
+    locale, argument.role === "site" ? "site" : "concept", undefined, sourceLocale);
+}
+
+function untranslatedCondition(condition: MedicationCondition | undefined, locale: string, sourceLocale?: string): boolean {
+  if (!condition || compatibleLocale(sourceLocale, locale)) return false;
+  switch (condition.kind) {
+    case "not": return untranslatedCondition(condition.condition, locale, sourceLocale);
+    case "all": case "any":
+      return condition.conditions.some(item => untranslatedCondition(item, locale, sourceLocale));
+    case "measurement": {
+      if (!resolveSigLocalization(locale)) return true;
+      if (baseLanguageTag(locale) === "en") return false;
+      const name = condition.name.toLowerCase();
+      // The existing name owner returns its input when no label is registered.
+      // Compare the English owner too: a registered target-language label may
+      // already equal the supplied name (and abbreviations are shared).
+      return resolveCourseLanguage(locale).measurementName(name) === name &&
+        resolveCourseLanguage("en").measurementName(name) === name;
+    }
+    case "state": {
+      const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
+      return definition ? !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n) :
+        untranslatedWording({ text: condition.name }, locale);
+    }
+    case "text": return Boolean(condition.text.trim());
+  }
+}
+
+function untranslatedGraphCondition(condition: CanonicalInstructionCondition, locale: string, sourceLocale?: string): boolean {
+  if ("operator" in condition)
+    return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
+  return condition.measurement ? untranslatedCondition(condition.measurement, locale, sourceLocale) :
+    untranslatedArgument(condition, locale, sourceLocale);
+}
+
+function untranslatedFrame(frame: AdviceFrame, locale: string, sourceLocale?: string): boolean {
+  if (compatibleLocale(sourceLocale, locale)) return false;
+  const predicate = frame.predicate;
+  const definition = getMedicationInstructionAction(predicate.lemma);
+  if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
+      (!definition || !registeredTranslation(locale, definition.i18n))) return true;
+  for (const argument of frame.args) if (untranslatedArgument(argument, locale)) return true;
+  return false;
+}
+
+function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: string | undefined): boolean {
+  return Boolean(text && graph?.actions.length && graph.coverage?.complete && graph.sourceText.includes(text));
+}
+
+function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
+  if (!boundary) return false;
+  if (untranslatedWording(boundary.contextCode, locale)) return true;
+  return Boolean(boundary.description?.trim() && boundary.description !== boundary.contextCode?.text &&
+    !suppliedTranslation(locale, boundary.provenance?._description as FhirR6PrimitiveElement | undefined));
+}
+
+function untranslatedExpression(expression: CanonicalExpression | undefined, locale: string): boolean {
+  const value = expression as (CanonicalExpression & { _description?: FhirR6PrimitiveElement }) | undefined;
+  return Boolean(value?.description?.trim() && !suppliedTranslation(locale, value._description));
+}
+
+function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {
+  for (const limit of limits ?? []) {
+    const metadata = limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined;
+    if (limit.text?.trim() && !suppliedTranslation(locale, metadata?._text) ||
+        untranslatedExpression(limit.expression, locale)) return true;
+  }
+  return false;
+}
+
+function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, locale: string): boolean {
+  if (!safety) return false;
+  const companion = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
+  return Boolean(safety.ifExceeded?.trim() && !suppliedTranslation(locale, companion?._ifExceeded)) ||
+    untranslatedLimits(safety.limits, locale);
+}
+
+function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
+  const syntax = a.syntax, graph = syntax?.instructionGraph;
+  const sourceLocale = graph?.sourceLocale;
+  if (untranslatedWording(a.route, locale, "route") ||
+      untranslatedWording(a.method, locale, "method") ||
+      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n) ||
+      a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
+      untranslatedCondition(a.predicate, locale, sourceLocale) ||
+      untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
+      untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
+      untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
+
+  const patient = a.patientInstruction;
+  const patientTranslated = suppliedTranslation(locale,
+    a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
+    syntax?.patientInstructionI18n, sourceLocale);
+  const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
+  if (patient?.trim() && !patientTranslated && !graphRepresents(graph, patient)) return true;
+
+  for (const leftover of syntax?.leftovers ?? [])
+    if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text)) return true;
+
+  const reasons = syntax?.prn?.reasons;
+  const rawReasons = a.provenance?.data.asNeededFor as Wording[] | undefined;
+  if (reasons?.length) {
+    for (let i = 0; i < reasons.length; i++) {
+      const reason = reasons[i];
+      if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
+        _text: rawReasons?.[i]?._text }, locale, "prn",
+        reason.i18n ?? getPrnReasonTextFallbackI18n(reason), sourceLocale)) return true;
+    }
+  } else if (syntax?.prn?.reason) {
+    const reason = syntax.prn.reason;
+    if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
+      _text: rawReasons?.[0]?._text }, locale, "prn",
+      reason.i18n ?? getPrnReasonTextFallbackI18n(reason), sourceLocale)) return true;
+  }
+
+  for (let i = 0; i < (a.additionalInstructions?.length ?? 0); i++) {
+    const row = a.additionalInstructions![i], selected = syntax?.additionalInstructions?.[i];
+    if (!untranslatedWording(row, locale, "advice", selected?.i18n, sourceLocale)) continue;
+    if (graphRepresents(graph, row.text)) continue;
+    // Only selected grammar/row-graph evidence licenses frames as whole wording.
+    // A code's materialized stock template cannot erase an authored qualifier.
+    if (selected?.frames?.length && selected.evidence?.length) {
+      for (const frame of selected.frames) if (untranslatedFrame(frame, locale, sourceLocale)) return true;
+    } else return true;
+  }
+
+  if (graph) {
+    for (const span of graph.opaqueSpans ?? [])
+      if (span.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(span.text)) return true;
+    for (const frame of graph.actions)
+      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale)) return true;
+    for (const relation of graph.relations ?? []) {
+      if (relation.text && patientCovers(relation.text)) continue;
+      if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
+      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale)) return true;
+    }
+  }
+
+  const timing = a.schedule?.code as Wording | undefined;
+  if (timing?.text?.trim()) {
+    const coding = timing.coding?.[0];
+    const stock = coding?.system === "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" &&
+      coding.code && (FHIR_GTS_TIMING_CODES.has(coding.code) || isCompactIntervalTimingCode(coding.code)) &&
+      (timing.text === coding.code || timing.text === coding.display);
+    if (!stock && untranslatedWording(timing, locale, "concept", undefined, sourceLocale)) return true;
+  }
+  for (const amount of a.amounts ?? [])
+    if (untranslatedWording(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
+        untranslatedExpression(amount.rateExpression, locale)) return true;
+  return false;
+}
+
+/**
+ * Whether clinically meaningful authored text lacks wording for the requested locale.
+ * Uses selected canonical meaning, registered terminology and explicit translations.
+ * Generated Dosage.text/renderedInstruction narratives are not translation obligations.
+ * The supplied dosage is never changed and the SIG is never parsed again.
+ */
+export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
+  const target = normalizeLocaleTag(locale) ?? "";
+  const course: CanonicalCourse = importCanonicalCourse(dosage);
+  if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
+  for (const stage of course.stages) {
+    if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||
+        untranslatedSafety(stage.safety, stage.provenance?.safety, target)) return true;
+    for (const administration of stage.administrations)
+      if (untranslatedAdministration(administration, target)) return true;
+  }
+  if (!Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim()) return true;
+  return false;
+}

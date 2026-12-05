@@ -1,4 +1,4 @@
-import type { CanonicalTrackCycle } from "./canonical/course";
+import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
@@ -295,9 +295,7 @@ export const DOSAGE_ALTERNATIVE_CHOICE_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-alternative-choice";
 
 /** Group identity is course-local; a branch may contain multiple dosages. */
-export interface DosageAlternativeChoice {
-  groupId: string;
-  branchId: string;
+export interface DosageAlternativeChoice extends CanonicalChoice {
   selectionBehavior: "exactly-one";
 }
 
@@ -308,17 +306,37 @@ export interface DosageAlternativeChoice {
 export function getDosageAlternativeChoice(
   dosage: Pick<FhirR6Dosage, "modifierExtension">
 ): DosageAlternativeChoice | undefined {
-  let fields:FhirR6Extension[]|undefined;
-  for(const marker of dosage.modifierExtension??[])if(marker.url===DOSAGE_ALTERNATIVE_CHOICE_URL){fields=marker.extension;break;}
-  if(!fields)return undefined;
-  let groupId:string|undefined,branchId:string|undefined,behavior:string|undefined,seen=0;
-  for(const field of fields)switch(field.url){
-    case "groupId":if(!(seen&1)){seen|=1;groupId=field.valueString;}break;
-    case "branchId":if(!(seen&2)){seen|=2;branchId=field.valueString;}break;
-    case "selectionBehavior":if(!(seen&4)){seen|=4;behavior=field.valueCode;}break;
+  for (const marker of dosage.modifierExtension ?? [])
+    if (marker.url === DOSAGE_ALTERNATIVE_CHOICE_URL) return alternativeChoiceFromExtension(marker);
+  return undefined;
+}
+
+function alternativeChoiceFromExtension(marker: FhirR6Extension): DosageAlternativeChoice | undefined {
+  const fields = marker.extension;
+  if (!fields) return undefined;
+  let groupId: string | undefined, branchId: string | undefined, behavior: string | undefined, seen = 0;
+  let nested: DosageAlternativeChoice | undefined;
+  for (const field of fields) switch (field.url) {
+    case "groupId": if (!(seen & 1)) { seen |= 1; groupId = field.valueString; } break;
+    case "branchId": if (!(seen & 2)) { seen |= 2; branchId = field.valueString; } break;
+    case "selectionBehavior": if (!(seen & 4)) { seen |= 4; behavior = field.valueCode; } break;
+    case "nested":
+      if (!(seen & 8)) { seen |= 8; nested = alternativeChoiceFromExtension(field); } break;
   }
-  return groupId&&branchId&&behavior==="exactly-one"
-    ?{groupId,branchId,selectionBehavior:behavior}:undefined;
+  if (!groupId || !branchId || behavior !== "exactly-one" || (seen & 8) && !nested) return undefined;
+  const choice: DosageAlternativeChoice = { groupId, branchId, selectionBehavior: behavior };
+  if (nested) choice.nested = nested;
+  return choice;
+}
+
+function alternativeChoiceExtension(choice: CanonicalChoice, url = DOSAGE_ALTERNATIVE_CHOICE_URL): FhirR6Extension {
+  const fields: FhirR6Extension[] = [
+    { url: "groupId", valueString: choice.groupId },
+    { url: "branchId", valueString: choice.branchId },
+    { url: "selectionBehavior", valueCode: "exactly-one" }
+  ];
+  if (choice.nested) fields.push(alternativeChoiceExtension(choice.nested, "nested"));
+  return { url, extension: fields };
 }
 
 /** Assign membership already established by the typed regimen graph.
@@ -348,7 +366,20 @@ export function setDosageAlternativeChoice(
       const bit = child.url === "groupId" ? 1 : child.url === "branchId" ? 2 :
         child.url === "selectionBehavior" ? 4 : 0;
       let next = child;
-      if (bit && !(seen & bit)) {
+      if (child.url === "nested") {
+        if (!choice.nested || (seen & 8)) {
+          fields ??= children.slice(0, childIndex);
+          retireNested = true;
+          continue;
+        }
+        seen |= 8;
+        const member = { ...child, url: DOSAGE_ALTERNATIVE_CHOICE_URL };
+        const holder: Pick<FhirR6Dosage, "modifierExtension" | "extension"> = { modifierExtension: [member] };
+        setDosageAlternativeChoice(holder, { ...choice.nested, selectionBehavior: "exactly-one" });
+        const selected = holder.modifierExtension![0];
+        next = selected === member ? child : { ...selected, url: "nested" };
+        if (holder.extension?.length) retireNested = true;
+      } else if (bit && !(seen & bit)) {
         seen |= bit;
         const value = bit === 1 ? choice.groupId : bit === 2 ? choice.branchId : choice.selectionBehavior;
         const previous = bit === 4 ? child.valueCode : child.valueString;
@@ -363,11 +394,15 @@ export function setDosageAlternativeChoice(
       if (next !== child) fields ??= children.slice(0, childIndex);
       fields?.push(next);
     }
-    if (seen !== 7) {
+    if ((seen & 7) !== 7) {
       fields ??= children.slice();
       if (!(seen & 1)) fields.push({ url: "groupId", valueString: choice.groupId });
       if (!(seen & 2)) fields.push({ url: "branchId", valueString: choice.branchId });
       if (!(seen & 4)) fields.push({ url: "selectionBehavior", valueCode: choice.selectionBehavior });
+    }
+    if (choice.nested && !(seen & 8)) {
+      fields ??= children.slice();
+      fields.push(alternativeChoiceExtension(choice.nested, "nested"));
     }
     if (retireNested) (retired ??= []).push(marker);
     if (fields) {
@@ -377,11 +412,7 @@ export function setDosageAlternativeChoice(
   }
   if (choice && !found) {
     updated ??= original?.slice() ?? [];
-    updated.push({ url: DOSAGE_ALTERNATIVE_CHOICE_URL, extension: [
-      { url: "groupId", valueString: choice.groupId },
-      { url: "branchId", valueString: choice.branchId },
-      { url: "selectionBehavior", valueCode: choice.selectionBehavior },
-    ] });
+    updated.push(alternativeChoiceExtension(choice));
   }
   if (updated) dosage.modifierExtension = updated.length ? updated : undefined;
   if (retired) dosage.extension = [...(dosage.extension ?? []), {
@@ -395,17 +426,29 @@ export function setDosageAlternativeChoice(
  * StructureDefinition independently of the parser's permissive read path.
  */
 export function buildDosageAlternativeChoiceStructureDefinition() {
-  const slice = (name: string, code: "string" | "code", fixedCode?: string) => [
-    { id: "Extension.extension:" + name, path: "Extension.extension",
-      sliceName: name, min: 1, max: "1", type: [{ code: "Extension" }] },
-    { id: "Extension.extension:" + name + ".extension",
-      path: "Extension.extension.extension", max: "0" },
-    { id: "Extension.extension:" + name + ".url",
-      path: "Extension.extension.url", fixedUri: name },
-    { id: "Extension.extension:" + name + ".value[x]",
-      path: "Extension.extension.value[x]", min: 1, max: "1",
-      type: [{ code }], ...(fixedCode ? { fixedCode } : {}) }
-  ];
+  const fields = (id: string, path: string) => {
+    const slice = (name: string, code: "string" | "code", fixedCode?: string) => [
+      { id: id + ".extension:" + name, path: path + ".extension",
+        sliceName: name, min: 1, max: "1", type: [{ code: "Extension" }] },
+      { id: id + ".extension:" + name + ".extension",
+        path: path + ".extension.extension", max: "0" },
+      { id: id + ".extension:" + name + ".url",
+        path: path + ".extension.url", fixedUri: name },
+      { id: id + ".extension:" + name + ".value[x]",
+        path: path + ".extension.value[x]", min: 1, max: "1",
+        type: [{ code }], ...(fixedCode ? { fixedCode } : {}) }
+    ];
+    return [...slice("groupId", "string"), ...slice("branchId", "string"),
+      ...slice("selectionBehavior", "code", "exactly-one")];
+  };
+  // Recursive complex content stays inside the one modifier definition. The
+  // invariant applies the same typed membership rules at every nested level.
+  const nestedMembership = "repeat(extension.where(url = 'nested')).all(" +
+    "value.empty() and extension.where(url = 'nested').count() <= 1 and " +
+    "extension.where(url = 'groupId').count() = 1 and extension.where(url = 'groupId').value.ofType(string).exists() and " +
+    "extension.where(url = 'branchId').count() = 1 and extension.where(url = 'branchId').value.ofType(string).exists() and " +
+    "extension.where(url = 'selectionBehavior').count() = 1 and extension.where(url = 'selectionBehavior').value.ofType(code) = 'exactly-one' and " +
+    "extension.all(url = 'groupId' or url = 'branchId' or url = 'selectionBehavior' or url = 'nested'))";
   return {
     resourceType: "StructureDefinition" as const,
     id: "medication-alternative-choice",
@@ -413,7 +456,7 @@ export function buildDosageAlternativeChoiceStructureDefinition() {
     name: "MedicationAlternativeChoice",
     title: "Medication alternative choice membership",
     status: "draft" as const,
-    description: "Identifies a dosage as one branch in a course-local exactly-one choice. All dosages sharing a branch belong to the same option; ignoring the modifier would incorrectly administer mutually exclusive options concurrently.",
+    description: "Identifies a dosage as one branch in a course-local exactly-one choice. All dosages sharing a branch belong to the same option. Optional nested membership requires an additional choice inside that selected branch; ignoring the modifier would incorrectly administer mutually exclusive options concurrently.",
     kind: "complex-type" as const,
     abstract: false,
     type: "Extension",
@@ -422,13 +465,24 @@ export function buildDosageAlternativeChoiceStructureDefinition() {
     context: [{ type: "element" as const, expression: "Dosage" }],
     differential: { element: [
       { id: "Extension", path: "Extension", isModifier: true,
-        isModifierReason: "Changes concurrent dosage components into exclusive selectable branches." },
+        isModifierReason: "Changes concurrent dosage components into exclusive selectable branches.",
+        constraint: [{ key: "choice-nested-membership", severity: "error",
+          human: "Every nested choice has one groupId, branchId and exactly-one selectionBehavior, and at most one further nested choice.",
+          expression: nestedMembership }] },
       { id: "Extension.extension", path: "Extension.extension",
         slicing: { discriminator: [{ type: "value", path: "url" }],
           ordered: false, rules: "closed" } },
-      ...slice("groupId", "string"),
-      ...slice("branchId", "string"),
-      ...slice("selectionBehavior", "code", "exactly-one"),
+      ...fields("Extension", "Extension"),
+      { id: "Extension.extension:nested", path: "Extension.extension",
+        sliceName: "nested", min: 0, max: "1", type: [{ code: "Extension" }] },
+      { id: "Extension.extension:nested.extension", path: "Extension.extension.extension",
+        slicing: { discriminator: [{ type: "value", path: "url" }], ordered: false, rules: "closed" } },
+      ...fields("Extension.extension:nested", "Extension.extension"),
+      { id: "Extension.extension:nested.extension:nested", path: "Extension.extension.extension",
+        sliceName: "nested", min: 0, max: "1", type: [{ code: "Extension" }] },
+      { id: "Extension.extension:nested.extension:nested.url", path: "Extension.extension.extension.url", fixedUri: "nested" },
+      { id: "Extension.extension:nested.url", path: "Extension.extension.url", fixedUri: "nested" },
+      { id: "Extension.extension:nested.value[x]", path: "Extension.extension.value[x]", max: "0" },
       { id: "Extension.url", path: "Extension.url", fixedUri: DOSAGE_ALTERNATIVE_CHOICE_URL },
       { id: "Extension.value[x]", path: "Extension.value[x]", max: "0" }
     ] }

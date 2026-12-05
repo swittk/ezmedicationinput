@@ -39,7 +39,6 @@ import {
   ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
-  ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS,
@@ -67,6 +66,7 @@ import {
   HpsgClauseContext,
   activityConceptAt,
   activityEventNominalAt,
+  administrationWindowTemplateAt,
   maximumCountLeadAt,
   medicationAmountAt,
   medicationGuardForContext,
@@ -81,7 +81,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { cadenceNominalEnd, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
@@ -95,16 +95,6 @@ const CADENCE_COMPLEMENT_RULES = [
 ];
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
-const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
-for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
-  const first = definition.parts[0];
-  if (!first) continue;
-  const existing = ADMINISTRATION_WINDOWS_BY_FIRST.get(first) ?? [];
-  existing.push(definition);
-  ADMINISTRATION_WINDOWS_BY_FIRST.set(first, existing);
-}
-
-
 function startsEventTimingPhrase(context: HpsgClauseContext, index: number): boolean {
   const lead = context.tokens[index];
   if (!lead || !EVENT_PREPOSITIONS.has(normalizeTokenLower(lead))) return false;
@@ -422,13 +412,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
 }
 
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {
-  return ADMINISTRATION_WINDOW_INSTRUCTIONS.some((definition) => {
-    if (definition.offsetOnly || !definition.relation || !definition.activity) return false;
-    const tokens = tokensAvailable(context, start, definition.parts.length);
-    return Boolean(tokens && tokens.every(
-      (token, index) => normalizeTokenLower(token) === definition.parts[index]
-    ));
-  }) || Boolean(registeredActivityTimingAt(context, start));
+  return Boolean(administrationWindowTemplateAt(context, start, "activity") ??
+    registeredActivityTimingAt(context, start));
 }
 
 export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1030,11 +1015,53 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
     : { text: eventText };
   const range = rangeFromTokens(tokens);
-  if (!range || preparedUseOwnsActivity(context, range.start, range.end) ||
-      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
-      followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
-    return undefined;
+  if (!range) return undefined;
+  const frames = getProceduralFrames(context);
+  // A selected complete Activity keeps its object and modifiers. A registered
+  // prefix cannot donate the rest of that nominal to the medication's site.
+  if (frames.some(frame => frame.args.some(argument => {
+    if (argument.role !== AdviceArgumentRole.Activity) return false;
+    const owned = actionArgumentSpan(context.state.input, frame, argument);
+    return owned && range.start <= owned.start && owned.start < range.end && range.end < owned.end;
+  }))) return undefined;
+  // A bare fronted event is still an instruction fragment until a local
+  // administration owns it. Planner prefix probes must not manufacture a
+  // separate Take before the following procedural head has arrived.
+  let localAdministration = context.inheritedAdministration === true;
+  let precedingAdministration = localAdministration;
+  let precedingAction: AdviceFrame | undefined;
+  for (const frame of frames) {
+    const definition = frameActionDefinition(frame, context.options);
+    if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
+    const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
+      : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
+    if (/[.!?;]/u.test(gap)) continue;
+    localAdministration = true;
+    if (frame.span.end <= range.start) {
+      precedingAdministration = true;
+      precedingAction = frame;
+      break;
+    }
   }
+  const precedingAmount = !localAdministration && hasPrecedingMedicationAmount(context, start);
+  const followingAmountStart = context.tokens[activityEnd]?.original === "," ? activityEnd + 1 : activityEnd;
+  const followingAmount = !localAdministration && !precedingAmount &&
+    followingAmountStart < context.limit && medicationAmountAt(context, followingAmountStart);
+  if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
+  if (preparedUseOwnsActivity(context, range.start, range.end) ||
+      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") return undefined;
+  // A named occurrence of the preceding administration qualifies its next
+  // procedure. A different activity still qualifies that administration.
+  const priorActivity = precedingAction && activity?.coding
+    ? resolveMedicationInstructionConcept(precedingAction.predicate.lemma, context.options) : undefined;
+  const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
+    medicationInstructionConceptCodings(priorActivity).some(coding =>
+      coding.code === activity?.coding?.code && coding.system === activity?.coding?.system);
+  // A comma before this complete temporal daughter fronts the following
+  // procedure. Unpunctuated post-dose timing keeps its administration owner.
+  const frontedAtBoundary = context.tokens[start - 1]?.original === ",";
+  if (followingProcedureOwnsTemporalAdjunct(context, range.start, range.end, administrationReference) &&
+      (!precedingAdministration && !precedingAmount || administrationReference || frontedAtBoundary)) return undefined;
   return lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.activityTiming.registeredNoun",
@@ -1059,62 +1086,57 @@ function administrationWindowInstructionAt(
   if (!first || context.state.consumed.has(first.index)) return undefined;
   const coordinated = coordinatedAdministrationWindowInstructionAt(context, start);
   if (coordinated) return coordinated;
-  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(first)) ?? [];
-  for (const definition of candidates) {
-    if (definition.offsetOnly) continue;
-    const tokens = tokensAvailable(context, start, definition.parts.length);
-    if (!tokens) continue;
-    if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
-    if (definition.relation && definition.activity) {
-      const activity = resolveMedicationInstructionConcept(definition.activity, context.options);
-      if (activity) {
-        return lexicalSign({
-          type: "schedule-sign",
-          rule: "hpsg.lex.schedule.activityTiming",
-          tokens,
-          synsem: {
-            head: {
-              schedule: {
-                activityTiming: [{
-                  relation: definition.relation,
-                  activity: {
-                    text: activity.display,
-                    i18n: activity.i18n ? { ...activity.i18n } : undefined,
-                    coding: medicationInstructionConceptCodings(activity)[0]
-                  }
-                }]
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
+  const definition = administrationWindowTemplateAt(context, start, "instruction");
+  if (!definition) return registeredActivityTimingAt(context, start);
+  const tokens = context.tokens.slice(start, start + definition.parts.length);
+  if (definition.relation && definition.activity) {
+    const activity = resolveMedicationInstructionConcept(definition.activity, context.options);
+    if (activity) {
+      return lexicalSign({
+        type: "schedule-sign",
+        rule: "hpsg.lex.schedule.activityTiming",
+        tokens,
+        synsem: {
+          head: {
+            schedule: {
+              activityTiming: [{
+                relation: definition.relation,
+                activity: {
+                  text: activity.display,
+                  i18n: activity.i18n ? { ...activity.i18n } : undefined,
+                  coding: medicationInstructionConceptCodings(activity)[0]
+                }
+              }]
+            }
           },
-          score: 26 + tokens.length
-        });
-      }
-    }
-    return lexicalSign({
-      type: "instruction-sign",
-      rule: "hpsg.lex.instruction.administrationWindow",
-      tokens,
-      synsem: {
-        // A recurring daily window is a bounded activity, not the punctual
-        // WAKE event. Retain the patient instruction alongside the typed
-        // schedule contribution instead of making a wake-only dose.
-        head: definition.eventWindow
-          ? { schedule: { eventWindow: { ...definition.eventWindow } } }
-          : {},
-        valence: {
-          instructions: [{
-            text: definition.text,
-            i18n: definition.i18n ? { ...definition.i18n } : undefined
-          }]
+          valence: {},
+          cont: { clauseKind: "administration" }
         },
-        cont: { clauseKind: "administration" }
-      },
-      score: 24 + tokens.length
-    });
+        score: 26 + tokens.length
+      });
+    }
   }
-  return registeredActivityTimingAt(context, start);
+  return lexicalSign({
+    type: "instruction-sign",
+    rule: "hpsg.lex.instruction.administrationWindow",
+    tokens,
+    synsem: {
+      // A recurring daily window is a bounded activity, not the punctual
+      // WAKE event. Retain the patient instruction alongside the typed
+      // schedule contribution instead of making a wake-only dose.
+      head: definition.eventWindow
+        ? { schedule: { eventWindow: { ...definition.eventWindow } } }
+        : {},
+      valence: {
+        instructions: [{
+          text: definition.text,
+          i18n: definition.i18n ? { ...definition.i18n } : undefined
+        }]
+      },
+      cont: { clauseKind: "administration" }
+    },
+    score: 24 + tokens.length
+  });
 }
 
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1169,6 +1191,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         (nextAction && !nextAction.procedural && isMedicationAdministrationMethod(nextLower, context.options)) ||
         FREE_TEXT_DIRECTIVE_STARTS.has(nextLower)
       ) {
+        consumed.push(sequenceLead);
         cursor += 1;
       }
     }
@@ -1372,6 +1395,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
+    let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
@@ -1422,6 +1446,15 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // A detached opaque nominal owns its complete FOR-duration daughter.
+      // Keep the authored boundary together without turning that local quantity
+      // into the preceding medication's course length.
+      if (unresolvedSeparatedBody && bodyTokens.length && scheduleLead &&
+          resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
+        const duration = durationNominalAt(context.tokens, cursor, context.limit);
+        if (duration) opaqueDurationEnd = cursor + duration.tokens.length;
+      }
+      const opaqueDurationComplement = cursor < opaqueDurationEnd;
       // A complete recurrence sign ends a joined opaque body; a bare event
       // spelling inside that body and an attached duration do not prove cadence.
       const joinedCadence = unresolvedSeparatedBody && scheduleLead &&
@@ -1454,7 +1487,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal && !completeTimeNominal &&
         (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) || numericIntervalUnit !== undefined);
       if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
-          !temporalBoundMember && scheduleLead) {
+          !opaqueDurationComplement && !temporalBoundMember && scheduleLead) {
         if (!bodyTokens.length) return [];
         break;
       }
@@ -1519,10 +1552,16 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const qualifiedNominal = context.options?.instructionConceptMap && qualifiedEventAdviceAt(context, bodyStart);
     const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
       ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
-    const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
+    const relativeActivity = !selectedInstruction &&
+      (bodyRelation === AdviceRelation.Before || bodyRelation === AdviceRelation.After) &&
+      activityEventNominalAt(context, bodyStart + 1)?.end === cursor;
+    // The activity's temporal governor does not license an omitted Take.
+    // A complete schedule was admitted above; this remaining fragment keeps
+    // its source so the following procedural action can own it.
+    const adviceInstructions = boundedTemporalNominal || relativeActivity ? [{ text }] : completeInstructions ?? (selectedInstruction
       ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
-    const typedInstruction = boundedTemporalNominal || hasCodedAdvice || selectedInstruction
+    const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;

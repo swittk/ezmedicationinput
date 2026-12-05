@@ -1,3 +1,4 @@
+import { inferMedicationLocale } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
@@ -17,7 +18,7 @@ import {
   BODY_SITE_SPATIAL_RELATION_CODINGS,
   getBodySiteRelationRealization,
   listBodySiteRelationDefinitions,
-  normalizeBodySiteRelation
+  normalizeBodySiteRelation, resolveActionRelationSurface, relationHasSemanticClass
 } from "./relation-terminology";
 import type { BodySiteLocativeRelation } from "./relation-terminology";
 import {
@@ -146,6 +147,20 @@ export function isBodySiteNominalModifier(word: string): boolean {
     BODY_SITE_ATTRIBUTIVE_RELATIONS.has(word);
 }
 
+/** A locative governor with only determiner/modifier daughters still awaits
+ * its anatomical head. An ambiguous route word cannot close that nominal. */
+export function bodySiteModifierHasLocativeGovernor(parts: readonly Token[], index: number): boolean {
+  let before = index - 1, modifier = false;
+  while (before >= 0) {
+    const word = normalizeTokenLower(parts[before]);
+    if (isBodySiteNominalModifier(word)) modifier = true;
+    else if (!EVENT_ARTICLE_TOKENS.has(word)) break;
+    before--;
+  }
+  return modifier && before >= 0 &&
+    relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(parts[before])), "locative");
+}
+
 function bodySiteModifierPrefix(words: readonly string[], following?: string): string[] | undefined {
   if (!words.every((word, index) => isBodySiteNominalModifier(word) ||
       BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
@@ -186,8 +201,16 @@ export function bodySiteModifierNominalAt(
       remainingWords--;
     }
     if (end <= index + 1) continue;
-    const resolved = resolveBodySiteLexeme(parts.slice(start, end).map(part => part.original).join(" "),
-      customSiteMap, context);
+    const daughter = parts.slice(start, end);
+    const authored = daughter.map(part => part.original).join(" ");
+    let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
+    if (!resolved?.coding && !resolved?.definition) {
+      // The lexer already selected the modifier's meaning. Keep the anatomical
+      // head's exact authored/provider identity while composing that modifier.
+      const selected = daughter.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
+        ? normalizeTokenLower(part) : part.original).join(" ");
+      if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+    }
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
       site = resolved;
@@ -837,12 +860,11 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
 }
 
-/** Position already resolved nominal modifiers through their registered class. */
-export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string {
-  const before: string[] = [], after: string[] = [];
-  for (const modifier of modifiers)
-    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
-  return [...before, text, ...after].join(" ");
+/** Compose resolved modifiers in the selected wording's registered locale.
+ * A missing capability leaves the caller's complete authored wording intact. */
+export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string | undefined {
+  return getInstructionActionLocaleAdapter(inferMedicationLocale(text))
+    .bodySiteNominalModifiers?.(text, modifiers);
 }
 
 /** Exact anatomy retains precedence over focus-only modifier inheritance. */
@@ -1205,6 +1227,13 @@ export function resolveBodySiteLexeme(
   }
   const coding = buildBodySiteCoding(definition);
   const features = parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
+  // The exact registered nominal can provide English wording without replacing
+  // its authored target text or a caller's English synonym. Opaque longer labels
+  // and independently supplied coding never enter this selected lexical path.
+  const englishNominal = directDefinition?.i18n?.en;
+  const englishFeatures = englishNominal && features.kind === "nominal" &&
+    inferMedicationLocale(finalDisplayText) !== "en"
+    ? { ...features, text: englishNominal } : features;
   const spatialRelation =
     definition?.spatialRelation ??
     buildSpatialRelation(features, finalDisplayText, customSiteMap);
@@ -1218,7 +1247,7 @@ export function resolveBodySiteLexeme(
     spatialRelation,
     definition,
     features,
-    englishObjectText: renderBodySiteObject(features),
+    englishObjectText: renderBodySiteObject(englishFeatures),
     siteI18n,
     nominalModifiers: terminal?.modifiers.length ? terminal.modifiers : undefined,
     preferredPreposition: inferPreferredPreposition(

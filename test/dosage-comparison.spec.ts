@@ -256,6 +256,25 @@ describe("public dosage comparison", () => {
     expect(areDosagesEquivalent([one, two], [two, one], { policy: { ordering: "preserve" } })).toBe(false);
   });
 
+  it("compares nested choice membership without conflating a concurrent member", () => {
+    const left = importCanonicalCourse([dose(1), dose(2)]);
+    left.stages[0].administrations.forEach((member, index) => {
+      member.choice = { groupId: "regimen", branchId: "active",
+        nested: { groupId: "event", branchId: String(index) } };
+    });
+    const renamed = fresh(left), concurrent = fresh(left), collapsed = fresh(left);
+    renamed.stages[0].administrations.forEach((member, index) => {
+      member.choice = { groupId: "renamed-regimen", branchId: "selected",
+        nested: { groupId: "renamed-event", branchId: "option-" + index } };
+    });
+    delete concurrent.stages[0].administrations[1].choice!.nested;
+    collapsed.stages[0].administrations[1].choice!.nested!.branchId = "0";
+    const options = { policy: { ordering: "preserve" as const } };
+    expect(compareDosages(left, renamed, options).status).toBe("equivalent");
+    expect(compareDosages(left, concurrent, options).status).toBe("different");
+    expect(compareDosages(left, collapsed, options).status).toBe("different");
+  });
+
   it("retains independent choice and predecessor bindings while ignoring generated names", () => {
     const left = importCanonicalCourse([dose(1), dose(2)]);
     left.stages[0].administrations.forEach((member, index) => {

@@ -3,6 +3,9 @@
     [
       "น",
       "."
+    ],
+    [
+      "นาฬิกา"
     ]
   ],
   "clinicalWeekdayAbbreviations": {
@@ -23,6 +26,12 @@
     "รอบ"
   ],
   "measurementNameAliases": {
+    "systolic blood pressure": "sbp",
+    "systolic bp": "sbp",
+    "ความดันตัวบน": "sbp",
+    "ความดันโลหิตตัวบน": "sbp",
+    "diastolic blood pressure": "dbp",
+    "diastolic bp": "dbp",
     "น้ำตาล": "glucose",
     "ระดับน้ำตาล": "glucose",
     "น้ำตาลในเลือด": "glucose"
@@ -1044,6 +1053,12 @@
   ],
   "occurrenceCapPeriodPhrases": [
     {
+      "parts": ["ต่อวัน"],
+      "period": 1,
+      "periodUnit": "d",
+      "unitDenominator": true
+    },
+    {
       "parts": [
         "daily"
       ],
@@ -1144,7 +1159,8 @@
   },
   "courseContinuationModifiers": [
     "next",
-    "following"
+    "following",
+    "another"
   ],
   "ordinalWeekStageHeaders": {
     "unitTokens": [
@@ -1618,6 +1634,9 @@
     "shake",
     "mix"
   ],
+  "workflowEventPhaseConnectors": [
+    "of"
+  ],
   "workflowEventPhaseVerbs": [
     "end",
     "ends",
@@ -1756,7 +1775,8 @@
       "at",
       "those",
       "times"
-    ]
+    ],
+    ["same-time"]
   ],
   "eventPrepositions": [
     "in",
@@ -3288,6 +3308,10 @@
     "observationLead": "(?:in|over|within|during)",
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
     "unlessLead": "^(?:unless|เว้นแต่|ยกเว้น\\s*กรณี)",
+    "registeredStateLeads": [
+      "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|is|are|experiences|develops)\\s+(?:(?:a|an)\\s+)?",
+      "\\s+(?:develops?|occurs?)$"
+    ],
     "stateLeads": [
       "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",
       "^(?:มีอาการ|มี)\\s*"
@@ -3704,7 +3728,8 @@
           "s l",
           "sublingual",
           "sublingually",
-          "sublingual route"
+          "sublingual route",
+          "ใต้ลิ้น"
         ]
       },
       {

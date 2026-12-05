@@ -378,7 +378,8 @@ export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposit
 );
 export const MAXIMUM_PERIOD_MODIFIERS = setOf(source.maximumPeriodModifiers);
 export const OCCURRENCE_CAP_PERIOD_PHRASES = (source.occurrenceCapPeriodPhrases ?? [])
-  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit }))
+  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit,
+    unitDenominator: entry.unitDenominator }))
   .sort((left, right) => right.parts.length - left.parts.length);
 export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWords);
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
@@ -433,6 +434,8 @@ export const WORKFLOW_START_WORDS = new Set([
 export const WORKFLOW_NOUNS = setOf(source.workflowNouns);
 /** Finite event-phase verbs that complete a workflow temporal noun phrase. */
 export const WORKFLOW_EVENT_PHASE_VERBS = setOf(source.workflowEventPhaseVerbs);
+/** Registered nominal leads that select a phase of the following workflow event. */
+export const WORKFLOW_EVENT_PHASE_CONNECTORS = setOf(source.workflowEventPhaseConnectors);
 export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
@@ -890,10 +893,17 @@ export const DOSE_COMPARATOR_SYMBOLS =
 export function additiveDoseNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion = true
 ): { value: number; numericIndex: number } | undefined {
-  const connector = start + 1 < limit ? tokens[start + 1] : undefined;
+  return additiveDoseContinuationAt(tokens, start + 1, limit, whole, allowMillion);
+}
+
+/** The connector and fractional part can also continue a compact range. */
+export function additiveDoseContinuationAt(
+  tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion: boolean
+): { value: number; numericIndex: number } | undefined {
+  const connector = start < limit ? tokens[start] : undefined;
   if (!Number.isInteger(whole) || whole <= 0 || !connector ||
       !DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(connector.canonical ?? connector.lower)) return undefined;
-  let cursor = start + 2;
+  let cursor = start + 1;
   const article = cursor < limit ? tokens[cursor] : undefined;
   if (article && DOSE_FRACTION_ARTICLES.has(article.canonical ?? article.lower)) cursor++;
   const token = cursor < limit ? tokens[cursor] : undefined;

@@ -16,7 +16,7 @@ import {
   getEmaQuantityComparator, getMedicationInstructionAction,
   parseInstructionActions,
   getDosageCondition,
-  nextDueDoses,
+  nextDueDoses, nextDueDosesDetailed,
   formatSig, formatCanonicalAdministration, formatCanonicalCourse,
   parseSig as parsePublicSig,
   toDosageDetails,
@@ -5786,9 +5786,9 @@ describe("reviewed numeric dose and denominator ownership", () => {
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-12-01T08:00:00Z", from: "2026-12-01T08:00:00Z",
         timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 10, unit: "mg" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Give 5 mg orally every 24 hours; max per period: 10 mg / 48 h");
+        .toBe("Give 5 mg orally every 24 hours; maximum: 10 mg per 48 hours");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทุก 24 ชั่วโมง; max per period: 10 mg / 48 h");
+        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทุก 24 ชั่วโมง; สูงสุด 10 มิลลิกรัมต่อ 48 ชั่วโมง");
       expect(course.instruction).toBe(source);
       expect(member.text).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -7934,6 +7934,37 @@ describe("review65 quantity-wire heterogeneous clock-dose boundaries", () => {
         orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
     }
   });
+
+  it.each([
+    "กินยา 1 เม็ด เวลา 07:00 น. ครึ่งเม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 น. และครึ่งเม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00, ครึ่งเม็ด เวลา 11:00, 1 เม็ด เวลา 15:00 ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 ครึ่งเม็ด เวลา 11:00 และ 1 เม็ด เวลา 15:00 ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 น. และ 0.5 เม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน"
+])("retains each amount after its complete authored clock: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 6 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value,
+        member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, "tab", ["07:00:00"]], [0.5, "tab", ["11:00:00"]], [1, "tab", ["15:00:00"]]]);
+      expect(nextDueDosesDetailed(input, query).map(due => [due.time, due.administration.amounts?.[0].quantity?.value]))
+        .toEqual([
+          ["2027-01-01T07:00:00+00:00", 1], ["2027-01-01T11:00:00+00:00", 0.5], ["2027-01-01T15:00:00+00:00", 1],
+          ["2027-01-02T07:00:00+00:00", 1], ["2027-01-02T11:00:00+00:00", 0.5], ["2027-01-02T15:00:00+00:00", 1]
+        ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2.5, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
 });
 
 describe("review65 quantity-wire compact compound limit periods", () => {
@@ -8068,7 +8099,7 @@ describe("normalized infusion maximum ownership", () => {
       if (c.rateMaximum) {
         const preview = formatSig(input, "long", { locale: "en" });
         expect(preview).toMatch(/maximum|not exceed/i);
-        expect(preview).not.toMatch(/max per period/i);
+        expect(preview).not.toMatch(/maximum:/i);
       }
       expect(input).toEqual(saved);
     }
@@ -9013,6 +9044,59 @@ describe("typed medication limits keep selected constituent ownership", () => {
     }
   });
 
+
+  it.each([
+    [
+        "Take 1 to 2 tablets every 6 hours as needed for fever or headache. Do not exceed 6 tablets in 24 hours.",
+        24,
+        "h"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกิน 6 เม็ดต่อวัน",
+        1,
+        "d"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกินวันละ 6 เม็ด",
+        1,
+        "d"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกิน 6 เม็ดใน 24 ชั่วโมง",
+        24,
+        "h"
+    ]
+] as const)(
+    "retains the authored daily ceiling beside a ranged PRN dose: %s", (source, value, unit) => {
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].limits).toContainEqual(expect.objectContaining({
+          scope: "period", amount: expect.objectContaining({ value: 6, unit: "tab" }),
+          period: expect.objectContaining({ value, unit })
+        }));
+        const [row] = projectCanonicalCourse(course).fhir;
+        expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+          low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
+        });
+        expect(row.doseAndRate?.[0].doseQuantity).toBeUndefined();
+        expect(row.timing?.repeat).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(row.asNeeded).toBe(true);
+        expect(row.maxDosePerPeriod).toMatchObject([{
+          numerator: { value: 6, unit: "tab" }, denominator: { value, unit }
+        }]);
+        expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
+          orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "maximum" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
+
   it("keeps the same selected quantity ownership for a per-administration limit", () => {
     const source = "Give max 4 mg/dose as needed for pain";
     for (const input of views(source)) {
@@ -9357,5 +9441,169 @@ describe("review691 inherited infusion delays and divided runtime cadence", () =
     }
     expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
+  });
+});
+
+describe("Thai paired course duration ranges", () => {
+  const query = {
+    from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC"
+  };
+
+  it.each([
+    { source: "รับประทาน 1 เม็ด ทุก 8 ชั่วโมง นานระหว่าง 24 ชั่วโมง และ 2 วัน", low: 24, lowUnit: "h" },
+    { source: "กิน ๑ เม็ด ทุก ๘ ชั่วโมง เป็นเวลาระหว่าง ๒๔ ชั่วโมง ถึง ๒ วัน", low: 24, lowUnit: "h" },
+    { source: "กิน 1 เม็ด ทุก 8 ชั่วโมง นานระหว่าง 1 วันครึ่ง ถึง 2 วัน", low: 1.5, lowUnit: "d" }
+  ])("preserves the original cadence and authored endpoints: $source", ({ source, low, lowUnit }) => {
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], recurrence = member.schedule?.recurrence;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      const range = recurrence?.courseLengthRange;
+      expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+        range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([low, lowUnit, 2, "d"]);
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+      expect(recurrence?.occurrenceDurationRange).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
+  it.each([
+  {
+    "id": "ftu-th",
+    "source": "ทายาที่มือทั้งสองข้างครั้งละ 1 หน่วยปลายนิ้ว เช้าเย็น 7 วัน หลังจากนั้นทาเมื่อคัน",
+    "locale": "th",
+    "events": true
+  },
+  {
+    "id": "ftu-th2",
+    "source": "ทายา 1 FTU ที่มือทั้งสองข้าง วันละ 2 ครั้ง 7 วัน จากนั้นทาเมื่อคัน",
+    "locale": "th",
+    "events": false
+  },
+  {
+    "id": "ftu-en",
+    "source": "Apply 1 fingertip unit to both hands twice daily for 7 days, then use as needed for itching.",
+    "locale": "en",
+    "events": false
+  }
+] as const)("retains amount, site and phase ownership for $id", ({ source, locale, events }) => {
+    const parsed = parsePublicSig(source, { locale });
+    const original = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses.every(clause => !clause.leftovers?.length)).toBe(true);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+      const [first, maintenance] = course.stages.map(stage => stage.administrations[0]);
+      for (const administration of [first, maintenance]) {
+        expect(administration.amounts).toHaveLength(1);
+        expect(administration.amounts![0].quantity).toMatchObject({ value: 1, unit: "FTU" });
+        expect(administration.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "6064005" })]));
+        expect(administration.target?.text).toBe("both hands");
+        expect(administration.targetCount).toBe(2);
+        expect(administration.doseAllocation).toBe("per-target");
+        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004:272741003=51440002" })]));
+      }
+      expect(first.asNeeded).not.toBe(true);
+      expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
+      expect(first.schedule?.recurrence?.courseLength?.code ?? first.schedule?.recurrence?.courseLength?.unit).toBe("d");
+      if (events) expect(first.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+      else expect(first.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(maintenance.asNeeded).toBe(true);
+      expect(maintenance.schedule?.recurrence?.courseLength).toBeUndefined();
+      const due = nextDueDosesDetailed(input, {
+        from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", limit: 40, eventClock: { MORN: "08:00", EVE: "18:00" }
+      });
+      expect(due).toHaveLength(14);
+      expect(calculateTotalUnits({ dosage: input,
+        from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", EVE: "18:00" },
+        durationValue: 7, durationUnit: "d"
+      })).toMatchObject({ totalUnits: 28, unit: "FTU" });
+      expect(due.every(item => item.administration.amounts?.[0].quantity?.value === 1 &&
+        item.administration.amounts?.[0].quantity?.unit === "FTU" && item.condition === "none")).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/1 FTU/g)).toHaveLength(2);
+      expect(th.match(/1 FTU/g)).toHaveLength(2);
+      expect(en.match(/both hands/g)).toHaveLength(2);
+      expect(th.match(/มือทั้งสองข้าง/g)).toHaveLength(2);
+      expect(en).toContain("for 7 days");
+      expect(th).toContain("เป็นเวลา 7 วัน");
+      expect(en.split(/then/i)[0]).not.toMatch(/as needed/i);
+      expect(th.split("จากนั้น")[0]).not.toContain("ใช้เมื่อ");
+      expect(en).toMatch(/then.*as needed.*itching/i);
+      expect(th).toMatch(/จากนั้น.*ใช้เมื่อคัน/);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("FULL6201939459 Thai registered numeric units and caps", () => {
+  it.each(["1หน่วยปลายนิ้ว", "1 หน่วยปลายนิ้ว"])("keeps the registered FTU quantity in %s", amount => {
+    const source = `ทา ${amount} วันละ 2 ครั้ง`, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input), [member] = course.stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "FTU" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("1 FTU");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+  it.each(["ไม่เกิน 2 ครั้งต่อวัน", "ไม่เกิน 2 ครั้งต่อ วัน"])("preserves the already-supported complete cap: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 2, period: 1, periodUnit: "d" });
+      expect(member.amounts).toBeUndefined();
+    }
+  });
+});
+
+
+describe("Thai clock suffix between repeated administration heads", () => {
+  it.each([".", ".;"])("retains each amount and clock after the suffix %s", punctuation => {
+    const source = `รับประทานครั้งละ 1 เม็ด เวลา 8:00 น${punctuation} รับประทานครั้งละ 2 เม็ด เวลา 20:00 น.`;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations).map(member =>
+        [member.amounts?.[0].quantity?.value, member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, "tab", ["08:00:00"]], [2, "tab", ["20:00:00"]]]);
+      expect(nextDueDosesDetailed(input, query).map(due => [due.time, due.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["2027-01-01T08:00:00+00:00", 1], ["2027-01-01T20:00:00+00:00", 2],
+          ["2027-01-02T08:00:00+00:00", 1], ["2027-01-02T20:00:00+00:00", 2]]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

@@ -243,6 +243,7 @@
     },
     {
       "id": "with-after-food",
+      "eventAlternative": { "first": "C", "second": "PC" },
       "definition": {
         "code": "311504000",
         "display": "With or after food",
@@ -491,22 +492,6 @@
               ],
               "polarity": "affirm"
             }
-          },
-          {
-            "frame": {
-              "predicateLemmas": [
-                "drink"
-              ],
-              "polarity": "affirm",
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "plenty-of-water"
-                  ],
-                  "role": "substance"
-                }
-              ]
-            }
           }
         ]
       }
@@ -726,7 +711,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         }
       ],
@@ -762,7 +747,8 @@
                 {
                   "roles": [
                     "free",
-                    "object"
+                    "object",
+                    "condition"
                   ],
                   "value": "affected"
                 },
@@ -815,7 +801,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         },
         {
@@ -865,7 +851,8 @@
                 {
                   "roles": [
                     "free",
-                    "object"
+                    "object",
+                    "condition"
                   ],
                   "value": "affected"
                 },
@@ -960,7 +947,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         },
         {

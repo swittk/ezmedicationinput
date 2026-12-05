@@ -8,7 +8,8 @@
       "i18n": { "th": "ขับรถ" },
       "aliases": [
         "drive",
-        "driving"
+        "driving",
+        "ขับรถ"
       ],
       "adviceClauseHead": true,
       "argumentParser": "default",
@@ -703,7 +704,9 @@
         {
           "lead": "เอา",
           "particle": "ออก"
-        }
+        },
+        { "lead": "ลอก", "particle": "ออก" },
+        { "lead": "แกะ", "particle": "ออก" }
       ]
     },
     {
@@ -766,8 +769,8 @@
       "semanticClass": "course",
       "display": "Resume insertion",
       "i18n": { "th": "เหน็บยาต่อ" },
-      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ"],
-      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ"] },
+      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ", "เหน็บต่อ"],
+      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ", "เหน็บ ต่อ"] },
       "semanticComponents": [
         { "role": "operation", "coding": { "system": "http://hl7.org/fhir/uv/cpg/CodeSystem/cpg-activity-type-cs", "code": "resume-activity", "display": "Resume an activity currently on hold" } },
         { "role": "operation", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert - dosing instruction imperative" } }
@@ -1130,6 +1133,39 @@
         "ถอด"
       ],
       "procedural": true
+    },
+    {
+      "code": "reinsert",
+      "argumentParser": "object-time",
+      "realizer": "object-time",
+      "semanticClass": "manipulate",
+      "display": "Reinsert",
+      "i18n": {
+        "th": "ใส่กลับ"
+      },
+      "aliases": [
+        "reinsert",
+        "ใส่กลับ"
+      ],
+      "procedural": true,
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+            "code": "C47886",
+            "display": "Repeat"
+          }
+        },
+        {
+          "role": "technique",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "738993004",
+            "display": "Insert"
+          }
+        }
+      ]
     },
     {
       "code": "replace",
@@ -1916,7 +1952,7 @@
       "display": "Withhold administration",
       "i18n": { "th": "งดการให้ยา" },
       "aliases": [
-        "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
+        "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา", "งดรับประทานยา"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -1956,6 +1992,7 @@
       ],
       "procedural": true,
       "argumentParser": "bare-duration",
+      "argumentParserConfig": { "implicitMatchedConcept": "eye" },
       "realizer": "duration",
       "realizerConfig": {
         "locales": {
@@ -2174,7 +2211,9 @@
         "seek medical attention",
         "ปรึกษาแพทย์",
         "พบแพทย์",
-        "ไปพบแพทย์"
+        "ไปพบแพทย์",
+        "มาพบแพทย์",
+        "see a doctor"
       ],
       "procedural": true,
       "safetyScopeTarget": true
@@ -2197,7 +2236,7 @@
       "semanticClass": "administration_pattern",
       "display": "Double",
       "i18n": { "th": "เพิ่มเป็นสองเท่า" },
-      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า"],
+      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า", "กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า"],
       "procedural": true,
       "realizer": "default"
     },
@@ -2224,6 +2263,8 @@
     {
       "code": "apply_patch",
       "semanticClass": "administration",
+      "acceptsAmount": true,
+      "definesDose": true,
       "display": "Apply patch",
       "i18n": {
         "th": "แปะ"
@@ -2365,7 +2406,8 @@
         "ทำซ้ำ",
         "กินซ้ำ",
         "รับประทานซ้ำ",
-        "ใช้ซ้ำ"
+        "ใช้ซ้ำ",
+        "อมซ้ำ"
       ],
       "procedural": true,
       "realizer": "relation-duration"
@@ -2603,16 +2645,32 @@
       "verbRouteHint": "447694001"
     },
     {
+      "code": "contact",
+      "semanticClass": "communicate",
+      "display": "Contact",
+      "i18n": {
+        "th": "ติดต่อ"
+      },
+      "aliases": [
+        "contact",
+        "ติดต่อ"
+      ],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
       "code": "call",
       "coding": {"system": "http://snomed.info/sct", "code": "420942008", "display": "Call"},
       "semanticClass": "communicate",
       "display": "Call",
       "i18n": {
-        "th": "ติดต่อ"
+        "th": "โทรติดต่อ"
       },
       "aliases": [
         "call",
-        "contact"
+        "โทรหา",
+        "โทรติดต่อ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -2628,7 +2686,8 @@
         "th": "เปิด"
       },
       "aliases": [
-        "open"
+        "open",
+        "แกะ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",

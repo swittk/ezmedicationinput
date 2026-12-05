@@ -237,6 +237,22 @@ export function registeredBilateralBodySiteDefinition(
     : undefined;
 }
 
+/** A coordinated lateral daughter inherits the already selected anatomical head.
+ * Only registered plain unilateral anatomy supplies a target; source stays local. */
+export function lateralBodySiteDefinition(
+  site: CanonicalSiteExpr, lateralityCode: string
+): BodySiteDefinition | undefined {
+  if (site.spatialRelation || site.restrictions?.length) return undefined;
+  const identity = bodySiteSelectionIdentity(site);
+  const code = identity && UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode);
+  if (!code) return undefined;
+  const coding = { system: SNOMED_SYSTEM, code };
+  const text = getBodySiteText(coding);
+  if (!text) return undefined;
+  const definition = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+  return { ...definition, text, coding: { ...definition?.coding, ...coding } };
+}
+
 /** Split a typed bilateral administration only when a selective adjunct requires it. */
 export function bilateralBodySiteTargets(site: CanonicalSiteExpr): CanonicalSiteExpr[] | undefined {
   const identity = bodySiteSelectionIdentity(site);
@@ -399,7 +415,11 @@ export function bodySiteTextWithInheritedLaterality(
     resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
   );
   return lateralized && resolved?.nominalModifiers?.length
-    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
+    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) ??
+      // The optional modifier hook must not discard a side already established
+      // for the selected anatomy. Retain its complete label through the side owner.
+      bodySiteTextWithLaterality(text, inherited.lateralityCode) ?? lateralized
+    : lateralized ?? text;
 }
 
 function codingCoversWordingTarget(

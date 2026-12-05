@@ -4,7 +4,8 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
-import { connectorLexicalRule, methodLexicalRule, productLexicalRule } from "../src/hpsg/rules/core-rules";
+import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
+import { RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
 import {
   HPSG_TYPE_SYSTEM,
@@ -48,6 +49,26 @@ function clinicalRuleContext(input: string) {
     }
   };
 }
+
+it("keeps a registered full route ahead of its shorter lexical alternative", () => {
+  const source = "via intravenous central line";
+  const ordinary = RouteCode["Intravenous route"];
+  const central = RouteCode["Intravenous central route (qualifier value)"];
+  const buildContext = () => ({ ...clinicalRuleContext(source), options: { routeMap: { "intravenous central line": central } } });
+  const context = buildContext();
+  const signs = routeLexicalRule().match(context, 0);
+  expect(signs[0].synsem.head.route?.code).toBe(central);
+  expect(signs[0].span.end).toBe(context.tokens.length);
+  expect(signs.some(sign => sign.span.end === 2 && sign.synsem.head.route?.code === ordinary)).toBe(true);
+  for (const ctx of [context, buildContext()]) {
+    const [exact] = routeLexicalRule(2).match(ctx, 0);
+    expect(exact.span).toEqual({ start: 0, end: 2 });
+    expect(exact.synsem.head.route?.code).toBe(ordinary);
+  }
+  const interrupted = buildContext();
+  interrupted.state.consumed.add(interrupted.tokens[2].index);
+  expect(routeLexicalRule().match(interrupted, 0).map(sign => sign.span.end)).toEqual([2]);
+});
 
 function firstLexicalMatch(
   rule: ReturnType<typeof medicationGuardLexicalRule>,
@@ -455,8 +476,8 @@ describe("HPSG medication guard semantic authority", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "any", conditions: [
       { kind: "all", conditions: [
-        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100, unit: "mmHg" },
-        { kind: "measurement", name: "systolic bp", operation: "lt", value: 140, unit: "mmHg" }
+        { kind: "measurement", name: "sbp", operation: "gt", value: 100, unit: "mmHg" },
+        { kind: "measurement", name: "sbp", operation: "lt", value: 140, unit: "mmHg" }
       ] },
       { kind: "measurement", name: "heart rate", operation: "lt", value: 60, unit: "bpm" }
     ] });
@@ -509,7 +530,7 @@ describe("conditional predicate negation is a typed HPSG constituent", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "all", conditions: [
       { kind: "not", condition: { kind: "state", name: "fasting" } },
-      { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 }
+      { kind: "measurement", name: "sbp", operation: "gt", value: 100 }
     ] });
     expect(evaluateMedicationCondition(guard.condition, { fasting: false, "systolic bp": 110 })).toBe(true);
     expect(evaluateMedicationCondition(guard.condition, { fasting: true, "systolic bp": 110 })).toBe(false);

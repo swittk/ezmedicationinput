@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, nextDueDoses, parseSig as parseCompleteSig, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
+import { calculateTotalUnits, formatSig, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, importCanonicalCourse, nextDueDoses, parseSig as parseCompleteSig, toFhirR5Dosages, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
 import type { FhirDosage, FhirR6DosageInstruction } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
@@ -104,18 +104,22 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
     for (const { maximum, source } of cases) {
       const dosage: FhirDosage = { ...base, ...maximum, text: source };
+      const maximumShort = maximum.maxDosePerAdministration
+        ? "maximum per administration: 1 tab" : "maximum lifetime: 10 tab";
       const maximumText = maximum.maxDosePerAdministration
-        ? "max per administration: 1 tab" : "max lifetime: 10 tab";
+        ? "maximum per administration: 1 tablet" : "maximum lifetime: 10 tablets";
+      const maximumThai = maximum.maxDosePerAdministration
+        ? "สูงสุดต่อครั้ง: 1 เม็ด" : "สูงสุดตลอดชีวิต: 10 เม็ด";
       const imported = fromFhirDosage({ ...dosage }, { locale: "th", realizationMode: "roundtrip" });
       for (const text of [formatSig(dosage, "short", { locale: "th", realizationMode: "roundtrip" }), imported.shortText])
-        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: 1 เม็ด วันละ 2 ครั้ง; ${maximumText}`, source]);
+        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: 1 เม็ด วันละ 2 ครั้ง; ${maximumThai}`, source]);
       for (const text of [formatSig(dosage, "long", { locale: "th", realizationMode: "roundtrip" }), imported.longText])
-        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: ใช้ 1 เม็ด วันละ 2 ครั้ง; ${maximumText}`, source]);
+        expect(text.split("; ข้อความเดิม: ")).toEqual([`ปัจจุบัน: ใช้ 1 เม็ด วันละ 2 ครั้ง; ${maximumThai}`, source]);
       expect(imported.fhir.text).toBe(source);
 
       const withoutSource: FhirDosage = { ...base, ...maximum };
       const normalized = fromFhirDosage({ ...dosage });
-      expect(normalized.shortText).toBe(`Current: 1 tab 2x/d; ${maximumText}; original directions: ${source}`);
+      expect(normalized.shortText).toBe(`Current: 1 tab 2x/d; ${maximumShort}; original directions: ${source}`);
       expect(normalized.longText).toBe(`Current: Use 1 tablet twice daily; ${maximumText}; original directions: ${source}`);
       expect(normalized.fhir.text).toBe(source);
       expect(formatSig(dosage, "long")).toBe(`Current: Use 1 tablet twice daily; ${maximumText}; original directions: ${source}`);
@@ -123,7 +127,7 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
         `Use 1 tablet twice daily; ${maximumText}`
       );
       const partial = fromFhirDosage({ ...withoutSource });
-      expect(partial.shortText).toContain(maximumText);
+      expect(partial.shortText).toContain(maximumShort);
       expect(partial.longText).toBe(`Use 1 tablet twice daily; ${maximumText}`);
       expect(partial.warnings).toEqual([]);
       expect(partial.fhir.text).toBeUndefined();
@@ -143,10 +147,10 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
     const imported = fromFhir(details);
     expect(imported.longText)
-      .toBe("Use 1 tablet twice daily; max per administration: 1 tab");
-    expect(imported.shortText).toBe("1 tab 2x/d; max per administration: 1 tab");
+      .toBe("Use 1 tablet twice daily; maximum per administration: 1 tablet");
+    expect(imported.shortText).toBe("1 tab 2x/d; maximum per administration: 1 tab");
     expect(imported.items[0]?.longText)
-      .toBe("Use 1 tablet twice daily; max per administration: 1 tab");
+      .toBe("Use 1 tablet twice daily; maximum per administration: 1 tablet");
     expect(imported.items[0]?.fhir.text).toBeUndefined();
     expect(imported.warnings).toEqual([]);
     expect(imported.fhirNext).toEqual(details);
@@ -688,8 +692,8 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
   it.each([
     ["shampoo hair at night and leave overnight, then wash in the morning",
-      "Shampoo the hair at night; then leave on overnight; then wash in the morning.",
-      "สระผมตอนกลางคืน จากนั้นทิ้งไว้ข้ามคืน จากนั้นล้างตอนเช้า."],
+      "Shampoo the hair at night and leave on overnight; then wash in the morning.",
+      "สระผมตอนกลางคืน และทิ้งไว้ข้ามคืน จากนั้นล้างตอนเช้า."],
     ["สระผมตอนเย็น ทิ้งไว้ข้ามคืน แล้วสระออกตอนเช้า",
       "Shampoo in the evening; then leave on overnight; then wash out in the morning.",
       "สระผมตอนเย็น จากนั้นทิ้งไว้ข้ามคืน จากนั้นสระออกตอนเช้า."]
@@ -725,10 +729,56 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(graph?.relations).toContainEqual(expect.objectContaining({
       kind: "after", toActionIndex: caution?.sequenceIndex, text: "หลังทา"
     }));
+    expect(parsed.meta.canonical.clauses[0]?.schedule?.activityTiming).toBeUndefined();
     expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("After application");
-    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain("หลังทา");
+    expect(formatSig(parsed.fhir, "long", { locale: "th" }).match(/หลังทา/gu)).toHaveLength(1);
   });
 
+
+  it.each([
+    "Apply 1 g between the toes in the morning and evening for 3 days. After applying, wash your hands.",
+    "ทา 1 กรัม ระหว่างร่องนิ้ว เช้าและเย็น นาน 3 วัน หลังทาให้ล้างมือ"
+  ])("keeps post-application handwashing on the procedural consequent: %s", source => {
+    const parsed = parseCompleteSig(source), saved = JSON.stringify(parsed);
+    const query = {
+      orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8,
+      eventClock: { MORN: "08:00", EVE: "18:00" }
+    };
+    const expectedDue = ["2026-01-05", "2026-01-06", "2026-01-07"]
+      .flatMap(day => ["08:00", "18:00"].map(clock => day + "T" + clock + ":00+00:00"));
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "g" } }]);
+      expect(members[0].route?.coding?.[0]?.code).toBe("6064005");
+      expect.soft(members[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+      const graph = members[0].syntax?.instructionGraph;
+      const wash = graph?.actions.find(action => action.predicate.lemma === "wash");
+      expect(wash).toBeDefined();
+      expect.soft(wash?.args).toContainEqual(expect.objectContaining({
+        role: "site", coding: expect.objectContaining({ code: "85562004" })
+      }));
+      expect.soft(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: "after", toActionIndex: wash?.sequenceIndex
+      }));
+      expect(nextDueDoses(input, query)).toEqual(expectedDue);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "g", quantityKind: "scheduled" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/after (?:application|applying)/giu)).toHaveLength(1);
+      expect.soft(th.match(/หลัง(?:การ)?ทา/gu)).toHaveLength(1);
+      expect.soft(th).toContain("ล้าง");
+      expect.soft(th).toContain("มือ");
+      expect.soft(th).not.toContain("รับประทาน");
+      expect.soft(th).not.toContain("wash your hands");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
 
   it.each(["sl", "sublingual"])("keeps explicit sublingual route outside procedural object: %s", (routeSurface) => {
     const parsed = parseSig(`dissolve 1 tab ${routeSurface} prn chest pain`);
@@ -1274,7 +1324,7 @@ describe("round36 live predicate and explicit amountless primary controls", () =
         expect(text).toMatch(locale === "en" ? /to the skin where skin is itchy/u : /ผิวหนัง.*skin is itchy/u);
         expect(text).toMatch(locale === "en" ? /1 g/u : /1 (?:g|กรัม)/u);
         expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
-        expect(text).toContain("max per period: 2 g / 1 d");
+        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
       }
     expect(sourced.text).toBe(source);
     expect(restriction.extension!.find(item => item.url === "sourceText")!.valueString).toBe("where skin is itchy");
@@ -3381,7 +3431,8 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       const before = JSON.stringify(input);
       for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode });
-        expect(text.match(/if the solution is too thick/gu)).toHaveLength(1);
+        expect(text.match(locale === "en" ? /if the solution is too thick/gu
+          : /ถ้า\s*the solution is too thick/gu)).toHaveLength(1);
         if (locale === "en") {
           if (realizationMode === "roundtrip") expect([source, source + "."]).toContain(text);
           else expect(text).toBe(source + ".");
@@ -3956,9 +4007,18 @@ describe("review cbb current preview ownership", () => {
   });
 
   it.each([
-    { code: "15054000", unit: undefined, expected: "tab" },
-    { code: "15054000", unit: "clinic tablets", expected: "clinic tablets" },
-    { code: "clinic-unit", unit: undefined, expected: "clinic-unit" }
+    { code: "15054000", unit: undefined, expected: {
+      en: { short: "2 tab / 1 day", long: "2 tablets per 1 day" },
+      th: { short: "2 เม็ด / 1 วัน", long: "2 เม็ดต่อ 1 วัน" }
+    } },
+    { code: "15054000", unit: "clinic tablets", expected: {
+      en: { short: "2 clinic tablets / 1 day", long: "2 clinic tablets per 1 day" },
+      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tabletsต่อ 1 วัน" }
+    } },
+    { code: "clinic-unit", unit: undefined, expected: {
+      en: { short: "2 clinic-unit / 1 day", long: "2 clinic-unit per 1 day" },
+      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unitต่อ 1 วัน" }
+    } }
   ])("realizes the current limit unit $code without rewriting its supplied Quantity", ({ code, unit, expected }) => {
     const quantity = { value: 2, system: "http://standardterms.edqm.eu", code, ...(unit ? { unit } : {}), extension: [note] };
     const input: FhirR6DosageInstruction = { step: [{
@@ -3970,9 +4030,9 @@ describe("review cbb current preview ownership", () => {
     for (const view of views(input)) {
       const before = fresh(view), projected = projectCanonicalCourse(importCanonicalCourse(view));
       expect((projected.fhirNext.safety ?? projected.fhirNext.step[0].safety)?.doseLimit?.[0].valueQuantity).toEqual(quantity);
-      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+      for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const) {
         const text = formatSig(view, style, { locale, realizationMode: "normalized" });
-        expect(text).toContain("2 " + expected + " / 1 d");
+        expect(text).toContain(expected[locale][style]);
         if (code === "15054000") expect(text).not.toContain("15054000");
       }
       expect(view).toEqual(before);
@@ -4025,7 +4085,8 @@ describe("review cbb current preview ownership", () => {
       expect(en).not.toContain("Take without food");
       expect(th).toContain("taken without food");
       expect(en.split("; original directions:")[0]).toContain("May cause dizziness if taken without food");
-      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะ if taken without food");
+      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะถ้าtaken without food");
+      expect(th.match(/taken without food/gu)).toHaveLength(1);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(course.instruction).toBe(source);
       expect(view).toEqual(before);

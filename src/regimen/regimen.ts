@@ -1064,6 +1064,7 @@ export function expandRegimenAdjustmentPhases(
           clone.consumed = new Set(donor.consumed);
           clone.methodVerb = donor.methodVerb;
           clone.productFormKey = donor.productFormKey;
+          clone.eventAlternativeProjection = donor.eventAlternativeProjection;
           clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
           clone.warnings = [...donor.warnings];
           delete clone.primaryClause.regimenAdjustment;

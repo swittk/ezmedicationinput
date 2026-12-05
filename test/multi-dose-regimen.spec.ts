@@ -1,5 +1,6 @@
 import type { SigFormatContext } from "../src/i18n";
 import { parseAdditionalInstructions } from "../src/advice";
+import { getQuantityDurationUnit } from "../src/unit-lexicon";
 import { getTimingClocks } from "../src/fhir";
 import { describe, expect, it } from "vitest";
 import conditionBridgeDefinition from "../fhir/r5/medication-conditional-dose.json";
@@ -17,8 +18,9 @@ import {
   parseSig as parseProductionSig
 } from "../src/index";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
-import { AdviceArgumentRole, FhirDosage } from "../src/types";
-import { getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
+import { corpus as obgynOriginalCorpus } from "./obgyn-original-corpus.fixture";
+import { AdviceArgumentRole, AdviceForce, FhirDosage } from "../src/types";
+import { DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
 import { getCourseCycleCount } from "../src/dosage-course";
 import { formatParseBatch } from "../src/index";
 import { formatSigBatch } from "../src/index";
@@ -275,7 +277,8 @@ describe("heterogeneous multi-dose regimens", () => {
       expect(item.fhir.additionalInstruction).toEqual([
         expect.objectContaining({ text: "do not take if low blood pressure" })
       ]);
-      expect(item.longText).toContain("Do not take if low blood pressure.");
+      expect(item.longText).toContain("unless low blood pressure.");
+      expect(item.longText.toLowerCase().split("low blood pressure")).toHaveLength(2);
       expect(getDosageCondition(item.fhir)).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
       expect(item.meta.leftoverText).toBeUndefined();
     }
@@ -323,9 +326,9 @@ describe("heterogeneous multi-dose regimens", () => {
   });
 
   it.each([
-    "Take 1 tablet daily; do not take with food",
-    "รับประทาน 1 เม็ด วันละครั้ง; ห้ามรับประทานพร้อมอาหาร"
-  ])("projects the selected negative food action once: %s", (source) => {
+    ["Take 1 tablet daily; do not take with food", "Do not take with food."],
+    ["รับประทาน 1 เม็ด วันละครั้ง; ห้ามรับประทานพร้อมอาหาร", "Do not take by mouth with food."]
+  ])("projects the selected negative food action once: %s", (source, english) => {
     const parsed = parseProductionSig(source);
     const clause = parsed.meta.canonical.clauses[0];
     expect(parsed.count).toBe(1);
@@ -349,7 +352,7 @@ describe("heterogeneous multi-dose regimens", () => {
     }
     expect(formatCanonicalClause(clause, "long", { locale: "th" })).toContain("ห้ามรับประทานพร้อมอาหาร");
     for (const view of [parsed.fhir, parsed.fhirNext]) {
-      expect(formatSig(view, "long", { locale: "en" })).toContain("Do not take with food.");
+      expect(formatSig(view, "long", { locale: "en" })).toContain(english);
       expect(formatSig(view, "long", { locale: "th" })).toContain("ห้ามรับประทานพร้อมอาหาร.");
     }
     expect(parsed.input).toBe(source);
@@ -410,7 +413,7 @@ describe("heterogeneous multi-dose regimens", () => {
     expect(english.longText).toContain("Do not take with food.");
     expect(thai.longText).toContain("ห้ามรับประทานพร้อมอาหาร.");
     expect(formatSig(english.fhir, "long", { locale: "th" })).toBe("ห้ามรับประทานพร้อมอาหาร.");
-    expect(formatSig(thai.fhir, "long", { locale: "en" })).toBe("Do not take with food.");
+    expect(formatSig(thai.fhir, "long", { locale: "en" })).toBe("Do not take by mouth with food.");
   });
 
 
@@ -421,12 +424,26 @@ describe("heterogeneous multi-dose regimens", () => {
     );
     expect(result.count).toBe(3);
     for (const item of result.items) {
-      expect(item.longText).toContain("ห้ามรับประทานหากความดันโลหิตต่ำ.");
+      expect(item.longText).toContain("เว้นแต่ ความดันโลหิตต่ำ");
+      expect(item.longText.split("ความดันโลหิตต่ำ")).toHaveLength(2);
       expect(getDosageCondition(item.fhir)).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
       expect(item.fhir.additionalInstruction).toEqual([
         expect.objectContaining({ text: "ห้ามรับประทานหากความดันโลหิตต่ำ" })
       ]);
       expect(item.meta.leftoverText).toBeUndefined();
+    }
+    for (const view of [result.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(result.dosageDetails))),
+      JSON.parse(JSON.stringify(result.dosageDetails))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const members = course.stages.reduce<CanonicalAdministration[]>((all, stage) =>
+        all.concat(stage.administrations), []);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 1.5]);
+      for (const member of members)
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })
+        .split("ความดันโลหิตต่ำ")).toHaveLength(4);
+      expect(JSON.stringify(view)).toBe(before);
     }
   });
 
@@ -845,7 +862,17 @@ describe("established explicit-duration Parkinson phase controls", () => {
     {
       input: "Take 2 tablets three times daily for 7 days, then 1 tablet three times daily for 7 days, then half tablet three times daily for 7 days.",
       locale: undefined,
-      doses: [2, 1, 0.5], frequencies: [3, 3, 3], durations: [7, 7, 7], codes: ["d", "d", "d"]
+      doses: [2, 1, 0.5], frequencies: [3, 3, 3], durations: [7, 7, 7], codes: ["d", "d", "d"],
+      expected: {
+        en: {
+          short: "2 tab PO TID x7d then 1 tab PO TID x7d then 0.5 tab PO TID x7d",
+          long: "Take 2 tablets orally three times daily for 7 days. Then take 1 tablet orally three times daily for 7 days. Then take 0.5 tablets orally three times daily for 7 days."
+        },
+        th: {
+          short: "2 เม็ด PO วันละ 3 ครั้ง x7d จากนั้น 1 เม็ด PO วันละ 3 ครั้ง x7d จากนั้น 0.5 เม็ด PO วันละ 3 ครั้ง x7d",
+          long: "รับประทานครั้งละ 2 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 0.5 เม็ด วันละ 3 ครั้ง เป็นเวลา 7 วัน."
+        }
+      }
     },
     {
       input: "Take 1 tablet four times daily at 07:00, 11:00, 15:00 and 19:00 for 2 weeks, then take 1 tablet three times daily at 07:00, 13:00 and 19:00.",
@@ -855,7 +882,17 @@ describe("established explicit-duration Parkinson phase controls", () => {
     {
       input: "กินครึ่งเม็ดวันละสองครั้ง 7 วัน แล้วเพิ่มเป็น 1 เม็ดวันละสองครั้งอีก 7 วัน",
       locale: "th" as const,
-      doses: [0.5, 1], frequencies: [2, 2], durations: [7, 7], codes: ["d", "d"]
+      doses: [0.5, 1], frequencies: [2, 2], durations: [7, 7], codes: ["d", "d"],
+      expected: {
+        en: {
+          short: "0.5 tab PO BID x7d then 1 tab PO BID x7d",
+          long: "Take 0.5 tablets orally twice daily for 7 days. Then take 1 tablet orally twice daily for 7 days."
+        },
+        th: {
+          short: "0.5 เม็ด PO วันละ 2 ครั้ง x7d จากนั้น 1 เม็ด PO วันละ 2 ครั้ง x7d",
+          long: "รับประทานครั้งละ 0.5 เม็ด วันละ 2 ครั้ง เป็นเวลา 7 วัน. จากนั้นรับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง เป็นเวลา 7 วัน."
+        }
+      }
     },
     {
       input: "รับประทานครึ่งเม็ดเวลา 7.00 12.00 และ 17.00 น. 1 สัปดาห์ จากนั้นเพิ่มเป็น 1 เม็ดเวลา 7.00 12.00 และ 17.00 น.",
@@ -863,7 +900,7 @@ describe("established explicit-duration Parkinson phase controls", () => {
       doses: [0.5, 1], frequencies: [undefined, undefined], durations: [1, undefined], codes: ["wk", undefined]
     }
   ])("preserves explicit phase membership: $input", ({
-    input, locale, doses, frequencies, durations, codes
+    input, locale, doses, frequencies, durations, codes, expected
   }) => {
     const parsed = parseSig(input, {
       ...(locale ? { locale } : {}),
@@ -881,6 +918,164 @@ describe("established explicit-duration Parkinson phase controls", () => {
       .toEqual(parsed.items.map((_item, index) => index + 1));
     expect(toDosageDetails(toFhirR5Dosages(parsed.fhirNext))).toEqual(parsed.fhirNext);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
+    if (expected) for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      for (const target of ["en", "th"] as const) for (const style of ["short", "long"] as const)
+        expect.soft(formatSig(view, style, { locale: target, realizationMode: "normalized" }))
+          .toBe(expected[target][style]);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("contextual phase wording ownership", () => {
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }] }] },
+    { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }] }] }
+  ] };
+
+  it("preserves complete custom callbacks, their defaults and explicit separators", () => {
+    const calls: string[] = [];
+    const callback = formatSig(course, "long", { realizationMode: "normalized", i18n: {
+      formatLong: ctx => {
+        calls.push(ctx.defaultText);
+        expect(ctx.formatDefault("long")).toBe(ctx.defaultText);
+        return ctx.clause.dose?.value === 1 ? "Clinic FIRST exactly!" : "eGFR-guided SECOND exactly!";
+      }
+    } });
+    expect(calls).toEqual(["Use 1 tablet.", "Use 2 tablets."]);
+    expect(callback).toBe("treatment start: Clinic FIRST exactly! then After the previous phase: eGFR-guided SECOND exactly!");
+    expect(formatSig(course, "long", { realizationMode: "normalized", separator: " | " }))
+      .toBe("treatment start: Use 1 tablet. | After the previous phase: Use 2 tablets.");
+    expect(formatSig(course, "long", { realizationMode: "normalized",
+      i18n: { course: { ...ENGLISH_COURSE, stageSeparator: " NEXT " } } }))
+      .toBe("Use 1 tablet. NEXT Use 2 tablets.");
+  });
+
+  it("retains authored and unknown method text without changing its capitalization", () => {
+    const opaque: CanonicalCourse = { ...course, stages: [course.stages[0],
+      { administrations: [{ kind: "administration", text: "eGFR-guided LOCAL plan." }] }] };
+    expect(formatSig(opaque, "long", { realizationMode: "normalized" }))
+      .toBe("Use 1 tablet. Then: eGFR-guided LOCAL plan.");
+    const unknown: CanonicalCourse = { ...course, stages: [course.stages[0],
+      { administrations: [{ ...course.stages[1].administrations[0], method: { text: "DNA-specific method" } }] }] };
+    const text = formatSig(unknown, "long", { realizationMode: "normalized" });
+    expect(text).toContain("DNA-specific method");
+    expect(text).not.toContain("dNA-specific");
+  });
+});
+
+describe("typed selected pulse measurement wording", () => {
+  it.each([
+    {
+      source: "Take 1 tablet morning and at bedtime on Monday and Wednesday; hold the bedtime dose if pulse < 60; call the clinic.",
+      name: "pulse"
+    },
+    {
+      source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน. หากชีพจร < 60 ห้ามรับประทานยาและพบแพทย์",
+      name: "ชีพจร"
+    }
+  ])("localizes the selected measurement without renaming its canonical identity: $name", ({ source, name }) => {
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(members.some(member => member.predicate?.kind === "not" &&
+        member.predicate.condition.kind === "measurement" && member.predicate.condition.name === name)).toBe(true);
+      expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("unless pulse < 60");
+      expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เว้นแต่ ชีพจร < 60");
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("ordinary typed active and rest cycle presentation", () => {
+  it("shows the existing 21-day course and seven-day pause in native and saved forms", () => {
+    const source = obgynOriginalCorpus.find(([name]) => name === "OCP 21/7")![1];
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view);
+      expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
+      expect(course.stages).toHaveLength(1);
+      const activeLength = course.stages[0].administrations[0].schedule?.recurrence?.courseLength;
+      expect(activeLength).toMatchObject({ value: 21 });
+      expect(getQuantityDurationUnit(activeLength!)).toBe("d");
+      expect(course.instruction).toBe(source);
+      expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days.");
+      expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน.");
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+});
+
+describe("detached nominal duration preserves the active medication course", () => {
+  it.each([
+    ["1 tab po daily for 24 days, then no tablets for 4 days, then start the next pack", false],
+    ["1 tab po daily for 24 days, then stop for 4 days and repeat", true]
+  ] as const)("keeps the authored active duration and following boundary: %s", (source, repeats) => {
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      const administration = administrations[0];
+      expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1 });
+      expect(administration.route?.coding?.[0].code).toBe("26643006");
+      expect(administration.schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 24 }
+      });
+      expect(getQuantityDurationUnit(administration.schedule!.recurrence!.courseLength!)).toBe("d");
+      expect(course.instruction).toBe(source);
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      if (repeats) {
+        expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
+        expect(en).toBe("Take 1 tablet orally once daily for 24 days. Then stop for 4 days. Repeat this schedule every 28 days.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน. จากนั้นเว้นยา 4 วัน แล้วทำซ้ำทุก 28 วัน.");
+      } else {
+        expect(course.cycleInterval).toBeUndefined();
+        expect(administration.additionalInstructions).toContainEqual({ text: "no tablets for 4 days" });
+        expect(en).toContain("Take 1 tablet orally once daily for 24 days.");
+        expect(en.toLowerCase()).toContain("no tablets for 4 days");
+        expect(en.toLowerCase()).toContain("start a new pack");
+        expect(en).not.toContain("Then.");
+        expect(th).toContain("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน.");
+        expect(th).toContain("no tablets for 4 days");
+        expect(th).toContain("เริ่มแผงใหม่");
+      }
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    if (!repeats) {
+      const clause = parsed.meta.canonical.clauses[0];
+      expect(clause.additionalInstructions).toContainEqual({ text: "no tablets for 4 days", frames: [] });
+      expect(clause.instructionGraph!.actions.map(action => action.predicate.lemma))
+        .toEqual(["start-new-medication-pack"]);
+    }
+  });
+});
+
+describe("ordinary cycle pause scope", () => {
+  it("retains a finite cycle count and avoids subtracting calendar months as days", () => {
+    const source = obgynOriginalCorpus.find(([name]) => name === "OCP 21/7")![1];
+    const native = parseProductionSig(source).meta.canonical.course!;
+    const counted = { ...native, cycleCount: 3 };
+    expect(formatSig(counted, "long", { realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days for 3 cycles total, including the first cycle.");
+    const monthly: CanonicalCourse = { ...native, cycleInterval: { value: 1, unit: "mo" } };
+    const text = formatSig(monthly, "long", { realizationMode: "normalized" });
+    expect(text).toContain("Repeat this schedule every 1 month");
+    expect(text).not.toContain("Then stop");
   });
 });
 
@@ -1326,13 +1521,18 @@ describe("weekday-set complement anaphora", () => {
     "Take 1 tablet on Mondays Wednesdays Fridays; take 0.5 tablet on the other days.",
     "Take 1 tablet on Monday Wednesday Friday. Take 0.5 tablet on all remaining days.",
     "Take 1 tablet on Monday Wednesday Friday; 0.5 tablet on the remaining days.",
-    "รับประทาน 1 เม็ดวันจันทร์ พุธ ศุกร์ และ 0.5 เม็ดวันอื่น"
+    "รับประทาน 1 เม็ดวันจันทร์ พุธ ศุกร์ และ 0.5 เม็ดวันอื่น",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ วันอื่นกินครึ่งเม็ด",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ และครึ่งเม็ดในวันอื่นๆ",
+    "Take 1 tablet on Monday, Wednesday and Friday and half a tablet on the other days.",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ และครึ่งเม็ด วันอังคาร พฤหัสบดี เสาร์ อาทิตย์"
   ])("resolves the complement before projecting and scheduling: %s", input => {
     const parsed = parseSig(input);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 0.5]);
     expect(repeat(parsed, 0)?.dayOfWeek).toEqual(["mon", "wed", "fri"]);
     expect(repeat(parsed, 1)?.dayOfWeek).toEqual(["tue", "thu", "sat", "sun"]);
     expect(parsed.items[1].fhir.site).toBeUndefined();
+    expect(parsed.items.map(item => item.fhir.route?.coding?.[0]?.code)).toEqual(["26643006", "26643006"]);
     const strict = toFhirR5Dosages(parsed.fhirNext);
     expect(strict.map(row => row.timing?.repeat?.dayOfWeek)).toEqual([
       ["mon", "wed", "fri"], ["tue", "thu", "sat", "sun"]
@@ -2191,7 +2391,7 @@ describe("round45 authored directions with independent administration caps", () 
         for (const realizationMode of [undefined, "normalized", "roundtrip"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode });
           expect(text).toContain(directions);
-          expect(text).toContain("max per administration: " + cap + " tab");
+          expect(text).toContain(locale === "en" ? "maximum per administration: " + cap + " tablets" : "สูงสุดต่อครั้ง: " + cap + " เม็ด");
         }
       }
       expect(JSON.stringify(raw)).toBe(before);
@@ -2205,7 +2405,7 @@ describe("round45 authored directions with independent administration caps", () 
         : /(?:^|\s)2 เม็ด(?:\s|[.;,]|$)/u);
       const [currentText, original] = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ");
       expect(currentText).not.toContain(directions);
-      expect(currentText).toContain("max per administration: " + cap + " tab");
+      expect(currentText).toContain(locale === "en" ? "maximum per administration: " + cap + " tablets" : "สูงสุดต่อครั้ง: " + cap + " เม็ด");
       expect(original).toBe(directions);
     }
   });
@@ -2507,12 +2707,12 @@ describe("round 53: saved graph and calendar realization ownership", () => {
           expect(text.match(new RegExp(mode === "current-threshold" ? "140" : "160", "gu"))).toHaveLength(1);
           if (mode === "current-threshold") expect(text).not.toContain("160");
           expect(text).toContain(locale === "en" ? "if dizzy" : "ถ้าเวียนศีรษะ");
-          expect(text).toContain("Call clinic");
+          expect(text).toContain(locale === "en" ? "Call clinic" : "ติดต่อคลินิก");
           const threshold = mode === "current-threshold" ? "140" : "160";
           expect(text).toContain(locale === "en"
             ? `Take 1 tablet orally once daily ${mode === "current-threshold" ? "only if" : "if"} SBP > ${threshold}.`
             : `รับประทานครั้งละ 1 เม็ด วันละครั้ง ${mode === "current-threshold" ? "เฉพาะเมื่อ" : "if"} SBP > ${threshold}.`);
-          expect(text).toContain(locale === "en" ? "Call clinic if dizzy." : "Call clinic ถ้าเวียนศีรษะ.");
+          expect(text).toContain(locale === "en" ? "Call clinic if dizzy." : "ติดต่อคลินิกถ้าเวียนศีรษะ.");
         }
         const exported = toFhirR5Dosages(input);
         expect(exported[0].extension).toContainEqual(annotation);
@@ -3062,6 +3262,28 @@ describe("round59 partial facts and complete authored directions", () => {
     expect(toFhirR5Dosages(input)[0].timing?.code).toEqual(code);
   });
 
+  it.each(["startOffset", "endOffset"] as const)("keeps the existing period window without inferring a cycle pause: %s", offset => {
+    const input = native({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: {
+      code: { text: "after dialysis" }, repeat: { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week,
+        [offset]: { value: 1, unit: "d" } }
+    } });
+    const course = importCanonicalCourse(input);
+    course.cycleInterval = { value: 28, unit: "d" };
+    course.stages[0].administrations[0].schedule!.recurrence!.courseLength = { value: 21, unit: "d" };
+    const before = JSON.stringify(course);
+    for (const locale of ["en", "th"]) {
+      const text = formatSig(course, "long", { locale, realizationMode: "normalized" });
+      expect.soft(text).toContain("after dialysis");
+      expect.soft(text).toContain(locale === "en" ? "3 administrations per 1 week" : "ให้ยา 3 ครั้งต่อช่วง 1 สัปดาห์");
+      expect.soft(text).toContain(locale === "en" ? "Repeat this schedule every 28 days" : "ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน");
+      expect.soft(text).toContain(offset === "startOffset"
+        ? locale === "en" ? "Dosing starts 1 day after the period begins" : "เริ่มให้ยาหลังเริ่มรอบ 1 วัน"
+        : locale === "en" ? "No doses during the final 1 day" : "งดยาในช่วง 1 วันสุดท้าย");
+      expect.soft(text).not.toContain(locale === "en" ? "Then stop for 7 days" : "จากนั้นเว้นยา 7 วัน");
+    }
+    expect(JSON.stringify(course)).toBe(before);
+  });
+
   it.each(["low missing", "high missing", "both days", "neither unit", "upper only"] as const)(
     "renders duration endpoints independently with %s", kind => {
       const range = {
@@ -3170,7 +3392,8 @@ describe("round60 typed meaning and interchange ownership", () => {
       instructionActionMap: { abstain: { code: "withhold-administration", display: "Custom abstain" } }
     } : undefined;
     const result = parseSig("Take 1 tablet daily. If dizzy, omit the dose.", options);
-    const expected = { kind: "not", condition: { kind: "state", name: "dizzy", expected: true, text: "dizzy" } };
+    const expected = { kind: "not", condition: { kind: "state", name: "dizzy", expected: true, text: "dizzy",
+      finding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" } } };
     for (const course of [result.meta.canonical.course, courseFromR6(fresh(result.fhirNext)),
       courseFromR6(toDosageDetails(fresh(toFhirR5Dosages(result.fhirNext))))]) {
       const a = course.stages[0].administrations[0];
@@ -3534,7 +3757,7 @@ describe("round61 supported grammar and display ownership", () => {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text).toContain(row.text);
       expect(text).toContain("Do not crush");
-      expect(text).toContain("max per administration: 2 tab");
+      expect(text).toContain("maximum per administration: 2 tab");
       expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain(row.text);
     }
     const edited = { ...saved(row), doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] };
@@ -3542,7 +3765,7 @@ describe("round61 supported grammar and display ownership", () => {
     expect(current).toContain("2 tablets");
     expect(current).not.toContain("Swallow 1 tablet");
     expect(current).toContain("Do not crush");
-    expect(current).toContain("max per administration: 2 tab");
+    expect(current).toContain("maximum per administration: 2 tab");
     expect(authored).toBe(row.text);
     expect(row).toEqual(original);
   });
@@ -4628,7 +4851,7 @@ describe("shared administration totals in current previews", () => {
     for (const input of views(capped)) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale });
       expect(text).toContain(locale === "en" ? "Schedule sharing its limits:" : "ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน:");
-      expect(text).toContain("max per period: 1 tab / 1 d");
+      expect(text).toContain(locale === "en" ? "maximum: 1 tablet per 1 day" : "สูงสุด 1 เม็ดต่อ 1 วัน");
       expect(text).not.toContain("a total of");
       expect(text).not.toContain("รวมทั้งชุด");
     }
@@ -4877,6 +5100,230 @@ describe("shared guard and explicit onset ownership", () => {
       expect(calculateTotalUnits({ ...query, from: "2026-12-21T00:00:00Z" }).totalUnits).toBe(relative ? 0 : 6);
       expect(calculateTotalUnits({ ...query, from: "2027-01-04T00:00:00Z" }).totalUnits).toBe(relative ? 6 : 0);
       expect(input).toEqual(before);
+    }
+  });
+});
+
+describe("selected withholding occurrence realization", () => {
+  it.each([
+    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", stateName: "having fever", expected: 1, water: true },
+    { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", stateName: "you have a fever", expected: 1 },
+    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
+    { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "sbp", expected: 1 },
+    { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
+    { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
+  ])("realizes one selected withholding occurrence: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    const inputs = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext];
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect.soft(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(administration.text).toBe(fixture.source);
+      expect.soft(administration.syntax?.instructionGraph?.sourceText).toBe(fixture.source);
+      expect.soft(en.toLowerCase().split(fixture.needle).length - 1).toBe(fixture.expected);
+      expect.soft(en.toLowerCase()).not.toContain("do not take");
+      if (fixture.kind === "calendar") {
+        expect.soft(administration.excludedWeekdays).toEqual(["sun"]);
+        expect.soft(administration.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat"]);
+        expect.soft(en).toBe("Take 1 tablet orally once daily except Sunday.");
+        expect.soft(th).toContain("ยกเว้นวันอาทิตย์");
+        expect.soft(th).not.toContain("จันทร์");
+        expect.soft(formatSig(input, "short", { locale: "en" })).not.toContain("Mon");
+        expect.soft(formatSig(input, "short", { locale: "th" })).not.toContain("จันทร์");
+      } else {
+        expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: { kind: fixture.kind } });
+      }
+      if (fixture.kind === "measurement") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 90 }
+        });
+        expect.soft(th.split("SBP < 90")).toHaveLength(2);
+      }
+      if (fixture.needle === "rash") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "state", name: fixture.stateName ?? fixture.needle }
+        });
+        expect.soft(th).toContain("มีผื่น");
+      }
+      if (fixture.needle === "fever") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "state", name: fixture.stateName ?? fixture.needle,
+            finding: { system: "http://snomed.info/sct", code: "386661006" } }
+        });
+        expect.soft(th).toContain("มีไข้");
+        expect.soft(th.toLowerCase()).not.toContain("fever");
+      }
+      if (fixture.water) {
+        expect.soft(en).toContain("Take with plenty of water.");
+        expect.soft(th).toContain("น้ำดื่มจำนวนมาก");
+        expect.soft(administration.additionalInstructions).toEqual(expect.arrayContaining([
+          expect.objectContaining({ text: "Take with plenty of water" }),
+          expect.objectContaining({ text: "do not take when having fever" })
+        ]));
+      }
+      if (fixture.callback) {
+        expect.soft(en.toLowerCase()).toContain("call clinic if fever");
+        expect.soft(administration.syntax?.instructionGraph?.actions).toHaveLength(2);
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { condition: "SBP < 90 mmHg or HR < 60 bpm", operator: "any", units: true, connector: "or", thConnector: "หรือ" },
+    { condition: "SBP < 90 or HR < 60", operator: "any", units: false, connector: "or", thConnector: "หรือ" },
+    { condition: "SBP < 90 mmHg and HR < 60 bpm", operator: "all", units: true, connector: "and", thConnector: "และ" }
+  ] as const)("realizes a complete compound observation hold once: $condition", fixture => {
+    const source = "1 tab PO every morning; hold if " + fixture.condition;
+    const parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    const conditionText = "SBP < 90" + (fixture.units ? " mmHg" : "") + " " + fixture.connector + " HR < 60" + (fixture.units ? " bpm" : "");
+    const thaiConditionText = "SBP < 90" + (fixture.units ? " mmHg" : "") + " " + fixture.thConnector + " HR < 60" + (fixture.units ? " bpm" : "");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect.soft(course.stages).toHaveLength(1);
+      expect.soft(course.stages[0].administrations).toHaveLength(1);
+      const administration = course.stages[0].administrations[0];
+      expect.soft(administration.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(administration.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["MORN"] });
+      expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: {
+        kind: fixture.operator, conditions: [
+          { kind: "measurement", name: "sbp", operation: "lt", value: 90, ...(fixture.units ? { unit: "mmHg" } : {}) },
+          { kind: "measurement", name: "hr", operation: "lt", value: 60, ...(fixture.units ? { unit: "bpm" } : {}) }
+        ]
+      } });
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally daily in the morning unless " + conditionText + ".");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด ทุกวัน ตอนเช้า เว้นแต่ " + thaiConditionText + ".");
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", eventClock: { MORN: "08:00" } };
+      expect.soft(nextDueDoses(input, { ...query, limit: 2,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 95, hr: 70 })
+      })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      for (const [observed, expected] of [
+        [{ sbp: 95, hr: 70 }, 1],
+        [{ sbp: 85, hr: 70 }, fixture.operator === "any" ? 0 : 1],
+        [{ sbp: 85, hr: 55 }, 0]
+      ] as const) {
+        expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d",
+          evaluateCondition: condition => evaluateMedicationCondition(condition, observed)
+        }).totalUnits).toBe(expected);
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { relation: AdviceRelation.On, en: "", th: "" },
+    { relation: AdviceRelation.Before, en: " Hold before Monday.", th: " งดการให้ยาก่อนวันจันทร์." },
+    { relation: AdviceRelation.After, en: " Hold after Monday.", th: " งดการให้ยาหลังวันจันทร์." }
+  ])("shares only equivalent weekday exclusion advice: $relation", fixture => {
+    const source = "Take 1 tablet daily except Mondays; hold " + fixture.relation + " Monday.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      expect.soft(administration.excludedWeekdays).toEqual(["mon"]);
+      expect.soft(administration.schedule?.recurrence?.dayOfWeek).toEqual(["tue", "wed", "thu", "fri", "sat", "sun"]);
+      expect.soft(administration.syntax?.instructionGraph?.actions).toMatchObject([{
+        relation: fixture.relation, args: [{ role: AdviceArgumentRole.Time, relation: fixture.relation, normalized: "mon" }]
+      }]);
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily except Monday." + fixture.en);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ยกเว้นวันจันทร์." + fixture.th);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an independent FHIR weekday Until qualifier beside a recurring exclusion", () => {
+    const source = "Take 1 tablet daily except Mondays; hold until Monday.";
+    const row: FhirDosage = { text: source,
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [
+        { url: DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, extension: [{ url: "day", valueCode: "mon" }] },
+        buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+          primaryAdministrationSpan: { start: 0, end: 4 }, actions: [{
+          force: AdviceForce.Instruction, span: { start: 36, end: 53 }, sourceText: "hold until Monday", sequenceIndex: 0,
+          predicate: { lemma: "hold", semanticClass: "withhold-administration", display: "Hold",
+            i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+          relation: AdviceRelation.Until,
+          args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, text: "Monday", normalized: "mon" }]
+        }] })!
+      ]
+    };
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    for (const input of [native,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))) as typeof projected.fhir,
+      JSON.parse(JSON.stringify(projected.fhirNext)) as typeof projected.fhirNext]) {
+      const before = JSON.stringify(input), administration = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(administration.excludedWeekdays).toEqual(["mon"]);
+      expect.soft(administration.syntax?.instructionGraph?.actions).toMatchObject([{
+        relation: AdviceRelation.Until,
+        args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, normalized: "mon" }]
+      }]);
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดการให้ยา.*จน(?:ถึง|กว่า).*วันจันทร์/);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    ["1 tab po daily, avoid driving if drowsy", "Avoid driving if drowsy."],
+    ["1 tab po daily, stop if rash develops", "stop if rash develops."]
+  ])("keeps an independent warning or stop action: %s", (source, expected) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en" })).toContain(expected);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("selected targeted withholding display ownership", () => {
+  it("realizes the bedtime hold once without conditioning the morning dose or losing the callback", () => {
+    const source = "Take 1 tablet morning and at bedtime on Monday and Wednesday; hold the bedtime dose if pulse < 60; call the clinic.";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      const administrations = importCanonicalCourse(input).stages[0].administrations;
+      expect(administrations).toHaveLength(2);
+      expect(administrations[0].schedule?.recurrence).toMatchObject({ anchors: ["MORN"], dayOfWeek: ["mon", "wed"] });
+      expect(administrations[0].predicate).toBeUndefined();
+      expect(administrations[1].schedule?.recurrence).toMatchObject({ anchors: ["HS"], dayOfWeek: ["mon", "wed"] });
+      expect(administrations[1].predicate).toMatchObject({ kind: "not",
+        condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } });
+      for (const administration of administrations) expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale });
+        expect(text.split(locale === "en" ? "pulse < 60" : "ชีพจร < 60")).toHaveLength(2);
+        expect(text.toLowerCase()).not.toContain("hold the bedtime dose");
+        expect(text.toLowerCase()).toContain(locale === "en" ? "call the clinic" : "ติดต่อคลินิก");
+      }
+      expect(administrations[1].syntax?.instructionGraph?.actions).toHaveLength(2);
+      expect(administrations[1].syntax?.instructionGraph?.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });

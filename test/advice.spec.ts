@@ -30,6 +30,7 @@ import {
 import type { CanonicalCourse } from "../src/canonical/course";
 import { administrationHasAmountFacts } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { conditionToR6 } from "../src/dosage-course";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -553,7 +554,7 @@ describe("alcohol advice action and polarity proof", () => {
       expect(frames[1]).toMatchObject({ polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
         args: expect.arrayContaining([
           expect.objectContaining({ role: AdviceArgumentRole.Object, text: "or operate machinery" }),
-          expect.objectContaining({ role: AdviceArgumentRole.Free, text: "affected" })
+          expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" })
         ]) });
     }
     expect(matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)).toContain(code);
@@ -727,6 +728,32 @@ describe("selected advice evidence and supporting occurrences", () => {
         .toHaveLength(1);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+
+  it("binds repeated registered medication references to the same explicit material", () => {
+    const source = "Swallow the capsule whole. Do not chew it. Do not crush it.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["swallow", "chew", "crush"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "medication-capsule" }));
+      for (const action of actions.slice(1)) {
+        expect(action.polarity).toBe(AdvicePolarity.Negate);
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Object, text: "it", i18n: { en: "it", th: "ยานี้" }
+        }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swallow capsule whole. Do not chew it. Do not crush it.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลืนยาแคปซูลทั้งแคปซูล. ห้ามเคี้ยวยานี้. ห้ามบดยานี้.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("selects the first complete shared-material witness when two valid pairs exist", () => {
@@ -2051,20 +2078,24 @@ describe("conditional advice localization ownership", () => {
     return [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
   };
   it.each([
-    "If it causes nausea, you may take it with food.",
-    "If nausea occurs, you may take it with food.",
-    "If nauseated, take it with food."
-  ])("keeps a complete conditional phrase when localization is partial: %s", advice => {
+    { advice: "If it causes nausea, you may take it with food.",
+      condition: "ถ้าit causes nausea", action: "อาจรับประทานitพร้อมอาหาร" },
+    { advice: "If nausea occurs, you may take it with food.",
+      condition: "ถ้าคลื่นไส้", action: "อาจรับประทานitพร้อมอาหาร" },
+    { advice: "If nauseated, take it with food.",
+      condition: "ถ้าnauseated", action: "ให้take it with food" }
+  ])("keeps unknown text under its localized condition and action: $advice", ({ advice, condition, action }) => {
     const source = "Take 1 tablet daily at 09:00. " + advice;
     const course = importCanonicalCourse(parsePublicSig(source));
     const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
-    const expected = advice.replace(/[.!?]+$/u, "");
-    expect(realizeInstructionAction(graph.actions[0], "th", graph)).toBe(expected);
-    expect(realizeInstructionGraph(graph, "th")).toContain(expected);
+    // Registered IF/action semantics may localize while opaque authored leaves remain verbatim.
+    const expected = new RegExp(condition + "\\s*" + action, "u");
+    expect(realizeInstructionAction(graph.actions[0], "th", graph)).toMatch(expected);
+    expect(realizeInstructionGraph(graph, "th")).toMatch(expected);
     for (const input of forms(course)) {
       const before = JSON.stringify(input);
       const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(preview).toContain(expected);
+      expect(preview).toMatch(expected);
       expect(preview.split("; ข้อความเดิม:")[0].split(expected)).toHaveLength(2);
       const current = importCanonicalCourse(input);
       expect(current.instruction).toBe(source);
@@ -2078,7 +2109,7 @@ describe("conditional advice localization ownership", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
-  it.each([false, true])("keeps fallback advice with its own phase (after successor %s)", after => {
+  it.each([false, true])("keeps partially localized advice with its own phase (after successor %s)", after => {
     const advice = "If it causes nausea, you may take it with food.";
     const first = "Take 1 tablet daily at 09:00 for 3 days.";
     const second = "Then take 2 tablets daily at 09:00 for 3 days.";
@@ -2089,7 +2120,9 @@ describe("conditional advice localization ownership", () => {
       expect(current.stages.map(stage => stage.administrations[0].amounts![0].quantity!.value)).toEqual([1, 2]);
       expect(current.stages.every(stage => stage.administrations[0].predicate === undefined)).toBe(true);
       const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(preview).toContain(advice.replace(/\.$/u, ""));
+      const expected = "ถ้าit causes nausea อาจรับประทานitพร้อมอาหาร";
+      expect(preview.split(expected)).toHaveLength(2);
+      expect(preview.indexOf(expected) > preview.indexOf("จากนั้น")).toBe(after);
       expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual([
         "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00", "2026-01-07T09:00:00+00:00",
         "2026-01-08T09:00:00+00:00", "2026-01-09T09:00:00+00:00", "2026-01-10T09:00:00+00:00"
@@ -2167,7 +2200,7 @@ describe("review65 comparison and scoped warning fidelity", () => {
       for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
         const native = importCanonicalCourse(input);
         expect(native.stages[0].administrations[0].predicate).toMatchObject({
-          kind: "measurement", name: "systolic bp", operation, value: 100, unit: "mmHg"
+          kind: "measurement", name: "sbp", operation, value: 100, unit: "mmHg"
         });
         const projected = projectCanonicalCourse(native);
         expect(projected.fhirNext.step![0].component[0].condition).toContainEqual(expect.objectContaining({
@@ -3307,4 +3340,250 @@ describe("review934 advice namespace association", () => {
     expect(formatSig([row], "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("drowsiness");
     expect(JSON.stringify(row)).toBe(before);
   });
+});
+
+
+describe("review16 prospective repeated-unit course ranges", () => {
+  it.each(["2 days to 3 days", "2 to 3 days"])("keeps %s separate from the measurement guard", duration => {
+    const source = `Give 5 mL every 6 hours if temperature is over 38 C for the next ${duration}`;
+    const parsed = parsePublicSig(source);
+    const inputs = [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.predicate).toMatchObject({
+        kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C"
+      });
+      const recurrence = member.schedule?.recurrence;
+      expect(recurrence).toMatchObject({
+        period: 6, periodUnit: "h", courseLengthRange: { low: { value: 2 }, high: { value: 3 } }
+      });
+      for (const bound of [recurrence?.courseLengthRange?.low, recurrence?.courseLengthRange?.high]) {
+        expect(bound?.code ?? bound?.unit).toBe("d");
+      }
+      expect(recurrence?.anchors).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("38 C");
+      expect(input).toEqual(before);
+    }
+    const clause = parsed.meta.canonical.clauses[0];
+    const guard = "if temperature is over 38 C";
+    expect(clause.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(guard), end: source.indexOf(guard) + guard.length, text: guard }]
+    }));
+    const course = `for the next ${duration}`;
+    expect(clause.schedule?.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(course), end: source.length, text: course }]
+    }));
+  });
+});
+
+describe("review16 full prospective boundaries", () => {
+  it.each([
+    ["for the next 2 days", " maximum 4 doses per day", 2, "d", 4],
+    ["for the next 2 days", ", maximum 4 doses per day", 2, "d", 4],
+    ["for another week", "", 1, "wk", undefined],
+    ["for the next week", "", 1, "wk", undefined],
+    ["for another 3 weeks", "", 3, "wk", undefined],
+    ["for the next 3 weeks", "", 3, "wk", undefined]
+  ] as const)("keeps %s%s separate from the measurement", (course, tail, length, unit, cap) => {
+    const guard = "if temperature is over 38 C";
+    const source = "Give 5 mL every 6 hours " + guard + " " + course + tail;
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members, recurrence = member.schedule?.recurrence;
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect.soft(member.asNeeded).toBeFalsy();
+      expect.soft(member.predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" });
+      expect.soft(recurrence).toMatchObject({ period: 6, periodUnit: "h", courseLength: { value: length } });
+      expect.soft(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe(unit);
+      expect.soft(recurrence?.anchors).toBeUndefined();
+      if (cap !== undefined) expect.soft(recurrence?.occurrenceCap).toMatchObject({ max: cap, period: 1, periodUnit: "d" });
+      else expect.soft(recurrence?.occurrenceCap).toBeUndefined();
+      expect.soft(input).toEqual(before);
+    }
+    const clause = parsed.meta.canonical.clauses[0];
+    expect.soft(clause.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(guard), end: source.indexOf(guard) + guard.length, text: guard }]
+    }));
+    expect.soft(clause.schedule?.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(course), end: source.indexOf(course) + course.length, text: course }]
+    }));
+    expect.soft(parsed.meta.canonical.course!.instruction).toBe(source);
+    expect.soft(parsed).toEqual(saved);
+  });
+});
+
+
+describe("FULL f2 complete adjunct ownership", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const sourceViews = (source: string, options?: ParseOptions) => {
+    const parsed = parsePublicSig(source, options);
+    return [parsed.meta.canonical.course!, persist(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      persist(parsed.fhirNext)];
+  };
+
+  it("shares closing persistence with trailing nominals after a complete measurement", () => {
+    const source = "Call your doctor if temperature is over 38 C or rash or itching persists";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const condition = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition;
+      expect(condition).toMatchObject({ operator: "any", operands: [
+        { measurement: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } },
+        { text: "rash", aspect: "persists", coding: { code: "271807003" } },
+        { text: "itching persists", aspect: "persists" }
+      ] });
+      if (!condition || !("operator" in condition)) throw new Error("Expected the selected disjunction");
+      expect(condition.operands[0]).not.toHaveProperty("aspect");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("rash"); expect(en).toContain("itching");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ยังมีผื่น"); expect(th).toContain("ยังคัน");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains shared closing persistence beside an exact configured finding", () => {
+    const source = "Call your doctor if rash or itching persists";
+    const coding = { system: "urn:clinic:findings", code: "persistent-itching" };
+    const options: ParseOptions = { symptomMap: { "itching persists": {
+      text: "itching persists", coding, i18n: { en: "itching persists", th: "ยังคัน" }
+    } } };
+    for (const input of sourceViews(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const condition = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition;
+      expect(condition).toMatchObject({ operator: "any", operands: [
+        { text: "rash", aspect: "persists", coding: { code: "271807003" } },
+        { text: "itching persists", coding }
+      ] });
+      if (!condition || !("operator" in condition)) throw new Error("Expected the selected disjunction");
+      expect(condition.operands[1]).not.toHaveProperty("aspect");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ยังมีผื่น"); expect(th).toContain("ยังคัน");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps an independent conditional Time instruction outside the standing schedule", () => {
+    const text = "If you miss a dose, resume at the usual time the next day.";
+    const rows: import("../src/types").FhirDosage[] = [{
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      additionalInstruction: [{ text, coding: [{
+        system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "usual-regimen-time"
+      }] }]
+    }];
+    const original = JSON.stringify(rows), native = importCanonicalCourse(rows), projected = projectCanonicalCourse(native);
+    for (const input of [native, persist(projected.fhir), persist(projected.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tablet" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use 1 tablet once daily. " + text);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง. " + text);
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction)
+        .toContainEqual(expect.objectContaining({ text }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(rows)).toBe(original);
+  });
+
+  it("keeps a preparation vehicle after a complete Time complement", () => {
+    const source = "Sprinkle the granules with breakfast, in applesauce";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ predicate: { lemma: "sprinkle" }, args: expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With }),
+        expect.objectContaining({ role: AdviceArgumentRole.Material, text: "applesauce", relation: AdviceRelation.In })
+      ]) });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("applesauce");
+        if (locale === "en") { expect(text).toContain("with breakfast"); expect(text).toContain("in applesauce"); }
+      }
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains authored directions beyond the canonical withholding decision", () => {
+    const source = "Take 1 tablet daily. If you feel dizzy, skip this dose and sit down.";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "you feel dizzy" } });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text).toContain("sit down"); expect(text).toContain("you feel dizzy");
+      }
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains a supplied withholding-row translation beyond the matched guard", () => {
+    const source = "Take 1 tablet daily. If dizzy, skip this dose.";
+    const selected = parsePublicSig(source).meta.canonical.course!.stages[0].administrations[0];
+    const graph = selected.syntax!.instructionGraph!;
+    const text = "If dizzy, skip this dose";
+    const translated = "ถ้าเวียนศีรษะให้งดยามื้อนี้และนั่งลง";
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: translated }
+    ] };
+    const current: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{
+      text: source,
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [conditionToR6(selected.predicate!)],
+      extension: [buildInstructionGraphExtension(graph)!],
+      additionalInstruction: [{ text, _text: { extension: [translation] } }]
+    }] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), initial = projectCanonicalCourse(native);
+    for (const input of [native, persist(initial.fhir), persist(initial.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages[0].administrations[0].predicate).toEqual(selected.predicate);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split(translated)).toHaveLength(2);
+      expect(projected.fhir[0].additionalInstruction).toContainEqual(expect.objectContaining({
+        text, _text: { extension: [translation] }
+      }));
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(saved);
+  });
+
+  it("keeps a complete configured vehicle ahead of its contained relation", () => {
+    const source = "Sprinkle the granules with breakfast, in applesauce with thickener";
+    const text = "applesauce with thickener", th = "แอปเปิลบดผสมสารเพิ่มความข้น";
+    const coding = { system: "urn:clinic:vehicle", code: "apple-thickener" };
+    const options: ParseOptions = { instructionConceptMap: { [text]: {
+      code: "apple-thickener", role: AdviceArgumentRole.Material, display: text,
+      coding, i18n: { en: text, th }
+    } } };
+    const originalOptions = JSON.stringify(options);
+    for (const input of sourceViews(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Material))
+        .toMatchObject([{ text, coding, relation: AdviceRelation.In, i18n: { en: text, th } }]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(text);
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(originalOptions);
+  });
+
 });

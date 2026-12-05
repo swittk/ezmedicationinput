@@ -1,4 +1,5 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
+import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
@@ -47,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -480,12 +481,23 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
     : b.contextCode
     ? "coded-event"
     : "unresolved";
+  let contextCode: CanonicalBoundary["contextCode"] = b.contextCode && !recognized ? b.contextCode : undefined;
+  if (contextCode) {
+    const i18n = getPrimitiveTranslations(b.contextCode?._text);
+    if (i18n) {
+      // Retain supplied translation elements beside their selected labels, including
+      // primitive types and annotations on ordinary no-edit conversion.
+      const { _text, ...concept } = b.contextCode!;
+      const metadata = clonePrimitiveElement(_text);
+      contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
+    }
+  }
   return {
     anchor,
     ...(b.contextReference ? { contextReference: b.contextReference } : {}),
     ...(b.contextDefinition ? { contextDefinition: b.contextDefinition } : {}),
     ...(b.contextPath ? { contextPath: b.contextPath } : {}),
-    ...(b.contextCode && !recognized ? { contextCode: b.contextCode } : {}),
+    ...(contextCode ? { contextCode } : {}),
     description: b.text,
     displacement: measureFromWire(b.offsetDuration),
     displacementRange: rangeFromFhir(b.offsetRange),
@@ -1076,7 +1088,7 @@ function requireExactAdministrationOffset(
   if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
   // The engine owns missing/unknown group choices. Only an explicitly
   // selected member can require its qualified offset to be executable.
-  if (a.choice && alternativeChoices?.[a.choice.groupId] !== a.choice.branchId) return a;
+  if (!canonicalChoiceSelected(a.choice, alternativeChoices)) return a;
   const source = a.provenance.data as Partial<FhirR6Dosage>;
   const retained = a.provenance.retained;
   const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
@@ -1170,7 +1182,13 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     assign(output, "contextPath",
       b.anchor === "path" || b.anchor === "resource-reference" || b.anchor === "definition"
         ? b.contextPath : undefined);
-    assign(output, "contextCode", b.contextCode);
+    let contextCode: FhirR6RelativeTime["contextCode"] = b.contextCode;
+    if (b.contextCode && "i18n" in b.contextCode) {
+      const { i18n, ...concept } = b.contextCode;
+      contextCode = { ...concept,
+        _text: mergeTranslationPrimitiveElement(clonePrimitiveElement(contextCode?._text), i18n) };
+    }
+    assign(output, "contextCode", contextCode);
   }
   assign(output, "text", b.description);
   assign(output, "offsetDuration", quantityForR6(b.displacement));

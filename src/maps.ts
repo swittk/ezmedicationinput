@@ -423,16 +423,18 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left nostril", "left naris"],
+      names: ["left nostril", "left naris", "จมูกข้างซ้าย", "รูจมูกซ้าย"],
       definition: {
         coding: { code: "723608007", display: "Structure of left anterior naris" },
+        i18n: { en: "left nostril", th: "รูจมูกซ้าย" },
         routeHint: RouteCode["Nasal route"]
       }
     },
     {
-      names: ["right nostril", "right naris"],
+      names: ["right nostril", "right naris", "จมูกข้างขวา", "รูจมูกขวา"],
       definition: {
         coding: { code: "723609004", display: "Structure of right anterior naris" },
+        i18n: { en: "right nostril", th: "รูจมูกขวา" },
         routeHint: RouteCode["Nasal route"]
       }
     },
@@ -742,8 +744,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left knee"],
-      definition: { coding: { code: "82169009", display: "Left knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["left knee", "เข่าซ้าย"],
+      definition: { coding: { code: "82169009", display: "Left knee" },
+        i18n: { en: "left knee", th: "เข่าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["right knee"],
@@ -822,6 +825,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         coding: { code: "85562004", display: "Hand" },
         text: "hands",
         i18n: { en: "hands", th: "มือ" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["both hands", "มือทั้งสองข้าง"],
+      definition: {
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("85562004", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both hands" },
+        text: "both hands",
+        i18n: { en: "both hands", th: "มือทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1281,8 +1293,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "77568009", display: "Back" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["chest"],
-      definition: { coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["chest", "หน้าอก"],
+      definition: { text: "chest", i18n: { th: "หน้าอก" },
+        coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["chest wall"],
@@ -1641,7 +1654,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "362207005", display: "Entire external genitalia" },
         text: "external genitalia",
-        i18n: { th: "บริเวณอวัยวะเพศภายนอก" },
+        i18n: { en: "external genitalia", th: "บริเวณอวัยวะเพศภายนอก" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -2401,6 +2414,12 @@ export const EVENT_TIMING_TOKENS: Record<string, EventTiming> = {
   acv: EventTiming["Before Dinner"],
   pc: EventTiming["After Meal"],
   pcm: EventTiming["After Breakfast"],
+  "before-breakfast": EventTiming["Before Breakfast"],
+  "after-breakfast": EventTiming["After Breakfast"],
+  "before-lunch": EventTiming["Before Lunch"],
+  "after-lunch": EventTiming["After Lunch"],
+  "before-dinner": EventTiming["Before Dinner"],
+  "after-dinner": EventTiming["After Dinner"],
   pcl: EventTiming["After Lunch"],
   pcd: EventTiming["After Lunch"],
   pcv: EventTiming["After Dinner"],

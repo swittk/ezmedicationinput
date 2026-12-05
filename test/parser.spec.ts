@@ -1,3 +1,4 @@
+import { resolveMedicationInstructionAction as resolveRC02Action, resolveMedicationInstructionConcept as resolveRC02Concept } from "../src/index";
 import { evaluateMedicationCondition as evaluateInclusiveGuard, getDosageCondition as readInclusiveGuard } from "../src/index";
 import { tokenize } from "../src/parser";
 import { nextDayOnsetAt } from "../src/hpsg/rule-context";
@@ -4953,7 +4954,7 @@ describe("topical workflow and timing", () => {
     expect(result.fhir.route?.text).toBe("topical");
     expect(result.fhir.timing).toBeUndefined();
     expect(result.fhir.patientInstruction).toBe("leave on");
-    expect(result.fhir.text).toBe("Apply the medication to the face; then leave on.");
+    expect(result.fhir.text).toBe("Apply the medication to the face and leave on.");
   });
 
   it("keeps workflow timing separate from medication timing", () => {
@@ -6083,6 +6084,87 @@ describe("round76 typed action complements in normalized previews", () => {
   });
 });
 
+
+describe("RC02 registered eye-closing nominal ownership", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it("retains direct resolution of the original registered action aliases", () => {
+    for (const alias of ["close", "close eyes", "หลับ", "หลับตา"])
+      expect(resolveRC02Action(alias)?.code).toBe("close");
+    for (const alias of ["การหยอดตา", "ยาหยอดตา", "หยอดตา"])
+      expect(resolveRC02Concept(alias)).toMatchObject({
+        code: "eye_drop_administration", role: AdviceArgumentRole.Activity,
+        coding: { system: "http://snomed.info/sct", code: "225698005" }
+      });
+    expect(resolveRC02Concept("unregistered eye preparation")).toBeUndefined();
+  });
+  it.each(["Close eyes", "หลับตา", "Close eyes for 1 minute", "หลับตา 1 นาที"])(
+    "retains the eye complement in the existing action and public views: %s", source => {
+      const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+        const close = graph.actions.find(action => action.predicate.lemma === "close")!;
+        expect(close.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Site, conceptId: "eye", coding: expect.objectContaining({ code: "81745001" })
+        }));
+        expect(source.slice(close.span.start, close.span.end)).toBe(close.sourceText);
+        if (source.indexOf("1") >= 0) expect(close.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 1, unit: "min" }
+        }));
+        const en = formatSig(input, "long", { locale: "en" });
+        const th = formatSig(input, "long", { locale: "th" });
+        expect(en.toLowerCase()).toMatch(/close (?:the )?eyes?/u);
+        expect(th).toContain("หลับตา"); expect(th).not.toContain("หลับตาตา");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+
+  it("retains the actual Thai eye-care dose and distinct closing object", () => {
+    const source = "ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด เวลา 08:00 และ 20:00 แล้วหลับตา";
+    const parsed = parsePublicSig(source, { locale: "th" }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(rows[0].site?.coding?.[0].code).toBe("1290032005");
+      expect(rows[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const close = graph.actions.find(action => action.predicate.lemma === "close")!;
+      expect(close.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, conceptId: "eye", coding: expect.objectContaining({ code: "81745001" })
+      }));
+      expect(close.sourceText).toBe("หลับตา");
+      expect(source.slice(close.span.start, close.span.end)).toBe("หลับตา");
+      const wash = graph.actions.find(action => action.predicate.lemma === "wash")!;
+      const activity = wash.args.find(argument => argument.role === AdviceArgumentRole.Activity)!;
+      expect(activity).toMatchObject({
+        text: "หยอดตา", conceptId: "eye_drop_administration", relation: AdviceRelation.Before,
+        coding: { system: "http://snomed.info/sct", code: "225698005" }, span: { start: 11, end: 17 }
+      });
+      expect(source.slice(activity.span!.start, activity.span!.end)).toBe(activity.text);
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(en.toLowerCase()).toMatch(/then close (?:the )?eyes?/u);
+      expect(en).toContain("Wash the hand before eye drops"); expect(en).not.toContain("หยอดตา");
+      expect(en).toContain("right eye"); expect(en).toContain("1 drop");
+      expect(th).toContain("ล้างมือก่อนการหยอดตา");
+      expect(th).toContain("ตาขวา"); expect(th).toContain("1 หยด");
+      expect(th.split("หลับตา")).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["Close", "หลับ"])("does not invent an eye target for a bare closing head: %s", source => {
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.predicate.lemma).toBe("close");
+    expect(frame.args.some(argument => argument.role === AdviceArgumentRole.Site)).toBe(false);
+  });
+});
 
 describe("round77 procedure target beside duration and time", () => {
   const current = (value: string, locale: "en" | "th") => value
@@ -9065,7 +9147,7 @@ describe("round72 reviewed interchange source families", () => {
       polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
       args: [
         { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Free, text: "affected", normalized: "affected" },
+        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
       ]
     });
     for (const scheduled of [false, true]) {
@@ -9129,7 +9211,7 @@ describe("round72 reviewed interchange source families", () => {
       polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
       args: [
         { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Free, text: "affected", normalized: "affected" },
+        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
       ],
     });
     expect(frames.find(frame => frame.predicate.lemma === "avoid")?.args)

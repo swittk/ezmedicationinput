@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  combineMultilingualDosages, formatSig, importCanonicalCourse, parseInstructionGraphExtension, parseSig,
+  calculateTotalUnits, combineMultilingualDosages, formatSig, importCanonicalCourse, nextDueDoses, parseInstructionGraphExtension, parseSig,
   projectCanonicalCourse, toFhirR5Dosages
 } from "../src";
 import { AdviceArgumentRole, AdviceRelation, CanonicalInstructionCondition } from "../src/types";
@@ -122,7 +122,10 @@ describe("scoped menstrual events", () => {
       expect(predicate).toMatchObject({ text: "the dressing is saturated", coding });
       expect(source.slice(predicate?.span?.start, predicate?.span?.end)).toBe("the dressing is saturated");
     }
-    expect(parseSig(source).meta.canonical.clauses[0].instructionGraph?.relations?.[0].condition).toBeUndefined();
+    const opaque = parseSig(source).meta.canonical.clauses[0].instructionGraph?.relations?.[0].condition;
+    expect(opaque).toMatchObject({ role: AdviceArgumentRole.Condition, text: "the dressing is saturated" });
+    expect(opaque && !("operator" in opaque) ? opaque.coding : undefined).toBeUndefined();
+    expect(opaque && !("operator" in opaque) ? opaque.conceptId : undefined).toBeUndefined();
   });
 
   it.each([
@@ -170,4 +173,54 @@ describe("scoped menstrual events", () => {
     });
   });
 
+});
+
+
+describe("authored menstrual event course boundaries", () => {
+  it.each([
+    { source: "1 tab po bid for 5 days starting on the first day of menstruation",
+      boundary: "phaseStart" as const, text: "starting on the first day of menstruation", frequency: 2, days: 5 },
+    { source: "1 tab po daily until menstruation starts, then stop",
+      boundary: "phaseEnd" as const, text: "until menstruation starts", frequency: 1, days: undefined }
+  ])("retains an unresolved event instead of inventing calendar doses: $source", ({ source, boundary, text, frequency, days }) => {
+    const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 12 };
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      if (days !== undefined) expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: days });
+      else expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      const selectedBoundary = member[boundary] ?? (boundary === "phaseStart" ? course.stages[0].start : course.stages[0].end);
+      expect(selectedBoundary).toMatchObject({ description: text });
+      if (boundary === "phaseStart") expect(selectedBoundary).toMatchObject({
+        anchor: "coded-event", contextCode: { coding: [{ system: "http://snomed.info/sct", code: "769564007" }] }
+      });
+      else expect(selectedBoundary).toMatchObject({ anchor: "unresolved" });
+      expect(member.schedule?.recurrence?.calendarWindow).toBeUndefined();
+      expect(member.onsetDays).toBeUndefined();
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|boundary|resolve|event/iu);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }))
+        .toThrow(/treatment-start offset|boundary|resolve|event/iu);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const eventText = boundary === "phaseStart" ? "the first day of menstruation" : text;
+      expect(en.split(eventText)).toHaveLength(2);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (boundary === "phaseStart") {
+        expect(th.split("วันแรกที่ประจำเดือนมา")).toHaveLength(2);
+        expect(th).not.toContain("first day");
+      } else expect(th.split(text)).toHaveLength(2);
+      expect(en).not.toMatch(/first;|day;|until, stop/iu);
+      if (boundary === "phaseEnd") expect(en).toMatch(/stop/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
 });

@@ -304,6 +304,7 @@
         "preposedAction": true,
         "conditionScope": true,
         "detectInActionGap": true,
+        "timeComplement": true,
         "roundtripRichRelation": true
       }
     },

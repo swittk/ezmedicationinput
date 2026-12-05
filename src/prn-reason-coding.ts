@@ -221,11 +221,17 @@ function inferSiteSpecificPrnReasonDefinition(
     locativeSiteCoding: siteCoding,
     locativeSiteSpatialRelation: internal.siteSpatialRelation ?? internal.siteLookupRequest?.spatialRelation
   };
-  return buildPostcoordinatedPrnReasonDefinition(
-    syntheticRequest,
-    lookupDefaultPrnReasonDefinition("itch"),
-    false
-  );
+  const focus = lookupDefaultPrnReasonDefinition("itch");
+  const located = buildPostcoordinatedPrnReasonDefinition(syntheticRequest, focus, false);
+  if (!located || !focus) return located;
+  // Here the location is inherited; the authored reason can still be exactly
+  // the selected focus label. Preserve translations of that source text while
+  // the existing typed finding retains its site. Qualified aliases keep their
+  // complete wording and never acquire a bare-focus translation.
+  const labels = [focus.text, focus.coding?.display,
+    ...objectEntries(focus.i18n ?? {}).map(([, value]) => value)];
+  if (!labels.some(label => label && normalizePrnReasonKey(label) === normalizedRequest)) return located;
+  return { ...located, i18n: focus.i18n };
 }
 
 function applyPrnReasonDefinition(

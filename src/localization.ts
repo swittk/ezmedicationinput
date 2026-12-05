@@ -174,6 +174,8 @@ export interface CourseLanguage {
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
   readonly stageSeparator: string;
+  /** Contextual sequence wording; authored/custom text is never inflected. */
+  sequentialPhase?(text: string, style: "short" | "long", generatedPrimary: boolean): string;
   readonly doseLabel: string;
   amountRoleLabel(kind: "dose" | "rate" | "rateRange", role: "ordered" | "calculated" | undefined, sourceRole: string): string;
   applicationSites(count: number): string;
@@ -193,6 +195,8 @@ export interface CourseLanguage {
   readonly maxAdministrationLabel: string;
   readonly maxLifetimeLabel: string;
   readonly maxPeriodLabel: string;
+  /** Compose the localized limit and period in the language pack's word order. */
+  limitPeriod?(value: string, period: string, style: "short" | "long"): string;
   readonly maxDosageLabel: string;
   readonly courseLimitsLabel: string;
   readonly stageLimitsLabel: string;
@@ -228,5 +232,5 @@ export interface CourseLanguage {
   phaseCount(count: number): string;
   unresolvedPhaseCount: string;
   repeatCount(count: number): string;
-  repeatCycle(interval: string, exact: boolean, count?: number): string;
+  repeatCycle(interval: string, exact: boolean, count?: number, pause?: string): string;
 }

@@ -617,7 +617,9 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;
   }
-  return left.aspect === right.aspect && sameArgumentMeaning(left, right, state, path);
+  return left.aspect === right.aspect &&
+    sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) &&
+    sameArgumentMeaning(left, right, state, path);
 }
 
 export function administrationDifference(
@@ -917,14 +919,14 @@ function sameBindings(
     const allowance = a.schedule?.recurrence?.sharedCount, otherAllowance = b.schedule?.recurrence?.sharedCount;
     if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
       return differenceAt(state, comparisonPath(state, pair.path, "schedule.recurrence.sharedCount"), allowance, otherAllowance);
-    if (!a.choice && !b.choice) continue;
-    const x = a.choice, y = b.choice;
-    if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
-      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
-    let group = branches.get(x.groupId);
-    if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
-    if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
-      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+    for (let x = a.choice, y = b.choice; x || y; x = x.nested, y = y.nested) {
+      if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
+        return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+      let group = branches.get(x.groupId);
+      if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
+      if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
+        return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+    }
   }
   const tracks = before.trackCycles ?? [], other = after.trackCycles ?? [];
   const byMember = new Map(other.map(track => [track.members[0], track]));

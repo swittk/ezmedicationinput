@@ -263,6 +263,8 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
+  // An independently selected conditional advice keeps its own antecedent.
+  if (hasReason && conditionalAdviceOwnerAt(context, cursor)) return true;
   if (hasReason && (ACTION_SEQUENCE_MARKERS.has(lower) ||
       PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
     const next = context.tokens[cursor + 1];
@@ -880,7 +882,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
         getProceduralFrames(context).some(frame =>
           frame.span.start < lead.sourceStart && frame.args.some(arg =>
             arg.span && arg.span.start <= lead.sourceStart && arg.span.end > lead.sourceEnd &&
-            (arg.role === AdviceArgumentRole.Duration && arg.quantity ||
+            (arg.role === AdviceArgumentRole.Duration ||
               arg.role === AdviceArgumentRole.Free && arg.relation === AdviceRelation.For)
           )
         );
@@ -1025,10 +1027,12 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
 const PRN_LEXICAL_RULE = createPrnLexicalRule();
 const PRN_NOMINAL_RULE = createPrnLexicalRule(false);
 
-/** Offer an established indication before the conditional target is selected. */
-export function hasKnownPrnNominalBefore(context: HpsgClauseContext, start: number, boundary: number): boolean {
+/** Locate the end of an established indication before conditional attachment. */
+export function knownPrnNominalEndBefore(
+  context: HpsgClauseContext, start: number, boundary: number
+): number | undefined {
   const signs = context.clinicalCache.prnNominalLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
-  const complete = signs.some(sign => {
+  const complete = signs.find(sign => {
     if (sign.tokens[sign.tokens.length - 1].sourceEnd > boundary) return false;
     const requests = sign.synsem.valence.prn?.lookupRequests;
     return Boolean(requests?.length && requests.every(request =>
@@ -1036,8 +1040,13 @@ export function hasKnownPrnNominalBefore(context: HpsgClauseContext, start: numb
       request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
       request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)));
   });
-  if (complete) (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
-  return complete;
+  if (!complete) return undefined;
+  (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
+  return complete.tokens[complete.tokens.length - 1].sourceEnd;
+}
+
+export function hasKnownPrnNominalBefore(context: HpsgClauseContext, start: number, boundary: number): boolean {
+  return knownPrnNominalEndBefore(context, start, boundary) !== undefined;
 }
 
 /** Existing maximum-boundary callers use the same complete nominal proof. */

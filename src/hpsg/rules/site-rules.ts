@@ -2,6 +2,7 @@ import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rule
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
+  BODY_SITE_LATERALITIES,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -12,7 +13,8 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -85,6 +87,18 @@ import {
   startsMaximumCountLead,
   tokenBelongsToContextualPrnReasonLead
 } from "./prn-rules";
+
+function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
+  if (!context.inheritedSite) return undefined;
+  // An exact configured site remains selected even when its provider supplies
+  // wording without an anatomical code.
+  if (context.options?.siteCodeMap &&
+      resolveBodySiteLexeme(joinTokenText([token]), context.options.siteCodeMap)?.definition) return undefined;
+  const lower = normalizeTokenLower(token);
+  const laterality = BODY_SITE_LATERALITIES.find(value =>
+    value.textPrefix === lower && value.textPrefix !== "both");
+  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code);
+}
 
 /** Shared lexical boundaries for site attachment and site coordination. */
 function temporalRelationStarts(context: HpsgClauseContext, index: number): boolean {
@@ -233,7 +247,7 @@ function coordinationStartsAction(context: HpsgClauseContext, index: number): bo
   );
 }
 
-function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false): boolean {
+function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false, routePresent?: boolean): boolean {
   const lower = normalizeTokenLower(token);
   if (SITE_MULTIPLICITY_WORDS.has(lower)) {
     return false;
@@ -243,6 +257,8 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lower) && isMedicationGuardMarker(context, token.index) ||
     PRN_LEADS.has(lower) ||
     PRN_STANDALONE_REASON_LEADS.has(lower) ||
+    // The selected per-dose marker introduces the amount, outside the site.
+    lower === "per-dose" ||
     (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     SITE_TRAILING_INSTRUCTION_WORDS.has(lower) ||
     (!allowRelativeMarker && SITE_RELATIVE_MARKERS.has(lower)) ||
@@ -264,7 +280,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
   ) return true;
   // A registered route or dose unit owns its token unless the same surface is anatomical.
   // Resolve this ambiguity only for those candidates, using the site owner.
-  if ((!getRouteMeaning(token) && !context.options?.routeMap?.[lower] && !normalizeUnit(lower, context.options)) ||
+  if ((!(routePresent ?? Boolean(getRouteMeaning(token) || context.options?.routeMap?.[lower])) && !normalizeUnit(lower, context.options)) ||
       getPrimarySiteMeaningCandidate(token)) return false;
   const site = resolveBodySiteLexeme(lower, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
@@ -692,6 +708,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         }, context.limit) : undefined;
     const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
     let temporalBoundary: { phraseLength: number; displayLength: number } | undefined;
+    let retainedRouteNominal = false;
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -728,13 +745,16 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         break;
       }
       if (!selectedModifier && coordinationStartsAction(context, cursor)) break;
-      const siteModifierCanBridgeBoundary = selectedModifier || (
+      const routePresent = Boolean(getRouteMeaning(candidate) || context.options?.routeMap?.[candidateLower]);
+      const governedRouteNominal = routePresent && bodySiteModifierHasLocativeGovernor(context.tokens, cursor);
+      retainedRouteNominal ||= governedRouteNominal;
+      const siteModifierCanBridgeBoundary = selectedModifier || governedRouteNominal || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
         EXTERNAL_SITE_LOCATIVE_PREFIXES.has(candidateLower) ||
         isBodySiteNominalModifier(candidateLower)
       ) && anchoredModifierLeadsToResolvableSite(context, cursor);
       if (
-        (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor, relationCandidates)) &&
+        (siteBoundary(candidate, context, false, routePresent) || relationIntroducesNonSiteComplement(context, cursor, relationCandidates)) &&
         (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary) &&
         !(selectedModifier && candidateLower === ",")
       ) {
@@ -802,11 +822,37 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (NON_SITE_ANCHORED_PHRASES.has(normalizeBodySiteKey(sourceText))) {
       return signs;
     }
+    if (retainedRouteNominal && !resolved?.coding && !resolved?.definition &&
+        !resolved?.spatialRelation?.targetCoding) {
+      // The unknown complete nominal retains its authored internal articles;
+      // a contained known anatomy never supplies a code for this finer site.
+      sourceText = context.state.input.slice(displayTokens[0].sourceStart,
+        displayTokens[displayTokens.length - 1].sourceEnd);
+      resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        bodySiteContext: context.options?.context?.bodySiteContext
+      });
+    }
     const abbreviationCandidate = displayTokens.length === 1
       ? getPrimarySiteMeaningCandidate(displayTokens[0])
       : undefined;
-    const displayText = abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
-    const canonical = resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
+    // A bare modifier is not an anatomical nominal. If an unknown governed
+    // phrase stops before its head, retain it as authored source instead of
+    // exporting the modifier alone as the medication's application site.
+    if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+        !resolved?.spatialRelation?.targetCoding &&
+        displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part)))) return signs;
+    const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
+      !resolved?.spatialRelation && displayTokens.length === 1
+      ? inheritedLateralSite(context, displayTokens[0]) : undefined;
+    const displayText = inherited?.text ?? abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
+    // A registered whole Site nominal can supply wording without inventing an
+    // anatomical code. Selected body-site/provider meaning keeps precedence.
+    const instructionSite = !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+      !resolved?.siteI18n && !resolved?.spatialRelation
+      ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
+    const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
+    const canonical = inherited ? normalizeBodySiteKey(displayText)
+      : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
     const rawRange = rangeFromTokens(displayTokens);
     let range = rawRange;
     if (isProbe && rawRange) {
@@ -820,14 +866,14 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       }
       range = { start, end };
     }
-    const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
+    const routeHint = inherited?.routeHint ?? routeHintForSite(resolved, context.options?.siteCodeMap);
     const featureScore = resolved
       ? BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0
       : 0;
     signs.push(
       lexicalSign({
         type: "site-sign",
-        rule: "hpsg.lex.site.anchor",
+        rule: inherited ? "hpsg.lex.site.lateral-ellipsis" : "hpsg.lex.site.anchor",
         tokens: phraseTokens,
         synsem: {
           head: {
@@ -842,9 +888,9 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               text: displayText,
               i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
                 ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
-                : resolved?.siteI18n ?? resolved?.definition?.i18n,
+                : inherited?.i18n ?? resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
               source: "text",
-              coding: resolved?.coding,
+              coding: inherited?.coding ?? resolved?.coding,
               spatialRelation: resolved?.spatialRelation,
               lookupRequest: {
                 nominalModifiers: resolved?.nominalModifiers,
@@ -928,6 +974,32 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    if (start === 0 && context.inheritedSite &&
+        explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined) {
+      const definition = inheritedLateralSite(context, first);
+      if (definition) {
+        const sourceText = joinTokenText([first]), range = rangeFromTokens([first]);
+        return [lexicalSign({
+          type: "site-sign", rule: "hpsg.lex.site.lateral-ellipsis", tokens: [first],
+          synsem: {
+            head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
+            valence: { site: {
+              text: definition.text, i18n: definition.i18n, coding: definition.coding,
+              source: "text", range,
+              lookupRequest: {
+                originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
+                canonical: normalizeBodySiteKey(definition.text ?? sourceText), isProbe: false,
+                inputText: context.state.input,
+                sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
+                range
+              }
+            } },
+            cont: { clauseKind: "administration" }
+          },
+          siteTokenIndices: [first.index], score: 9
+        })];
+      }
+    }
     const firstIsBoundary = siteBoundary(first, context, true);
     const modifierNominal = isBodySiteNominalModifier(firstLower)
       ? bodySiteModifierNominalAt(context.tokens, start, context.options?.siteCodeMap, {

@@ -21,7 +21,9 @@ import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingC
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
 import { AdviceForce } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
-import { instructionGraphAdviceAssociation } from "../instruction-graph";
+import { instructionGraphAdviceAssociation, instructionGraphPrimaryConditionBody } from "../instruction-graph";
+import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
+import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
@@ -42,10 +44,12 @@ import {
 interface CourseFormatEnvironment {
   localization?: SigLocalization;
   words: CourseLanguage;
+  locale?: string;
 }
 function courseEnvironment(options?: FormatOptions): CourseFormatEnvironment {
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization) };
+  return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization),
+    locale: localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en" };
 }
 
 function usesTargetScope(quantity: CanonicalMeasure | undefined): boolean {
@@ -216,8 +220,27 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     Number.isFinite(cycle.value) &&
     cycle.value > 0 &&
     Boolean(unit);
+  // A single ordinary active interval followed by the next cycle has a
+  // medication-free tail. Keep uncertain/dated/member-relative starts in
+  // their existing window renderer instead of inventing a nominal pause.
+  const stage = course.stages.length === 1 ? course.stages[0] : undefined;
+  const member = stage?.administrations.length === 1 ? stage.administrations[0] : undefined;
+  const recurrence = member?.schedule?.recurrence;
+  const active = recurrence?.courseLength;
+  const cycleDays = exact && !course.cycleCountUnresolved ? exactCourseDays(cycle) : undefined;
+  const activeDays = active ? exactCourseDays(active) : undefined;
+  const pause = cycleDays !== undefined && activeDays !== undefined &&
+    activeDays > 0 && cycleDays > activeDays &&
+    (course.cycleCount === undefined || course.cycleCount > 1) &&
+    stage && !stage.start && !stage.end && stage.count === undefined && !stage.countUnresolved &&
+    member && !member.choice && !member.phaseStart && !member.phaseEnd &&
+    !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
+    !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
+    !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
+    !recurrence?.startOffset && !recurrence?.endOffset
+    ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
-    exact && !course.cycleCountUnresolved, course.cycleCount);
+    exact && !course.cycleCountUnresolved, course.cycleCount, pause);
   return unresolved ? repetition + " " + unresolved : repetition;
 }
 
@@ -310,14 +333,18 @@ function treatmentBoundaryRangeText(
 
 /** Show a known external event and displacement without inventing its date. */
 function boundaryEventText(
-  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
+  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
 ): string | undefined {
   // A bare origin can clarify a review note. An authored displacement must
   // still resolve through the position owner; a unit alone is not a point.
   if (!boundary || boundary.anchor === "treatment-start" &&
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  let context = boundary.contextCode?.text?.trim();
+  const selectedCoding = boundary.contextCode?.coding?.find(coding => coding.display?.trim()) ??
+    boundary.contextCode?.coding?.find(coding => coding.code?.trim());
+  let context = localizedInstructionConceptText({
+    text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
+  }, locale)?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();
     if (display) { context = display; break; }
@@ -435,7 +462,7 @@ export function formatCourseChoices<T>(
   const joinMembers = (texts: readonly string[]): string => memberFormatOverride
     ? texts.join(separator) : joinGeneratedClauses(texts, separator);
   if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
-  type RenderedMember = { text: string; sharedGroup?: string };
+  type RenderedMember = { text: string; sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): string[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
@@ -494,7 +521,8 @@ export function formatCourseChoices<T>(
       : displayedSharedGroups?.has(sharedGroup) === true));
     const text = memberText(render(member, sharedCountAlreadyDisplayed));
     if (branch) {
-      if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""), sharedGroup });
+      if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""),
+        sharedGroup, choice: choice?.nested });
     } else if (text) {
       slots.push({ text, sharedGroup });
       if (sharedGroup !== undefined) (displayedSharedGroups ??= new Set()).add(sharedGroup);
@@ -522,7 +550,15 @@ export function formatCourseChoices<T>(
       if (!common) outerGroup = undefined;
     }
     for (const [branchId, branch] of branches) {
-      const text = (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups) : branch.map(item => item.text)).join(separator);
+      // Reuse the same grouping owner on already rendered members. Whole-clause
+      // callbacks still run once, while the event choice stays inside its parent.
+      const text = branch.some(item => item.choice)
+        ? formatCourseChoices(branch, item => item.text, item => item.choice, words, separator,
+            courseLabels, item => item.sharedGroup !== undefined &&
+              !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
+            memberFormatOverride, localization)
+        : (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
+            : branch.map(item => item.text)).join(separator);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
@@ -579,14 +615,15 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
           }
         }
       }
-      if (!choice) continue;
-      let group = groups.get(choice.groupId);
-      if (!group) groups.set(choice.groupId, group = {
-        branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
-      });
-      else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
-      group.branches.add(choice.branchId);
-      group.stages.add(index);
+      for (let selected = choice; selected; selected = selected.nested) {
+        let group = groups.get(selected.groupId);
+        if (!group) groups.set(selected.groupId, group = {
+          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
+        });
+        else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+        group.branches.add(selected.branchId);
+        group.stages.add(index);
+      }
     }
   }
   return groups;
@@ -596,18 +633,32 @@ function previewStageCanDisappear(
   groups: PreviewChoiceGroups,
   selectedGroup?: string
 ): boolean {
-  if (!members.length || members.some(member => !member.choice || member.choice.groupId === selectedGroup)) return false;
-  const present = new Map<string, Set<string>>();
-  for (const member of members) {
-    const choice = member.choice!;
-    let branches = present.get(choice.groupId);
-    if (!branches) present.set(choice.groupId, branches = new Set());
-    branches.add(choice.branchId);
-  }
-  for (const [group, branches] of present) {
-    if (branches.size === groups.get(group)!.branches.size) return false;
-  }
-  return true;
+  if (!members.length || members.some(member => !member.choice)) return false;
+  type Choice = CanonicalAdministration["choice"];
+  // A branch covers a stage only if its nested choices also cover it.
+  // Visit the authored choice tree; do not enumerate selection combinations.
+  const covers = (choices: readonly Choice[]): boolean => {
+    const present = new Map<string, Map<string, Choice[]>>();
+    for (let choice of choices) {
+      while (choice && choice.groupId === selectedGroup) choice = choice.nested;
+      if (!choice) return true;
+      let branches = present.get(choice.groupId);
+      if (!branches) present.set(choice.groupId, branches = new Map());
+      let nested = branches.get(choice.branchId);
+      if (!nested) branches.set(choice.branchId, nested = []);
+      nested.push(choice.nested);
+    }
+    for (const [group, branches] of present) {
+      if (branches.size !== groups.get(group)!.branches.size) continue;
+      let complete = true;
+      for (const nested of branches.values()) {
+        if (!covers(nested)) { complete = false; break; }
+      }
+      if (complete) return true;
+    }
+    return false;
+  };
+  return !covers(members.map(member => member.choice));
 }
 /** Unknown branch-dependent starts cannot license a global no-dose window.
  * Selecting one branch uses the same member/stage filtering as execution;
@@ -630,9 +681,11 @@ function previewCourseWindows(
   }> = [];
   const activeWindows: Array<{ start: number | undefined; end: number | undefined }> = [];
   for (const step of course.stages) {
-    const members = selected ? step.administrations.filter(member =>
-      !member.choice || member.choice.groupId !== selected.groupId || member.choice.branchId === selected.branchId)
-      : step.administrations;
+    const members = selected ? step.administrations.filter(member => {
+      for (let choice = member.choice; choice; choice = choice.nested)
+        if (choice.groupId === selected.groupId && choice.branchId !== selected.branchId) return false;
+      return true;
+    }) : step.administrations;
     // A choice can remove its own stage, but never an authored empty pause.
     if (selected && !members.length && step.administrations.length > 0) continue;
     if (step.start || step.end) hasTimedStages = true;
@@ -702,17 +755,34 @@ function previewCourseWindows(
  * wording remains separate so a shared allowance is never repeated per dose.
  * Partial quantities and expressions remain visible rather than disappearing
  * merely because numeric execution cannot use them. */
-function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLanguage): string {
+export function formatDoseLimits(
+  limits: readonly CanonicalDoseLimit[], style: "short" | "long", environment: CourseFormatEnvironment
+): string {
+  const { words, localization } = environment;
+  const native = resolveNativeClauseRendering(localization);
+  const formatDose = resolveSigDoseFormatter(localization);
+  // A limit is an amount within its authored scope, never a per-dose direction.
+  // Keep provider callbacks, but use the stock unscoped quantity wording.
+  const formatAmount = formatDose === native.dose ? native.quantity : formatDose;
   let rendered = "";
   const readable = (quantity: CanonicalMeasure): string => {
-    const unit = quantity.unit ?? getDoseQuantityUnit(quantity);
+    const unit = quantity.unit ?? getDoseQuantityUnit(quantity) ?? quantity.code;
     const value = quantity.value !== undefined && Number.isFinite(quantity.value)
       ? String(quantity.value) : words.unspecified;
-    return (quantity.comparator ?? "") + value + (unit ? " " + unit : "");
+    return (getQuantityComparator(quantity) ?? "") + value + (unit ? " " + unit : "");
+  };
+  const amountText = (quantity: CanonicalMeasure): string => {
+    const fallback = readable(quantity);
+    if (quantity.value === undefined || !Number.isFinite(quantity.value)) return fallback;
+    const unit = quantity.unit ?? getDoseQuantityUnit(quantity, false);
+    // An unrecognized code is visible source data, not a licensed unit label.
+    if (!unit && quantity.code) return fallback;
+    const dose = { value: quantity.value, unit, comparator: getQuantityComparator(quantity) };
+    return formatAmount.call(localization, dose, style) ?? native.quantity(dose, style) ?? fallback;
   };
   for (const limit of limits) {
     const value = limit.amount
-      ? readable(limit.amount)
+      ? amountText(limit.amount)
       : limit.count !== undefined
       ? words.administrations(String(limit.count))
       : limit.expression
@@ -722,9 +792,16 @@ function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLa
       : limit.scope === "administration" ? words.maxAdministrationLabel
       : limit.scope === "lifetime" ? words.maxLifetimeLabel
       : limit.scope === "dosage" ? words.maxDosageLabel : undefined;
+    const labelled = label === undefined ? words.upTo(value) : label + value;
     if (rendered) rendered += "; ";
-    rendered += (label === undefined ? words.upTo(value) : label + value) +
-      (limit.period ? " / " + readable(limit.period) : "");
+    if (limit.period) {
+      const period = limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
+        getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
+      rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
+    } else {
+      rendered += labelled;
+      if (limit.scope === "period") rendered += " (" + words.dosingPeriod(words.unspecified) + ")";
+    }
     if (limit.text?.trim() && (limit.amount || limit.count !== undefined || limit.expression))
       rendered += " (" + limit.text.trim() + ")";
   }
@@ -733,16 +810,18 @@ function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLa
 function appendDoseLimits(
   text: string,
   limits: readonly CanonicalDoseLimit[] | undefined,
-  words: CourseLanguage,
+  style: "short" | "long",
+  environment: CourseFormatEnvironment,
   owner?: "course" | "stage",
   ifExceeded?: string,
   preserveText = false
 ): string {
   const action = ifExceeded?.trim();
   if (!limits?.length && !action) return text;
+  const words = environment.words;
   const label = owner === "course" ? words.courseLimitsLabel
     : owner === "stage" ? words.stageLimitsLabel : "";
-  const values = limits?.length ? formatDoseLimits(limits, words) : "";
+  const values = limits?.length ? formatDoseLimits(limits, style, environment) : "";
   const response = action ? words.ifLimitExceeded(action) : "";
   const rendered = label + (response && values ? joinGeneratedClauses([values, response]) : values || response);
   return text ? preserveText ? text + "; " + rendered : joinGeneratedClauses([text, rendered]) : rendered;
@@ -873,6 +952,19 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     connectorSpans: _connectors,
     ...displayGraph
   } = graph;
+  // Regimen binding proves the target for one member, not another authored
+  // warning occurrence. Omit only that proof from this detached display view.
+  if (graph.relations) {
+    let relations = graph.relations;
+    for (let index = 0; index < relations.length; index++) {
+      const relation = relations[index];
+      if (!("targetBindingComplete" in relation)) continue;
+      if (relations === graph.relations) relations = relations.slice();
+      const { targetBindingComplete: _targetProof, ...selectedRelation } = relation;
+      relations[index] = selectedRelation;
+    }
+    displayGraph.relations = relations;
+  }
   displayGraph.sourceText = source;
   if (origin === 0) return { graph: displayGraph, instructions };
   const selected: CanonicalSigClause = cloneStructuredValue({
@@ -940,7 +1032,7 @@ function formatCanonicalBaseNative(
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || a.patientInstruction
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([a.text!, advice].filter(Boolean)), a.limits, words, undefined, a.safety?.ifExceeded);
+    return appendDoseLimits(joinGeneratedClauses([a.text!, advice].filter(Boolean)), a.limits, style, env, undefined, a.safety?.ifExceeded);
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
@@ -1061,8 +1153,10 @@ function formatCanonicalBaseNative(
   // Earlier source-only returns do not claim that the selected graph was shown.
   if (sharedInstructions && !sharedInstructions.alreadyRendered)
     sharedInstructions.rendered = true;
+  const conditionBody = a.predicate && (authoredQualifiers || style !== "long")
+    ? instructionGraphPrimaryConditionBody(clause, a.predicate, env.locale ?? "en", words) : undefined;
   if (authoredQualifiers) {
-    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause);
+    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause, conditionBody);
     // The elapsed delay qualifies this administration, before independent
     // advice is joined. Its wording remains owned by the native locale.
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
@@ -1072,7 +1166,7 @@ function formatCanonicalBaseNative(
       ? directions + " " + rendered : directions;
   }
   if (style !== "long" && !authoredQualifiers)
-    rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause);
+    rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause, conditionBody);
   // The clause's calendar view needs a complete civil date. Partial FHIR
   // dateTimes (for example YYYY-MM) remain useful authored information; show
   // their original values instead of inventing a missing month/day or hiding
@@ -1086,7 +1180,7 @@ function formatCanonicalBaseNative(
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
   if (a.limits?.length || a.safety?.ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, words, undefined, a.safety?.ifExceeded);
+    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, a.safety?.ifExceeded);
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
@@ -1133,13 +1227,15 @@ export function formatCanonicalAdministration(
 function formatStageScope(
   rendered: string, oneOrCourse: CanonicalCourse, index: number,
   window: ReturnType<typeof previewCourseWindows>["windows"][number],
-  words: CourseLanguage, cycleStart: string | undefined, customFormatter: boolean
+  style: "short" | "long", environment: CourseFormatEnvironment,
+  cycleStart: string | undefined, customFormatter: boolean, contextualSequence = false
 ): string {
+  const words = environment.words;
   const step = oneOrCourse.stages[index];
   const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = window;
   const displayEnd = datedEnd ? undefined : step.end;
   if (step.safety)
-    rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded, customFormatter);
+    rendered = appendDoseLimits(rendered, step.safety.limits, style, environment, "stage", step.safety.ifExceeded, customFormatter);
   if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) return "";
   let timing = "";
   let timingRequiresReview = false;
@@ -1147,7 +1243,7 @@ function formatStageScope(
     ? oneOrCourse.stages[index - 1] : undefined;
   const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
     ? treatmentStepOffsetQuantity(previous.end) : undefined;
-  if (step.start || displayEnd || index > 0) {
+  if (step.start || displayEnd || index > 0 && !contextualSequence) {
     const reversedWindow = startAnchor === endAnchor &&
       startDays !== undefined && endDays !== undefined && endDays <= startDays;
     if (
@@ -1185,9 +1281,9 @@ function formatStageScope(
         } else {
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
-          const start = startRange ?? boundaryEventText(step.start, words, cycleStart) ??
+          const start = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
             courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ?? step.start?.description;
-          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart) ??
+          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
             courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ?? displayEnd?.description;
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
           const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
@@ -1229,19 +1325,19 @@ function formatStageScope(
   // A successor can finish this stage before any open-ended continuation.
   // Show the known origin as a point; do not invent an end that could
   // contradict the member's earlier duration/count completion.
-  if (!displayEnd && index + 1 < oneOrCourse.stages.length &&
+  if (!contextualSequence && !displayEnd && index + 1 < oneOrCourse.stages.length &&
       (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
     const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
       : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
     const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
-      boundaryEventText(step.start, words, cycleStart);
+      boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
   }
   if (datedEnd && step.end) {
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
       courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
-      boundaryEventText(step.end, words, cycleStart);
+      boundaryEventText(step.end, words, cycleStart, environment.locale ?? environment.localization?.locale);
     const limit = point ? words.upTo(point) : words.reviewTiming(step.end.description, "end");
     timing = timing ? timing + "; " + limit : limit;
   }
@@ -1296,14 +1392,14 @@ export function formatCanonicalCourse(
       const { windows } = previewCourseWindows(oneOrCourse, previewChoiceGroups(oneOrCourse));
       for (let index = 0; index < oneOrCourse.stages.length; index++)
         if (oneOrCourse.stages[index].safety) policies.push(formatStageScope("", oneOrCourse, index,
-          windows[index], words, oneOrCourse.cycleInterval ? words.cycleStart : undefined, customFormatter));
+          windows[index], style, environment, oneOrCourse.cycleInterval ? words.cycleStart : undefined, customFormatter));
       // These stage objects are already-owned display views, not source stages.
       for (const track of tracks) for (const stage of track.stages) delete stage.safety;
     }
     const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
-    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
+    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
     const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
       headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
@@ -1315,7 +1411,7 @@ export function formatCanonicalCourse(
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
-    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded);
+    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", oneOrCourse.safety?.ifExceeded);
     if (oneOrCourse.instruction && authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction ? words.withAuthoredDirections(rendered, headerInstruction) : rendered;
   }
@@ -1358,9 +1454,9 @@ export function formatCanonicalCourse(
         administration, style, options, compiled?.get(administration), environment, administration, authored
       );
       if (only.safety)
-        rendered = appendDoseLimits(rendered, only.safety.limits, words, "stage", only.safety.ifExceeded, customFormatter);
+        rendered = appendDoseLimits(rendered, only.safety.limits, style, environment, "stage", only.safety.ifExceeded, customFormatter);
       if (oneOrCourse.safety)
-        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter);
+        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", oneOrCourse.safety.ifExceeded, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
@@ -1400,8 +1496,15 @@ export function formatCanonicalCourse(
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
+  // In an ordinary sequence the transition already states phase order.
+  // Standalone policies and explicit windows retain their complete headings.
+  const contextualSequence = Boolean(words.sequentialPhase && !customFormatter &&
+    options?.separator === undefined && oneOrCourse.stages.length > 1 &&
+    !hasTimedStages && !groups.size && !oneOrCourse.cycleInterval &&
+    oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
+    let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
     const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
@@ -1415,6 +1518,9 @@ export function formatCanonicalCourse(
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
           ? undefined : stageSharedLabels?.get(groupId);
         const clause = compiled?.get(component) ?? clauseForAdministration(component, options);
+        if (contextualSequence && generatedPrimary)
+          generatedPrimary = Boolean(clause.dose && !clause.instructionGraph && !clause.patientInstruction &&
+            (!clause.method || resolveMedicationInstructionActionForMethod(clause.method, options)));
         const nativeDefault = (style: "short" | "long"): string => {
           const repeat = component.schedule?.recurrence;
           const hasOffsets = repeat?.startOffset !== undefined || repeat?.endOffset !== undefined;
@@ -1630,7 +1736,7 @@ export function formatCanonicalCourse(
             const quantity = treatmentStepOffsetQuantity(boundary);
             const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-              courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart);
+              courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
             const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||
               (isPreviousPhaseAnchor(boundary.anchor) && (index > 0 || Boolean(component.phasePredecessors?.length)));
             const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
@@ -1665,7 +1771,7 @@ export function formatCanonicalCourse(
             const boundary = component.phaseEnd;
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
               courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
-              boundaryEventText(boundary, words, cycleStart);
+              boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
             const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundary.description, "end");
             memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
@@ -1686,8 +1792,10 @@ export function formatCanonicalCourse(
       customFormatter,
       environment.localization
     );
-    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], words, cycleStart, customFormatter);
-    if (scoped) stages.push(scoped);
+    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
+      cycleStart, customFormatter, contextualSequence);
+    if (scoped) stages.push(contextualSequence && stages.length
+      ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }
   const pauseText = (pause: { start: number; end: number }, anchor: CanonicalBoundary["anchor"] | undefined): string =>
     anchor === "treatment-day-start"
@@ -1711,11 +1819,11 @@ export function formatCanonicalCourse(
   }
   const repetition = formatCourseRepetition(oneOrCourse, words);
   if (repetition) stages.push(repetition);
-  const rendered = [...sharedPreambles, stages.join(options?.separator ??
+  const rendered = [...sharedPreambles, stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety
-    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter)
+    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", oneOrCourse.safety.ifExceeded, customFormatter)
     : rendered;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
   return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;

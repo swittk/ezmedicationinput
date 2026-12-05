@@ -763,7 +763,7 @@ describe("round63 imported member preview ownership", () => {
         expect(rendered).toContain(directions);
         expect(rendered).toContain("Apply 2 patches");
         expect(rendered).toContain("left arm");
-        expect(rendered).toContain("max per administration: 2 patch");
+        expect(rendered).toContain("maximum per administration: 2 patch");
       }
       expect(input).toEqual(original);
     }
@@ -3409,7 +3409,7 @@ describe("round37 interchange phase, limit and source ownership", () => {
       expect(text).toContain("1 g");
       expect(text).toContain("8:00 am");
       expect(text).toContain("across 3 sites");
-      expect(text).toContain("max per period: 2 g / 1 d");
+      expect(text).toContain("maximum: 2 g per 1 day");
       expect(text).toContain(source);
     }
     expect(input).toEqual(before);
@@ -3788,8 +3788,8 @@ describe("round39 external interchange ownership and positional primitives", () 
     expect(preview).toMatch(/\b1 tablet\b/);
     expect(preview).toContain("once daily");
     expect(preview).toContain("2 tab");
-    expect(preview).toContain(scope === "administration" ? "max per administration" :
-      scope === "lifetime" ? "max lifetime" : "max per period");
+    expect(preview).toContain(scope === "administration" ? "maximum per administration" :
+      scope === "lifetime" ? "maximum lifetime" : "maximum");
     expect(row.text).toBe(originalText);
     expect(importCanonicalCourse(row).stages[0].administrations[0].limits![0].amount).toEqual(q(2));
   });
@@ -4458,7 +4458,7 @@ describe("round42 interop current public contracts", () => {
     expect(imported.longText).toBe(direct);
     for (const preview of [imported.shortText, imported.longText, direct]) {
       expect(preview).toContain(text);
-      expect(preview).toContain("max per administration: 10 mL");
+      expect(preview).toContain("maximum per administration: 10 mL");
     }
     const r6 = toDosageDetails([row]), returned = toFhirR5Dosages(r6)[0];
     expect(importCanonicalCourse(row).stages[0].administrations[0].amounts).toBeUndefined();
@@ -4618,12 +4618,12 @@ describe("round43 live editable exclusions and safety metadata", () => {
     const imported = fromFhirDosage(row, options);
     for (const text of [formatSig(row, "short", options), formatSig(row, "long", options),
       imported.shortText, imported.longText]) {
-      expect(text).toContain("max per administration: 2 tab");
+      expect(text).toContain("maximum per administration: 2 tab");
       expect(text).toMatch(/1 tab(?:let)?/u);
     }
     expect(JSON.stringify(row)).toBe(before);
     expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" }).split("; original directions: "))
-      .toEqual(["Current: Use 1 tablet once daily; max per administration: 2 tab", row.text]);
+      .toEqual(["Current: Use 1 tablet once daily; maximum per administration: 2 tablets", row.text]);
   });
 
   it.each([false, true])("keeps period text at its own Ratio-list position (reordered %s)", reordered => {
@@ -4795,7 +4795,7 @@ describe("round44 interop ownership", () => {
     row.text = "Use the dextrose carrier per the agreed infusion plan";
     const authored = persist(row);
     expect(dosageMatchesSavedProjection(row)).toBe(false);
-    const expected = "Infuse 20 mg once over 2 hours; max per period: 100 mg / 1 d; Rate: 100 mL dextrose / 2 h";
+    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per 1 day; Rate: 100 mL dextrose / 2 h";
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const preview = "Current: " + expected + "; original directions: " + row.text;
       expect(formatSig(row, "long", { locale: "en", realizationMode })).toBe(preview);
@@ -5077,7 +5077,7 @@ describe("round45 public interop preservation", () => {
         expect(text).not.toContain(locale === "en" ? "below" : "ใต้หู");
         expect(text).toContain("1 g");
         expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
-        expect(text).toContain("max per period: 2 g / 1 d");
+        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
         expect(text).toContain(source.text!);
       }
     }

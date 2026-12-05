@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { parseSig, formatSig, importCanonicalCourse, toFhirR5Dosages,
+  nextDueDoses, calculateTotalUnits, RouteCode } from "../src/index";
+
+const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
+  timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" } };
+
+describe("coordinated lateral-site ellipsis", () => {
+  it.each([
+    ["explicit", "พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน; พ่นจมูกข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน"],
+    ["elliptic", "พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า และข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน"],
+    ["English explicit", "Spray 2 puffs into the right nostril in the morning for 3 days; spray 1 puff into the left nostril at bedtime for 3 days."],
+    ["English elliptic", "Spray 2 puffs into the right nostril in the morning and 1 puff into the left at bedtime for 3 days."],
+    ["Thai explicit bounds", "พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน และข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน"],
+    ["English explicit bounds", "Spray 2 puffs into the right nostril in the morning for 3 days and 1 puff into the left at bedtime for 3 days."],
+    ["English reversed elliptic", "Spray 1 puff into the left nostril at bedtime and 2 puffs into the right in the morning for 3 days."],
+    ["Thai reversed elliptic", "พ่นจมูกข้างซ้าย 1 พัฟ ก่อนนอน และข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน"]
+  ])("keeps the %s side-specific doses and shared course", (_name, source) => {
+    const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
+    const reversed = _name.endsWith("reversed elliptic");
+    if (_name === "elliptic" || _name === "English elliptic" || _name.endsWith("explicit bounds") || reversed) {
+      const clauses = parsed.meta.canonical.clauses, site = clauses[clauses.length - 1].site!;
+      expect(site.range).toBeDefined();
+      expect(source.slice(site.range!.start, site.range!.end)).toBe(_name.startsWith("English")
+        ? reversed ? "right" : "left"
+        : reversed ? "ข้างขวา" : "ข้างซ้าย");
+    }
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect.soft(members).toHaveLength(2);
+      expect.soft(members.map(member => member.amounts?.[0].quantity)).toMatchObject(
+        (reversed ? [1, 2] : [2, 1]).map(value => ({ value, unit: "puff" }))
+      );
+      expect.soft(members.map(member => member.target?.coding?.[0].code)).toEqual(reversed
+        ? ["723608007", "723609004"] : ["723609004", "723608007"]);
+      expect.soft(members.map(member => member.route?.coding?.[0].code))
+        .toEqual([RouteCode["Nasal route"], RouteCode["Nasal route"]]);
+      expect.soft(members.map(member => member.schedule?.recurrence?.anchors)).toEqual(reversed
+        ? [["HS"], ["MORN"]] : [["MORN"], ["HS"]]);
+      expect.soft(members.map(member => member.schedule?.recurrence?.courseLength?.value)).toEqual([3, 3]);
+      expect.soft(nextDueDoses(input, { ...query, limit: 20 })).toEqual([5, 6, 7].flatMap(day => [
+        "2026-01-0" + day + "T08:00:00+00:00", "2026-01-0" + day + "T22:00:00+00:00"
+      ]));
+      expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 9, unit: "puff" });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect.soft(en).toContain("right nostril");
+        expect.soft(en).toContain("left nostril");
+        expect.soft(en).not.toMatch(/[\u0E00-\u0E7F]/u);
+        expect.soft(th).toMatch(/รูจมูกขวา/u);
+        expect.soft(th).toMatch(/รูจมูกซ้าย/u);
+        expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
+          .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));
+        expect.soft(th.indexOf(reversed ? "รูจมูกซ้าย" : "รูจมูกขวา"))
+          .toBeLessThan(th.indexOf(reversed ? "รูจมูกขวา" : "รูจมูกซ้าย"));
+      }
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+  it.each(["ข้างซ้าย 1 พัฟ ก่อนนอน", "1 puff into the left at bedtime."])(
+    "does not invent anatomy without an antecedent: %s", source => {
+      const parsed = parseSig(source), members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].target?.coding).toBeUndefined();
+      expect(members[0].route?.coding?.[0].code).not.toBe(RouteCode["Nasal route"]);
+    });
+
+  it.each(["map", "selection", "resolver"] as const)("preserves an exact configured uncoded %s site over anatomical ellipsis", variant => {
+    const source = "Spray 2 puffs into the right nostril in the morning and 1 puff into the left at bedtime.";
+    const definition = { text: "configured chamber" };
+    const options = variant === "map" ? { siteCodeMap: { left: definition } }
+      : variant === "selection" ? { siteCodeSelections: [{ text: "left", resolution: definition }] }
+      : { siteCodeResolvers: (request: { text: string }) => request.text === "left" ? definition : undefined };
+    const before = JSON.stringify(options), parsed = parseSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[1].target?.text).toBe("configured chamber");
+      expect(members[1].target?.coding).toBeUndefined();
+    }
+    expect(JSON.stringify(options)).toBe(before);
+  });
+
+  it("localizes registered Thai nominals while retaining an authored English synonym", () => {
+    const parsed = parseSig("Spray 1 puff into the left naris at bedtime.");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].target?.text).toBe("left naris");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("left naris");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("รูจมูกซ้าย");
+    }
+  });
+
+});

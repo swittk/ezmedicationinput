@@ -13,7 +13,7 @@ import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -24,6 +24,7 @@ import {
   type ParsedMedicationGuard
 } from "./constructions";
 import {
+  ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ANTE_MERIDIEM_TOKENS,
   MERIDIEM_TOKENS,
   POST_MERIDIEM_TOKENS,
@@ -63,7 +64,8 @@ import {
   NEXT_DAY_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   WORKFLOW_NOUNS,
-  WORKFLOW_EVENT_PHASE_VERBS
+  WORKFLOW_EVENT_PHASE_VERBS,
+  WORKFLOW_EVENT_PHASE_CONNECTORS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import { HpsgLexicalRule, HpsgSign } from "./signature";
@@ -76,6 +78,10 @@ export interface HpsgClauseContext {
   /** Completed lexical tokens for the same clause, before semantic annotation. */
   rawTokens?: LexToken[];
   options?: ParseOptions;
+  /** A selected regimen daughter may inherit a proved administration governor. */
+  inheritedAdministration?: true;
+  /** Selected left anatomy for a licensed coordinated lateral-site daughter. */
+  inheritedSite?: CanonicalSiteExpr;
   dateSpans: MedicationDateListMatch[];
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
@@ -93,6 +99,8 @@ export interface HpsgClauseContext {
     /** Complete administration schedules already admitted by the lexical chart.
      * Generic source-tail fallback cannot detach their internal words. */
     scheduleTokenIndices?: Set<number>;
+    /** Exact timing daughters owned by a complete, admitted unguarded schedule. */
+    ownedScheduleDaughterStarts?: Set<number>;
     /** Typed nominal signs requested before generic instruction fallback. */
     siteLookahead?: Map<number, HpsgSign[]>;
     medicationGuardScanned?: true;
@@ -198,19 +206,20 @@ export function precedingMedicationInstructionAction(context: HpsgClauseContext,
   return undefined;
 }
 
-/** The selected action licenses both the current duration and any disambiguating runtime. */
-export function selectedMethodOwnsAdministrationDuration(
+/** The selected method contributes the exact elapsed daughter it licenses. */
+export function selectedMethodDurationAt(
   context: HpsgClauseContext,
   start: number,
   relation: string,
-  definition: MedicationInstructionActionDefinition | undefined
-): boolean {
-  if (!definition?.administrationDurationIntroducers?.length) return false;
+  definition: MedicationInstructionActionDefinition | undefined,
+  recognized?: ClinicalDurationMatch
+): ClinicalDurationMatch | undefined {
+  if (!definition?.administrationDurationIntroducers?.length) return undefined;
   // An explicit onset head owns its IN/AFTER interval, including a range.
   const onset = context.tokens[start - 1];
-  if (onset && NEXT_DAY_START_LEADS.has(normalizeTokenLower(onset))) return false;
-  const duration = clinicalDurationAt(context, start + 1, true);
-  if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return false;
+  if (onset && NEXT_DAY_START_LEADS.has(normalizeTokenLower(onset))) return undefined;
+  const duration = recognized ?? clinicalDurationAt(context, start + 1, true);
+  if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return undefined;
   // An ambiguous IN interval remains onset when its next daughter supplies
   // a distinct runtime licensed by this same selected action.
   if (relation === AdviceRelation.In) {
@@ -218,16 +227,16 @@ export function selectedMethodOwnsAdministrationDuration(
     const following = context.tokens[runtimeLead];
     const next = following && normalizeTokenLower(following);
     const runtime = next && next !== relation && clinicalDurationAt(context, runtimeLead + 1, true);
-    if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
+    if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return undefined;
   }
-  return true;
+  return duration;
 }
 
-export function precedingMethodOwnsAdministrationDuration(
-  context: HpsgClauseContext, start: number, relation: string
-): boolean {
-  return selectedMethodOwnsAdministrationDuration(
-    context, start, relation, precedingMedicationInstructionAction(context, start));
+export function precedingMethodDurationAt(
+  context: HpsgClauseContext, start: number, relation: string, recognized?: ClinicalDurationMatch
+): ClinicalDurationMatch | undefined {
+  return selectedMethodDurationAt(
+    context, start, relation, precedingMedicationInstructionAction(context, start), recognized);
 }
 
 export function isClockLikeLower(lower: string): boolean {
@@ -263,6 +272,37 @@ export function tokensAvailable(
     tokens.push(token);
   }
   return tokens;
+}
+
+const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
+for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
+  const first = definition.parts[0];
+  if (!first) continue;
+  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(first);
+  if (candidates) candidates.push(definition);
+  else ADMINISTRATION_WINDOWS_BY_FIRST.set(first, [definition]);
+}
+
+/** Select the longest eligible stock window before its construction takes the tokens. */
+export function administrationWindowTemplateAt(
+  context: QuantityLexicalContext, start: number, use: "instruction" | "activity" | "offset"
+): typeof ADMINISTRATION_WINDOW_INSTRUCTIONS[number] | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(context.tokens[start]));
+  if (!candidates) return undefined;
+  const limit = context.limit ?? context.tokens.length;
+  candidate: for (const definition of candidates) {
+    if ((use !== "offset" && definition.offsetOnly) ||
+        (use !== "instruction" && (!definition.relation || !definition.activity)) ||
+        start + definition.parts.length > limit) continue;
+    for (let offset = 1; offset < definition.parts.length; offset++) {
+      const token = context.tokens[start + offset];
+      if (!token || context.state?.consumed.has(token.index) ||
+          normalizeTokenLower(token) !== definition.parts[offset]) continue candidate;
+    }
+    return definition;
+  }
+  return undefined;
 }
 
 const ACTIVITY_NOUN_PREFIXES = new Set<string>();
@@ -341,15 +381,29 @@ export function activityConceptAt(
  * Shared with opaque-source admission so a declared event does not lose its owner. */
 export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
-  const activity = activityConceptAt(context, start);
-  let end = start + (activity?.length ?? 0);
+  let activity = activityConceptAt(context, start);
+  let nounStart = start, hasEventPhase = false;
+  // A complete registered activity keeps lexical precedence. Otherwise a
+  // prefixed phase owns the existing registered or declared workflow nominal.
+  if (!activity && quantityTokenAvailable(context, start + 1) &&
+      WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(context.tokens[start])) &&
+      WORKFLOW_EVENT_PHASE_CONNECTORS.has(normalizeTokenLower(context.tokens[start + 1]))) {
+    nounStart = start + 2;
+    if (quantityTokenAvailable(context, nounStart) &&
+        EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[nounStart]))) nounStart++;
+    activity = activityConceptAt(context, nounStart);
+    hasEventPhase = true;
+  }
+  let end = nounStart + (activity?.length ?? 0);
   if (!activity) {
     while (quantityTokenAvailable(context, end) && WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[end]))) end++;
-    if (end === start) return undefined;
+    if (end === nounStart) return undefined;
   }
   const phase = quantityTokenAvailable(context, end) ? context.tokens[end] : undefined;
-  const hasEventPhase = Boolean(phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase)));
-  if (hasEventPhase) end++;
+  if (phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
+    hasEventPhase = true;
+    end++;
+  }
   return { start, activity, hasEventPhase, end };
 }
 
@@ -579,9 +633,20 @@ export function maximumCountValueIndex(
 export function occurrenceCapPeriodAt(
   context: QuantityLexicalContext,
   start: number
-): { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit } | undefined {
+): { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit; unitDenominator?: boolean } | undefined {
   const adverb = maximumTokensAvailable(context, start, 1)?.[0];
   const lower = adverb ? normalizeTokenLower(adverb) : undefined;
+  // A normalized frequency adverb can retain an explicitly authored denominator.
+  // Read its registered complete lexical identity before the cadence fallback.
+  const authored = adverb && adverb.lower !== lower
+    ? OCCURRENCE_CAP_PERIOD_PHRASES.find(definition =>
+      definition.parts.length === 1 && definition.parts[0] === adverb.lower)
+    : undefined;
+  const authoredUnit = authored && mapIntervalUnit(authored.periodUnit);
+  if (adverb && authored && authoredUnit) return {
+    tokens: [adverb], period: authored.period, periodUnit: authoredUnit,
+    ...(authored.unitDenominator ? { unitDenominator: true } : {})
+  };
   const adverbUnit = lower !== undefined ? mapFrequencyAdverb(lower) : undefined;
   if (adverb && adverbUnit) return { tokens: [adverb], period: 1, periodUnit: adverbUnit };
   for (const definition of OCCURRENCE_CAP_PERIOD_PHRASES) {
@@ -591,7 +656,8 @@ export function occurrenceCapPeriodAt(
     if (!tokens.every((candidate, offset) => offset === 0 || normalizeTokenLower(candidate) === definition.parts[offset])) continue;
     const periodUnit = mapIntervalUnit(definition.periodUnit);
     if (!periodUnit) continue;
-    return { tokens, period: definition.period, periodUnit };
+    return { tokens, period: definition.period, periodUnit,
+      ...(definition.unitDenominator ? { unitDenominator: true } : {}) };
   }
   return undefined;
 }

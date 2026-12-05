@@ -1,4 +1,5 @@
 import type { SigTranslationConfig } from "./i18n";
+import type { CanonicalBoundary } from "./canonical/course";
 
 export interface FhirCoding {
   id?: string;
@@ -1034,8 +1035,8 @@ export interface FormatOptions {
 
 export interface FormatBatchOptions extends FormatOptions {
   /**
-   * String inserted between formatted clauses. Defaults to ", " so output can
-   * be fed back into `parseSig` as a multi-clause instruction.
+   * String inserted between formatted clauses. For ordinary same-stage rows,
+   * defaults to a space between complete long sentences, otherwise ", ".
    */
   separator?: string;
 }
@@ -2102,6 +2103,8 @@ export interface CanonicalCycleDayConstraint {
 }
 
 export interface CanonicalScheduleExpr {
+  /** Exclusive event-offset daughters, lowered to ordinary native choice members. */
+  eventAlternatives?: Array<Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax">>;
   /** Required cycle-day eligibility; do not execute the independent cadence until resolved. */
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */
@@ -2229,7 +2232,9 @@ export interface CanonicalAdditionalInstructionExpr {
 /** A procedural condition reuses the existing coded argument at its leaves.
  * Boolean scope is distinct from medication administration eligibility. */
 export type CanonicalInstructionCondition =
-  | (AdviceArgument & { aspect?: "persists" | "worsens" })
+  | (AdviceArgument & { aspect?: "persists" | "worsens";
+      /** The selected predicate's live observation fields, independent of wording. */
+      measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
   | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
   | { operator: "not"; operands: [CanonicalInstructionCondition] };
 
@@ -2247,6 +2252,9 @@ export interface CanonicalInstructionRelation {
   condition?: CanonicalInstructionCondition;
   /** Temporal adjunct of the complete predicate, separate from its action. */
   conditionTiming?: AdviceArgument;
+  /** The regimen target binder proved the complete medication nominal on this
+   * conditional action. An absent/false value cannot authorize its suppression. */
+  targetBindingComplete?: boolean;
   span?: TextRange;
 }
 
@@ -2302,6 +2310,8 @@ export interface CanonicalSourceSpan extends TextRange {
   sourceExtensions?: FhirExtension[];
   text: string;
   tokenIndices?: number[];
+  /** Conjunction or disjunction selected by the originating lexical sign. */
+  coordination?: Exclude<AdministrationTargetCoordinationKind, "mixed">;
 }
 
 /** Lexical grammatical role carried from the originating typed sign.
@@ -2314,7 +2324,7 @@ export interface CanonicalEvidence {
   lexicalCategory?: CanonicalLexicalCategory;
   /** Clinical role supplied by the typed sign. For conditions, the first span
    * owns the antecedent; later spans may retain ancillary no-dose branches. */
-  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
+  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "course-boundary" | "unresolved";
   spans: CanonicalSourceSpan[];
   /** Exact schedule semantics owned by this evidence, independent of rule names. */
   scheduleFields?: CanonicalScheduleSemanticField[];
@@ -2328,6 +2338,9 @@ export interface CanonicalEvidence {
  * scope; FHIR only projects the resulting semantics. Raw/source data is kept.
  */
 export interface CanonicalClinicalAdjuncts {
+  /** Authored event boundaries selected by the administration grammar. */
+  courseStart?: CanonicalBoundary;
+  courseEnd?: CanonicalBoundary;
   /** Finite medication-free interval selected by a typed withholding head. */
   treatmentPause?: { durationDays: number; range: TextRange };
   condition?: MedicationCondition;
@@ -2336,6 +2349,9 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** Parse-only source coverage: recognized target facts do not cover an
+     * additional authored nominal remainder. Never serialized as wire state. */
+    hasUnconsumedSource?: true;
     /** A selective condition has no authored share of a common metric total. */
     allocationUnresolved?: true;
     /** A recognized guard retained on an unresolved nominal reference, never
