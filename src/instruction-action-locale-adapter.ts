@@ -149,7 +149,12 @@ function isRegisteredTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition
 ): boolean {
   const exact = resolveMedicationInstructionConcept(text);
-  if (exact) return exact === concept;
+  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept);
+}
+
+function isGovernedTemporalInstructionText(
+  text: string, concept: MedicationInstructionConceptDefinition
+): boolean {
   const source = text.trim(), boundary = source.search(/\s/u);
   if (boundary < 0) return false;
   const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
@@ -181,7 +186,8 @@ export function localizedTemporalInstruction(
     return { text: instruction.text, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  const text = time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
+  const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
+    : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
   return text ? { text, placement: "inline" } : undefined;
 }
 
@@ -767,7 +773,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "prime": {
       const object = c.theme ?? c.container;
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;
@@ -943,8 +950,9 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "prime": {
       const object = c.theme ?? c.container;
+      const time = realizeTimeArgument(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
-      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;

@@ -1481,7 +1481,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     trailingInstructionText, primaryConditions, preparationSuppliesDose
   );
-  if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) return condition
+  if (graphCanStandAlone && !preGraphInstruction && !authoredPrimary && !deferredDirections?.current) return condition
     ? appendClinicalConditionText(trailingInstructionText as string, condition, words, conditionBody)
     : trailingInstructionText as string;
   const primarySourceSentence = primaryGraphAction && !needsCurrentPrimary

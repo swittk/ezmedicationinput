@@ -3092,7 +3092,8 @@ function inlineInstructionCondition(
 ): InstructionGraphPrimaryCondition | undefined {
   const kind = frame.relation;
   if (frame.polarity !== AdvicePolarity.Negate || !kind || !relationHasGrammarFeature(kind, "conditionScope")) return undefined;
-  const arguments_ = frame.args.filter(arg => arg.role === AdviceArgumentRole.Free && arg.text.trim());
+  const arguments_ = frame.args.filter(arg =>
+    (arg.role === AdviceArgumentRole.Free || arg.role === AdviceArgumentRole.Condition) && arg.text.trim());
   if (!arguments_.length) return undefined;
   // Occurrence coverage uses current argument/edge facts before any locale
   // fragment is rendered. A custom joiner cannot decide condition ownership.
