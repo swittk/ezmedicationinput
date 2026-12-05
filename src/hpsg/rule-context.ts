@@ -13,7 +13,7 @@ import { EVENT_TIMING_TOKENS } from "../maps";
 import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
-import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
 import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
@@ -135,7 +135,7 @@ export function medicationGuardForContext(
  */
 export function isMedicationGuardMarker(context: HpsgClauseContext, start: number): boolean {
   const token = context.tokens[start];
-  if (!token || !medicationConditionLexicalFeatures(context.options?.locale).tokenCue.test(token.sourceText ?? token.original)) return false;
+  if (!token || !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input)).tokenCue.test(token.sourceText ?? token.original)) return false;
   const guard = medicationGuardForContext(context);
   return Boolean(guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd);
 }
@@ -146,7 +146,7 @@ export function startsMedicationGuard(
 ): boolean {
   const token = context.tokens[start];
   if (!token ||
-      !medicationConditionLexicalFeatures(context.options?.locale).tokenCue.test(token.sourceText ?? token.original)) {
+      !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input)).tokenCue.test(token.sourceText ?? token.original)) {
     return false;
   }
   const guard = medicationGuardForContext(context);

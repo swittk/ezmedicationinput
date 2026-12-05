@@ -26,7 +26,7 @@ import {
   resolveActionRelationSurface
 } from "../../relation-terminology";
 import { actionArgumentSpan } from "../procedural-context";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
@@ -1051,7 +1051,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
     const lower = normalizeTokenLower(lead);
     const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
-    const relation = lexical?.start === 0 && lexical.circumstantial ? AdviceRelation.If
+    const relation = lexical?.start === 0
+      ? lexical.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If
       : resolveActionRelationSurface(lower);
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
     const markerEnd = lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd;
@@ -1069,6 +1070,16 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const action = actionMatchAt(context.tokens, cursor, context.options);
       if (action && token.sourceStart > markerEnd) {
         let boundary = cursor;
+        // The registered directive prefix is an intrinsic head daughter; its
+        // tokens are not part of the preceding predicate complement.
+        for (const directive of ACTION_DIRECTIVE_PREFIXES) {
+          const first = cursor - directive.parts.length;
+          if (first > start && context.tokens[first].sourceStart >= markerEnd &&
+              directive.parts.every((part, offset) => normalizeTokenLower(context.tokens[first + offset]) === part)) {
+            boundary = first;
+            break;
+          }
+        }
         while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
           coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
         const end = context.tokens[boundary].sourceStart;

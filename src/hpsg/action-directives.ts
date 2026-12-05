@@ -1,6 +1,6 @@
 import { composedAdviceCodingDefinition, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgSign, HpsgSynsem } from "./signature";
@@ -86,17 +86,30 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     selected.set(selectedActionOrigin(action), action);
   const facts = new Map(directives.map(value => [selectedActionOrigin(value.frame), value] as const));
   const edges = coordinations.slice().sort((a, b) => (facts.get(selectedActionOrigin(a.left))?.head.start ?? a.left.span.start) - (facts.get(selectedActionOrigin(b.left))?.head.start ?? b.left.span.start));
-  const directiveScope = new Set<AdviceFrame>();
-  for (const fact of directives) if (fact.explicit && !fact.dependent &&
-      selected.get(selectedActionOrigin(fact.frame))?.polarity === AdvicePolarity.Negate)
-    directiveScope.add(selectedActionOrigin(fact.frame));
+  const directiveScope = new Map<AdviceFrame, "directive" | "without">();
+  for (const fact of directives) if (selected.get(selectedActionOrigin(fact.frame))?.polarity === AdvicePolarity.Negate) {
+    if (fact.complementRelation === AdviceRelation.Without) directiveScope.set(selectedActionOrigin(fact.frame), "without");
+    else if (fact.explicit && !fact.dependent) directiveScope.set(selectedActionOrigin(fact.frame), "directive");
+  }
   for (const edge of edges) {
     const from = selected.get(selectedActionOrigin(edge.left)), to = selected.get(selectedActionOrigin(edge.right));
     const directive = facts.get(selectedActionOrigin(edge.right));
     if (!from || !to || from.polarity !== AdvicePolarity.Negate || !directive ||
         !directiveScope.has(selectedActionOrigin(from))) continue;
+    const scope = directiveScope.get(selectedActionOrigin(from))!;
+    if (scope === "without") {
+      // A subordinate verbal form can share WITHOUT. A finite command retains
+      // its own polarity, including an independently authored material object.
+      const independent = edge.coordination === "conjunction" && to.args.some(argument =>
+        [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
+          AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
+        argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+        argument.conceptId !== "medication-administration");
+      if (directive.activityForm !== "nonfinite" &&
+          !(directive.activityForm === "dual-use" && !independent)) continue;
+    }
     if (directive.explicit) {
-      if (to.polarity === AdvicePolarity.Negate) directiveScope.add(selectedActionOrigin(to));
+      if (to.polarity === AdvicePolarity.Negate) directiveScope.set(selectedActionOrigin(to), scope);
       continue;
     }
     // A bare comma can separate a complete independently governed command.
@@ -105,7 +118,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
         [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance, AdviceArgumentRole.Material].indexOf(argument.role) >= 0 &&
         !isMedicationDosageFormConcept(argument.conceptId) &&
         (!argument.relation || relationHasSemanticClass(argument.relation, "accompaniment")))) continue;
-    directiveScope.add(selectedActionOrigin(to));
+    directiveScope.set(selectedActionOrigin(to), scope);
     if (to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared" || !to.modality && from.modality)
       selected.set(selectedActionOrigin(to), preserveSelectedActionOrigin(to, { ...to,
         polarity: AdvicePolarity.Negate, polaritySource: "shared", force: AdviceForce.Warning,
@@ -175,8 +188,15 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       .map(argument => !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
         (relationHasSemanticClass(to.relation, "temporal") || argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(to.relation, "timeComplement"))
         ? { ...argument, relation: to.relation } : argument);
-    if (!qualification.length || from.args.some(argument => actual(argument) && temporalArgument(argument, from))) continue;
-    selected.set(selectedActionOrigin(from), preserveSelectedActionOrigin(from, { ...from, args: [...from.args, ...qualification] }));
+    const origin = selectedActionOrigin(from);
+    const ownTemporal = from.args.some(argument => actual(argument) && temporalArgument(argument, from) &&
+      argument.span!.start >= origin.span.start && argument.span!.end <= origin.span.end);
+    if (!qualification.length || ownTemporal) continue;
+    const missing = qualification.filter(argument => !from.args.some(existing => existing.role === argument.role &&
+      existing.span?.start === argument.span?.start && existing.span?.end === argument.span?.end &&
+      existing.relation === argument.relation));
+    if (!missing.length) continue;
+    selected.set(selectedActionOrigin(from), preserveSelectedActionOrigin(from, { ...from, args: [...from.args, ...missing] }));
     changed = true;
   }
   let instructions = synsem.valence.instructions;

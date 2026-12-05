@@ -1047,10 +1047,11 @@ describe("calendar date interpretation", () => {
       expect(sign.synsem.head.schedule?.calendarEvents).toBeUndefined();
       expect(sign.synsem.valence.patientInstruction).toBeUndefined();
       const expectedStart = item.input.indexOf(item.ownedSpan);
-      expect(sign.synsem.head.schedule?.sourceRanges).toEqual([{
-        start: expectedStart,
-        end: expectedStart + item.ownedSpan.length
-      }]);
+      const dateSource = { start: expectedStart, end: expectedStart + item.ownedSpan.length };
+      // Schedule source ranges also retain the independently selected cadence.
+      // The complete date constituent alone owns every overlapping date token.
+      expect(sign.synsem.head.schedule?.sourceRanges?.filter(range =>
+        range.start < dateSource.end && dateSource.start < range.end)).toEqual([dateSource]);
       const evidence = sign.evidence.find((value) => value.rule === "hpsg.lex.schedule.openEndedDate");
       expect(evidence).toBeDefined();
       const ownedTokens = tokens.filter((token) => evidence?.tokenIndices.some(index => index === token.index));
@@ -1084,7 +1085,7 @@ describe("calendar date interpretation", () => {
     }
   });
 
-  it("preserves conflicting date facts and keeps the continuation marker editable", () => {
+  it("preserves conflicting date facts and retains the continuation marker as opaque source", () => {
     const input = "take 1 tab daily from 2026-09-20 on 2026-09-28 onwards";
     const state = parseClauseState(input, {
       locale: "en-GB",
@@ -1100,9 +1101,11 @@ describe("calendar date interpretation", () => {
       scheduleFields: ["calendarEvents"],
       spans: [expect.objectContaining({ text: "on 2026-09-28" })]
     }));
-    expect(clause.leftovers).toContainEqual(expect.objectContaining({
-      text: "onwards"
-    }));
+    expect(clause.schedule?.openEndedStart).toBeUndefined();
+    expect(clause.additionalInstructions).toContainEqual(expect.objectContaining({ text: "onwards" }));
+    expect(clause.instructionGraph?.opaqueSpans).toContainEqual({
+      start: input.indexOf("onwards"), end: input.length, text: "onwards"
+    });
     expect(clause.rawText).toBe(input);
   });
 

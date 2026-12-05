@@ -40,6 +40,16 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
     sameEndpoint(item.from, relation.from) && sameEndpoint(item.to, relation.to));
   if (index < 0) result.push(relation);
   else if (result[index].implicit && !relation.implicit) result[index] = relation;
+  else return;
+  // A graph edge set has one source order regardless of binary association.
+  // Every selected edge and endpoint remains part of the typed meaning.
+  result.sort((left, right) => left.sourceRange.start - right.sourceRange.start ||
+    left.sourceRange.end - right.sourceRange.end ||
+    left.from.sourceRange.start - right.from.sourceRange.start ||
+    left.from.sourceRange.end - right.from.sourceRange.end ||
+    left.to.sourceRange.start - right.to.sourceRange.start ||
+    left.to.sourceRange.end - right.to.sourceRange.end ||
+    (left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0));
 }
 
 function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boolean {

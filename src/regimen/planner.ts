@@ -513,6 +513,7 @@ class EvidenceContext {
       siteCoordinations,
       // Conditions are typed action/clinical-adjunct relations, never
       // inferred from HPSG lexical production names.
+      selectedConditions: state.selectedInstructionConditions,
       conditionStarts: [
         ...(state.selectedInstructionConditions ?? []).map(condition => condition.sourceStart + start),
         ...(c.instructionGraph?.relations ?? []).filter(relation =>
@@ -1159,7 +1160,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // condition and its source ranges still have to prove the fronted scope.
   const hasFrontedGuardLead = (from: number, to: number): boolean => {
     const source = input.slice(from, to);
-    const lead = medicationGuardLeadLexeme(source, false, guardLexicon);
+    const lead = medicationGuardLeadLexeme(source, true, guardLexicon);
     return Boolean(lead && /^[\s,]*$/u.test(source.slice(0, lead.start)));
   };
   const hasFrontedCondition = (full: ProbeSummary, comma: number): boolean => {
@@ -1298,6 +1299,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       });
     }
     const owner = owners.owner(site.start);
+    if (!owner && (site.kind === 'sequence' || site.kind === 'adjacent-dose') &&
+        hasFrontedGuardLead(start, site.start)) {
+      const full = evidence.probe(start, probeEnd(site.rightIndex, true));
+      const selected = full.selectedConditions?.some(condition =>
+        condition.sourceEnd <= condition.targetStart &&
+        full.start + condition.sourceStart <= site.start && site.end <= full.start + condition.targetEnd);
+      if (selected) proposals.push(keep('regimen.selected-condition-daughters', 850,
+        'whole.closed-condition-and-target', true));
+    }
     const withholdingBranch = withholdingBranches?.get(tokens[site.rightIndex]?.sourceStart ?? site.start);
     if (withholdingBranch && (site.kind === 'punctuation' || site.kind === 'adjacent-dose')) {
       const left = evidence.probe(start, site.start);

@@ -363,6 +363,20 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
             cont: { clauseKind: "administration" } }, score: 12 + members.length }));
       }
     }
+    const resultArgument = durationOwner?.frame.args.find(argument => argument.role === AdviceArgumentRole.Result &&
+      argument.span && argument.relation &&
+      resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation &&
+      context.tokens[frameStart + 1]?.sourceStart === argument.span.start);
+    if (resultArgument?.span) {
+      const members = context.tokens.filter(token => startToken.sourceStart <= token.sourceStart &&
+        token.sourceEnd <= resultArgument.span!.end);
+      if (members.length > 1 && members[members.length - 1].sourceEnd === resultArgument.span.end &&
+          members.every(token => !context.state.consumed.has(token.index))) signs.push(lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.action.resultComplement", lexicalCategory: "instruction", tokens: members,
+        synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] }, cont: { clauseKind: "administration" } },
+        score: 12 + members.length
+      }));
+    }
     for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
       const frame = selectedFrames[frameIndex];
       if (frame.span.start !== startToken.sourceStart) continue;
@@ -563,7 +577,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
             instructionWithholding: withholdingDaughters,
             ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
               ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
-              : { patientInstruction: { text } })
+              : {})
           },
           cont: { clauseKind: "administration" }
         },
@@ -759,7 +773,12 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         valence: {
           instructionActions: frames.filter(frame =>
             bodyTokens.some(token => token.sourceStart === frame.span.start)),
-          patientInstruction: { text }
+          // Complete selected frames own their prose. Only source not covered
+          // by an actual action daughter remains an opaque instruction.
+          ...(bodyTokens.every(token => frames.some(frame =>
+            bodyTokens.some(member => member.sourceStart === frame.span.start) &&
+            frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end))
+            ? {} : { patientInstruction: { text } })
         },
         cont: { clauseKind: "administration" }
       },
@@ -1257,6 +1276,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
+    // A separator and an actual lexical head are distinct chart daughters.
+    // Generic prose cannot consume their coordinator with the following head.
+    if (consumed.length && sequenceLead && actionMatchAt(context.tokens, cursor, context.options)) return [];
     // An explicit sequence marker and a complete measured daughter compose in
     // the chart; generic prose cannot claim that same closed dose constituent.
     if (sequenceLead && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequenceLead)) &&

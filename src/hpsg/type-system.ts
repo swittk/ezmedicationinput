@@ -483,7 +483,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     OWNER: { valueType: "selected-action-feature" }, ADMINISTRATION: { valueType: "selected-action-feature" },
     ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" },
-    EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" },
+    EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" }, FORM: { valueType: "string" },
     IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" },
     COORDINATE: { valueType: "selected-action-feature" }, COORDINATION: { valueType: "string" }
   } },

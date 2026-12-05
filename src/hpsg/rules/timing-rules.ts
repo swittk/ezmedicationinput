@@ -1829,6 +1829,28 @@ export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** A maximum head selects its quantity and duration in the chart. */
+export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {
+    const maximum = maximumCountLeadAt(context, start);
+    if (!maximum || maximum.headStart !== start) return [];
+    const tokens = context.tokens.slice(start, maximumCountValueIndex(context, maximum));
+    return [lexicalSign({
+      type: "instruction-sign", rule: "hpsg.lex.maximum-bound-head", tokens,
+      // The governor is recognized, but its bound interpretation remains
+      // unresolved. Actual quantity/duration daughters keep their own coverage.
+      consumedTokenIndices: [],
+      synsem: {
+        head: {},
+        valence: { maximumBound: { sourceRange: {
+          start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd
+        } } },
+        cont: {}
+      }
+    })];
+  });
+}
+
 function authoredMaximumConstraint(
   context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
   unresolvedMaximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum"]
@@ -2214,7 +2236,8 @@ export function durationNominalAt(
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
-  if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number) return undefined;
+  if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number &&
+      valueToken.kind !== LexKind.NumberRange) return undefined;
   cursor = following?.range ? following.tokenEnd - 1 : (ranged?.numericIndex ?? cursor) + 1;
   const trailingModifier = tokens[cursor];
   const hasTrailingModifier = headed && trailingModifier &&

@@ -149,7 +149,13 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
     traits.add("adjunct");
     traits.add("clinical-adjunct");
   }
-  if (sign.synsem.valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
+  // Procedure composition is licensed by a complete selected action, not by
+  // an optional duplicate of its source in the patient-instruction field.
+  const completeAction = sign.consumedTokenIndices.length === sign.span.end - sign.span.start &&
+    sign.synsem.valence.instructionActions?.some(frame =>
+      sign.tokens[0]?.sourceStart <= frame.span.start &&
+      frame.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd);
+  if (completeAction || sign.synsem.valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
     traits.add("procedure");
   }
   if (sign.synsem.valence.instructionActions?.length || sign.synsem.head.dose ||
@@ -941,12 +947,23 @@ function guardPredicateConstituent(
       }
     }
     const guard = medicationConditionAtomLexeme(text, context.lexicon);
+    // A measurement atom owns one nominal variable and comparator. Another
+    // conditional head cannot become part of that variable; coordinated
+    // repeated heads have already composed with their own predicate above.
+    if (guard.expression?.kind === "predicate" && guard.expression.value.kind === "measurement" &&
+        medicationGuardLeadLexeme(text, true, context.lexicon)) return undefined;
     if (context.proceduralList && guard.expression?.kind === "predicate" &&
         (guard.expression.value.kind === "state" || guard.expression.value.kind === "text")) {
       const instruction = selected ?? selectInstructionCondition(text, context.options,
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
     }
+    // An opaque predicate is one lexical atom. A clause delimiter belongs to
+    // a selected coordination or condition/target mother, never inside that
+    // atom merely because a later delimiter offers a longer candidate.
+    if (context.proceduralList && !guard.licensesBareIf &&
+        guard.expression?.kind === "predicate" && !guard.expression.instruction &&
+        members.some(token => /^[,;:]$/u.test(token.original))) return undefined;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
@@ -1298,9 +1315,11 @@ export function instructionConditionDaughter(
     proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
-  return expression ? { sign, predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
-    clinicalCondition: guardPredicateValue(expression),
-    ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(guardPredicateValue(expression))
+  const clinicalCondition = expression && guardPredicateValue(expression, context);
+  return expression && clinicalCondition ? { sign,
+    predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
+    clinicalCondition,
+    ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(clinicalCondition)
       ? { clinicalGuard: true as const } : {}),
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }

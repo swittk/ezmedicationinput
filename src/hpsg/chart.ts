@@ -105,6 +105,23 @@ function countSynsemFeatures(sign: HpsgSign): number {
   return count;
 }
 
+/** Prefer the completed Activity/action dependency over an independent timing
+ * reading of that exact occurrence. Other event readings remain admissible
+ * when no selected action daughter closes the same source and relation. */
+function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
+  const scopes = sign.synsem.cont.scopedAdministrations;
+  const events = other.synsem.cont.eventSelections;
+  if (!scopes?.length || !events?.length) return false;
+  return scopes.some(scope => {
+    const condition = scope.condition;
+    if (condition.predicateTiming?.role !== "activity" || !condition.frames.length) return false;
+    return events.some(event => !event.condition && event.representation === "schedule" &&
+      event.source.start === condition.sourceStart && event.source.end === condition.sourceEnd &&
+      event.daughters.length === 1 && event.daughters[0].nominal.temporalActivity &&
+      event.daughters[0].relation === condition.relation);
+  });
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number
 ): boolean {
@@ -129,6 +146,9 @@ function isBetterSign(
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
   }
+  const candidateClosesEvent = completesCompetingActivity(candidate, best);
+  const bestClosesEvent = completesCompetingActivity(best, candidate);
+  if (candidateClosesEvent !== bestClosesEvent) return candidateClosesEvent;
   // Equal-span constructions that retain typed clinical ownership are more
   // specific than decompositions that cover the same tokens generically.
   const candidateOwnedSource = ownedSource(candidate);
@@ -207,7 +227,8 @@ function isBetterDerivation(candidate: HpsgSign, existing: HpsgSign): boolean {
 }
 
 interface ChartEntry {
-  sign: HpsgSign;
+  /** Replaced entries remain lightweight index tombstones, without retaining a feature DAG. */
+  sign?: HpsgSign;
   slot: number;
   agendaIndex: number;
   leftVisitedUntil: number;
@@ -272,12 +293,13 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // Only equal typed meanings can replace one another, including in
       // indexed cells where different meanings may have the same hash.
       for (let index = 0; index < bucket.length; index++) {
-        const existing = bucket[index];
-        if (!equalStructuredValues(existing.sign.synsem, sign.synsem)) continue;
-        if (!isBetterDerivation(sign, existing.sign)) return;
+        const existing = bucket[index], existingSign = existing.sign;
+        if (!existingSign || !equalStructuredValues(existingSign.synsem, sign.synsem)) continue;
+        if (!isBetterDerivation(sign, existingSign)) return;
         slot = existing.slot;
         replacement = index;
         existing.slot = -1;
+        existing.sign = undefined;
         break;
       }
     }
@@ -298,7 +320,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       if (flat && bucket.length === 8) {
         const byMeaning = new Map<number, ChartEntry[]>();
         for (const member of bucket) {
-          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem, meaningHashes), member);
+          addToIndex(byMeaning, hashStructuredValue(member.sign!.synsem, meaningHashes), member);
         }
         cells.set(key, byMeaning);
       }
@@ -312,12 +334,17 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     for (const rule of grammar.lexicalRules) {
       for (const sign of rule.match(context, index)) {
         enqueue(sign);
-        if (lexicalCoverage) for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
+        const syntax = sign.synsem.cont.eventSyntax;
+        const opaqueCandidate = syntax?.kind === "modifier" ||
+          syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
+        if (lexicalCoverage && !opaqueCandidate)
+          for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
       }
     }
   }
-  // This index records only absent lexical daughters, without interpreting their
-  // source. A partial construction retains those tokens as unconsumed evidence.
+  // A possible opaque nominal/modifier has no selected governor yet and does
+  // not close its source. The partial construction may retain that source as
+  // unconsumed evidence; any concrete lexical daughter still prevents a gap.
   if (lexicalCoverage) for (let index = 0; index < limit;) {
     if (lexicalCoverage[index]) { index++; continue; }
     const start = index;
@@ -340,26 +367,26 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   };
 
   while (agendaCursor < agenda.length && agendaCursor < maxAgendaItems) {
-    const current = agenda[agendaCursor++];
-    if (current.slot < 0) continue;
+    const current = agenda[agendaCursor++], currentSign = current.sign;
+    if (current.slot < 0 || !currentSign) continue;
 
     // A selected head requests an exact daughter span once. Later daughters
     // satisfy the indexed request; earlier daughters are already in the chart.
     // All licensed mothers re-enter this same agenda and compete normally.
-    const requests = requestedDaughters.get(current.sign.span.start);
+    const requests = requestedDaughters.get(currentSign.span.start);
     if (requests) for (const request of requests) {
-      if (request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
-          request.end === current.sign.span.end)
-        combineRule(request.rule, request.owner.sign, current.sign);
+      if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
+          request.end === currentSign.span.end)
+        combineRule(request.rule, request.owner.sign, currentSign);
     }
     for (const rule of selectedRules) {
-      if (!typeMatches(current.sign.type, rule.left)) continue;
-      for (const span of rule.selectedDaughters!(context, current.sign)) {
+      if (!typeMatches(currentSign.type, rule.left)) continue;
+      for (const span of rule.selectedDaughters!(context, currentSign)) {
         const earlier = byStart.get(span.start);
         if (earlier) for (const daughter of earlier) {
-          if (daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
+          if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
               daughter.sign.span.end === span.end)
-            combineRule(rule, current.sign, daughter.sign);
+            combineRule(rule, currentSign, daughter.sign);
         }
         const request = { owner: current, rule, end: span.end };
         const bucket = requestedDaughters.get(span.start);
@@ -372,38 +399,38 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // Earlier entries could only visit neighbors already queued when their
     // direction began. New or replacement derivations still get their turn.
     current.leftVisitedUntil = agenda.length;
-    const left = byEnd.get(current.sign.span.start);
+    const left = byEnd.get(currentSign.span.start);
     if (left) {
       for (let index = 0, count = left.length; index < count; index++) {
         const neighbor = left[index];
-        if (neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
-          combinePair(neighbor.sign, current.sign, adjacentRules);
+        if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
+          combinePair(neighbor.sign, currentSign, adjacentRules);
       }
     }
 
-    const priorBoundary = beforeUnparsed.get(current.sign.span.start);
+    const priorBoundary = beforeUnparsed.get(currentSign.span.start);
     const prior = priorBoundary === undefined ? undefined : byEnd.get(priorBoundary);
     if (prior) for (let index = 0, count = prior.length; index < count; index++) {
       const neighbor = prior[index];
-      if (neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
-        combinePair(neighbor.sign, current.sign, partialRules);
+      if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
+        combinePair(neighbor.sign, currentSign, partialRules);
     }
 
     current.rightVisitedUntil = agenda.length;
-    const right = byStart.get(current.sign.span.end);
+    const right = byStart.get(currentSign.span.end);
     if (right) {
       for (let index = 0, count = right.length; index < count; index++) {
         const neighbor = right[index];
-        if (neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
-          combinePair(current.sign, neighbor.sign, adjacentRules);
+        if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
+          combinePair(currentSign, neighbor.sign, adjacentRules);
       }
     }
-    const followingBoundary = nextAfterUnparsed.get(current.sign.span.end);
+    const followingBoundary = nextAfterUnparsed.get(currentSign.span.end);
     const following = followingBoundary === undefined ? undefined : byStart.get(followingBoundary);
     if (following) for (let index = 0, count = following.length; index < count; index++) {
       const neighbor = following[index];
-      if (neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
-        combinePair(current.sign, neighbor.sign, partialRules);
+      if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
+        combinePair(currentSign, neighbor.sign, partialRules);
     }
   }
 

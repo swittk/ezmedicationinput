@@ -1230,7 +1230,9 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
       conditionTargetIsAdministration(target, condition.frames)) {
     if (predicateDaughter.alternative && conditionSign.synsem.head.dose && target.head.dose) return undefined;
-    const range = { start: condition.sourceStart, end: condition.sourceEnd };
+    // Eligibility retains the intrinsic predicate extent. The closed advice
+    // relation separately owns an actually selected consequent delimiter.
+    const range = { start: predicateDaughter.sourceStart, end: predicateDaughter.sourceEnd };
     const adjunct: HpsgClinicalAdjunctFeature = {
       condition: predicateDaughter.clinicalCondition,
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
@@ -1481,10 +1483,15 @@ function withholdingCalendarDaughters(
     const first = tokens[0], last = tokens[tokens.length - 1];
     const span = { start: first.sourceStart, end: last.sourceEnd };
     const text = context.sourceText?.(span.start, span.end) ?? tokens.map(token => token.original).join(" ");
-    const argument = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text, span };
+    const existing = action.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+      argument.span.start < span.end && span.start < argument.span.end);
+    // A partial weekday cannot discharge a longer authored Time complement.
+    // The complete selected calendar reuses that exact argument identity.
+    if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
+    const argument = existing[0] ?? { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text, span };
     const source = { start: Math.min(action.span.start, span.start), end: Math.max(action.span.end, span.end) };
     const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member.frame.predicate,
-      args: [...action.args, argument], span: source,
+      args: existing.length ? action.args : [...action.args, argument], span: source,
       sourceText: context.sourceText?.(source.start, source.end) ??
         (span.start < action.span.start ? text + " " + action.sourceText : action.sourceText + " " + text) });
     const replace = (value: AdviceFrame) => selectedActionOrigin(value) === selectedActionOrigin(frame) ? frame : value;
@@ -1643,12 +1650,17 @@ export function unifySynsem(
     scopeScheduleConstraints(scopeDirectEventSchedule(scopeClockSchedule(schedule, clocks), eventAnchors), constraints);
   let leftSchedule = scopedSchedule(leftDurationSchedule);
   let rightSchedule = scopedSchedule(rightDurationSchedule);
+  const selectedDurationKind = (source: HpsgScheduleFeature | undefined, selected: HpsgScheduleFeature | undefined) =>
+    source?.administrationOffsetMinutes !== undefined && selected?.administrationOffsetMinutes === undefined
+      ? "relative-interval" : "duration";
   if (leftDurationSchedule !== left.head.schedule && leftTemporal)
     leftTemporal = { ...leftTemporal, durations: leftTemporal.durations?.map(value =>
-      value.kind === "duration" ? { ...value, selectedScope: "administration" as const } : value) };
+      value.kind === selectedDurationKind(left.head.schedule, leftDurationSchedule)
+        ? { ...value, selectedScope: "administration" as const } : value) };
   if (rightDurationSchedule !== right.head.schedule && rightTemporal)
     rightTemporal = { ...rightTemporal, durations: rightTemporal.durations?.map(value =>
-      value.kind === "duration" ? { ...value, selectedScope: "administration" as const } : value) };
+      value.kind === selectedDurationKind(right.head.schedule, rightDurationSchedule)
+        ? { ...value, selectedScope: "administration" as const } : value) };
   // The actual consuming head owns local Immediate before incompatible
   // occurrence slots unify with the opposing selected trigger daughter.
   const preparedPrn = Boolean(left.valence.prn?.enabled || right.valence.prn?.enabled);
@@ -1667,6 +1679,27 @@ export function unifySynsem(
       instructionActions, dose, left.cont.eventSelections);
   let schedule = eventRefinement?.schedule ?? mergeSchedule(leftSchedule, rightSchedule);
   if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
+  // The selected method, scalar Amount and elapsed daughter form one quantity
+  // here. An intervening route does not remove their dimensional relation.
+  const selectedRuntime = leftDurationSchedule !== left.head.schedule ||
+    rightDurationSchedule !== right.head.schedule;
+  if (selectedRuntime && dose?.value !== undefined && dose.unit &&
+      !dose.clinicalQuantity && dose.divisionCount === undefined &&
+      schedule?.administrationDuration !== undefined && schedule.administrationDurationUnit &&
+      schedule.administrationDurationMax === undefined && !schedule.administrationDurationRange) {
+    const dimension = getUnitCategory(dose.unit);
+    if (dimension === "volume" || dimension === "mass" && route?.code === RouteCode["Intravenous route"]) {
+      const numerator = { value: dose.value, unit: dose.unit,
+        ...(dose.comparator ? { comparator: dose.comparator } : {}) };
+      const duration = { value: schedule.administrationDuration, unit: schedule.administrationDurationUnit,
+        ...(schedule.administrationDurationComparator ? { comparator: schedule.administrationDurationComparator } : {}) };
+      dose = { ...dose, clinicalQuantity: {
+        representation: "dose-with-rate-ratio", status: "resolved",
+        numerator: { ...numerator, dimension }, denominators: [{ ...duration, dimension: "time" }],
+        projectedDose: numerator, administrationDuration: duration
+      } };
+    }
+  }
   if (eventRefinement) {
     instructionActions = eventRefinement.actions;
     const selectedAnchor = eventRefinement.anchor;
@@ -1802,12 +1835,28 @@ export function unifySynsem(
   const selectedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
   if (selectedWithholding?.length) instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>
     selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
-  const coordinationMarker = mergeCoordinationMarker(
+  let coordinationMarker = mergeCoordinationMarker(
     left.cont.coordinationMarker,
     right.cont.coordinationMarker
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
+  const calendarJoin = coordinationMarker?.sourceRange;
+  const leftDays = left.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
+  const rightDays = right.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
+  // The connective closes only between its actual weekday daughters. An
+  // internal marker from one larger daughter cannot coordinate an outer head.
+  if (calendarJoin && coordinationMarker?.coordination === "conjunction" && leftDays?.length && rightDays?.length &&
+      leftDays.every(value => value.sourceRange.end <= calendarJoin.start) &&
+      rightDays.every(value => calendarJoin.end <= value.sourceRange.start)) {
+    const owner = leftDays[0].owner, scope = leftDays[0].selectedScope;
+    // A coordinated calendar is one complement. Its selected daughters cannot
+    // split between an already governed procedure and an unbound schedule.
+    if ([...leftDays, ...rightDays].some(value => value.selectedScope !== scope ||
+        (value.owner ? selectedActionOrigin(value.owner) : undefined) !==
+          (owner ? selectedActionOrigin(owner) : undefined))) return undefined;
+    coordinationMarker = undefined;
+  }
   const siteRelativeMarker = left.cont.siteRelativeMarker || right.cont.siteRelativeMarker
     ? mergeStructuredFeature(left.cont.siteRelativeMarker, right.cont.siteRelativeMarker)
     : undefined;
@@ -2377,8 +2426,23 @@ export function combineSigns(
   context: HpsgUnificationContext,
   rule: string
 ): HpsgSign | undefined {
+  // An open maximum can only be closed by its quantity-duration construction.
+  if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
+  // An actual independent head cannot close another head's pending nominal.
+  // Each selected lexical valence must be contained by its own daughter before
+  // those daughters form a procedure sequence or another headed construction.
+  const selectedHeads = (sign: HpsgSign) => sign.synsem.valence.instructionDirectives?.filter(head =>
+    sign.tokens.some(token => token.sourceStart === head.head.start) &&
+    sign.tokens.some(token => token.sourceEnd === head.head.end)) ?? [];
+  const leftActualHeads = selectedHeads(left), rightActualHeads = selectedHeads(right);
+  if (leftActualHeads.some(a => rightActualHeads.some(b => selectedActionOrigin(a.frame) !== selectedActionOrigin(b.frame)))) {
+    const closed = (sign: HpsgSign, heads: typeof leftActualHeads) => heads.every(head => head.frame.args.every(argument =>
+      !argument.span || sign.tokens[0]?.sourceStart <= argument.span.start &&
+      argument.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd));
+    if (!closed(left, leftActualHeads) || !closed(right, rightActualHeads)) return undefined;
+  }
   for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
     const prn = prnSign.synsem.valence.prn;
     if (!prn?.conditional || !prn.sourceRange) continue;
@@ -2411,10 +2475,21 @@ export function combineSigns(
   const preparation = preparationUseDaughters(left, right, directives?.left ?? refinement.left, directives?.right ?? refinement.right);
   const treatment = bindTreatmentSiteDaughters(left, right,
     preparation?.left ?? directives?.left ?? refinement.left, preparation?.right ?? directives?.right ?? refinement.right);
-  const eventHead = selectedConstruction.construction.operation === "unify" && selectedConstruction.construction.headSide
-    ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide,
-      treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
-      treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right) : undefined;
+  const eventLeft = treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left;
+  const eventRight = treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right;
+  const eventHead = selectedConstruction.construction.operation === "unify"
+    ? selectedConstruction.construction.headSide
+      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight)
+      : eventHeadDaughters(left, right, "left", eventLeft, eventRight) ??
+        eventHeadDaughters(left, right, "right", eventLeft, eventRight)
+    : undefined;
+  // A nested action is a complete event complement, but its relation still
+  // requires the actual outer head. A following unrelated command cannot
+  // close that adjunct merely by concatenating their selected constituents.
+  if (selectedConstruction.construction.operation === "unify" && !eventHead &&
+      selectedConstruction.construction.kind === "head-adjunct" &&
+      [eventLeft, eventRight].some(daughter => daughter.cont.eventSelections?.some(event =>
+        !event.owner && event.daughters.some(part => part.nominal.action)))) return undefined;
   const actionEvent = selectedConstruction.construction.operation === "unify"
     ? selectedActionEventDaughters(
       eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,

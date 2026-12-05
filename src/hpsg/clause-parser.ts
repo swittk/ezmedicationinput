@@ -11,7 +11,7 @@ import { parseHpsgChart } from "./chart";
 import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
-import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
+import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns } from "./unification";
 import {
@@ -28,6 +28,7 @@ import {
   alternateEventCadenceRule,
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
+  maximumBoundHeadRule,
   multiplicativeDoseFrequencyRule,
   separatedIntervalRule,
   singleOccurrencePhraseRule,
@@ -74,7 +75,7 @@ import { resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeat
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import { AdviceArgumentRole, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule } from "./rules/action-nominal-rules";
 
 function withLexicalArguments(
@@ -183,6 +184,7 @@ const LEXICAL_RULES = [
   productLexicalRule(),
   clinicalQuantityLexicalRule(),
   maximumDosePerPeriodRule(),
+  maximumBoundHeadRule(),
   multiplicativeDoseFrequencyRule(),
   perTargetCountDoseRule(),
   doseLexicalRule(),
@@ -307,7 +309,7 @@ function hasClinicalAdjunctAnalysis(sign: HpsgSign): boolean {
 
 
 function hasOpenConstituentValence(sign: HpsgSign): boolean {
-  return hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionSiteEllipsis ||
+  return hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.maximumBound || sign.synsem.valence.instructionSiteEllipsis ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 
@@ -399,7 +401,9 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
         daughter.consumedTokenIndices.some(index => owner.consumedTokenIndices.indexOf(index) >= 0))
       return undefined;
     const { head, valence, cont, nonlocal } = daughter.synsem;
-    if (!head.schedule || head.schedule.attachmentClass !== "administration" ||
+    const unscopedCalendar = valence.temporal?.constraints?.length &&
+      valence.temporal.constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
+    if (!head.schedule || head.schedule.attachmentClass !== "administration" && !unscopedCalendar ||
         head.method || head.route || head.dose || valence.site || valence.prn ||
         valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
         valence.temporal?.doseRanges?.length ||
@@ -471,11 +475,62 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 };
 
 
+/**
+ * An authored maximum selects an actual Quantity plus a FOR Duration daughter.
+ * Retain the bound wording without turning its quantity into an administration
+ * dose, its duration into a course, or either daughter into an inferred rate.
+ */
+const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.cx.maximum-bound",
+  combine(context, left, right) {
+    const maximum = left.synsem.valence.maximumBound;
+    const { head, valence } = right.synsem;
+    const quantities = valence.temporal?.doseRanges;
+    const durations = valence.temporal?.durations;
+    if (!maximum || left.span.end !== right.span.start || !head.dose?.unit ||
+        quantities?.length !== 1 || durations?.length !== 1 ||
+        head.method || head.route || valence.site || valence.prn ||
+        head.dose.clinicalQuantity && head.dose.clinicalQuantity.representation !== "dose" ||
+        valence.instructions?.length || valence.instructionActions?.length) return undefined;
+    const quantity = quantities[0];
+    const duration = durations[0];
+    const first = right.tokens[0];
+    const last = right.tokens[right.tokens.length - 1];
+    if (duration.kind !== "duration" || duration.relation !== AdviceRelation.For ||
+        quantity.start !== first.sourceStart || duration.sourceRange.end !== last.sourceEnd ||
+        quantity.end > duration.sourceRange.start ||
+        context.state.input.slice(quantity.end, duration.sourceRange.start).trim()) return undefined;
+    const sourceRange = { start: maximum.sourceRange.start, end: duration.sourceRange.end };
+    const synsem: HpsgSynsem = {
+      head: { schedule: { attachmentClass: "administration", sourceRanges: [sourceRange] } },
+      valence: { instructions: [{
+        text: context.state.input.slice(sourceRange.start, sourceRange.end),
+        attachment: "administration"
+      }] },
+      cont: { clauseKind: "administration" }
+    };
+    const type = "head-complement-phrase";
+    const fs = combineSignFeatureStructures(left.fs, right.fs, type, "left", synsem);
+    if (!fs) return undefined;
+    const tokens = [...left.tokens, ...right.tokens];
+    const consumedTokenIndices = [...left.consumedTokenIndices, ...right.consumedTokenIndices];
+    return {
+      type, synsem, fs, tokens,
+      span: { start: left.span.start, end: right.span.end },
+      construction: { kind: "head-complement", operation: "unify", headSide: "left",
+        leftType: left.type, rightType: right.type },
+      consumedTokenIndices,
+      evidence: [...left.evidence, ...right.evidence, { rule: this.id, tokenIndices: tokens.map(token => token.index) }],
+      score: left.score + right.score + 1
+    };
+  }
+};
+
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
   combine: (context, left, right) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
-}, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
+}, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...BOUND_LEXICAL_RULES],

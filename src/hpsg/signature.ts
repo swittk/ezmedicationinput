@@ -296,6 +296,9 @@ export interface HpsgInstructionDirective {
   explicit?: true;
   /** This lexical prefix requires an already established coordinated directive. */
   dependent?: true;
+  /** Intrinsic registered verbal form; its scope is selected by a mother. */
+  activityForm?: "nonfinite" | "dual-use";
+  complementRelation?: import("../types").AdviceRelation.Without;
   requiredPolarity?: import("../types").AdvicePolarity;
 }
 
@@ -677,6 +680,8 @@ export interface HpsgSynsem {
     nominalArgument?: AdviceArgument;
     /** The selected opaque head waits for its own complete authored qualifier. */
     opaqueInstruction?: { sourceRange: TextRange; instruction: HpsgInstructionFeature };
+    /** A maximum head awaiting its actual measured quantity and duration daughter. */
+    maximumBound?: { sourceRange: TextRange };
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
     instructionActions?: AdviceFrame[];
     instructionDirectives?: readonly HpsgInstructionDirective[];
@@ -1017,6 +1022,7 @@ export interface ProbeSummary extends Range {
   prn: boolean;
   clocks: readonly string[];
   conditionStarts: readonly number[];
+  selectedConditions?: ParserState["selectedInstructionConditions"];
   targets: readonly string[];
   hasTargets: boolean;
   siteCoordinations: Array<Range & {

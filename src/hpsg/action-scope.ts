@@ -299,9 +299,13 @@ export function scopeSelectedRoute(
   const activity = selectedActionScope(route.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Activity);
   const activityOwns = activity.argument?.span && activity.argument.span.start <= route.sourceRange.start &&
     route.sourceRange.end <= activity.argument.span.end;
+  const nominal = selectedActionScope(route.sourceRange, actions, dose, method);
+  const nominalOwns = nominal.argument?.span && nominal.argument.span.start <= route.sourceRange.start &&
+    route.sourceRange.end <= nominal.argument.span.end;
   const attachmentClass = activityOwns ? activity.attachmentClass :
     overlaps(method?.sourceRange) ? method?.headClass :
-    site?.actionOwner && overlaps(site.range) ? site.attachmentClass : undefined;
+    site?.actionOwner && overlaps(site.range) ? site.attachmentClass :
+    nominalOwns ? nominal.attachmentClass : undefined;
   return attachmentClass && route.attachmentClass !== attachmentClass ? { ...route, attachmentClass } : route;
 }
 
@@ -587,6 +591,27 @@ export function selectedInstructionCondition(
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   if (!actions.length && !targetSign.synsem.head.dose) return undefined;
+  const nested = targetSign.synsem.cont.scopedAdministrations;
+  if (nested?.length) {
+    // A closed conditional can be a target daughter again only as that complete
+    // constituent. An unattached connective beside it has no head/complement
+    // owner and must first compose in the predicate or action grammar.
+    const { head, valence, cont } = targetSign.synsem;
+    const owned: TextRange[] = actions.map(frame => frame.span);
+    for (const scope of nested) owned.push(
+      { start: scope.condition.sourceStart, end: scope.condition.sourceEnd },
+      { start: scope.condition.targetStart, end: scope.condition.targetEnd });
+    owned.push(...head.schedule?.sourceRanges ?? [], ...head.method?.sourceRanges ?? [],
+      ...valence.temporal?.doseRanges ?? [], ...valence.temporal?.recurrenceRanges ?? [],
+      ...cont.eventSelections?.map(event => event.source) ?? [],
+      ...valence.instructionCoordinations?.map(value => value.sourceRange) ?? []);
+    if (head.method?.sourceRange) owned.push(head.method.sourceRange);
+    if (head.route?.sourceRange) owned.push(head.route.sourceRange);
+    if (valence.site?.range) owned.push(valence.site.range);
+    if (valence.prn?.sourceRange) owned.push(valence.prn.sourceRange);
+    if (members.some(token => !owned.some(range =>
+        range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
+  }
   const frames: AdviceFrame[] = [];
   for (const frame of actions) {
     if (first.sourceStart <= frame.span.start && frame.span.end <= last.sourceEnd) { frames.push(frame); continue; }

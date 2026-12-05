@@ -14,7 +14,7 @@ import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { courseToR5 } from '../src/adapters/canonical-course';
 import { shiftCanonicalSigClauses } from '../src/ir';
 import { ParserState } from '../src/parser-state';
-import { calendarExclusionLexicalRule, getConditionFeatures, matchCalendarExclusion } from '../src/hpsg/rules/condition-rules';
+import { calendarExclusionLexicalRule, matchCalendarExclusion } from '../src/hpsg/rules/condition-rules';
 import { compactMaximumPeriodAt, maximumDosePeriodAt, type HpsgClauseContext } from '../src/hpsg/rule-context';
 import {
   parseClauseSign,
@@ -6943,15 +6943,16 @@ describe("compound advice antecedent ownership", () => {
 
   it("retains disjoint antecedents for the same target as separate scope requirements", () => {
     const source = "Take 1 tablet daily. If rash occurs, stop use unless otherwise instructed";
-    const tokens = tokenize(source), state = new ParserState(source, tokens);
-    const context = { state, tokens, options: { locale: "en" }, dateSpans: [], limit: tokens.length,
-      clinicalCache: {}, deps: {} } as HpsgClauseContext;
-    const conditions = getConditionFeatures(context);
+    const selected = parseClauseSign(source, { locale: "en" });
+    const conditions = (selected?.synsem.cont.scopedAdministrations ?? [])
+      .map(scope => scope.condition).sort((left, right) => left.sourceStart - right.sourceStart);
     expect(conditions.map(condition => [condition.relation, condition.text])).toEqual([
       [AdviceRelation.If, "If rash occurs,"], [AdviceRelation.Unless, "unless otherwise instructed"]
     ]);
-    expect(conditions.map(condition => source.slice(condition.targetStart, condition.targetEnd))).toEqual(["stop use", "stop use"]);
-    const selected = parseClauseSign(source, { locale: "en" });
+    expect(conditions.map(condition => condition.frames.map(frame => ({
+      action: frame.predicate.lemma, source: source.slice(frame.span.start, frame.span.end)
+    })))).toEqual([[{ action: "stop", source: "stop use" }], [{ action: "stop", source: "stop use" }]]);
+    expect(conditions[0].frames[0]).toBe(conditions[1].frames[0]);
     expect(selected?.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
     expect(selected?.synsem.cont.scopedAdministrations?.map(scope => scope.condition.relation).sort())
       .toEqual([AdviceRelation.If, AdviceRelation.Unless].sort());

@@ -51,22 +51,23 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
   const civilDelay = intervalUnit === FhirPeriodUnit.Day || intervalUnit === FhirPeriodUnit.Week ||
     intervalUnit === FhirPeriodUnit.Month || intervalUnit === FhirPeriodUnit.Year;
   const doseEnd = temporal.doseRanges?.reduce((end, range) => Math.max(end, range.end), -1) ?? -1;
-  const inheritedInterval = head.inherited && !ownedDuration && interval && !interval.treatmentOrigin &&
+  const selectedInterval = !ownedDuration && interval && !interval.treatmentOrigin &&
     !civilDelay && schedule.administrationOffsetMinutes !== undefined && doseEnd >= 0 &&
     interval.sourceRange.start >= Math.max(head.end, doseEnd) && interval.introducer &&
     licensesAdministrationDuration(head.valence, interval.introducer, intervalUnit);
-  if (!ownedDuration && !inheritedInterval) return schedule;
+  if (!ownedDuration && !selectedInterval) return schedule;
 
   const result = { ...schedule };
-  if (inheritedInterval) {
-    result.administrationDuration = schedule.administrationOffsetMinutes;
-    result.administrationDurationUnit = FhirPeriodUnit.Minute;
+  if (selectedInterval) {
+    result.administrationDuration = head.interval!.value;
+    result.administrationDurationUnit = head.interval!.unit;
     delete result.administrationOffsetMinutes;
+    delete result.relativeAdministrationInterval;
   } else {
     result.administrationDuration = schedule.duration;
     result.administrationDurationUnit = schedule.durationUnit;
     result.administrationDurationComparator = schedule.durationComparator;
-    if ((schedule.durationMaxUnit || duration?.pairedRange) && schedule.durationMax !== undefined) {
+    if (schedule.durationMax !== undefined) {
       const upperUnit = schedule.durationMaxUnit ?? schedule.durationUnit!;
       result.administrationDurationRange = {
         low: { value: schedule.duration!, unit: schedule.durationUnit! },
@@ -74,6 +75,7 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
       };
       if (duration?.pairedRange) result.administrationDurationMax =
         elapsedDurationInUnit(schedule.durationMax, upperUnit, schedule.durationUnit!);
+      else if (!schedule.durationMaxUnit) result.administrationDurationMax = schedule.durationMax;
     } else result.administrationDurationMax = schedule.durationMax;
     delete result.duration;
     delete result.durationMax;

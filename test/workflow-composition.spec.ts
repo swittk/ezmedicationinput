@@ -923,11 +923,14 @@ describe("032 selected temporal references and procedure PRN", () => {
       }));
       expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time))
         .toMatchObject(row.timing ? [{ text: row.timing }] : []);
-      const connectorStart = source.indexOf(row.reference) + row.reference.length;
+      // The selected sequence daughter owns its exact authored marker. The
+      // conjunction and surrounding whitespace remain separate source tokens.
+      const marker = row.connector === " and then " ? "then" : row.connector.trim();
+      const connectorStart = source.indexOf(marker, source.indexOf(row.reference) + row.reference.length);
       const expectedRelations = [
         expect.objectContaining({ kind: row.kind, fromActionIndex: 0, toActionIndex: 1, text: row.link }),
         expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2,
-          text: row.connector.trim(), span: { start: connectorStart, end: connectorStart + row.connector.length } })
+          text: marker, span: { start: connectorStart, end: connectorStart + marker.length } })
       ];
       if (row.condition) {
         expectedRelations.push(expect.objectContaining({
@@ -939,6 +942,8 @@ describe("032 selected temporal references and procedure PRN", () => {
       }
       expect(graph?.relations).toHaveLength(expectedRelations.length);
       expect(graph?.relations).toEqual(expect.arrayContaining(expectedRelations));
+      const sequence = graph?.relations?.find(relation => relation.kind === AdviceRelation.Then);
+      expect(source.slice(sequence!.span!.start, sequence!.span!.end)).toBe(sequence!.text);
       const preview = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }).toLowerCase();
       expect(preview).toContain(row.renderedProcedure);
       expect(preview.split(row.renderedSequel)).toHaveLength(2);

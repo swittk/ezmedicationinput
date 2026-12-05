@@ -76,7 +76,7 @@ function selectedActionValenceFeature(frames: readonly AdviceFrame[]): HpsgFeatu
 
 function hasInstructionComplements(synsem: HpsgSynsem): boolean {
   return Boolean(synsem.valence.instructionDirectives?.length || synsem.valence.instructionCoordinations?.length ||
-    synsem.valence.opaqueInstruction || synsem.valence.instructionSupports?.length ||
+    synsem.valence.opaqueInstruction || synsem.valence.maximumBound || synsem.valence.instructionSupports?.length ||
     synsem.valence.instructionManners?.length || synsem.valence.instructionReferences?.length || synsem.valence.relativeInterval);
 }
 
@@ -87,6 +87,8 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     SOURCE_START: featureAtom(directive.head.start, "number"), SOURCE_END: featureAtom(directive.head.end, "number"),
     ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
     ...(directive.dependent ? { DEPENDENT: featureAtom(true, "boolean") } : {}),
+    ...(directive.activityForm ? { FORM: featureAtom(directive.activityForm, "string") } : {}),
+    ...(directive.complementRelation ? { RELATION: featureAtom(directive.complementRelation, "string") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
   }));
   for (const coordination of synsem.valence.instructionCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {
@@ -116,6 +118,12 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ARGUMENT: selectedActionArgumentFeature(reference.argument),
     SOURCE_START: featureAtom(reference.sourceRange.start, "number"),
     SOURCE_END: featureAtom(reference.sourceRange.end, "number")
+  }));
+  const maximum = synsem.valence.maximumBound;
+  if (maximum) members.push(featureNode("instruction-complement-feature", {
+    KIND: featureAtom("maximum-bound", "string"),
+    SOURCE_START: featureAtom(maximum.sourceRange.start, "number"),
+    SOURCE_END: featureAtom(maximum.sourceRange.end, "number")
   }));
   const opaque = synsem.valence.opaqueInstruction;
   if (opaque) members.push(featureNode("instruction-complement-feature", {
@@ -444,7 +452,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
       head: { ...synsem.head,
         method: synsem.head.method ? { ...synsem.head.method, procedureHead: undefined } : undefined,
         dose: synsem.head.dose ? { ...synsem.head.dose, actionBinding: undefined, allocation: undefined } : undefined },
-      valence: { ...synsem.valence, instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
+      valence: { ...synsem.valence, instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, maximumBound: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
       instructionDirectives: undefined, instructionCoordinations: undefined,
        instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
       temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined } : undefined,

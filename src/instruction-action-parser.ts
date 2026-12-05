@@ -5131,8 +5131,8 @@ export function parseInstructionActionProgram(
         : actionListCoordination(parts, cursor, start, argumentStart, options)
       : "unknown";
     const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
-    const activityFormKind = continuesWithout ? actionActivityForm(
-      parts, actionStart, argumentStart, startingMatch?.definition, options) : undefined;
+    const activityFormKind = actionActivityForm(
+      parts, actionStart, argumentStart, startingMatch?.definition, options);
     const argumentSourceStart = parts[argumentStart]?.sourceStart ?? sourceText.length;
     const alternative = startingMatch && isMedicationWithholdingHeadCandidate(startingMatch.definition, negative)
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
@@ -5783,6 +5783,8 @@ export function parseInstructionActionProgram(
           ...(prefixed?.explicitDirective || startingMatch?.definition.semanticClass === "avoidance"
             ? { explicit: true as const } : {}),
           ...(prefixed?.requiresCoordination ? { dependent: true as const } : {}),
+          ...(activityFormKind ? { activityForm: activityFormKind } : {}),
+          ...(scopedWithout ? { complementRelation: AdviceRelation.Without as const } : {}),
           ...(requiredPolarity ? { requiredPolarity } : {})
         });
         frames.push(frame);
