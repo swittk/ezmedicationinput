@@ -11,7 +11,8 @@ import {
   getUniqueAdviceRelationByGrammarFeature,
   localizeAdviceRelation,
   relationHasGrammarFeature,
-  relationHasSemanticClass
+  relationHasSemanticClass,
+  resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
@@ -30,6 +31,7 @@ import {
   AdviceRelation,
   MedicationInstructionActionDefinition,
   type MedicationCondition,
+  type MedicationInstructionConceptDefinition,
   type CanonicalAdditionalInstructionExpr,
   MedicationInstructionActionRealizer
 } from "./types";
@@ -138,6 +140,20 @@ export function realizeMedicationMeasurement(
     (condition.unit ? " " + condition.unit : "");
 }
 
+/** A complete registered governor can introduce the same selected Time head.
+ * The whole remaining nominal must match; additional authored qualifiers stay intact. */
+function isRegisteredTemporalInstructionText(
+  text: string, concept: MedicationInstructionConceptDefinition
+): boolean {
+  const exact = resolveMedicationInstructionConcept(text);
+  if (exact) return exact === concept;
+  const source = text.trim(), boundary = source.search(/\s/u);
+  if (boundary < 0) return false;
+  const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
+  return relationHasGrammarFeature(relation, "directTimeRealization") &&
+    resolveMedicationInstructionConcept(source.slice(boundary).trim()) === concept;
+}
+
 /** A registered Time qualifier joins the administration's existing timing
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
@@ -151,7 +167,7 @@ export function localizedTemporalInstruction(
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) return selectedWording;
-  if (instruction.text && resolveMedicationInstructionConcept(instruction.text) !== concept) return instruction.text;
+  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept)) return instruction.text;
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
   return time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
