@@ -399,7 +399,11 @@ export function bodySiteTextWithInheritedLaterality(
     resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
   );
   return lateralized && resolved?.nominalModifiers?.length
-    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) ?? text : lateralized ?? text;
+    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) ??
+      // The optional modifier hook must not discard a side already established
+      // for the selected anatomy. Retain its complete label through the side owner.
+      bodySiteTextWithLaterality(text, inherited.lateralityCode) ?? lateralized
+    : lateralized ?? text;
 }
 
 function codingCoversWordingTarget(

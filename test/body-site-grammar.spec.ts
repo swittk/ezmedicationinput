@@ -928,6 +928,39 @@ describe("review5564 selected anatomy and localized focus", () => {
     } finally { registerInstructionActionLocaleAdapter(stock); }
   });
 
+  it("retains inherited side and selected focus without the modifier wording capability", () => {
+    const source = "Apply 1 g to left hand twice daily";
+    const options = { siteCodeSelections: {
+      text: "left hand", resolution: { text: "hand only", coding: { system: snomed, code: "85562004" } }
+    } };
+    const savedOptions = JSON.stringify(options), stock = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const parsed = bodySitePublic.parseSig(source, options), saved = JSON.stringify(parsed);
+      expect(parsed.input).toBe(source);
+      for (const input of [
+        parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))
+      ]) {
+        const before = JSON.stringify(input), course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(course.instruction).toBe(source);
+        expect(row.site?.text).toBe("left hand only");
+        expect(row.site?.coding).toEqual([{ system: snomed, code: "85562004" }]);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Apply 1 g twice daily to the left hand only.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("มือซ้ายเท่านั้น");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
   it.each([
     ["entire left hand", "hand", "85562004", "entire left hand", "มือซ้าย"],
     ["entire right foot", "foot", "56459004", "entire right foot", "เท้าขวา"],
