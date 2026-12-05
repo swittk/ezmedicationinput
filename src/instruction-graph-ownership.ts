@@ -411,7 +411,7 @@ function freeArgumentCoveredByCanonicalAdministration(
           span.end - sourceFrame.span.start) === span.text) covered.push(span);
     }
   }
-  if (storedAmountProof) for (const span of clause.instructionGraph?.connectorSpans ?? []) {
+  if (storedAmountProof && !clause.evidence.length) for (const span of clause.instructionGraph?.connectorSpans ?? []) {
     if (span.start < start || span.end > end) continue;
     if (sourceFrame.sourceText.slice(span.start - sourceFrame.span.start,
         span.end - sourceFrame.span.start) === span.text) covered.push(span);

@@ -1290,8 +1290,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "77568009", display: "Back" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["chest"],
-      definition: { coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["chest", "หน้าอก"],
+      definition: { text: "chest", i18n: { th: "หน้าอก" },
+        coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["chest wall"],

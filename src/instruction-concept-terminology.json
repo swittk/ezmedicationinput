@@ -391,7 +391,7 @@
       "role": "object",
       "display": "sites",
       "i18n": { "th": "ตำแหน่ง" },
-      "aliases": ["site", "sites", "injection site", "injection sites", "application site", "application sites", "ตำแหน่ง", "ตำแหน่งฉีด"]
+      "aliases": ["site", "sites", "injection site", "injection sites", "application site", "application sites", "ตำแหน่ง", "ตำแหน่งฉีด", "ตำแหน่งที่แปะ"]
     },
     {
       "code": "each-administration",

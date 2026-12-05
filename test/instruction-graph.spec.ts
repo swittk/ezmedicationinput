@@ -16380,6 +16380,19 @@ describe("saved capsule and patch selected nominal fidelity", () => {
   it.each([["crush-coordinated", "กลืนยาทั้งแคปซูลครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะ บด หรือเคี้ยวยา"], ["crush-separate", "กลืนครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะแคปซูล ห้ามบด ห้ามเคี้ยว"], ["crush-known-control", "กลืนยา 1 แคปซูล ทุกเช้า ห้ามบดหรือเคี้ยว"], ["patch-peel", "แปะแผ่นยาที่หน้าอก 1 แผ่น ทุกเช้า ลอกแผ่นยาออกก่อนนอน สลับตำแหน่งที่แปะ"], ["patch-remove-control", "แปะยา 1 แผ่น บริเวณหน้าอก ทุกเช้า เอาแผ่นยาออกก่อนนอน"]] as const)("keeps the same selected dose and nominal across strict wires: %s", (id, source) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
     const capsule = id.startsWith("crush");
+    if (id === "patch-peel") {
+      const selectedSite = resolveBodySitePhrase("หน้าอก", { "หน้าอก": {
+        text: "clinic chest area", coding: { system: "urn:clinic:site", code: "clinic-chest" }
+      } });
+      expect(selectedSite?.coding).toMatchObject({ system: "urn:clinic:site", code: "clinic-chest" });
+      expect(selectedSite?.displayText).toBe("clinic chest area");
+      const selectedObject = resolvePublicConcept("ตำแหน่งที่แปะ", { instructionConceptMap: {
+        "ตำแหน่งที่แปะ": { role: AdviceArgumentRole.Object, display: "clinic application site",
+          coding: { system: "urn:clinic:object", code: "clinic-application-site" } }
+      } });
+      expect(selectedObject?.coding).toMatchObject({ system: "urn:clinic:object", code: "clinic-application-site" });
+      expect(selectedObject?.display).toBe("clinic application site");
+    }
     for (const input of [parsed.meta.canonical.course, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.instruction).toBe(source);
@@ -16407,6 +16420,19 @@ describe("saved capsule and patch selected nominal fidelity", () => {
         }
         if (id === "crush-separate") expect(negative?.[0].args[0]).toMatchObject({ conceptId: "medication-capsule" });
       } else {
+        const projected = projectCanonicalCourse(course).fhir[0];
+        expect(projected.site?.coding).toContainEqual(expect.objectContaining({ code: "51185008" }));
+        expect(projected.route?.coding).toContainEqual(expect.objectContaining({ code: "45890007" }));
+        expect(en).toContain("to the chest");
+        expect(en).not.toMatch(/[\u0e00-\u0e7f]/u);
+        expect(th).toContain("บริเวณหน้าอก");
+        if (id === "patch-peel") {
+          const rotate = graph?.actions.find(action => action.predicate.lemma === "rotate");
+          const site = rotate?.args.find(argument => argument.conceptId === "administration-site");
+          expect(site?.codings).toContainEqual(expect.objectContaining({ code: "C77676" }));
+          expect(en).toContain("rotate sites");
+          expect(th).toContain("สลับตำแหน่ง");
+        }
         const remove = graph?.actions.find(action => action.predicate.lemma === "remove");
         expect(remove?.args).toContainEqual(expect.objectContaining({ role: "object", conceptId: "patch" }));
         expect(remove?.args).toContainEqual(expect.objectContaining({ role: "time", normalized: "HS", relation: "before" }));
