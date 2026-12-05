@@ -94,7 +94,7 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
-  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>): string;
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>, normalized?: string): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
@@ -136,18 +136,21 @@ export interface InstructionActionLocaleAdapter {
  * language provider owns only the registered observation name. */
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
-  words: Pick<CourseLanguage, "measurementName">,
-  preserveAuthoredWording = false
+  words?: Pick<CourseLanguage, "measurementName">,
+  preserveAuthoredWording = false,
+  normalized?: string
 ): string {
   const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
   const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
-  const comparison = words.measurementName(condition.name) + value;
+  const canonical = condition.name + value;
+  const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
   const authored = preserveAuthoredWording && condition.text.trim();
   if (!authored) return comparison;
   const wording = authored.toLowerCase();
-  // The typed observation name is covered even when its localized label differs.
-  // Extra authored qualifications remain complete beside the live comparison.
-  return wording === comparison.toLowerCase() || wording === (condition.name + value).toLowerCase()
+  // A selected complete comparison may retain its canonical normalization.
+  // It covers authored grammar only while the current typed comparison agrees.
+  // Independently supplied qualifications remain complete beside that comparison.
+  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
     ? comparison : comparison + " (" + authored + ")";
 }
 
@@ -1210,7 +1213,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
-  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true); },
+  renderConditionMeasurement(condition, normalized) {
+    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true, normalized);
+  },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
@@ -1415,7 +1420,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
-  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, THAI_COURSE, true); },
+  renderConditionMeasurement(condition, normalized) {
+    return realizeMedicationMeasurement(condition, THAI_COURSE, true, normalized);
+  },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },

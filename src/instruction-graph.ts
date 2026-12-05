@@ -2991,7 +2991,7 @@ function realizeCodedCondition(condition: CanonicalInstructionCondition, locale:
     return adapter.joinConditionOperands!(condition.operator, parts);
   }
   if (condition.measurement) return localizedValue(condition.i18n, locale) ??
-    adapter.renderConditionMeasurement?.(condition.measurement);
+    adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized);
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);
