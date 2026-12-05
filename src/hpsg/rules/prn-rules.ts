@@ -276,11 +276,15 @@ function endsPrnReasonAt(
   if (hasReason && PRN_REASON_COORDINATORS.has(lower) && (
       isExplicitPrnClauseLead(context.tokens, cursor + 1, context.state.consumed) ||
       hasSymptomOnsetPrnAt(context, cursor + 1))) return true;
-  if (hasReason && (ACTION_SEQUENCE_MARKERS.has(lower) ||
-      PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
-    const next = context.tokens[cursor + 1];
-    if (next && cursor + 1 < context.limit && !context.state.consumed.has(next.index) &&
-        actionMatchAt(context.tokens, cursor + 1, context.options)?.definition.procedural) return true;
+  if (hasReason) {
+    // A complete registered action starts its own constituent, with or without
+    // a coordinator. Its arguments are not an opaque part of the indication.
+    const actionStart = ACTION_SEQUENCE_MARKERS.has(lower) ||
+      PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction"
+      ? cursor + 1 : cursor;
+    const head = context.tokens[actionStart];
+    if (head && actionStart < context.limit && !context.state.consumed.has(head.index) &&
+        actionMatchAt(context.tokens, actionStart, context.options)?.definition.procedural) return true;
   }
   if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;

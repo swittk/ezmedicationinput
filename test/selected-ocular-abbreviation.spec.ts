@@ -4,6 +4,7 @@ import { formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } fr
 describe("selected ocular abbreviation beside advice", () => {
   it.each([
     "หยอด OU วันละครั้ง HS if irritation consult doctor",
+    "Instill OU daily at bedtime if irritation consult doctor",
     "Instill OU daily at bedtime; if irritation consult doctor"
   ])("retains the selected bilateral site before separate advice: %s", source => {
     const parsed = parseSig(source);
@@ -16,9 +17,15 @@ describe("selected ocular abbreviation beside advice", () => {
       expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", when: ["HS"] });
       expect(row.doseAndRate).toBeUndefined();
       expect(row.asNeeded).not.toBe(true);
-      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
-        member.syntax?.instructionGraph?.actions ?? []));
-      expect(actions.some(action => action.predicate.lemma === "consult")).toBe(true);
+      const graphs = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []));
+      const graph = graphs.find(value => value.actions.some(action => action.predicate.lemma === "consult"));
+      const consultIndex = graph?.actions.findIndex(action => action.predicate.lemma === "consult");
+      expect(consultIndex).toBeGreaterThanOrEqual(0);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: consultIndex,
+        condition: expect.objectContaining({ coding: expect.objectContaining({ code: "257553007" }) })
+      }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toMatch(/both eyes/i);
