@@ -60,6 +60,9 @@ export function selectedActionAttachment(
 ): "administration" | "procedure" {
   if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
       owner.force === AdviceForce.Caution) return "procedure";
+  // A selected medication-course head modifies the administration it continues.
+  // Its lexical valence has already excluded unrelated activity complements.
+  if (owner.predicate.semanticClass === "course") return "administration";
   const origin = selectedActionOrigin(owner), binding = dose?.actionBinding;
   const bound = binding && selectedActionOrigin(binding.administration ?? binding.frame);
   if (binding?.preparation && binding.administration) {
