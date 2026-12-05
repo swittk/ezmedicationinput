@@ -78,6 +78,7 @@ export { compareDosages, areDosagesEquivalent } from "./canonical/dosage-agreeme
 export type { DosageComparisonInput, DosageComparisonMode, DosageComparisonOptions,
   DosageComparisonPolicy, DosageComparisonResult, DosageDifference } from "./canonical/dosage-agreement";
 export { combineMultilingualDosages } from "./combine-multilingual-dosages";
+export { hasUntranslatedText } from "./untranslated-text";
 export type {
   CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput
 } from "./combine-multilingual-dosages";
