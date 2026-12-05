@@ -71,8 +71,8 @@ describe("fronted temporal procedure ownership", () => {
 
 
 describe("administration activity retains its local temporal adjunct", () => {
-  it("keeps a bare fronted Activity from manufacturing an administration", () => {
-    const parsed = parseSig("Before exercising");
+  it.each(["Before exercising", "after exercise"])("keeps a bare Activity from manufacturing an administration: %s", source => {
+    const parsed = parseSig(source);
     const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
     expect(members.every(member => member.amounts === undefined && member.method === undefined && member.schedule === undefined)).toBe(true);
     expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])).toEqual([]);

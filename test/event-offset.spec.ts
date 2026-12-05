@@ -2253,3 +2253,55 @@ describe("selected Activity labels on course boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 });
+
+
+describe("selected activity timing alternatives", () => {
+  it.each([
+    { id: "mixed", source: "Inhale 2 puffs before exercise or at bedtime",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
+    { id: "mixed-reversed", source: "Inhale 2 puffs at bedtime or before exercise",
+      expected: [{ anchors: ["HS"], activities: [] }, { anchors: [], activities: [["before", "256235009"]] }] },
+    { id: "mixed-thai", source: "สูด 2 พัฟ ก่อนออกกำลังกายหรือก่อนนอน",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
+    { id: "activity-only", source: "Inhale 2 puffs before exercise or after exercise",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: [], activities: [["after", "256235009"]] }] },
+    { id: "clock-control", source: "Inhale 2 puffs in the morning or at bedtime",
+      expected: [{ anchors: ["MORN"], activities: [] }, { anchors: ["HS"], activities: [] }] }
+  ])("keeps each selected timing branch and requires a choice: $id", ({ source, expected }) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" }, limit: 1 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "puff" }, { value: 2, unit: "puff" }
+      ]);
+      expect(members.map(member => ({
+        anchors: member.schedule?.recurrence?.anchors ?? [],
+        activities: member.schedule?.recurrence?.activityTiming?.map(item => [item.relation, item.activity.coding?.code]) ?? []
+      }))).toEqual(expected);
+      expect(members.every(member => Boolean(member.choice?.groupId && member.choice?.branchId))).toBe(true);
+      expect(new Set(members.map(member => member.choice!.groupId)).size).toBe(1);
+      expect(new Set(members.map(member => member.choice!.branchId)).size).toBe(2);
+      expect(() => nextDueDoses(input, query)).toThrow(/alternativeChoices/);
+      for (const member of members) {
+        const choice = member.choice!, anchor = member.schedule?.recurrence?.anchors?.[0];
+        expect(nextDueDoses(input, { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } }))
+          .toEqual(anchor ? ["2027-01-01T" + (anchor === "MORN" ? "08" : "22") + ":00:00+00:00"] : []);
+      }
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain(" or ");
+      expect(thai).toContain("หรือ");
+      const beforeExerciseCount = expected.flatMap(branch => branch.activities).filter(([relation]) => relation === "before").length;
+      expect(english.split("before exercise")).toHaveLength(beforeExerciseCount + 1);
+      expect(thai.split("ก่อนออกกำลังกาย")).toHaveLength(beforeExerciseCount + 1);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

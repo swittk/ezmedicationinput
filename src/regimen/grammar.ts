@@ -556,11 +556,13 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('connector.disjunction', f => f.connectorKind === 'disjunction'),
     constraint('left.complete-administration', f => f.left.complete && f.left.hasDose && f.left.hasSchedule),
     constraint('right.complete-timing', f => f.right.complete && f.right.hasSchedule),
-    // An event/clock choice has distinct event anchors. A lexical number or
-    // frequency range ("once or twice daily") remains one bounded schedule.
+    // Event, activity and clock choices retain their selected anchors. A
+    // lexical frequency range remains one bounded schedule.
     constraint('daughters.event-anchors', f => Boolean(
-      (f.left.clause.schedule?.when?.length || f.left.clause.schedule?.timeOfDay?.length) &&
-      (f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length)
+      (f.left.clause.schedule?.when?.length || f.left.clause.schedule?.timeOfDay?.length ||
+        f.left.clause.schedule?.activityTiming?.length) &&
+      (f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length ||
+        f.right.clause.schedule?.activityTiming?.length)
     )),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
     constraint('right.not-procedural', f => !f.rightHasProcedure)

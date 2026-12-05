@@ -1027,7 +1027,8 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   // A bare fronted event is still an instruction fragment until a local
   // administration owns it. Planner prefix probes must not manufacture a
   // separate Take before the following procedural head has arrived.
-  let localAdministration = false, precedingAdministration = false;
+  let localAdministration = context.inheritedAdministration === true;
+  let precedingAdministration = localAdministration;
   for (const frame of frames) {
     const definition = frameActionDefinition(frame, context.options);
     if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;

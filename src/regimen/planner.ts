@@ -430,6 +430,7 @@ class EvidenceContext {
   /** Reuse completed HPSG probes when their entire input is the final segment.
    * The caller may take a state only once, after boundary planning finishes. */
   private readonly parsedStates = new Map<string, ParserState>();
+  private inheritedAdministrationRanges?: Set<string>;
   private readonly actionCache = new Map<string, InstructionActionProgram>();
   private allActions?: InstructionActionProgram;
   constructor(readonly input: string, private readonly rawTokens: LexToken[],
@@ -437,16 +438,17 @@ class EvidenceContext {
     readonly metrics: PlannerMetrics, readonly cacheEnabled: boolean,
     private readonly customSiteHints?: Set<string>) {}
 
-  probe(start: number, end: number): ProbeSummary {
+  probe(start: number, end: number, inheritedAdministration?: true): ProbeSummary {
     while (start < end && /\s/u.test(this.input[start])) start++;
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
-    const key = `${start}:${end}`;
+    const sourceKey = `${start}:${end}`;
+    const key = inheritedAdministration ? sourceKey + ":administration" : sourceKey;
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
     const probeSource = this.input.slice(start, end);
     const state = parseClauseState(
-      probeSource, this.options, this.customSiteHints, this.zeroBasedActionProgram(key, start, probeSource),
-      this.fullSourceTokens(start, end)
+      probeSource, this.options, this.customSiteHints, this.zeroBasedActionProgram(sourceKey, start, probeSource),
+      this.fullSourceTokens(start, end), inheritedAdministration
     );
     if (this.cacheEnabled) this.parsedStates.set(key, state);
     this.metrics.clauseProbes++; this.metrics.probedTokens += state.tokens.length;
@@ -522,18 +524,25 @@ class EvidenceContext {
     return summary;
   }
 
+  /** Only the selected ellipsis may pass its contextual probe to the consumer. */
+  admitInheritedAdministration(probe: ProbeSummary): void {
+    (this.inheritedAdministrationRanges ?? (this.inheritedAdministrationRanges = new Set())).add(probe.start + ":" + probe.end);
+  }
+
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
-    const key = start + ":" + end;
+    const sourceKey = start + ":" + end;
+    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
+    const key = inheritedAdministration ? sourceKey + ":administration" : sourceKey;
     const state = this.parsedStates.get(key);
     if (state && state.input === text) {
       this.parsedStates.delete(key);
       return state;
     }
-    const program = this.zeroBasedActionProgram(key, start, text);
+    const program = this.zeroBasedActionProgram(sourceKey, start, text);
     const rawTokens = text === this.input ? this.fullSourceTokens(start, end) : undefined;
-    if (rawTokens || (program && text.length === end && this.input.startsWith(text))) {
-      if (program) this.actionCache.delete(key);
-      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens);
+    if (inheritedAdministration || rawTokens || (program && text.length === end && this.input.startsWith(text))) {
+      if (program) this.actionCache.delete(sourceKey);
+      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens, inheritedAdministration);
     }
     return undefined;
   }
@@ -1253,6 +1262,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (site.start < start) continue;
     metrics.candidates++;
     const proposals: Proposal[] = [];
+    let inheritedActivityProbe: ProbeSummary | undefined;
     const rejected: RejectedConstruction[] | undefined = experiment.trace ? [] : undefined;
     const ordinalWeekStage = site.kind === 'sequence'
       ? ordinalWeekStageByToken.get(site.rightIndex)
@@ -1523,7 +1533,28 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           leftTargetCue: targetCue(start, site.start),
           rightTargetCue: targetCue(rightStart, end),
           get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start)); },
-          get right() { return rightValue ?? (rightValue = evidence.probe(rightStart, end)); },
+          get right() {
+            const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            if ((right.complete && right.hasSchedule) || right.hasDose || right.method ||
+                site.kind !== 'coordination' || semanticConnectorKind(site) !== 'disjunction') return right;
+            const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+            if (!left.complete || !left.hasDose || !left.hasSchedule) return right;
+            // The whole selected administration must already own this Activity.
+            // Its elliptical daughter gains a governor, never a synthetic dose
+            // or action. Standalone undosed Activity fragments keep their guard.
+            const whole = evidence.probe(start, end);
+            const activities = whole.clause.schedule?.activityTiming;
+            if (!whole.complete || !activities?.length) return right;
+            const contextual = evidence.probe(rightStart, end, true);
+            const localActivities = contextual.clause.schedule?.activityTiming;
+            if (contextual.complete && !contextual.hasDose && !contextual.method &&
+                localActivities?.length && localActivities.every(activity =>
+                  activities.some(selected => equalStructuredValues(selected, activity)))) {
+              inheritedActivityProbe = contextual;
+              return rightValue = contextual;
+            }
+            return right;
+          },
           get rightRepeatsAdministration() {
             const right = rightValue ??= evidence.probe(rightStart, end);
             const action = right.methodVerb
@@ -1644,6 +1675,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         decision.selected.inheritFollowingDuration === true
       );
       if (hasPredecessor) {
+        if (inheritedActivityProbe && decision.selected.semanticLicense === 'event-timing-ellipsis') {
+          evidence.admitInheritedAdministration(inheritedActivityProbe);
+        }
         plan.relations.push({ from: plan.segments.length - 1, to: plan.segments.length,
           kind: decision.selected.relation ?? 'independent', rule: decision.selected.rule,
           semanticLicense: decision.selected.semanticLicense,

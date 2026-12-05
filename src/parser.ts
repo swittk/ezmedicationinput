@@ -539,7 +539,8 @@ function parseTypedClauseSign(
   state: ParserState,
   rawTokens: LexToken[],
   options: ParseOptions | undefined,
-  project: boolean
+  project: boolean,
+  inheritedAdministration?: true
 ) {
   return parseHpsgClause({
     state,
@@ -551,6 +552,7 @@ function parseTypedClauseSign(
     dateSpans: findMedicationDateListSpans(state.input, options),
     limit: state.tokens.length,
     clinicalCache: {},
+    inheritedAdministration,
     deps: {
       addDayOfWeekList,
       addWhen,
@@ -578,13 +580,14 @@ export function parseClauseState(
   options?: ParseOptions,
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
   plannedProgram?: InstructionActionProgram,
-  rawTokens = lexInput(input, options)
+  rawTokens = lexInput(input, options),
+  inheritedAdministration?: true
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
   if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
-  const sign = parseTypedClauseSign(state, rawTokens, options, true);
+  const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration);
 
   applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
   seedKnownRouteFromSurface(state);

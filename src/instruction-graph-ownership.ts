@@ -545,7 +545,10 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
         schedule?.activityTiming?.some(timing =>
           timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
-          timing.relation === (arg.relation ?? frame.relation) && timing.activity.text.trim() === arg.text.trim() &&
+          timing.relation === (arg.relation ?? frame.relation) &&
+          (timing.activity.text.trim() === arg.text.trim() ||
+            clause.instructionGraph?.sourceLocale !== undefined &&
+              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) &&
           timing.activity.coding?.code === arg.coding?.code &&
           timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
           Object.keys(arg.i18n ?? {}).every(locale => arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale) ||

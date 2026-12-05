@@ -77,6 +77,8 @@ export interface HpsgClauseContext {
   /** Completed lexical tokens for the same clause, before semantic annotation. */
   rawTokens?: LexToken[];
   options?: ParseOptions;
+  /** A selected regimen daughter may inherit a proved administration governor. */
+  inheritedAdministration?: true;
   dateSpans: MedicationDateListMatch[];
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
