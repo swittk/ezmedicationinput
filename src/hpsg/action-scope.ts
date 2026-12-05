@@ -1,9 +1,48 @@
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import type { HpsgConditionFeature, HpsgActivityDaughter, HpsgPrnFeature } from "./signature";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
-import { selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment } from "./action-binding";
+import type { HpsgConditionFeature, HpsgActivityDaughter, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
+import { equalStructuredValues } from "../stable-structure";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
+import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
+
+/** A completed procedure after a separately selected recurring administration
+ * remains that administration's instruction. The overt sequence and complete
+ * adjacent daughters supply the license; no inherited source scan is needed. */
+export function recurringProcedureDaughters(
+  left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem
+): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+  if (left.span.end !== right.span.start ||
+      new Set(left.consumedTokenIndices).size !== left.span.end - left.span.start ||
+      new Set(right.consumedTokenIndices).size !== right.span.end - right.span.start) return undefined;
+  const sequences = [...(leftSynsem.cont.instructionRelationMarkers ?? []),
+    ...(rightSynsem.cont.instructionRelationMarkers ?? [])].filter(marker =>
+      marker.kind === AdviceRelation.Then && !marker.implicit);
+  if (!sequences.length) return undefined;
+  const recurrences = [...(leftSynsem.valence.temporal?.recurrenceRanges ?? []),
+    ...(rightSynsem.valence.temporal?.recurrenceRanges ?? [])];
+  if (!recurrences.length) return undefined;
+  const actions = [...(leftSynsem.valence.instructionActions ?? []), ...(rightSynsem.valence.instructionActions ?? [])];
+  const sourceStart = left.tokens[0]?.sourceStart;
+  const sourceEnd = right.tokens[right.tokens.length - 1]?.sourceEnd;
+  if (sourceStart === undefined || sourceEnd === undefined) return undefined;
+  const scope = (synsem: HpsgSynsem): HpsgSynsem => {
+    const method = synsem.head.method;
+    if (!method?.procedureHead || method.headClass === "procedure" || method.doseReference || !method.sourceRange) return synsem;
+    const sources = method.sourceRanges ?? [method.sourceRange];
+    const owner = actions.find(action => sources.every(source =>
+      action.span.start <= source.start && source.end <= action.span.end));
+    if (!owner || sourceStart > owner.span.start || sourceEnd < owner.span.end ||
+        owner.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return synsem;
+    const preceded = sequences.some(marker => sources.every(source => marker.sourceRange.end <= source.start) &&
+      recurrences.some(range => range.end <= marker.sourceRange.start));
+    if (!preceded) return synsem;
+    return { ...synsem, head: { ...synsem.head, method: { ...method, headClass: "procedure" } } };
+  };
+  const selectedLeft = scope(leftSynsem), selectedRight = scope(rightSynsem);
+  return selectedLeft === leftSynsem && selectedRight === rightSynsem ? undefined
+    : { left: selectedLeft, right: selectedRight };
+}
 
 /** An unmeasured selected head cannot acquire another head's measured daughter.
  * An explicit preparation/reference construction names the consuming head. */
@@ -148,6 +187,55 @@ export function selectedActionScope(
   }
   if (!owner) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
   return { owner, argument, attachmentClass: selectedActionAttachment(owner, dose, method, argument) };
+}
+
+/** A calendar/bound contribution selects an actual complete complement at its
+ * mother. Partial overlaps do not manufacture an argument boundary. */
+export function selectScheduleConstraintDaughters(
+  constraints: HpsgScheduleConstraintDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+): HpsgScheduleConstraintDaughter[] | undefined {
+  return constraints?.map(constraint => {
+    const scope = selectedActionScope(constraint.sourceRange, actions, dose, method, constraint.owner);
+    const argument = scope.argument?.span, source = constraint.sourceRange;
+    const completeArgument = argument && (argument.start <= source.start && source.end <= argument.end ||
+      source.start <= argument.start && argument.end <= source.end);
+    if (!constraint.owner && !completeArgument) return constraint;
+    return constraint.owner === scope.owner && constraint.selectedScope === scope.attachmentClass
+      ? constraint : { ...constraint, owner: scope.owner, selectedScope: scope.attachmentClass };
+  });
+}
+
+/** Project only the actual bound/calendar daughters selected for administration.
+ * Identical independently selected values remain available to the main schedule. */
+export function scopeScheduleConstraints(
+  schedule: HpsgScheduleFeature | undefined, constraints: readonly HpsgScheduleConstraintDaughter[] | undefined
+): HpsgScheduleFeature | undefined {
+  if (!schedule || !constraints?.length) return schedule;
+  const local = constraints.filter(value => value.selectedScope === "procedure");
+  if (!local.length) return schedule;
+  const admitted = constraints.filter(value => value.selectedScope !== "procedure");
+  let selected = schedule;
+  if (schedule.dayOfWeek?.length) {
+    const days = schedule.dayOfWeek.filter(day =>
+      !local.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0) ||
+      admitted.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0));
+    if (days.length !== schedule.dayOfWeek.length)
+      selected = { ...selected, dayOfWeek: days.length ? days : undefined };
+  }
+  for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"] as const) {
+    const value = schedule[field];
+    if (value !== undefined && local.some(member => equalStructuredValues(member.value[field], value)) &&
+        !admitted.some(member => equalStructuredValues(member.value[field], value)))
+      selected = { ...selected, [field]: undefined };
+  }
+  if (selected === schedule) return schedule;
+  const ranges = schedule.sourceRanges?.filter(range =>
+    !local.some(member => sameRange(member.sourceRange, range)) ||
+    admitted.some(member => sameRange(member.sourceRange, range)));
+  selected = { ...selected, sourceRanges: ranges?.length ? ranges : undefined };
+  return Object.keys(selected).some(key => ["sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
+    selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
 }
 
 /** Scope is selected from actual daughters, never from other lexical candidates. */
@@ -476,9 +564,11 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
       target.valence.instructionReferences?.some(reference =>
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return false;
   const dose = target.head.dose, binding = dose?.actionBinding;
-  if (dose && dose.attachmentClass !== "procedure" && (!binding || frames.some(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)))) return true;
   const method = target.head.method, schedule = target.head.schedule;
+  if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.some(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame))
+    : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
+      frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
       frames.length && !selectedActionOwnsMethod(selectedActionOrigin(frames[0]), method)) return false;
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
@@ -496,17 +586,42 @@ export function selectedInstructionCondition(
   sourceText?: (start: number, end: number) => string
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
-  if (!daughter || conditionSign.synsem.cont.scopeClosed || targetSign.synsem.valence.instructionCondition) return undefined;
+  if (!daughter?.predicate || targetSign.synsem.valence.instructionCondition) return undefined;
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  const gapStart = daughter.sourceEnd <= first.sourceStart ? daughter.sourceEnd : last.sourceEnd;
+  const gapEnd = daughter.sourceEnd <= first.sourceStart ? first.sourceStart : daughter.sourceStart;
+  if (last.sourceEnd <= daughter.sourceStart &&
+      [...conditionSign.tokens, ...targetSign.tokens].some(token => /^[;.!?]$/u.test(token.original) &&
+        gapStart <= token.sourceStart && token.sourceEnd <= gapEnd)) return undefined;
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
   if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&
       first.sourceStart < token.sourceStart && token.sourceEnd < last.sourceEnd)) return undefined;
-  const frames = targetSign.synsem.valence.instructionActions ?? [];
-  if (!frames.length && !targetSign.synsem.head.dose) return undefined;
-  if (frames.some(frame => frame.span.start < first.sourceStart || last.sourceEnd < frame.span.end)) return undefined;
+  const actions = targetSign.synsem.valence.instructionActions ?? [];
+  if (!actions.length && !targetSign.synsem.head.dose) return undefined;
+  const frames: AdviceFrame[] = [];
+  for (const frame of actions) {
+    if (first.sourceStart <= frame.span.start && frame.span.end <= last.sourceEnd) { frames.push(frame); continue; }
+    // The selected condition head may overlap an opaque lexical object candidate.
+    // The actual Method and Amount daughters own only their completed arguments;
+    // the condition's own tokens discharge that competing candidate extent.
+    const method = targetSign.synsem.head.method;
+    const before = frame.span.start < first.sourceStart;
+    const after = last.sourceEnd < frame.span.end;
+    if (!method || !selectedActionOwnsMethod(frame, method) ||
+        before && !(daughter.sourceStart <= frame.span.start && frame.span.start < daughter.sourceEnd &&
+          daughter.sourceEnd <= first.sourceStart) ||
+        after && !(last.sourceEnd <= daughter.sourceStart && daughter.sourceStart < frame.span.end &&
+          frame.span.end <= daughter.sourceEnd)) return undefined;
+    const span = { start: Math.max(frame.span.start, first.sourceStart), end: Math.min(frame.span.end, last.sourceEnd) };
+    const args = frame.args.filter(argument => !argument.span ||
+      span.start <= argument.span.start && argument.span.end <= span.end);
+    frames.push(preserveSelectedActionOrigin(frame, { ...frame, args, span,
+      sourceText: sourceText?.(span.start, span.end) ??
+        frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) }));
+  }
   const binding = targetSign.synsem.head.dose?.actionBinding;
   if (binding && !frames.some(frame => selectedActionOrigin(frame) ===
       selectedActionOrigin(binding.administration ?? binding.frame)) && !targetSign.synsem.valence.instructionReferences?.length)

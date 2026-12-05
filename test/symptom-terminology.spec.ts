@@ -46,6 +46,11 @@ describe("shared symptom terminology", () => {
     expect(definitions).toHaveLength(103);
     expect(codes).toHaveLength(103);
     expect(new Set(codes).size).toBe(103);
+    expect(definitions.find(definition => definition.coding?.code === "418363000")?.i18n)
+      .toMatchObject({ en: "itching", th: "คัน" });
+    expect(resolveSymptomDefinition("wound itching")).toMatchObject({
+      coding: { system: SNOMED, code: "418363000" }, i18n: { en: "wound itching", th: "คันแผล" }
+    });
   });
 
   it("has no normalized surface collisions across different symptom concepts", () => {

@@ -642,6 +642,9 @@ export function projectHpsgSignToState(
     }
   }
 
+  if (dose?.allocation && dose.attachmentClass !== "procedure" && state.primaryClause.dose)
+    state.primaryClause.dose.allocation = dose.allocation;
+
   const schedule = sign.synsem.head.schedule;
   if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);

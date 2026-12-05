@@ -1299,8 +1299,9 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const authoredDefinition = concept.text ? resolveSymptomDefinition(concept.text) : undefined;
   // A focus label is only a fallback for the same complete registered text.
   // Supplied translations retain precedence over this optional stock fallback.
-  const fallback = !concept.text?.trim() || authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
-    authoredDefinition?.coding?.system === defaultDef?.coding?.system ? defaultDef?.i18n : undefined;
+  const fallback = !concept.text?.trim() ? defaultDef?.i18n
+    : authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
+      authoredDefinition?.coding?.system === defaultDef?.coding?.system ? authoredDefinition?.i18n : undefined;
   const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {

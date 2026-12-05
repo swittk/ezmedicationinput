@@ -1,4 +1,5 @@
 import { canonicalToFhir } from "../src/fhir";
+import { parseClauseSign } from "../src/parser";
 import { realizeInstructionAction } from "../src/instruction-graph";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, hasRegisteredAdviceWording } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
@@ -413,8 +414,16 @@ describe("EC O10 explicit dose allocation", () => {
   });
   it("distinguishes the original bare-wire eye total from parsed each-eye meaning", () => {
     const source = "หยอดตา 2 ข้าง ข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง";
+    const selected = parseClauseSign(source);
+    expect(selected?.synsem.head.dose).toMatchObject({ value: 1, unit: "drop", allocation: "per-target" });
+    expect(selected?.synsem.valence.site).toMatchObject({ administrationTargetCount: 2 });
+    expect(selected?.fs).toMatchObject({ features: { SYNSEM: { features: { HEAD: { features: {
+      DOSE: { features: { ALLOCATION: { kind: "atom", value: "per-target" } } }
+    } } } } } });
     const parsed = parseSig(source, { locale: "th" });
-    expect(parsed.fhir[0].text).toBe(source);
+    expect(parsed.meta.canonical.course?.instruction).toBe(source);
+    expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
+    expect(parsed.fhir[0].text).toBe("หยอดตาข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
     const site = { coding: [{ system: snomed, code: "40638003", display: "Structure of both eyes" }] };
     const dose = { route: { coding: [{ system: snomed, code: "54485002" }] },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],

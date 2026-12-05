@@ -1,3 +1,4 @@
+import { argumentEventTiming } from "../../instruction-graph-ownership";
 import { preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
@@ -462,8 +463,7 @@ function selectMedicationWithholdingFrame(
         frame.args.every(member => member === argument ||
           member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
-        frame.args.some(member => member.role === AdviceArgumentRole.Time && member.normalized &&
-          EVENT_TIMING_TOKENS[member.normalized.toLowerCase()])) {
+        frame.args.some(member => member.role === AdviceArgumentRole.Time && argumentEventTiming(member))) {
       selectedReference = { argument, labels: referenceLabels };
       return true;
     }
@@ -766,7 +766,10 @@ export function selectedWithholdingDaughter(
   context: HpsgClauseContext, frame: AdviceFrame
 ): HpsgInstructionWithholdingDaughter | undefined {
   const selected = selectMedicationWithholdingFrame(context, frame);
-  return selected ? { frame: selected, target: withholdingDoseTarget(context, selected) } : undefined;
+  if (!selected) return undefined;
+  const candidate = preserveSelectedActionOrigin(selected, { ...selected, predicate: { ...selected.predicate } });
+  refineMedicationInstructionWithholdingSense(candidate, frameActionDefinition(selected, context.options));
+  return { frame: candidate, target: withholdingDoseTarget(context, selected) };
 }
 
 /** Consume only the exact discontinuous ranges owned by the clinical sign. */
@@ -790,18 +793,6 @@ export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
     if (!lead || context.state.consumed.has(lead.index)) return [];
     const guard = medicationGuardForContext(context);
     if (!guard) return [];
-    if (guard.alternative && guard.alternativeDoseStart !== undefined &&
-        guard.alternative.start <= lead.sourceStart && lead.sourceStart < guard.alternative.end) {
-      const marker = clinicalRangeTokens(context, [guard.alternative]);
-      if (marker[0]?.index === lead.index) return [lexicalSign({
-        type: "connector-sign", rule: "hpsg.lex.clinical.positiveAlternative", tokens: marker,
-        // The selected guard already determines the alternative condition.
-        // This actual marker daughter closes its syntax without creating an OR
-        // regimen or assigning a second clinical predicate to the fallback.
-        synsem: { head: {}, valence: {}, cont: { clauseKind: "administration" } },
-        score: 12 + marker.length
-      })];
-    }
     if (!startsMedicationGuard(context, start)) return [];
     const relation = guard.sign.synsem.cont.guard?.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If;
     const sign = intrinsicConditionSign(context, start, guard.markerEnd, guard.end, relation, guard);
@@ -1095,42 +1086,22 @@ function conditionTokens(
 /** The registered no-dose alternative owns an actual marker daughter and
  * selects the authored withholding head. The earlier permission guard cannot
  * reserve that branch's tokens or replace its action with opaque text. */
-function otherwiseWithholdingConditionAt(
-  context: HpsgClauseContext, start: number
-): HpsgSign | undefined {
-  const guard = medicationGuardForContext(context);
-  const alternative = guard?.alternative;
+function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
-  if (!guard?.otherwiseHold || !guard.otherwise || !alternative || !lead ||
-      lead.sourceStart < alternative.start || lead.sourceStart >= alternative.end) return undefined;
-  const tokens = clinicalRangeTokens(context, [alternative]);
-  if (!tokens.length || tokens[0].index !== context.tokens[start]?.index) return undefined;
-  const frames = getProceduralFrames(context).filter(frame =>
-    alternative.end <= frame.span.start && frame.span.end <= guard.otherwise!.end);
-  if (!frames.length || frames.some(frame => !selectMedicationWithholdingFrame(context, frame))) return undefined;
-  const predicate = selectedGuardInstructionPredicate(context.state.input, guard);
-  if (!predicate) return undefined;
-  for (const frame of frames)
-    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-  const targetStart = frames[0].span.start;
-  const targetEnd = frames[frames.length - 1].span.end;
-  let first = 0, last = tokens.length - 1;
-  while (first <= last && tokens[first].kind === LexKind.Separator) first++;
-  while (last >= first && tokens[last].kind === LexKind.Separator) last--;
-  if (first > last) return undefined;
-  const sourceStart = tokens[first].sourceStart, sourceEnd = tokens[last].sourceEnd;
-  const condition: HpsgConditionFeature = {
-    relation: AdviceRelation.Unless,
-    text: context.state.input.slice(sourceStart, sourceEnd),
-    fullText: context.state.input.slice(sourceStart, targetEnd).trim(),
-    predicate, sourceStart, sourceEnd,
-    targetStart, targetEnd, safety: true, frames
-  };
-  return lexicalSign({
-    type: "conditional-sign", rule: "hpsg.lex.condition.withholdingAlternative", tokens,
-    synsem: { head: {}, valence: {}, cont: { clauseKind: "administration", condition } },
-    score: 34 + tokens.length + frames.length * 3
-  });
+  if (!lead || /^[,;.!?:]$/u.test(lead.original)) return undefined;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale);
+  // Token boundaries license the provider's lexical alternative cue in isolation.
+  const cue = lexicon.boundaries.alternative.exec(" " + context.state.input.slice(lead.sourceStart));
+  if (!cue || cue.index > 1) return undefined;
+  const end = lead.sourceStart + cue.index + cue[0].length - 1;
+  const tokens = conditionTokens(context, lead.sourceStart, end);
+  if (!tokens.length || tokens[0].index !== lead.index) return undefined;
+  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  return lexicalSign({ type: "connector-sign", rule: "hpsg.lex.condition.alternative", tokens,
+    synsem: { head: {}, valence: { instructionCondition: {
+      relation: AdviceRelation.Unless, text: context.state.input.slice(lead.sourceStart, sourceEnd),
+      sourceStart: lead.sourceStart, sourceEnd, alternative: true
+    } }, cont: {} }, score: 12 + tokens.length });
 }
 
 /** Keep a predicate's actual typed derivation; target valence remains open. */
@@ -1194,7 +1165,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const lead = context.tokens[start];
     if (!lead || context.state.consumed.has(lead.index)) return [];
-    const alternative = otherwiseWithholdingConditionAt(context, start);
+    const alternative = otherwiseConditionMarkerAt(context, start);
     if (alternative) return [alternative];
     const calendarWithholding = targetedWithholdingCalendarAt(context, start);
     if (calendarWithholding) return [calendarWithholding];
@@ -1221,7 +1192,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         let boundary = cursor;
         while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
           coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
-        ends.set(context.tokens[boundary].sourceStart, false);
+        const end = context.tokens[boundary].sourceStart;
+        if (!ends.has(end)) ends.set(end, false);
       }
       if (cursor === context.limit - 1) ends.set(token.sourceEnd, true);
     }

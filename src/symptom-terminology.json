@@ -568,7 +568,26 @@
         "itch",
         "itching",
         "itchiness",
-        "itchy",
+        "itchy"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "418363000",
+          "display": "Itching of skin"
+        },
+        "text": "Itching",
+        "aliases": [
+          "คัน"
+        ],
+        "i18n": {
+          "en": "itching",
+          "th": "คัน"
+        }
+      }
+    },
+    {
+      "names": [
         "wound itch",
         "wound itchiness",
         "itchy wound",
@@ -583,15 +602,14 @@
           "code": "418363000",
           "display": "Itching of skin"
         },
-        "text": "Itching",
+        "text": "Wound itching",
         "aliases": [
-          "คัน",
           "คันแผล",
           "แผลคัน"
         ],
         "i18n": {
-          "en": "itching",
-          "th": "คัน"
+          "en": "wound itching",
+          "th": "คันแผล"
         }
       }
     },

@@ -366,6 +366,50 @@ export function opaqueInstructionDaughters(
   };
 }
 
+/** The actual headed constituent selects an adjacent closed event adjunct.
+ * An opaque head must discharge its own obligation first. Ambiguous action
+ * heads retain their separate event rather than choosing a source neighbour. */
+export function eventHeadDaughters(
+  left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
+  leftSynsem = left.synsem, rightSynsem = right.synsem
+): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+  if (left.span.end !== right.span.start || leftSynsem.valence.opaqueInstruction ||
+      rightSynsem.valence.opaqueInstruction) return undefined;
+  const head = headSide === "left" ? leftSynsem : rightSynsem;
+  const adjunct = headSide === "left" ? rightSynsem : leftSynsem;
+  const adjunctSign = headSide === "left" ? right : left;
+  const events = adjunct.cont.eventSelections;
+  if (!events?.some(event => !event.owner) || adjunct.head.method || adjunct.head.dose ||
+      adjunct.valence.instructionActions?.length || adjunct.cont.condition || adjunct.cont.scopeClosed ||
+      adjunctSign.consumedTokenIndices.length !== adjunctSign.span.end - adjunctSign.span.start)
+    return undefined;
+  const actions = head.valence.instructionActions;
+  if (actions?.length !== 1) return undefined;
+  const owner = actions[0], binding = head.head.dose?.actionBinding;
+  if (!(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
+      (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
+    return undefined;
+  const selected = events.map(event => event.owner ? event : { ...event, owner });
+  const syntax = adjunct.cont.eventSyntax;
+  const bound = { ...adjunct, cont: { ...adjunct.cont, eventSelections: selected,
+    ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
+      selection: selected.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) } };
+  return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
+}
+
+/** A selected Duration owns its measured source. A bare numeric Amount may
+ * not borrow an endpoint from that same actual argument occurrence. */
+export function selectedDurationAcceptsDose(
+  actions: readonly AdviceFrame[] | undefined, dose: HpsgDoseFeature | undefined,
+  sources: readonly TextRange[] | undefined
+): boolean {
+  if (!actions?.length || !dose || dose.actionBinding || dose.unit || dose.clinicalQuantity || dose.defaulted ||
+      !sources?.length || dose.value === undefined && !dose.range) return true;
+  return !actions.some(action => action.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
+    argument.quantity && argument.span && sources.some(source =>
+      argument.span!.start <= source.start && source.end <= argument.span!.end)));
+}
+
 /** Open bound amounts remain chart daughters until their selected head is present. */
 export function hasOpenActionDose(synsem: HpsgSynsem): boolean {
   const binding = synsem.head.dose?.actionBinding;

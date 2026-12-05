@@ -1,7 +1,7 @@
 import { AdviceArgumentRole, type AdviceArgument } from "../../types";
 import { equalStructuredValues } from "../../stable-structure";
 import { selectedActionValenceAt } from "../procedural-context";
-import { combineSignFeatureStructures } from "../feature-structure";
+import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
 import { doseLexicalRule } from "./core-rules";
@@ -43,40 +43,60 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
       if (!token) return [];
       const valence = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
       const licensed = valence?.dose, binding = licensed?.actionBinding, amount = binding?.argument;
-      if (!valence || !licensed || !binding || binding.preparation || !amount?.span || !amount.quantity) return [];
+      const preparationTheme = binding?.preparation === "theme" && amount?.role === AdviceArgumentRole.Theme;
+      if (!valence || !licensed || !binding || binding.preparation && !preparationTheme ||
+          !amount?.span || !amount.quantity) return [];
       const nominal = valence.complements.find(complement => {
         const argument = complement.argument, span = complement.span;
-        return span && !argument.relation && argument.quantity &&
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+        if (!span || argument.relation || !argument.quantity || span.start !== token.sourceStart) return false;
+        // A preparation's Theme is the complete measured noun. Its actual
+        // quantity daughter may follow a declared noun prefix such as product.
+        if (preparationTheme) return argument === amount;
+        return (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
            argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-          span.start === token.sourceStart && span.start <= amount.span!.start && amount.span!.end <= span.end &&
+          span.start <= amount.span!.start && amount.span!.end <= span.end &&
           (span.start < amount.span!.start || amount.span!.end < span.end) &&
           equalStructuredValues(argument.quantity, amount.quantity);
       });
       if (!nominal?.span) return [];
-      let amountStart = start;
-      while (amountStart < context.limit && context.tokens[amountStart].sourceStart < amount.span.start) amountStart++;
-      if (context.tokens[amountStart]?.sourceStart !== amount.span.start) return [];
-      const before = context.tokens.slice(start, amountStart);
-      if (before.some(candidate => context.state.consumed.has(candidate.index))) return [];
+      let firstAmountStart = start;
+      if (!preparationTheme) {
+        while (firstAmountStart < context.limit && context.tokens[firstAmountStart].sourceStart < amount.span.start)
+          firstAmountStart++;
+        if (context.tokens[firstAmountStart]?.sourceStart !== amount.span.start) return [];
+      }
       const signs: HpsgSign[] = [];
-      for (const amountSign of AMOUNT_RULE.match(context, amountStart)) {
-        const dose = amountSign.synsem.head.dose;
-        if (!dose || amountSign.tokens[amountSign.tokens.length - 1].sourceEnd !== amount.span.end ||
-            dose.value !== licensed.value || dose.unit !== licensed.unit ||
-            dose.comparator !== licensed.comparator || !equalStructuredValues(dose.range, licensed.range)) continue;
-        const after = [];
-        for (let index = amountSign.span.end; index < context.limit; index++) {
-          const candidate = context.tokens[index];
-          if (!candidate || nominal.span.end < candidate.sourceEnd) break;
-          after.push(candidate);
+      for (let amountStart = firstAmountStart; amountStart < context.limit &&
+          context.tokens[amountStart].sourceStart < nominal.span.end; amountStart++) {
+        if (!preparationTheme && amountStart !== firstAmountStart) break;
+        const before = context.tokens.slice(start, amountStart);
+        if (before.some(candidate => context.state.consumed.has(candidate.index))) continue;
+        for (const amountSign of AMOUNT_RULE.match(context, amountStart)) {
+          const dose = amountSign.synsem.head.dose;
+          const amountEnd = amountSign.tokens[amountSign.tokens.length - 1].sourceEnd;
+          if (!dose || amountEnd > nominal.span.end || !preparationTheme && amountEnd !== amount.span.end ||
+              dose.value !== licensed.value || dose.unit !== licensed.unit ||
+              dose.comparator !== licensed.comparator || !equalStructuredValues(dose.range, licensed.range)) continue;
+          const after = [];
+          for (let index = amountSign.span.end; index < context.limit; index++) {
+            const candidate = context.tokens[index];
+            if (!candidate || nominal.span.end < candidate.sourceEnd) break;
+            after.push(candidate);
+          }
+          if (after.some(candidate => context.state.consumed.has(candidate.index)) ||
+              (after.length ? after[after.length - 1] : amountSign.tokens[amountSign.tokens.length - 1]).sourceEnd !== nominal.span.end)
+            continue;
+          let sign: HpsgSign | undefined = amountSign;
+          if (preparationTheme) {
+            const synsem = { ...amountSign.synsem, head: { ...amountSign.synsem.head,
+              dose: { ...dose, actionBinding: { ...binding, nominal: nominal.argument } } } };
+            sign = { ...amountSign, synsem, fs: { ...amountSign.fs,
+              features: { ...amountSign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+          }
+          if (before.length) sign = combineMeasuredNominal(sign, before, nominal.argument, "right", binding);
+          if (sign && after.length) sign = combineMeasuredNominal(sign, after, nominal.argument, "left", binding);
+          if (sign) signs.push(sign);
         }
-        if (after.some(candidate => context.state.consumed.has(candidate.index)) ||
-            (after.length ? after[after.length - 1] : amountSign.tokens[amountSign.tokens.length - 1]).sourceEnd !== nominal.span.end) continue;
-        let sign: HpsgSign | undefined = amountSign;
-        if (before.length) sign = combineMeasuredNominal(sign, before, nominal.argument, "right", binding);
-        if (sign && after.length) sign = combineMeasuredNominal(sign, after, nominal.argument, "left", binding);
-        if (sign) signs.push(sign);
       }
       return signs;
     }

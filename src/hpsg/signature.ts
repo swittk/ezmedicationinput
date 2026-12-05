@@ -164,7 +164,16 @@ export interface HpsgActivityDaughter {
   selectedScope?: "administration" | "procedure";
 }
 
+/** A selected bound/calendar daughter retains its existing schedule value. */
+export interface HpsgScheduleConstraintDaughter {
+  sourceRange: TextRange;
+  value: HpsgScheduleFeature;
+  owner?: AdviceFrame;
+  selectedScope?: "administration" | "procedure";
+}
+
 export interface HpsgTemporalValence {
+  constraints?: HpsgScheduleConstraintDaughter[];
   clocks?: HpsgClockDaughter[];
   activities?: HpsgActivityDaughter[];
   weeklySelectorFrequency?: true;
@@ -214,6 +223,8 @@ export interface HpsgMethodFeature {
   supportVerb?: true;
   /** The registered head can consume a selected preparation treatment target. */
   applicationVerb?: true;
+  /** Intrinsic procedure license; actual daughters select its scope. */
+  procedureHead?: true;
   headClass?: "administration" | "procedure";
   text?: string;
   textElement?: FhirPrimitiveElement;
@@ -350,7 +361,13 @@ export interface HpsgInstructionConditionDaughter {
   clinicalCondition?: MedicationCondition;
   calendarDayCondition?: MedicationCondition;
   clinicalGuard?: true;
+  /** An authored alternative marker awaits one already closed antecedent daughter. */
+  alternative?: true;
+  antecedent?: HpsgClosedInstructionCondition;
 }
+
+export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
+  Pick<HpsgConditionFeature, "targetStart" | "targetEnd" | "frames">;
 
 /** A complete selected withholding head owns this exact medication-target nominal. */
 export interface HpsgInstructionWithholdingDaughter {
@@ -455,6 +472,8 @@ export interface HpsgInstructionAmount {
 }
 
 export interface HpsgDoseFeature {
+  /** Distribution selected by an actual per-target amount modifier. */
+  allocation?: "total" | "per-target";
   /** Explicit clause-context default, retained by canonical projection. */
   defaulted?: true;
   defaultedUnit?: string;
@@ -645,6 +664,8 @@ export interface HpsgSynsem {
     instructionAmounts?: readonly HpsgInstructionAmount[];
     instructionReferences?: readonly HpsgInstructionReference[];
     instructionCondition?: HpsgInstructionConditionDaughter;
+    /** Actual closed predicate/target proofs available to an adjacent alternative marker. */
+    instructionConditionAntecedents?: readonly HpsgClosedInstructionCondition[];
     instructionWithholding?: readonly HpsgInstructionWithholdingDaughter[];
     /** Selected head and adjunct dependencies, resolved by their mother construction. */
     instructionSupports?: readonly HpsgInstructionSupport[];
@@ -783,6 +804,13 @@ export function lexicalSign(args: {
     if (methodSource) methodSource.sourceRange = sourceRange;
     if (args.synsem.head.route) args.synsem.head.route.sourceRange ??= sourceRange;
     if (scheduleContribution) scheduleContribution.sourceRanges ??= [sourceRange];
+    if (scheduleContribution && (scheduleContribution.dayOfWeek?.length ||
+        scheduleContribution.count !== undefined || scheduleContribution.countMax !== undefined ||
+        scheduleContribution.occurrenceCap || scheduleContribution.maxDosePerPeriod) &&
+        !args.synsem.valence.temporal?.constraints?.length) {
+      args.synsem.valence.temporal = { ...args.synsem.valence.temporal,
+        constraints: [{ sourceRange, value: scheduleContribution }] };
+    }
     if (scheduleContribution?.timeOfDay?.length && !args.synsem.valence.temporal?.clocks?.length) {
       args.synsem.valence.temporal = { ...args.synsem.valence.temporal, clocks: [{
         sourceRange, values: scheduleContribution.timeOfDay

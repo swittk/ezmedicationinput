@@ -42,6 +42,7 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
   if (valence.site?.range) ranges.push(valence.site.range);
   if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
+  for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
   if (head.dose) {
     ranges.push(...(valence.temporal?.doseRanges ?? []));
     if (head.dose.actionBinding?.argument.span) ranges.push(head.dose.actionBinding.argument.span);
@@ -69,6 +70,7 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
     ranges.push({ start: member.condition.sourceStart, end: member.condition.sourceEnd });
   }
   if (!ranges.length) return 0;
+  if (ranges.length === 1) return Math.max(0, ranges[0].end - ranges[0].start);
   // Parent and daughter evidence can overlap. Count each source position once,
   // without mutating any caller-owned range array or changing candidate order.
   ranges.sort((left, right) => left.start - right.start || left.end - right.end);
@@ -101,13 +103,15 @@ function countSynsemFeatures(sign: HpsgSign): number {
   return count;
 }
 
-function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean {
+function isBetterSign(
+  candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number
+): boolean {
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
+  const candidateOpenEvent = candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
+  const bestOpenEvent = best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
@@ -125,19 +129,24 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   }
   // Equal-span constructions that retain typed clinical ownership are more
   // specific than decompositions that cover the same tokens generically.
-  const candidateOwnedSource = ownedClinicalSourceLength(candidate);
-  const bestOwnedSource = ownedClinicalSourceLength(best);
+  const candidateOwnedSource = ownedSource(candidate);
+  const bestOwnedSource = ownedSource(best);
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
   }
-  const widestEvent = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((length, event) =>
-    Math.max(length, event.source.end - event.source.start), 0);
-  const candidateWidestEvent = widestEvent(candidate), bestWidestEvent = widestEvent(best);
-  if (candidateWidestEvent !== bestWidestEvent) return candidateWidestEvent > bestWidestEvent;
-  const eventSpecificity = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((total, event) =>
-    total + event.daughters.reduce((value, daughter) => value + daughter.nominal.specificity, 0), 0);
-  const candidateEventSpecificity = eventSpecificity(candidate), bestEventSpecificity = eventSpecificity(best);
-  if (candidateEventSpecificity !== bestEventSpecificity) return candidateEventSpecificity > bestEventSpecificity;
+  // Nominal/event specificity distinguishes competing event readings. An
+  // unrelated complete clinical daughter, such as a relative interval, has no
+  // event nominal and must not be ranked as an incomplete event interpretation.
+  if (candidate.synsem.cont.eventSelections?.length && best.synsem.cont.eventSelections?.length) {
+    const widestEvent = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((length, event) =>
+      Math.max(length, event.source.end - event.source.start), 0);
+    const candidateWidestEvent = widestEvent(candidate), bestWidestEvent = widestEvent(best);
+    if (candidateWidestEvent !== bestWidestEvent) return candidateWidestEvent > bestWidestEvent;
+    const eventSpecificity = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((total, event) =>
+      total + event.daughters.reduce((value, daughter) => value + daughter.nominal.specificity, 0), 0);
+    const candidateEventSpecificity = eventSpecificity(candidate), bestEventSpecificity = eventSpecificity(best);
+    if (candidateEventSpecificity !== bestEventSpecificity) return candidateEventSpecificity > bestEventSpecificity;
+  }
   // The selected registered compound head is more specific than a
   // decomposition into its internal lexical words. The source producer binds
   // this extent once. Specificity compares overlapping readings of that head;
@@ -397,8 +406,18 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   }
 
   let best: HpsgSign | undefined;
+  // Rank evidence is immutable during this one selection pass. In particular,
+  // an incumbent's source union is not allocated and sorted for each rival.
+  const sourceCoverage = new Map<HpsgSign, number>();
+  const ownedSource = (sign: HpsgSign): number => {
+    const previous = sourceCoverage.get(sign);
+    if (previous !== undefined) return previous;
+    const length = ownedClinicalSourceLength(sign);
+    sourceCoverage.set(sign, length);
+    return length;
+  };
   for (const sign of signs) {
-    if (isBetterSign(sign, best)) {
+    if (isBetterSign(sign, best, ownedSource)) {
       best = sign;
     }
   }

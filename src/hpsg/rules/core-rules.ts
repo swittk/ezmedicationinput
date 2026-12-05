@@ -1,4 +1,4 @@
-import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
+import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { selectedActionValenceAt } from "../procedural-context";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
@@ -23,7 +23,6 @@ import { actionMatchAt, isInstructionConditionActivity } from "../../instruction
 import { buildTranslationPrimitiveElement } from "../../fhir-translations";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
-import { actionEventRelationAt } from "../procedural-context";
 import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
@@ -52,6 +51,7 @@ import {
   compactMillionDoseNumber,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS,
   DOSE_TOTAL_NOMINAL_PREFIXES,
+  DOSE_PER_TARGET_NOMINAL_PREFIXES,
   DOSE_FRACTION_ARTICLES,
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_FRACTION_WORDS,
@@ -386,6 +386,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             } : {}),
             supportVerb: methodDefinition.supportVerb ? true : undefined,
             applicationVerb: methodDefinition.applicationVerb ? true : undefined,
+            procedureHead: methodDefinition.procedural ? true : undefined,
             coding: cloneMethodCoding(methodDefinition.administrationMethod)
           },
           route: route ? { code: route.code, text: route.text } : undefined
@@ -1309,23 +1310,28 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
-    const totalPrefixes = DOSE_TOTAL_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
-    if (totalPrefixes) for (const prefix of totalPrefixes) {
+    const distributivePrefixes = DOSE_PER_TARGET_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
+    const nominalPrefixes = distributivePrefixes ?? DOSE_TOTAL_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
+    if (nominalPrefixes) for (const prefix of nominalPrefixes) {
       if (!prefix.every((part, index) => context.tokens[start + index] &&
           normalizeTokenLower(context.tokens[start + index]) === part)) continue;
       const prefixTokens = tokensAvailable(context, start, prefix.length);
       if (!prefixTokens) return [];
-      const marker = lexicalSign({ type: "connector-sign", rule: "hpsg.lex.dose.totalNominal",
+      const marker = lexicalSign({ type: "connector-sign",
+        rule: distributivePrefixes ? "hpsg.lex.dose.perTargetNominal" : "hpsg.lex.dose.totalNominal",
         tokens: prefixTokens, synsem: emptySynsem(), score: prefix.length });
       const signs: HpsgSign[] = [];
       for (const amount of doseLexicalRule().match(context, start + prefix.length)) {
         if (!amount.synsem.head.dose || marker.span.end !== amount.span.start) continue;
         const range = rangeFromTokens(amount.tokens);
         if (!range) continue;
-        const dose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end);
+        const selectedDose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end);
+        const dose = distributivePrefixes && selectedDose
+          ? { ...selectedDose, allocation: "per-target" as const } : selectedDose;
         const synsem = { ...amount.synsem, head: { ...amount.synsem.head, dose } };
         const daughter = { ...amount, synsem, fs: signFeatureStructure(amount.type, synsem) };
-        const nominal = combineSigns(marker, daughter, context.deps, "hpsg.cx.dose.total-nominal");
+        const nominal = combineSigns(marker, daughter, context.deps,
+          distributivePrefixes ? "hpsg.cx.dose.per-target-nominal" : "hpsg.cx.dose.total-nominal");
         if (nominal) signs.push(nominal);
       }
       return signs;
@@ -1772,7 +1778,9 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
     if ((lower === AdviceRelation.In || CONNECTORS.has(lower) && eventOffsetQuantityAt(context, start)?.bound) &&
         isScheduleLead(context, start)) return [];
-    const eventRelation = actionEventRelationAt(context, start);
+    const lexicalRelation = resolveActionRelationSurface(lower);
+    const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
+      ? lexicalRelation : undefined;
     if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation) {
       return [];
     }

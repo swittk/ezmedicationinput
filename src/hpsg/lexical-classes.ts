@@ -351,6 +351,15 @@ export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly
   }
   return byFirst;
 })();
+export const DOSE_PER_TARGET_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
+  const byFirst = new Map<string, string[][]>();
+  for (const prefix of source.dosePerTargetNominalPrefixes) {
+    const candidates = byFirst.get(prefix[0]);
+    if (candidates) candidates.push(prefix);
+    else byFirst.set(prefix[0], [prefix]);
+  }
+  return byFirst;
+})();
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)

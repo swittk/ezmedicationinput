@@ -383,6 +383,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       ACTIONS: { valueType: "action-valence-feature" },
       AMOUNTS: { valueType: "selected-amount-list" },
       INSTRUCTION_CONDITION: { valueType: "instruction-condition-daughter-feature" },
+      CONDITION_ANTECEDENTS: { valueType: "instruction-condition-antecedent-list" },
       INSTRUCTION_WITHHOLDING: { valueType: "instruction-withholding-list" },
       INSTRUCTION_COMPLEMENTS: { valueType: "instruction-complement-list" },
       INSTRUCTION_ELLIPSIS: { valueType: "instruction-site-ellipsis-feature" },
@@ -411,9 +412,13 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       SITE_RESTRICTION: { valueType: "site-restriction-feature" }
     }
   },
-  { name: "method-feature", parents: ["top"] },
+  { name: "method-feature", parents: ["top"], features: {
+    PROCEDURE_HEAD: { valueType: "boolean" },
+    HEAD_CLASS: { valueType: "string" }
+  } },
   { name: "route-feature", parents: ["top"] },
   { name: "dose-feature", parents: ["top"], features: {
+    ALLOCATION: { valueType: "string" },
     OWNER: { valueType: "selected-action-feature" },
     ARGUMENT: { valueType: "action-argument-feature" },
     NOMINAL: { valueType: "action-argument-feature" }
@@ -437,6 +442,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "prn-feature", parents: ["top"] },
   { name: "temporal-valence-feature", parents: ["top"], features: {
+    CONSTRAINTS: { valueType: "temporal-source-list" },
     CLOCKS: { valueType: "clock-daughter-list" },
     ACTIVITIES: { valueType: "temporal-source-list" }, EVENTS: { valueType: "temporal-source-list" }
   } },
@@ -581,7 +587,15 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     RELATION: { valueType: "string", required: true },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PREDICATE: { valueType: "json" }, TIMING: { valueType: "action-argument-feature" },
-    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" }
+    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" },
+    ALTERNATIVE: { valueType: "boolean" }, ANTECEDENT: { valueType: "instruction-condition-daughter-feature" },
+    TARGET_START: { valueType: "number" }, TARGET_END: { valueType: "number" }, ACTIONS: { valueType: "action-valence-feature" }
+  } },
+  { name: "instruction-condition-antecedent-list", parents: ["top"] },
+  { name: "instruction-condition-antecedent-list-end", parents: ["instruction-condition-antecedent-list"] },
+  { name: "instruction-condition-antecedent-list-cell", parents: ["instruction-condition-antecedent-list"], features: {
+    FIRST: { valueType: "instruction-condition-daughter-feature", required: true },
+    REST: { valueType: "instruction-condition-antecedent-list", required: true }
   } },
   { name: "instruction-withholding-list", parents: ["top"] },
   { name: "instruction-withholding-list-end", parents: ["instruction-withholding-list"] },

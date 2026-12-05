@@ -27,7 +27,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, actionEventRelationAt, localAdministrationDurationSpan, localProcedureDurationSpan } from "../procedural-context";
+import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -267,11 +267,7 @@ export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: 
     frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution;
   return !(
     (!definition?.procedural && !scopedDirective) ||
-    (definition?.primaryAdministrationHead && !scopedDirective) ||
-    (WORKFLOW_START_WORDS.has(frame.predicate.lemma) && !scopedDirective &&
-      (definition?.administrationMethod || !frame.args.some(argument =>
-        (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Manner) &&
-        argument.span?.start === frame.span.start)))
+    (definition?.primaryAdministrationHead && !scopedDirective)
   );
 }
 
@@ -625,7 +621,6 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    if (actionEventRelationAt(context, cursor)) return [];
     if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return [];
     if (administrationWindowTemplateAt(context, cursor, "activity")) return [];
     if (siteModifierHasSign(context, cursor)) return [];
@@ -844,12 +839,10 @@ function instructionStartIsLicensed(
   const token = tokensAvailable(context, start, 1)?.pop();
   const lower = token ? normalizeTokenLower(token) : "";
   if (siteModifierHasSign(context, start)) return false;
-  const program = getProceduralActionProgram(context);
-  const { frames } = program;
+  const frames = getProceduralFrames(context);
   const ownedByProcedure = Boolean(token && frames.some(frame => {
     if (frame.span.start !== token.sourceStart || token.sourceEnd > frame.span.end) return false;
     const definition = frameActionDefinition(frame, context.options);
-    if (localAdministrationDurationSpan(frame, definition, program)) return true;
     return (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
       finiteTreatmentPauseAt(context, frame, start) !== undefined) &&
       (isProceduralInstructionFrame(context, frame) ||

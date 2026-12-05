@@ -12,11 +12,10 @@ import { inferMedicationLocale } from "../locale-detection";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
-import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
+import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { clinicalDurationAt, medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
-import { dottedDoseUnitAt } from "../lexer/lex";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
@@ -184,25 +183,6 @@ export function localProcedureDurationSpan(
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
 
-/** Independent selected cadence licenses administration coverage; other heads retain primary selection. */
-export function localAdministrationDurationSpan(
-  frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>, program: InstructionActionProgram
-) {
-  if (!program.interleavedCadences?.has(frame)) return undefined;
-  if (!definition?.primaryAdministrationHead || !definition.administrationMethod?.code) return undefined;
-  return localProcedureDurationSpan(frame, definition);
-}
-
-/** A selected relative clock belongs to its measured Time argument. */
-export function procedureOwnsRelativeClock(
-  context: HpsgClauseContext, sourceStart: number, value: string, relation: AdviceRelation
-): boolean {
-  return getProceduralFrames(context).some(frame => frame.span.start < sourceStart &&
-    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
-      arg.span?.start === sourceStart && arg.normalized === value) &&
-    localProcedureDurationSpan(frame, frameActionDefinition(frame, context.options)));
-}
-
 /** Quantified heads and their supported dose-led counterpart prove the
  * preceding medication. A linked trailing procedure may also follow a
  * cadence-only phase; neither proof borrows a selected procedure's arguments. */
@@ -309,32 +289,4 @@ export function selectedActionValenceAt(
 ): ActionValenceSelection | undefined {
   const selection = actionValenceCandidates(context).selection;
   return actionValenceCovering(selection.actions, sourceStart, sourceEnd);
-}
-
-/** A temporal linker between two complete action events is not an opaque condition. */
-export function actionEventRelationAt(context: HpsgClauseContext, index: number) {
-  const token = context.tokens[index];
-  if (!token) return undefined;
-  const relation = resolveActionRelationSurface(normalizeTokenLower(token));
-  if (!relation || !relationHasSemanticClass(relation, "temporal")) return undefined;
-  const frames = getProceduralFrames(context);
-  // A selected unit's period stays with that measured event. Other punctuation
-  // remains a real boundary; the right daughter must still be a complete event.
-  const leftEnd = dottedDoseUnitAt(context.tokens, index - 2)
-    ? context.tokens[index - 2].sourceEnd : token.sourceStart;
-  const left = frames.find(frame => frame.span.end <= leftEnd &&
-    !context.state.input.slice(frame.span.end, leftEnd).trim());
-  const right = frames.find(frame => frame.span.start >= token.sourceEnd &&
-    !context.state.input.slice(token.sourceEnd, frame.span.start).trim());
-  if (!left) return undefined;
-  // The omitted-head administration has the same already selected quantity
-  // eligibility as an action-framed medication event.
-  if (!right) return unownedDoseLexicalEnd(context, frames, index + 1) !== undefined
-    ? relation : undefined;
-  const ownsAmount = frameHasQuantifiedAmount(right);
-  const definition = frameActionDefinition(right, context.options);
-  const ownsSite = definition && !definition.procedural &&
-    right.args.some(arg => arg.role === AdviceArgumentRole.Site);
-  if (!ownsAmount && !ownsSite) return undefined;
-  return relation;
 }

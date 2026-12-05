@@ -749,8 +749,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     let withholding = false;
     if (frame && isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) {
       const branchStart = guard.administrationStart !== undefined ? guard.start : frame.span.start;
-      const branchEnd = sites.find(site => site.start >= alternative.end &&
-        (site.kind === 'hard' || site.kind === 'punctuation' && /^[.;!?]$/u.test(site.surface)))?.start ?? input.length;
+      // The actual first branch ends at this lexical alternative marker.
+      // A later positive branch cannot replace the withholding target proof.
+      const branchEnd = alternative.start;
       // The selected HPSG target owns this distinction: a physical HOLD object
       // cannot become a clinical dose selector merely because its action can.
       const selected = evidence.probe(branchStart, branchEnd);

@@ -19,7 +19,7 @@ import {
 import { combineSignFeatureStructures, signFeatureStructure } from "../src/hpsg/feature-structure";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { lexicalSign } from "../src/hpsg/signature";
-import { tokenize, parseClauseState } from "../src/parser";
+import { tokenize, parseClauseState, parseClauseSign } from "../src/parser";
 import { applyCoordinatedCadenceScopes } from "../src/regimen/coordination-scope";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { ParserState } from "../src/parser-state";
@@ -263,12 +263,19 @@ describe("formal HPSG typed feature structures", () => {
     expect(guard?.type).toBe("medication-guard-phrase");
     expect(guard?.fs.features.HEAD_DTR).toBeDefined();
     expect(guard?.evidence.some(item => item.rule === "hpsg.cx.guard.head-predicate")).toBe(true);
-    expect(guard?.synsem.cont.clinicalAdjunct?.condition).toMatchObject({
+    expect(guard?.synsem.cont.clinicalAdjunct).toBeUndefined();
+    expect(guard?.synsem.valence.instructionCondition?.clinicalCondition).toMatchObject({
       kind: "measurement",
       name: "bp",
       operation: "gt",
       value: 160
     });
+    const closed = parseClauseSign("take 1 tab BID only if BP > 160");
+    expect(closed?.synsem.valence.instructionCondition).toBeUndefined();
+    expect(closed?.synsem.cont.clinicalAdjunct?.condition).toMatchObject({
+      kind: "measurement", name: "bp", operation: "gt", value: 160
+    });
+    expect(closed ? validateFeatureStructure(closed.fs, HPSG_TYPE_SYSTEM) : ["missing closed mother"]).toEqual([]);
     expect(guard ? validateFeatureStructure(guard.fs, HPSG_TYPE_SYSTEM) : []).toEqual([]);
     const diagnosticTypes = (node: unknown): string[] => {
       if (!node || typeof node !== "object") return [];
@@ -277,6 +284,8 @@ describe("formal HPSG typed feature structures", () => {
         ...Object.values(record).flatMap(diagnosticTypes)];
     };
     expect(diagnosticTypes(guard && canonicalFeatureStructure(guard.fs)))
+      .toContain("instruction-condition-daughter-feature");
+    expect(diagnosticTypes(closed && canonicalFeatureStructure(closed.fs)))
       .toContain("clinical-adjunct-feature");
 
     const exclusion = firstLexicalMatch(

@@ -757,6 +757,7 @@
     "and"
   ],
   "doseTotalNominalPrefixes": [["a", "total", "of"], ["total", "of"]],
+  "dosePerTargetNominalPrefixes": [["ข้าง", "ละ"]],
   "doseFractionArticles": [
     "a",
     "an"

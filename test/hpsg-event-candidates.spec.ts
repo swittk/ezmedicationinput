@@ -249,6 +249,9 @@ describe("main-chart event candidate selection", () => {
     expect(action?.args.some(argument => argument.role === AdviceArgumentRole.Substance)).toBe(false);
     expect(action?.args.find(argument => argument.role === AdviceArgumentRole.Time))
       .toMatchObject({ text: phrase, authoredPhrase: true });
+    const adjunct = main.synsem.cont.eventSelections?.[0];
+    expect(adjunct?.owner).toBeDefined();
+    expect(selectedActionOrigin(adjunct!.owner!)).toBe(selectedActionOrigin(action!));
   });
 
   it("licenses registered activity nominals only under temporal governors", () => {

@@ -1,6 +1,6 @@
 import { governedActionComplement } from "./action-complements";
 import { selectedActionOrigin } from "./action-binding";
-import { getInstructionActionLocaleAdapter } from "../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
@@ -112,7 +112,7 @@ interface ConstructionSchema {
 
 function signTraits(sign: HpsgSign): Set<SignTrait> {
   const traits = new Set<SignTrait>(["any"]);
-  if ((sign.synsem.cont.condition || sign.synsem.valence.instructionCondition) && !sign.synsem.cont.scopeClosed) traits.add("condition");
+  if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits.add("condition");
   if (sign.type === "connector-sign") traits.add("marker");
   if (sign.synsem.valence.instructionActions?.length) {
     traits.add("instruction-action");
@@ -1275,7 +1275,8 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   if (predicate.kind !== "state" && predicate.kind !== "text" && predicate.kind !== "measurement") return undefined;
   const selection = expression.kind === "predicate" ? expression.instruction : undefined;
   const leaf: InstructionConditionLeaf = predicate.kind === "measurement"
-    ? { role: AdviceArgumentRole.Condition, text: predicate.text, measurement: predicate }
+    ? { role: AdviceArgumentRole.Condition, text: predicate.text,
+        normalized: realizeMedicationMeasurement(predicate), measurement: predicate }
     : selection?.condition ?? { role: AdviceArgumentRole.Condition, text: predicate.text };
   const start = evidence.source.indexOf(predicate.text, evidence.cursor);
   if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {

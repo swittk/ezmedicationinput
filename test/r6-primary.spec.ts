@@ -6992,6 +6992,13 @@ describe("conditional warning ownership on fresh projections", () => {
           expect(graph?.actions).toHaveLength(1);
           expect(graph?.actions[0].polarity).toBe(AdvicePolarity.Negate);
           expect(graph?.relations).toMatchObject([{ kind: AdviceRelation.If, toActionIndex: 0 }]);
+          if (condition === "If systolic BP is below 90") {
+            expect(graph?.relations[0].condition).toMatchObject({
+              text: "systolic BP is below 90", normalized: "sbp < 90",
+              measurement: { kind: "measurement", name: "sbp", operation: "lt", value: 90,
+                text: "systolic BP is below 90" }
+            });
+          }
           const target = graph!.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Object);
           const amounts = graph!.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Amount);
           expect(target).toMatchObject({
