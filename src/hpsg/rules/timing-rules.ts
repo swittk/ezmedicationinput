@@ -2,10 +2,11 @@ import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext }
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
+import { coordinatedTypedArgumentFromParts } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
 import { courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
@@ -21,7 +22,7 @@ import {
 import { annotateLexTokens, getDayOfWeekMeaning, TokenWordClass } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
 import {
   eventTimingExpressionAt,
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
@@ -1439,6 +1440,8 @@ function completeQualifiedEventAdvice(
   context: HpsgClauseContext, start: number, end: number, frame?: AdviceFrame, hasQualifiedNominal = true
 ): QualifiedEventAdvice {
   const nominalEnd = end;
+  const accompaniment = mealRelationFromToken(normalizeTokenLower(context.tokens[start])) === "with";
+  let substanceAlternative = false;
   while (end < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[end])) === "disjunction") {
     let memberStart = end + 1;
     const lead = context.tokens[memberStart];
@@ -1448,12 +1451,55 @@ function completeQualifiedEventAdvice(
     const expression = eventExpressionPartsAt(context, memberStart);
     const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
     const nominal = qualifiedMealStateNominalEnd(context.tokens, memberStart, context.options, context.state.input);
-    const next = nominal ?? (event ? memberStart + event.length : undefined);
+    let substanceEnd: number | undefined;
+    // WITH selects a registered accompanying Substance as well as a meal.
+    // Its complete alternative cannot donate one definite meal anchor.
+    if (accompaniment && memberStart === end + 1 && !event && nominal === undefined) {
+      const limit = Math.min(context.limit, memberStart +
+        medicationInstructionConceptSpanLimit(lower, context.options));
+      for (let next = limit; next > memberStart; next--) {
+        const source = context.state.input.slice(lead.sourceStart, context.tokens[next - 1].sourceEnd);
+        const selected = resolveMedicationInstructionConcept(source, context.options) ??
+          resolveMedicationInstructionConcept(context.tokens.slice(memberStart, next).map(normalizeTokenLower).join(" "), context.options);
+        if (!selected) continue;
+        if (selected.role === AdviceArgumentRole.Substance) substanceEnd = next;
+        break;
+      }
+    }
+    const next = nominal ?? (event ? memberStart + event.length : substanceEnd);
     if (next === undefined || next > context.limit || !tokensAvailable(context, end, next - end)) break;
-    hasQualifiedNominal ||= nominal !== undefined;
+    hasQualifiedNominal ||= nominal !== undefined || substanceEnd !== undefined;
+    substanceAlternative ||= substanceEnd !== undefined;
     end = next;
   }
-  return { start, end, frame, ...(end > nominalEnd && hasQualifiedNominal ? { alternative: true as const } : {}) };
+  let registeredInstruction: CanonicalAdditionalInstructionExpr | undefined;
+  if (substanceAlternative) {
+    const nominalStart = start + 1;
+    const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
+    const nominalText = context.state.input.slice(context.tokens[nominalStart].sourceStart, span.end);
+    const selected = resolveMedicationInstructionConcept(nominalText, context.options) ??
+      resolveMedicationInstructionConcept(context.tokens.slice(nominalStart, end).map(normalizeTokenLower).join(" "), context.options);
+    const argument = selected ? argumentFromConceptDefinition(selected, nominalText)
+      : coordinatedTypedArgumentFromParts(context.tokens, nominalStart, end, context.state.input, context.options);
+    if (argument?.role === AdviceArgumentRole.Substance) {
+      const text = context.state.input.slice(span.start, span.end);
+      const accompanimentFrame: AdviceFrame = {
+        force: AdviceForce.Instruction,
+        predicate: { lemma: "take", semanticClass: "administration" },
+        args: [{ ...argument, relation: AdviceRelation.With,
+          span: { start: context.tokens[nominalStart].sourceStart, end: span.end } }],
+        relation: AdviceRelation.With, span, sourceText: text, sequenceIndex: 0
+      };
+      registeredInstruction = {
+        text: realizeInstructionAction(accompanimentFrame, "en") || text,
+        frames: [accompanimentFrame],
+        evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
+          spans: [{ ...span, text }] }]
+      };
+    }
+  }
+  return { start, end, frame, ...(end > nominalEnd && hasQualifiedNominal ? { alternative: true as const } : {}),
+    ...(registeredInstruction ? { registeredInstruction } : {}) };
 }
 
 /** A selected MealState owns its complete nominal before a contained generic

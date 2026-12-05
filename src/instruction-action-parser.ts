@@ -1009,7 +1009,7 @@ function timeArgumentsFromParts(
   return times.length ? times : undefined;
 }
 
-function coordinatedTypedArgumentFromParts(
+export function coordinatedTypedArgumentFromParts(
   parts: Lexeme[],
   start: number,
   endExclusive: number,

@@ -442,3 +442,45 @@ describe("selected meal nominal in measured alternatives", () => {
     }
   });
 });
+
+describe("registered accompaniment alternatives", () => {
+  it.each([
+    { source: "Take 1 tablet daily with food or milk", locale: "en", alternative: true },
+    { source: "Take 1 tablet daily with food", locale: "en", alternative: false },
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหารหรือนม", locale: "th", alternative: true },
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร", locale: "th", alternative: false }
+  ])("preserves the complete accompaniment and independent daily dose: $source", fixture => {
+    const parsed = parseSig(fixture.source, { locale: fixture.locale }), snapshot = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect.soft(members[0].schedule?.recurrence?.anchors).toEqual(fixture.alternative ? undefined : ["C"]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.alternative) {
+        expect.soft(en.toLowerCase()).toContain("food or milk");
+        expect.soft(th).toContain("อาหารหรือนม");
+        expect.soft(en.toLowerCase()).not.toContain("with meals");
+      } else {
+        expect(en).toBe("Take 1 tablet orally once daily with meals.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร.");
+      }
+      const query = { ...timing, eventClock: { C: "13:15" }, limit: 1 };
+      const due = nextDueDosesDetailed(input, query);
+      expect.soft(due.map(value => value.time)).toEqual([
+        fixture.alternative ? "2027-01-01T08:00:00+00:00" : "2027-01-01T13:15:00+00:00"
+      ]);
+      expect.soft(due[0].origins.some(origin => origin.kind === "anchor" && origin.code === "C"))
+        .toBe(!fixture.alternative);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: "scheduled" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+});
