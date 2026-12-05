@@ -2,6 +2,7 @@ import { clinicalMassTerm as massTerm } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
+import { combineSigns } from "../unification";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning, hasPrnMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
 import { FhirPeriodUnit, RouteCode, type EventTiming, type CanonicalDoseRange } from "../../types";
@@ -225,8 +226,9 @@ function administrationCue(context: HpsgClauseContext, before: number, allowPrec
 function durationAfter(
   context: HpsgClauseContext,
   start: number
-): (NonNullable<ReturnType<typeof infusionDurationAt>> & { indices: number[] }) | undefined {
+): (NonNullable<ReturnType<typeof infusionDurationAt>> & { indices: number[]; routes?: HpsgSign[] }) | undefined {
   const limit = Math.min(context.limit, start + 8);
+  let routes: HpsgSign[] | undefined;
   for (let index = start; index + 1 < limit; index += 1) {
     if (!available(context, index)) break;
     const token = normalizeTokenLower(context.tokens[index]);
@@ -235,7 +237,11 @@ function durationAfter(
       // Only a route marker or an optional comma may intervene between a
       // rate and its duration. Never cross into another clinical action.
       const route = intravenousRouteAt(context, index);
-      if (route) { index = route.end - 1; continue; }
+      if (route) {
+        (routes ??= []).push(route.sign);
+        index = route.end - 1;
+        continue;
+      }
       if (token === "," && next && available(context, index + 1) &&
           (INFUSION_DURATION_LEADS.has(normalizeTokenLower(next)) ||
             intravenousRouteAt(context, index + 1))) continue;
@@ -243,7 +249,7 @@ function durationAfter(
     }
     const duration = infusionDurationAt(context, index + 1, true);
     if (!duration) continue;
-    return { ...duration,
+    return { ...duration, routes,
       indices: Array.from({ length: duration.end - index }, (_, offset) => index + offset) };
   }
   return undefined;
@@ -268,7 +274,7 @@ function tokensAt(context: HpsgClauseContext, indices: number[]) {
 /** The route construction owns configured coding and terminology for a marked IV daughter. */
 function intravenousRouteAt(
   context: HpsgClauseContext, index: number
-): { route: HpsgRouteFeature; end: number } | undefined {
+): { route: HpsgRouteFeature; sign: HpsgSign; end: number } | undefined {
   if (!available(context, index) || INFUSION_DURATION_LEADS.has(normalizeTokenLower(context.tokens[index]))) return undefined;
   const sign = routeLexicalRule().match(context, index)[0];
   const route = sign?.synsem.head.route;
@@ -276,7 +282,24 @@ function intravenousRouteAt(
   // is the registered IV daughter.
   const markedIV = getRouteMeaning(context.tokens[index])?.code === RouteCode["Intravenous route"];
   return route && (markedIV || route.code === RouteCode["Intravenous route"])
-    ? { route, end: index + sign.tokens.length } : undefined;
+    ? { route, sign, end: index + sign.tokens.length } : undefined;
+}
+
+/** The bounded duration construction already selected each intervening route.
+ * Compose those exact daughters here; a later clause cover cannot recover an
+ * omitted route from mere interval containment. */
+function composeSelectedQuantityRoutes(
+  context: HpsgClauseContext, quantity: HpsgSign, routes: readonly HpsgSign[] | undefined
+): HpsgSign | undefined {
+  let result = quantity;
+  for (const route of routes ?? []) {
+    const combined = combineSigns(result, route, context.deps, "hpsg.cx.clinical-quantity-route");
+    if (!combined) return undefined;
+    combined.tokens.sort((left, right) => left.index - right.index);
+    combined.consumedTokenIndices.sort((left, right) => left - right);
+    result = combined;
+  }
+  return result;
 }
 
 function clinicalSign(
@@ -578,7 +601,8 @@ function weightQuantity(
     }
     const duration = total ? undefined : durationAfter(context, expression.end);
     if (duration) indices.push(...duration.indices);
-    return clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRangeTotal", indices, {
+    return composeSelectedQuantityRoutes(context,
+      clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRangeTotal", indices, {
       representation: total ? "dose" : "rate-quantity",
       status: total ? "incomplete" : "resolved",
       numerator, denominators: [bodyMass, denominator],
@@ -588,14 +612,15 @@ function weightQuantity(
       ...(total ? { reviewReason: "incomplete-weight-based-dose" as const } : {}),
       requiresPatientWeight: true
     }, total ? { unit: `${scalar.unit}/kg` } : undefined, durationRangeSchedule(duration),
-      total ? undefined : WEIGHT_RATE_WARNING);
+      total ? undefined : WEIGHT_RATE_WARNING), duration?.routes);
   }
 
   const rateTime = total ? undefined : periodUnit;
   if (rateTime) {
     const duration = durationAfter(context, expression.end);
     if (duration) indices.push(...duration.indices);
-    return clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRate", indices, {
+    return composeSelectedQuantityRoutes(context,
+      clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRate", indices, {
       representation: "rate-quantity",
       status: "resolved",
       numerator,
@@ -607,7 +632,7 @@ function weightQuantity(
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } : undefined,
       ...(periodTotal ? { dailyTotal: true } : {}),
       requiresPatientWeight: true
-    }, undefined, durationRangeSchedule(duration), WEIGHT_RATE_WARNING);
+    }, undefined, durationRangeSchedule(duration), WEIGHT_RATE_WARNING), duration?.routes);
   }
 
   const doseUnit = `${numerator.unit}/kg`;
@@ -737,7 +762,8 @@ function fixedTimeQuantity(
   const completeRateComplement = completesVolume && phraseStart === 0 && duration !== undefined;
   if (!completeRateComplement && !head.licensed) return undefined;
   if (duration) indices.push(...duration.indices);
-  return clinicalSign(context, "hpsg.lex.clinicalQuantity.fixedRate", indices, {
+  return composeSelectedQuantityRoutes(context,
+    clinicalSign(context, "hpsg.lex.clinicalQuantity.fixedRate", indices, {
     representation: "rate-quantity",
     status: "resolved",
     numerator,
@@ -747,7 +773,7 @@ function fixedTimeQuantity(
     ...(!head.rateSpecific && !maximum ? { dailyTotal: true } : {}),
     administrationDuration: duration && !duration.range ? { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } : undefined
-  }, undefined, durationRangeSchedule(duration));
+  }, undefined, durationRangeSchedule(duration)), duration?.routes);
 }
 
 /** A division complement supplies cardinality, never an administered dose. */

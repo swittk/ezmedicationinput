@@ -1439,8 +1439,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   // A source-backed contrast already joins the English post-action.
   const postFlowsFromAdministration = instructionPreview.postFlowsFromAdministration &&
     !instructionGraphPostAdministrationDiscourseConnector(clause.instructionGraph!);
+  // A selected row frame, including a complete authored Time, already owns
+  // its grammatical wording even when no independent graph action remains.
+  const structuredAdvice = Boolean(clause.instructionGraph ||
+    clause.additionalInstructions?.some(instruction => instruction.frames?.length));
   const patientInstruction = postFlowsFromAdministration
-    ? undefined : formatPatientInstructionSentence(graphInstruction, !clause.instructionGraph);
+    ? undefined : formatPatientInstructionSentence(graphInstruction, !structuredAdvice);
   const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient, !clause.instructionGraph);
   const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
     .filter(Boolean).join(" ").trim() || undefined;

@@ -5478,7 +5478,7 @@ describe("qualified meal-state adjunct ownership", () => {
       expect(nominal?.frame.relation).toBe(relation);
       expect(nominal?.argument).toMatchObject({
         role: AdviceArgumentRole.MealState, conceptId: "light_meal",
-        text: `${article ? "a " : ""}light meal`, normalized: `${article ? "a " : ""}light meal`
+        text: `${article ? "a " : ""}light meal`, normalized: "light meal"
       });
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -5516,7 +5516,7 @@ describe("qualified meal-state adjunct ownership", () => {
           parseInstructionGraphExtension(instruction.extension)?.actions ?? []);
         const frame = frames.find(candidate => candidate.relation === AdviceRelation.Without);
         expect(frame?.args).toContainEqual(expect.objectContaining({
-          role, conceptId, text: nominal, normalized: nominal
+          role, conceptId, text: nominal, normalized: conceptId === "light_meal" ? "light meal" : nominal
         }));
         expect(frame?.sourceText).toBe(`without ${nominal}`);
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });

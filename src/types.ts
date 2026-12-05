@@ -1235,6 +1235,8 @@ export interface AdviceArgument {
   text: string;
   /** The selected complete source phrase already contains its governor. */
   authoredPhrase?: true;
+  /** Selected reference wording, activated only after its medication target binds. */
+  medicationReferenceI18n?: Readonly<Record<string, string>>;
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */
   relation?: AdviceRelation;

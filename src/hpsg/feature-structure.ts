@@ -79,6 +79,11 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     KIND: featureAtom(nominal.kind), START: featureAtom(nominal.start, "number"),
     END: featureAtom(nominal.end, "number"),
     ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
+    ...(nominal.adjuncts?.length ? { ADJUNCTS: eventHeadsFeature(nominal.adjuncts) } : {}),
+    ...(nominal.locations?.length ? { LOCATIONS: featureAtom(nominal.locations.map(location => ({
+      source: location.source, text: location.site.text, coding: location.site.coding,
+      range: location.site.range, attachmentClass: location.site.attachmentClass
+    })), "json") } : {}),
     ...(argument ? { ROLE: featureAtom(argument.role), VALUE: featureAtom(argument.normalized ?? argument.text),
       ...(argument.conceptId ? { CONCEPT: featureAtom(argument.conceptId) } : {}) } : {})
   });
@@ -103,6 +108,7 @@ function eventHeadsFeature(heads: readonly HpsgEventHead[]): HpsgFeatureNode {
     const node = featureNode("event-head-feature", {
       START: featureAtom(head.start, "number"), END: featureAtom(head.end, "number"),
       ...(head.relation ? { RELATION: featureAtom(head.relation) } : {}),
+      ...(head.bare ? { BARE: featureAtom(true, "boolean") } : {}),
       ...(head.recurring ? { RECURRING: featureAtom(true, "boolean") } : {}),
       ...(head.unresolved ? { UNRESOLVED: featureAtom(true, "boolean") } : {}),
       ...(head.nominalRelation ? { NOMINAL_RELATION: featureAtom(head.nominalRelation) } : {}),
@@ -121,7 +127,8 @@ function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
   const node = featureNode("event-selection-feature", {
     KIND: featureAtom(selection.kind), SOURCE_START: featureAtom(selection.source.start, "number"),
     SOURCE_END: featureAtom(selection.source.end, "number"), DAUGHTERS: eventHeadsFeature(selection.daughters),
-    ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {})
+    ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {}),
+    ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {})
   });
   EVENT_NODE_CACHE.set(selection, node); return node;
 }

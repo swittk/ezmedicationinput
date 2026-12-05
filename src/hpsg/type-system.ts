@@ -446,6 +446,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "event-nominal-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" },
+    ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
     ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
   } },
   { name: "event-quantity-feature", parents: ["top"], features: {
@@ -456,7 +457,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "event-head-feature", parents: ["top"], features: {
     START: { valueType: "number", required: true }, END: { valueType: "number", required: true },
     RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" },
-    RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
+    BARE: { valueType: "boolean" }, RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
     QUANTITY: { valueType: "event-quantity-feature" },
     NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" }
   } },
@@ -468,7 +469,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "event-selection-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
     SOURCE_END: { valueType: "number", required: true }, DAUGHTERS: { valueType: "event-head-list", required: true },
-    COORDINATION: { valueType: "string" }
+    COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" }
   } },
   { name: "event-selection-list", parents: ["top"] },
   { name: "event-selection-list-end", parents: ["event-selection-list"] },

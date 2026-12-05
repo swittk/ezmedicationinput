@@ -1662,6 +1662,7 @@ export function serializeCanonicalContext(
     coding?: { system?: string; code?: string; display?: string };
     hasTypedEvidence?: boolean;
     frames?: AdviceFrame[];
+    attachment?: CanonicalAdditionalInstructionExpr["attachment"];
     coverage?: CanonicalInstructionCoverage;
   }> = [];
   for (const instruction of clause.additionalInstructions ?? []) {
@@ -1676,8 +1677,11 @@ export function serializeCanonicalContext(
     }
     // The selected row occurrence is independent of complete source coverage.
     // In particular, uncoded negative advice must retain its exact action frame.
-    let frames: AdviceFrame[] | undefined = !instruction.coding?.code && instruction.frames?.length
-      ? instruction.frames : undefined;
+    let frames: AdviceFrame[] | undefined =
+      (!instruction.coding?.code || instruction.attachment === "independent" ||
+        instruction.attachment === "administration" && instruction.frames?.some(frame =>
+          frame.authoredOccurrenceId !== undefined)) && instruction.frames?.length
+        ? instruction.frames : undefined;
     if (!frames && instruction.frames?.some(frame => frame.modality !== undefined ||
         frame.force === AdviceForce.Warning && frame.polarity !== AdvicePolarity.Negate)) {
       const system = codingSystemWithSnomedDefault(instruction.coding);
@@ -1698,7 +1702,8 @@ export function serializeCanonicalContext(
       i18n,
       coding: instruction.coding,
       hasTypedEvidence: Boolean(instruction.evidence?.length || instruction.frames?.length),
-      frames
+      frames,
+      attachment: instruction.attachment
     };
     if (coverage) selected.coverage = coverage;
     additionalInstructions.push(selected);
@@ -1721,11 +1726,12 @@ export function serializeCanonicalContext(
         ? [{ system: instruction.coding.system ?? SNOMED_SYSTEM,
           code: instruction.coding.code, display: instruction.coding.display }]
         : undefined;
-      // Retain selected warning facts that the coding template cannot recover.
+      // Retain selected independent action facts that a qualifier code cannot recover.
       // The dosage graph owns the clause source; this row carries only its
       // own selected frames, including their exact modality and arguments.
       if (instruction.frames?.length) {
         const fields = instruction.frames.map(buildActionExtension);
+        if (instruction.attachment) fields.push({ url: "attachment", valueCode: instruction.attachment });
         if (instruction.coverage) fields.push(buildInstructionCoverageExtension(instruction.coverage));
         projected.extension = [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: fields }];
       }
@@ -2364,6 +2370,7 @@ export function deserializeCanonicalContext(
       const ownedFrames = ownedGraph?.actions;
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
+        attachment: rowInstructionAttachment(instruction.extension),
         i18n: getPrimitiveTranslations(instruction._text),
         coding: coding?.code
           ? {
@@ -2396,6 +2403,13 @@ export function deserializeCanonicalContext(
   }
 
   return clause;
+}
+
+/** Attachment is selected by the source construction and survives independent row import. */
+function rowInstructionAttachment(extensions: ReadonlyArray<{ url?: string; extension?: ReadonlyArray<{ url?: string; valueCode?: string }> }> | undefined): CanonicalAdditionalInstructionExpr["attachment"] {
+  const value = extensions?.find(extension => extension.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
+    ?.extension?.find(extension => extension.url === "attachment")?.valueCode;
+  return value === "administration" || value === "independent" ? value : undefined;
 }
 
 /** The row codec carries current selected frames and their complete coverage. */
@@ -2781,6 +2795,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
 
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
+        attachment: rowInstructionAttachment(concept.extension),
         coding: coding?.code
           ? {
             code: coding.code,

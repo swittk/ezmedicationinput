@@ -4,7 +4,6 @@ import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-sit
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
 import { getDoseUnitKind } from '../unit-lexicon';
 import { withMedicationSourceI18n } from '../locale-detection';
-import { medicationConditionLexicalFeatures } from '../medication-condition';
 import {
   selectHpsgCoordinationScopeConstruction,
   selectHpsgCalendarClockEllipsisConstruction,
@@ -18,7 +17,6 @@ import { ParserState } from '../parser-state';
 import { hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
-import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
 import { cloneExtensions, cloneI18nRecord, clonePrimitiveElement } from '../fhir-translations';
 import type {
@@ -1466,6 +1464,7 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.methodVerb = state.methodVerb;
   selected.selectedInstructionActions = state.selectedInstructionActions?.slice();
   selected.selectedAdministrationHeadRange = state.selectedAdministrationHeadRange;
+  selected.selectedAdministrationHeadRanges = state.selectedAdministrationHeadRanges;
   selected.selectedInstructionDoseBinding = state.selectedInstructionDoseBinding;
   selected.productFormKey = state.productFormKey;
   selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
@@ -1803,17 +1802,8 @@ export function scopeMedicationConditionTargets(
         // or unmatched/partially matched target acquires medication wording.
         if (frame?.polarity !== AdvicePolarity.Negate || frame.predicate.semanticClass !== 'administration') continue;
         relation.targetBindingComplete = true;
-        const reference = frame.args.find(argument =>
-          argument.role === AdviceArgumentRole.Object && !argument.conceptId && !argument.coding &&
-          !argument.relation && !argument.i18n);
-        if (!reference || !frame.args.every(argument => argument === reference ||
-            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
-            argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code)) ||
-            !frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized &&
-              EVENT_TIMING_TOKENS[argument.normalized.toLowerCase()])) continue;
-        const labels = medicationConditionLexicalFeatures(graph!.sourceLocale)
-          .medicationTargetReferences?.get(reference.normalized ?? reference.text);
-        if (labels) reference.i18n = { ...labels };
+        const reference = frame.args.find(argument => argument.medicationReferenceI18n && !argument.i18n);
+        if (reference) reference.i18n = { ...reference.medicationReferenceI18n };
       }
     }
     if (unresolved) {

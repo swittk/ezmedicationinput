@@ -78,6 +78,7 @@ type SignTrait =
   | "condition"
   | "marker"
   | "administration-head"
+  | "regimen-adjustment-head"
   | "method-specialization"
   | "complement"
   | "adjunct"
@@ -110,6 +111,7 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
   const traits = new Set<SignTrait>(["any"]);
   if (sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits.add("condition");
   if (sign.type === "connector-sign") traits.add("marker");
+  if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits.add("regimen-adjustment-head");
   if (sign.synsem.cont.siteRelativeMarker) traits.add("site-relative-marker");
   if (sign.synsem.cont.sitePredicate) {
     traits.add("site-predicate");
@@ -151,6 +153,13 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
 }
 
 const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
+  {
+    motherType: "head-complement-phrase",
+    kind: "head-complement",
+    left: ["regimen-adjustment-head"],
+    right: ["dose"],
+    headFrom: "left"
+  },
   {
     motherType: "site-relative-clause",
     kind: "head-marker",

@@ -459,6 +459,7 @@ interface SegmentCarry {
   siteSource?: ParserState["siteSource"];
   siteCoding?: ParserState["siteCoding"];
   siteSpatialRelation?: ParserState["siteSpatialRelation"];
+  siteAdministrationTargetCount?: ParserState["siteAdministrationTargetCount"];
   administrationTargetGroup?: ParserState["administrationTargetGroup"];
 }
 
@@ -2043,6 +2044,7 @@ function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
     carry.siteSource = undefined;
     carry.siteCoding = undefined;
     carry.siteSpatialRelation = undefined;
+    carry.siteAdministrationTargetCount = undefined;
     carry.administrationTargetGroup = undefined;
   }
   if (!internal.routeCode && !internal.routeText) {
@@ -2064,6 +2066,7 @@ function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
     internal.siteSource = carry.siteSource;
     internal.siteCoding = carry.siteCoding;
     internal.siteSpatialRelation = carry.siteSpatialRelation;
+    internal.siteAdministrationTargetCount = carry.siteAdministrationTargetCount;
     const group = carry.administrationTargetGroup;
     // A site carried from an earlier segment retains its meaning, not the
     // donor's segment-local provenance. Rebase must never shift those spans
@@ -2116,6 +2119,7 @@ function updateCarryForward(carry: SegmentCarry, internal: ParserState): void {
     carry.siteSource = internal.siteSource;
     carry.siteCoding = internal.siteCoding;
     carry.siteSpatialRelation = internal.siteSpatialRelation;
+    carry.siteAdministrationTargetCount = internal.siteAdministrationTargetCount;
     carry.administrationTargetGroup = internal.administrationTargetGroup;
   }
   if (internal.dose !== undefined || internal.doseRange !== undefined) {

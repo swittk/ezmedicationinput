@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src/index";
+import { parseSig, formatSig } from "../src/index";
+import { parseClauseSign } from "../src/parser";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type CanonicalSigClause } from "../src/types";
@@ -88,5 +89,30 @@ describe("selected action argument attachment", () => {
     expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Theme, conceptId: "tube-tip" }));
     expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "ดวงตา", relation: AdviceRelation.To }));
     expect(realizeInstructionAction(action, "en")).toContain("ดวงตา");
+  });
+});
+
+
+describe("selected administration and event daughters", () => {
+  it("discharges a repeated head's provisional nominal through its selected exact schedule", () => {
+    const source = "Take 1 tablet three times daily; take 1 hour before or 2 hours after meals";
+    const sign = parseClauseSign(source)!;
+    expect(sign.synsem.head.method?.sourceRanges).toEqual([{ start: 0, end: 4 }, { start: 33, end: 37 }]);
+    expect(sign.synsem.cont.eventSelections).toContainEqual(expect.objectContaining({
+      representation: "schedule", source: { start: 38, end: source.length }
+    }));
+    const repeated = sign.synsem.valence.instructionActions?.find(frame => frame.span.start === 33);
+    expect(repeated).toMatchObject({ sourceText: source.slice(33), span: { start: 33, end: source.length }, args: [] });
+    expect(sign.synsem.head.dose).toMatchObject({ value: 1, unit: "tab" });
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("1 hour before meals");
+      expect(text).toContain("2 hours after meals");
+      expect(text).not.toMatch(/Take 1 hour before or|Take[.]/u);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

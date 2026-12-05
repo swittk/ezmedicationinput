@@ -206,8 +206,9 @@ export function sameTypedWarning(left: AdviceFrame, right: AdviceFrame): boolean
 /** The selected occurrence may gain presentation/coding facts during graph
  * composition. Absent facts permit enrichment; supplied conflicting facts do not. */
 export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: AdviceFrame): boolean {
-  const sameOccurrence = selected.authoredOccurrenceId !== undefined &&
-      selected.authoredOccurrenceId === actual.authoredOccurrenceId ||
+  const sameAuthoredOccurrence = selected.authoredOccurrenceId !== undefined &&
+    selected.authoredOccurrenceId === actual.authoredOccurrenceId;
+  const sameOccurrence = sameAuthoredOccurrence ||
     selected.span.start === actual.span.start && selected.span.end === actual.span.end;
   const timeExtension = !sameOccurrence && sourceBackedTimeExtension(selected, actual);
   if (!sameOccurrence && !timeExtension) return false;
@@ -216,9 +217,26 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
     const code = resolveMedicationInstructionAction(selected.predicate.lemma)?.code;
     samePredicate = code !== undefined && code === resolveMedicationInstructionAction(actual.predicate.lemma)?.code;
   }
+  // A selected adjunct records a subset of one authored action. Its exact
+  // argument spans identify those daughters even when another daughter has the
+  // same role. Per-argument relations supersede the compatibility frame summary.
+  let actualFacts = actual;
+  if (sameAuthoredOccurrence && selected.args.every(argument => argument.span)) {
+    const args: AdviceArgument[] = [];
+    for (const expected of selected.args) {
+      const candidate = actual.args.find(argument => argument.role === expected.role && argument.span &&
+        argument.span.start === expected.span!.start && argument.span.end === expected.span!.end);
+      if (!candidate) return false;
+      args.push(candidate);
+    }
+    actualFacts = { ...actual, args };
+  }
+  const selectedFacts = sameAuthoredOccurrence && selected.args.some(argument =>
+    argument.relation !== undefined && argument.relation === selected.relation)
+    ? { ...selected, relation: undefined } : selected;
   if (!samePredicate || selected.modality !== actual.modality ||
-      !preservesAdviceFrameFacts(selected, actual)) return false;
-  return correspondingAdviceArguments(selected.args, actual.args, (expected, candidate) => {
+      !preservesAdviceFrameFacts(selectedFacts, actualFacts)) return false;
+  return correspondingAdviceArguments(selected.args, actualFacts.args, (expected, candidate) => {
     const extendedTime = timeExtension && expected === selected.args.find(arg => arg.role === AdviceArgumentRole.Time) &&
       candidate === actual.args.find(arg => arg.role === AdviceArgumentRole.Time);
     if (!extendedTime && (expected.normalized ?? expected.text) !== (candidate.normalized ?? candidate.text)) return false;

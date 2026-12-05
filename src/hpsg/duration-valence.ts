@@ -41,7 +41,9 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
   // determines whether FOR closes a course after an independent recurrence.
   const courseBound = duration?.relation === AdviceRelation.For &&
     temporal.recurrenceRanges?.some(range => range.end <= duration.sourceRange.start);
-  const ownedDuration = duration && duration.sourceRange.start > head.end &&
+  // An inherited head has no local source position; its selected complement
+  // may precede the amount while retaining the same introducer license.
+  const ownedDuration = duration && (head.inherited || duration.sourceRange.start > head.end) &&
     duration.introducer && schedule.duration !== undefined && schedule.durationUnit &&
     licensesAdministrationDuration(head.valence, duration.introducer, schedule.durationUnit) && !courseBound;
   const interval = singleComplement(temporal, "relative-interval");

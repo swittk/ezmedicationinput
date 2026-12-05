@@ -1263,22 +1263,30 @@ describe("round 24: current facts and independent source wording", () => {
     expect(JSON.stringify(dosage)).toBe(saved);
 
     // The ordinary parser also supplies this graph for a rich swallow action.
-    const natural = structuredClone(parseSig("Swallow 1 tablet slowly before bed").fhir[0]);
+    const naturalParsed = parseSig("Swallow 1 tablet slowly before bed");
+    expect(naturalParsed.meta.canonical.clauses[0].instructionGraph!.actions.flatMap(action => action.args))
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
+    const natural = structuredClone(naturalParsed.fhir[0]);
     natural.timing!.repeat!.when = [EventTiming.Morning];
     const naturalText = formatSig(natural, "long", { locale: "th", realizationMode: "roundtrip" });
     expect(naturalText).toContain("เช้า");
-    expect(naturalText).toContain("slowly");
+    expect(naturalText).toContain("ช้าๆ");
     expect(naturalText).not.toMatch(/ก่อนนอน|bed|sleep/iu);
   });
 
   it("keeps a dose-less rich source from replaying its old clock through a locale fallback", () => {
-    const dosage = structuredClone(parseSig("Swallow slowly with water at 08:00").fhir[0]);
+    const parsed = parseSig("Swallow slowly with water at 08:00");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions.flatMap(action => action.args))
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
+    const dosage = structuredClone(parsed.fhir[0]);
     dosage.timing!.repeat!.timeOfDay![0] = "10:00:00";
     const saved = JSON.stringify(dosage);
     for (const locale of ["en", "th"]) {
       const text = formatSig(dosage, "long", { locale, realizationMode: "roundtrip" });
       expect(text).toContain("10:00");
-      expect(text).toContain("slowly");
+      expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
       expect(text).toContain(locale === "en" ? "water" : "น้ำ");
       expect(text).not.toMatch(/08:00|8:00 am/);
     }
@@ -1501,6 +1509,8 @@ describe("round 25: typed source owners survive independent clinical edits", () 
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.instructionGraph?.primaryAdministrationSpan?.start).toBe(source.indexOf("swallow"));
     expect(clause.instructionGraph?.actions).toHaveLength(2);
+    expect(clause.instructionGraph!.actions.flatMap(action => action.args)).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
     const saved = JSON.stringify(parsed.fhir[0]);
     for (const locale of ["en", "th"]) {
       const dose = locale === "en" ? /(?:^|[^\d.])2 tablets\b/gu : /(?:^|[^\d.])2 เม็ด/gu;
@@ -1512,7 +1522,7 @@ describe("round 25: typed source owners survive independent clinical edits", () 
         expect(text.match(dose)).toHaveLength(1);
         expect(text).toMatch(locale === "en" ? /Disperse 2 tablets\b/u : /กระจาย[^.;]*\s2 เม็ด/u);
         expect(text).toContain(locale === "en" ? "Disperse" : "กระจาย");
-        expect(text).toContain("slowly");
+        expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
       }
     }
     expect(JSON.stringify(parsed.fhir[0])).toBe(saved);
@@ -1520,9 +1530,13 @@ describe("round 25: typed source owners survive independent clinical edits", () 
 
   it.each([
     ["Disperse 2 tablets in water, then drink slowly", "ช้าๆ"],
-    ["Disperse 2 tablets in water, then swallow slowly with water", "slowly"]
+    ["Disperse 2 tablets in water, then swallow slowly with water", "ช้าๆ"]
   ])("replaces a custom preparation dose in normalized and roundtrip EN/TH: %s", (source, thaiManner) => {
-    const dosage: FhirDosage = JSON.parse(JSON.stringify(parseSig(source, options).fhir[0]));
+    const parsed = parseSig(source, options);
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions.flatMap(action => action.args))
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
+    const dosage: FhirDosage = JSON.parse(JSON.stringify(parsed.fhir[0]));
     dosage.doseAndRate![0].doseQuantity!.value = 3;
     const saved = JSON.stringify(dosage);
     for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {

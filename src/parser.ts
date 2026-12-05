@@ -443,7 +443,8 @@ function finalizeClause(
         state.selectedInstructionDoseBinding?.frame.span ??
         (clause.dose && state.temporalValence?.doseRanges?.length === 1
           ? state.temporalValence.doseRanges[0] : undefined),
-      dose: state.selectedInstructionDoseBinding
+      dose: state.selectedInstructionDoseBinding,
+      administrationSpans: state.selectedAdministrationHeadRanges
     }
   );
   promoteGraphDirectivesToAdditionalInstructions(clause);

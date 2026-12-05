@@ -8344,6 +8344,9 @@ describe("round62 reviewed interchange ownership", () => {
   it.each(["fresh", "persisted"] as const)("checks detached clocked source replay through %s rows and saves", kind => {
     const parsed = parseSig("Swallow 1 tablet slowly with water at 08:00 and swallow 2 tablets slowly with water at 20:00");
     expect(parsed.fhir).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[1].instructionGraph!.actions.flatMap(action => action.args))
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
     const row = kind === "fresh" ? structuredClone(parsed.fhir[1]) : persist(parsed.fhir[1]);
     const original = persist(row);
     const options = { locale: "en", realizationMode: "roundtrip" as const };
@@ -8365,7 +8368,7 @@ describe("round62 reviewed interchange ownership", () => {
           if (locale === "th") expect(preview).not.toContain("tablets");
           expect(preview).toMatch(/22:00|10:00 pm/u);
           expect(preview).not.toMatch(/20:00|8:00 pm/u);
-          expect(preview).toContain("slowly");
+          expect(preview).toContain(locale === "en" ? "slowly" : "ช้าๆ");
           expect(preview).toContain(locale === "en" ? "water" : "น้ำ");
         }
         expect(imported.fhir).toEqual(before);

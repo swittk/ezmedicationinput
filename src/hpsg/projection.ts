@@ -422,6 +422,7 @@ export function projectHpsgSignToState(
   state.temporalValence = sign.synsem.valence.temporal;
   if (method && method.headClass !== "procedure") {
     state.selectedAdministrationHeadRange = method.sourceRange;
+    state.selectedAdministrationHeadRanges = method.sourceRanges;
     state.administrationDurationValence = method.durationValence;
     state.methodVerb = method.verb;
     if (method.text !== undefined) {

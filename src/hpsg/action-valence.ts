@@ -1,6 +1,7 @@
 import type {
   AdviceArgument, AdviceFrame, MedicationInstructionActionDefinition, TextRange
 } from "../types";
+import type { HpsgDoseFeature } from "./signature";
 
 export type HpsgAttachmentClass = "administration" | "procedure";
 export type ActionDaughterKind = "ordinary" | "nominal" | "schedule" | "phase-onset";
@@ -28,6 +29,8 @@ export interface ActionValenceSelection {
   /** The selected head can govern adjacent daughters until the next head or clause boundary. */
   governorSpan: TextRange;
   attachmentClass: HpsgAttachmentClass;
+  /** A declared Amount license; only a selected head and its daughter discharge it. */
+  dose?: HpsgDoseFeature;
   complements: readonly ActionComplementSelection[];
   intervals: readonly ActionAttachmentInterval[];
 }

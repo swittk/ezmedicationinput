@@ -40,6 +40,7 @@ export class ParserState {
   /** Only action constituents present in the selected chart may compile into commands. */
   selectedInstructionActions?: import("./types").AdviceFrame[];
   selectedAdministrationHeadRange?: import("./types").TextRange;
+  selectedAdministrationHeadRanges?: import("./types").TextRange[];
   selectedInstructionDoseBinding?: import("./hpsg/signature").HpsgDoseFeature["actionBinding"];
 
   administrationDurationValence?: import("./hpsg/signature").HpsgAdministrationDurationValence;

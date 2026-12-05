@@ -342,6 +342,15 @@ export const DOSE_DIVISION_MODIFIERS = setOf(source.doseDivisionModifiers);
 export const DOSE_DIVISION_PARTICIPLES = setOf(source.doseDivisionParticiples);
 export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
+export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
+  const byFirst = new Map<string, string[][]>();
+  for (const prefix of source.doseTotalNominalPrefixes) {
+    const candidates = byFirst.get(prefix[0]);
+    if (candidates) candidates.push(prefix);
+    else byFirst.set(prefix[0], [prefix]);
+  }
+  return byFirst;
+})();
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)
@@ -445,7 +454,7 @@ export function isClockListSeparator(value: string): boolean {
   return LIST_SEPARATORS.has(value) || COMPACT_LIST_SEPARATORS.has(value);
 }
 
-const COMPACT_DAYPART_LIST_SEPARATORS = setOf(source.compactDaypartListSeparators);
+export const COMPACT_DAYPART_LIST_SEPARATORS = setOf(source.compactDaypartListSeparators);
 /** Both typed event daughters must carry their provider's punctuation license. */
 export function isCompactDaypartListSeparator(
   separator: LexToken | undefined, left: LexToken | undefined, right: LexToken | undefined

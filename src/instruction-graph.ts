@@ -1459,6 +1459,7 @@ export function buildInstructionGraph(
   program: InstructionActionProgram,
   selection?: {
     primaryAdministrationSpan?: TextRange;
+    administrationSpans?: readonly TextRange[];
     dose?: { frame: AdviceFrame; argument: AdviceArgument };
   }
 ): CanonicalInstructionGraph | undefined {
@@ -1622,7 +1623,9 @@ export function buildInstructionGraph(
       definitionCanRepresentPrimaryAdministration(definition) &&
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
-      primaryActionCoveredByCanonicalClause(actions[index], actions, clause, selectedPrimaryAction)
+      primaryActionCoveredByCanonicalClause(actions[index], actions, clause,
+        selection?.administrationSpans?.some(span => actions[index].span.start <= span.start &&
+          span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction)
     );
     if (
       !ownsTemporalEdge(actions[index]) && (
@@ -2120,6 +2123,7 @@ function actionLabel(
 type ActionRealizationContext = InstructionActionRealizationInput & {
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
+  presentation?: "adjunct";
 };
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
@@ -2145,8 +2149,11 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     return undefined;
   const target = translatedArgument(arg, c.locale);
   if (!target) return undefined;
-  const localized = localizeAdviceRelation(relation, c.locale, "complement") ?? relation;
-  return joinLocalizedTokens(c.locale, [localized, target]);
+  const relationContext = c.presentation === "adjunct" && arg.role !== AdviceArgumentRole.MealState
+    ? undefined : "complement";
+  const localized = localizeAdviceRelation(relation, c.locale, relationContext) ?? relation;
+  return c.presentation === "adjunct" ? [localized, target].join(" ")
+    : joinLocalizedTokens(c.locale, [localized, target]);
 }
 
 const DEFAULT_ACTION_REALIZER = (
@@ -2157,7 +2164,9 @@ const DEFAULT_ACTION_REALIZER = (
     : objectArg.role === AdviceArgumentRole.Substance ? c.substance
     : objectArg.role === AdviceArgumentRole.Material ? c.material : c.theme;
   const amount = c.amount;
-  const profile = localeRealizationProfile(c.locale);
+  const profile = c.presentation === "adjunct"
+    ? { ...localeRealizationProfile(c.locale), tokenSeparator: " " }
+    : localeRealizationProfile(c.locale);
   const appendLocale = (base: string, value: string | undefined): string =>
     value ? `${base}${base ? profile.tokenSeparator : ""}${value}` : base;
   const appendQuantity = (base: string, value: string | undefined): string =>
@@ -2365,8 +2374,10 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
-  trailingPreparations?: string[]
+  trailingPreparations?: string[], presentation?: "adjunct"
 ): string {
+  if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
+    return frame.args.map(argument => argument.text).join(" ");
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
@@ -2481,7 +2492,7 @@ function realizeAction(
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
-    frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,
+    frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg, presentation,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
       ? advice.realizeModality(frame.modality) : undefined,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
@@ -2584,7 +2595,8 @@ export function realizeInstructionAction(
 
 /** Realize one selected action with its existing external graph scope, when supplied. */
 export function realizeSelectedInstructionAction(
-  frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true
+  frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true,
+  presentation?: "adjunct"
 ): string {
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
@@ -2617,9 +2629,9 @@ export function realizeSelectedInstructionAction(
   if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
       frame.polaritySource !== "shared" && prefersAuthoredAction(frame, locale) &&
       conditions.some(condition => condition.sourceLocale !== undefined))
-    return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording);
+    return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording, presentation);
   return attachInstructionGraphPrimaryConditions(
-    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
+    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording, undefined, presentation), conditions, actionLocale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -3170,7 +3182,11 @@ function collectGraphInstructionOwnership(
     const stockFrames = instruction.coding?.code && actionIndices.length
       ? actionIndices.map(index => (definition && stockWording ? codingGraph! : graph).actions[index]) : undefined;
     const localizedStock = Boolean(stockWording && stockFrames && localizedValue(wordingDefinition?.i18n, locale));
-    const derivedQualifier = codingProved && actionIndices.every(index =>
+    const selectedAdjunct = instruction.attachment === "administration" && Boolean(instruction.frames?.length) &&
+      actionIndices.length === instruction.frames!.length && instruction.frames!.every((frame, index) =>
+        frame.authoredOccurrenceId !== undefined &&
+        frame.authoredOccurrenceId === graph.actions[actionIndices[index]].authoredOccurrenceId);
+    const derivedQualifier = (codingProved || selectedAdjunct) && actionIndices.every(index =>
       !isInstructionGraphDisplayWarning(graph.actions[index]));
     const completeFrames = instructionHasCompleteFrameEvidence(instruction);
     let range = completeFrames && actionIndices.length === 1 ? graph.actions[actionIndices[0]].span
@@ -3326,7 +3342,8 @@ export function generateInstructionAdviceTranslations(
               selected.owners?.has(binding.actionIndices[0])) continue;
         }
       }
-      const translated = realizeSelectedInstructionAction(frame, locale, graph);
+      const translated = realizeSelectedInstructionAction(frame, locale, graph, true,
+        instruction.attachment === "administration" ? "adjunct" : undefined);
       if (translated) {
         let i18n = translations.get(instruction);
         if (!i18n) translations.set(instruction, i18n = {});

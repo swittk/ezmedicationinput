@@ -2618,8 +2618,10 @@ function translateCoordinatedActivityWindowThai(text: string): string | undefine
   return `${relationTh}${leftTh}${connectorTh}${rightTh}`;
 }
 
-function realizeAdviceFramesThai(frames: AdviceFrame[]): string | undefined {
+function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable<CanonicalSigClause["additionalInstructions"]>[number]["attachment"]): string | undefined {
   const selected = frames.length === 1 ? frames[0] : undefined;
+  if (selected && attachment === "administration")
+    return realizeSelectedInstructionAction(selected, "th", undefined, true, "adjunct");
   // A selected object and manner are distinct valence roles even when the
   // action uses the default realizer; the legacy argument list would conjoin them.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
@@ -2680,7 +2682,7 @@ function formatAdditionalInstructionThai(
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
   if (!authoredWording && !translation && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
   let text = translation ?? (authoredWording ? instruction.text : undefined) ??
-    (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
+    (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames, instruction.attachment) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??

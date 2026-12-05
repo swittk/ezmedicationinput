@@ -2572,7 +2572,8 @@ describe("selected optional action meaning", () => {
           field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph")).toHaveLength(1);
         const carrier = row.additionalInstruction?.[0].extension?.find(field =>
           field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-        expect(carrier?.extension?.map(field => field.url)).toEqual(["action"]);
+        expect(carrier?.extension?.map(field => field.url)).toEqual(["action", "attachment"]);
+        expect(carrier?.extension?.find(field => field.url === "attachment")?.valueCode).toBe("independent");
         expect(row.additionalInstruction?.[1]).toEqual(coded);
         expect(formatSig(row, "long", { locale: "en", instructionTextMode: "normalized" }))
           .toBe("Apply the medication topically. May cover with an occlusive dressing. Do not shake.");
@@ -4971,12 +4972,14 @@ describe("round62 review: instruction argument ownership", () => {
     }
   });
 
-  it.each(["at 10:00", "daily"])("localizes an unchanged typed amount independently of opaque manner: %s", timing => {
+  it.each(["at 10:00", "daily"])("localizes an unchanged typed amount beside its selected registered manner: %s", timing => {
     const source = "Swallow 1 tablet slowly with water " + timing;
     const options = { locale: "th", realizationMode: "normalized" as const };
     for (const parseOptions of [undefined, options]) {
       const parsed = parsePublicSig(source, parseOptions), before = fresh(parsed.fhir);
       const primary = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+      expect(primary.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
       expect(primary.args).toContainEqual(expect.objectContaining({
         role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" },
         span: { start: 8, end: 16 }
@@ -4992,7 +4995,7 @@ describe("round62 review: instruction argument ownership", () => {
         expect(text.match(/\b1 เม็ด/gu)).toHaveLength(1);
         expect(text).not.toContain("tablet");
         expect(text).toContain("กลืน");
-        expect(text).toContain("slowly");
+        expect(text).toContain("ช้าๆ");
         expect(text).toContain("น้ำ");
         expect(text).toContain(timing === "daily" ? "วันละครั้ง" : "10:00");
         expect(input).toEqual(original);
@@ -5075,6 +5078,8 @@ describe("round62 review: instruction argument ownership", () => {
     const parsed = parsePublicSig(source), original = fresh(parsed.fhir[0]);
     const graph = fresh(parsed.meta.canonical.clauses[0].instructionGraph!);
     const primary = graph.actions.find(action => action.predicate.lemma === "swallow")!;
+    expect(primary.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
     expect(primary.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "10:00:00" }));
     primary.args.push({ role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00", relation: AdviceRelation.After });
     const marker = buildInstructionGraphExtension(graph)!;
@@ -5090,8 +5095,9 @@ describe("round62 review: instruction argument ownership", () => {
       expect(importCanonicalCourse(value).stages[0].administrations[0].amounts![0].quantity)
         .toMatchObject({ value: 1, unit: "tab" });
       expect(text).toContain(locale === "en" ? "Swallow" : "กลืน");
-      // The owned Amount localizes independently; the uncoded manner stays verbatim.
-      expect(text).toContain(locale === "en" ? "slowly 1 tablet" : "slowly 1 เม็ด");
+      // Both selected roles retain their registered meaning independently of clock edits.
+      expect(text.match(locale === "en" ? /1 tablet/gu : /1 เม็ด/gu)).toHaveLength(1);
+      expect(text.match(locale === "en" ? /slowly/gu : /ช้าๆ/gu)).toHaveLength(1);
       if (locale === "th") expect(text).not.toContain("tablet");
     }
     expect(saved).toEqual(before);
@@ -7996,7 +8002,8 @@ describe("coded warning frame ownership on fresh interchange", () => {
           expect(row.additionalInstruction?.[0].text).toBe("May cause drowsiness");
           const carrier = row.additionalInstruction?.[0].extension?.find(field =>
             field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-          expect(carrier?.extension?.map(field => field.url)).toEqual(["action"]);
+          expect(carrier?.extension?.map(field => field.url)).toEqual(["action", "attachment"]);
+        expect(carrier?.extension?.find(field => field.url === "attachment")?.valueCode).toBe("independent");
           expect(deserializeCanonicalContext(row).additionalInstructions?.[0].frames?.[0]).toMatchObject(expected);
           expect(parserStateFromFhir(row).additionalInstructions?.[0].frames?.[0]).toMatchObject(expected);
         }

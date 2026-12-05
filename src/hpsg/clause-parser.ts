@@ -1,4 +1,4 @@
-import { hasOpenActionDose } from "./action-binding";
+import { doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { selectedActionValenceAt } from "./procedural-context";
@@ -62,9 +62,15 @@ import {
   routeLexicalRule
 } from "./rules/core-rules";
 import { HpsgClauseContext } from "./rule-context";
-import { CALENDAR_COMPLEMENT_DAY_MODIFIERS } from "./lexical-classes";
+import {
+  ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
+  HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, normalizeTokenLower
+} from "./lexical-classes";
+import { resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
+import { TokenWordClass } from "../lexer/meaning";
+import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import type { TextRange } from "../types";
+import { AdviceArgumentRole, type TextRange } from "../types";
 
 function withScopeRequirements(
   rule: HpsgLexicalRule<HpsgClauseContext>,
@@ -100,7 +106,9 @@ function withScopeRequirements(
             merged.push(requirement);
           }
         }
-        const attachmentClass = sign.synsem.head.schedule?.attachmentClass ??
+        const attachmentClass = (sign.synsem.cont.regimenAdjustment &&
+          sign.synsem.head.dose?.attachmentClass === "administration" ? "administration" : undefined) ??
+          sign.synsem.head.schedule?.attachmentClass ??
           (sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined ? "administration" : undefined) ??
           sourceRangeAttachmentClass(
           context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
@@ -272,7 +280,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
-  if (!sign || sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenActionDose(sign.synsem)) {
+  if (!sign || sign.synsem.nonlocal?.scopeRequirements?.length ||
+      hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) {
     return false;
   }
   const { head, valence } = sign.synsem;
@@ -308,20 +317,143 @@ function semanticFeatureCount(sign: HpsgSign): number {
   return count;
 }
 
-function signsOverlapTokens(left: HpsgSign, right: HpsgSign): boolean {
-  const leftTokens = new Set(left.consumedTokenIndices);
-  return right.consumedTokenIndices.some((index) => leftTokens.has(index));
+function hasOpenEventValence(sign: HpsgSign): boolean {
+  return Boolean(sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
+
+function hasSelectedClinicalHead(sign: HpsgSign): boolean {
+  if (hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) return false;
+  // A selected preparation may own its quantity through a procedure head.
+  // Closed conditions likewise retain their whole selected target and scope.
+  return Boolean(sign.synsem.head.method || sign.synsem.head.dose ||
+    sign.synsem.cont.scopeClosed || sign.synsem.cont.scopedAdministrations?.length ||
+    sign.synsem.valence.instructionActions?.some(frame =>
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) ||
+    sign.synsem.valence.instructions?.some(instruction => instruction.frames?.some(frame =>
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))));
+}
+
+function isAdministrationSeed(sign: HpsgSign): boolean {
+  if (hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) return false;
+  const { method, dose } = sign.synsem.head;
+  return Boolean(method && method.headClass !== "procedure" ||
+    dose?.unit && dose.attachmentClass !== "procedure");
+}
+
+function isClosedDiscourseAdjunct(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const scopes = cont.scopedAdministrations;
+  if (!cont.scopeClosed || !scopes?.length) return false;
+  return Boolean(!nonlocal?.scopeRequirements?.length && !head.method && !head.route &&
+    !head.dose && !head.schedule && !valence.site && !valence.prn && !valence.temporal &&
+    !cont.condition && !cont.eventSyntax && !cont.eventSelections?.length &&
+    !cont.guard && !cont.regimenAdjustment && !cont.coordinationMarker &&
+    !cont.siteRelativeMarker && !cont.sitePredicate && !cont.siteRestriction &&
+    // Current closed scopes retain their exact selected command carriers.
+    // An independent action outside those scopes cannot borrow this license.
+    (!valence.instructionActions?.length || valence.instructionActions.every(frame =>
+      scopes.some(scope => scope.condition.frames.some(owner =>
+        selectedActionOrigin(owner) === selectedActionOrigin(frame))))));
+}
+
+const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.phrase.selected-schedule-daughter",
+  combine(context, owner, daughter) {
+    const slots = owner.selectedScheduleDaughters;
+    if (!slots?.length || owner.span.start > daughter.span.start ||
+        daughter.span.end > owner.span.end) return undefined;
+    const { head, valence, cont, nonlocal } = daughter.synsem;
+    if (!head.schedule || head.schedule.attachmentClass !== "administration" ||
+        head.method || head.route || head.dose || valence.site || valence.prn ||
+        valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
+        valence.temporal?.doseRanges?.length ||
+        valence.temporal?.durations?.some(duration => !duration.selectedScope) ||
+        hasOpenEventValence(daughter) ||
+        cont.condition || cont.clinicalAdjunct || cont.guard || cont.regimenAdjustment ||
+        cont.scopeClosed || cont.scopedAdministrations?.length || cont.coordinationMarker ||
+        cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction ||
+        nonlocal?.scopeRequirements?.length) return undefined;
+    // The producer declared the complete omitted cadence or meal daughter.
+    // Neither arbitrary interval containment nor token disjointness licenses it.
+    const selected = slots.some(slot => slot.role === "administration-schedule" &&
+      slot.span.start === daughter.span.start && slot.span.end === daughter.span.end &&
+      slot.tokenIndices.length === daughter.consumedTokenIndices.length &&
+      slot.tokenIndices.every((index, offset) => index === daughter.consumedTokenIndices[offset]) &&
+      slot.sourceRange.start === daughter.tokens[0].sourceStart &&
+      slot.sourceRange.end === daughter.tokens[daughter.tokens.length - 1].sourceEnd);
+    if (!selected) return undefined;
+    const combined = combineSigns(owner, daughter, context.deps,
+      "hpsg.phrase.selected-schedule-daughter");
+    if (!combined) return undefined;
+    // combineSigns allocated these arrays; sort only the new mother, keeping
+    // every selected daughter and caller-owned token array unchanged.
+    combined.tokens.sort((left, right) => left.index - right.index);
+    combined.consumedTokenIndices.sort((left, right) => left - right);
+    return combined;
+  }
+};
+
+const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.phrase.partial-clause",
+  combine(context, left, right) {
+    // This discourse construction joins selected, scope-complete fragments in
+    // source order. A token-disjoint but interleaved envelope is not a daughter.
+    if (left.span.end > right.span.start || left.synsem.nonlocal?.scopeRequirements?.length ||
+        right.synsem.nonlocal?.scopeRequirements?.length ||
+        hasOpenEventValence(left) || hasOpenEventValence(right)) return undefined;
+    // A complete conditional instruction owns its target inside the closed
+    // scope. Discourse adjunction retains that target without supplying a new
+    // condition, amount or timing to the independent administration head.
+    if (isClosedDiscourseAdjunct(left) || isClosedDiscourseAdjunct(right)) {
+      return combineSigns(left, right, context.deps, "hpsg.phrase.closed-instruction-discourse");
+    }
+    for (let index = left.span.end; index < right.span.start; index++) {
+      const token = context.tokens[index];
+      if (!token) return undefined;
+      const lower = normalizeTokenLower(token);
+      const classes = token.annotations?.wordClasses;
+      // A registered governor needs its own selected complement. It cannot be
+      // silently treated as the opaque medication-name material permitted here.
+      if (token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
+          HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) ||
+          resolveActionRelationSurfaceByGrammarFeature(lower, "detectInActionGap") ||
+          resolveActionRelationSurfaceByGrammarFeature(lower, "durationLead") ||
+          coordinationConnectorKind(lower) !== "unknown" || ACTION_SEQUENCE_MARKERS.has(lower) ||
+          NEGATIVE_ACTION_DIRECTIVE_LEADS.has(lower) ||
+          classes && (classes.indexOf(TokenWordClass.AdministrationVerb) >= 0 ||
+            classes.indexOf(TokenWordClass.ApplicationVerb) >= 0 ||
+            classes.indexOf(TokenWordClass.WorkflowInstruction) >= 0)) return undefined;
+    }
+    // Unknown source remains unconsumed. The existing typed construction and
+    // feature-structure unifier alone determine semantic compatibility.
+    return combineSigns(left, right, context.deps, "hpsg.phrase.partial-clause");
+  }
+};
 
 function buildCompatibleSemanticCover(
   context: HpsgClauseContext,
   signs: HpsgSign[],
   best: HpsgSign
 ): HpsgSign {
-  let cover = best;
+  // Each selected mother is immutable. Reuse its membership while testing
+  // daughters, then replace the cache when composition selects a new mother.
+  let overlapOwner: HpsgSign | undefined;
+  let overlapTokens: Set<number> | undefined;
+  const signsOverlapTokens = (left: HpsgSign, right: HpsgSign): boolean => {
+    if (overlapOwner !== left || !overlapTokens) {
+      overlapOwner = left;
+      overlapTokens = new Set(left.consumedTokenIndices);
+    }
+    for (const index of right.consumedTokenIndices) {
+      if (overlapTokens.has(index)) return true;
+    }
+    return false;
+  };
+
   const candidates = signs
     .filter((sign) => sign !== best && !sign.synsem.nonlocal?.scopeRequirements?.length &&
-      (hasUsefulAnalysis(sign) || hasClinicalAdjunctAnalysis(sign)))
+      !hasOpenEventValence(sign) &&
+      (hasOpenActionDose(sign.synsem) || hasUsefulAnalysis(sign) || hasClinicalAdjunctAnalysis(sign)))
     .sort((left, right) => {
       const semanticDelta = semanticFeatureCount(right) - semanticFeatureCount(left);
       if (semanticDelta) return semanticDelta;
@@ -330,10 +462,50 @@ function buildCompatibleSemanticCover(
       return right.score - left.score;
     });
 
-  for (const candidate of candidates) {
-    if (signsOverlapTokens(cover, candidate)) continue;
-    const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
-    if (combined) cover = combined;
+  const dischargeSelectedAmount = (owner: HpsgSign): HpsgSign => {
+    if (owner.synsem.head.dose || !owner.synsem.valence.instructionActions?.length) return owner;
+    for (const daughter of candidates) {
+      const dose = daughter.synsem.head.dose, binding = dose?.actionBinding;
+      if (!binding || !hasOpenActionDose(daughter.synsem) ||
+          !doseBindingAcceptsMethod(dose, owner.synsem.head.method)) continue;
+      const governor = selectedActionOrigin(binding.administration ?? binding.frame);
+      if (!owner.synsem.valence.instructionActions?.some(frame =>
+          selectedActionOrigin(frame) === governor)) continue;
+      const amount = binding.argument.span;
+      if (!amount || daughter.tokens[0].sourceStart !== amount.start ||
+          daughter.tokens[daughter.tokens.length - 1].sourceEnd !== amount.end ||
+          signsOverlapTokens(owner, daughter)) continue;
+      const left = owner.span.start < daughter.span.start ? owner : daughter;
+      const right = left === owner ? daughter : owner;
+      // The selected head's exact Amount dependency closes before unrelated
+      // schedule extension. Ordinary gap/source-order constraints still apply.
+      const combined = PARTIAL_CLAUSE_RULE.combine(context, left, right);
+      if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenEventValence(combined)) return combined;
+    }
+    return owner;
+  };
+
+  // A longer headless fragment does not displace a selected administration
+  // merely through token count. Action-only and time-only clauses retain best.
+  let cover = hasSelectedClinicalHead(best) ? best : candidates.find(isAdministrationSeed) ?? best;
+  const daughters = cover === best ? candidates : [best, ...candidates];
+  cover = dischargeSelectedAmount(cover);
+  for (const candidate of daughters) {
+    if (candidate === cover || signsOverlapTokens(cover, candidate)) continue;
+    const left = cover.span.start < candidate.span.start ? cover : candidate;
+    const right = left === cover ? candidate : cover;
+    let combined: HpsgSign | undefined;
+    if (left.span.end > right.span.start) {
+      const owner = left.span.end >= right.span.end ? left : right;
+      const daughter = owner === left ? right : left;
+      combined = SELECTED_SCHEDULE_DAUGHTER_RULE.combine(context, owner, daughter);
+    } else {
+      combined = PARTIAL_CLAUSE_RULE.combine(context, left, right);
+    }
+    // An open Amount can be a daughter only when this composition retains
+    // its actual selected governor. It never becomes a seed or final cover.
+    if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenEventValence(combined))
+      cover = dischargeSelectedAmount(combined);
   }
   return cover;
 }

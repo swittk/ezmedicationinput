@@ -1370,12 +1370,29 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             const establishedLeft =
               left.hasDose && (left.method || left.hasTargets) ||
               left.hasSchedule && (left.method || left.hasDose || inheritedAdministration);
+            // A bare infusion rate and its divided total are complementary
+            // arguments of one administration. Only the complete selected
+            // clause can license that reading across sentence punctuation.
+            const leftQuantity = left.clause.clinicalQuantity;
+            const rightQuantity = right.clause.clinicalQuantity;
+            const joinedQuantity = !left.clause.dose && !left.hasSchedule && !right.method &&
+              leftQuantity?.representation === "rate-quantity" && rightQuantity?.dailyTotal &&
+              rightQuantity.dividedDoseCount !== undefined ? evidence.probe(start, rightEnd) : undefined;
+            const combinedQuantity = joinedQuantity?.clause.clinicalQuantity;
+            const selectedRateAndTotal = joinedQuantity?.complete && combinedQuantity &&
+              combinedQuantity.representation === "rate-quantity" &&
+              combinedQuantity.dividedDoseCount === rightQuantity?.dividedDoseCount &&
+              equalStructuredValues(combinedQuantity.numerator, leftQuantity?.numerator) &&
+              equalStructuredValues(combinedQuantity.denominators, leftQuantity?.denominators) &&
+              equalStructuredValues(joinedQuantity.clause.dose, right.clause.dose);
+            if (selectedRateAndTotal) proposals.push(keep("regimen.divided-total-and-rate", 740,
+              "whole.selected-rate-and-divided-total", true));
             // The isolated right probe cannot see which dose governs its
             // measured hydration. Keep an explicitly medication-relative
             // fluid instruction with the preceding proved administration.
             const rightActions = right.clause.instructionGraph?.actions;
             const hydration = rightActions?.length === 1 ? rightActions[0] : undefined;
-            if (establishedLeft &&
+            if (establishedLeft && !selectedRateAndTotal &&
                 !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
                 hydration.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
                   argument.conceptId === 'medication-administration' &&

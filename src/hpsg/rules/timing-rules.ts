@@ -1,4 +1,4 @@
-import { eventComplementCandidatesAt } from "../event-constituents";
+import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetBoundLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
@@ -2488,12 +2488,22 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
       const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
         opaqueEventOffsetTokens(context, start, duration.span.end));
+      // The exact measure daughter immediately before a relative event head
+      // belongs to that head's valence. It cannot simultaneously close a course
+      // while the event is selected without its authored offset.
+      const measure = !courseDuration && !elapsedComplement ? eventOffsetQuantityAt(context, start) : undefined;
+      const measuredEventHead = measure?.next === duration.span.end &&
+        eventConstituentLexicalRule().match(context, duration.span.end).some(sign => {
+          const syntax = sign.synsem.cont.eventSyntax;
+          return syntax?.kind === "head" && syntax.heads.some(head =>
+            head.relation === "before" || head.relation === "after");
+        });
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.
       const boundedNominalOwned = bare && previous &&
         DURATION_ARGUMENT_LEAD_TOKENS.has(normalizeTokenLower(previous)) &&
         !DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous));
-      if (!intervalOwned && !activityOwned && !boundedNominalOwned &&
+      if (!intervalOwned && !activityOwned && !measuredEventHead && !boundedNominalOwned &&
           duration.tokens.every(member => !context.state.consumed.has(member.index)) &&
           !timingRangeIsProcedureLocalDuration(
             context, token.sourceStart, duration.tokens[duration.tokens.length - 1].sourceEnd
@@ -2636,14 +2646,20 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           (!headed || occurrence)) {
         const end = occurrence ? valueIndex + (hasModifier ? 3 : 2) : valueIndex + 1;
         const matched = tokensAvailable(context, start, end - start);
-        if (matched) signs.push(lexicalSign({
-          type: "schedule-sign",
-          rule: headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
-          tokens: matched,
-          synsem: { head: { schedule: { count: value } }, valence: {},
-            cont: { clauseKind: "administration" } },
-          score: headed ? 22 : 8
-        }));
+        if (matched) {
+          // This complete count head owns its occurrence quantity; its numeric
+          // daughter cannot also seed an independent medication amount.
+          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+          for (const member of matched) owned.add(member.index);
+          signs.push(lexicalSign({
+            type: "schedule-sign",
+            rule: headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
+            tokens: matched,
+            synsem: { head: { schedule: { count: value } }, valence: {},
+              cont: { clauseKind: "administration" } },
+            score: headed ? 22 : 8
+          }));
+        }
       }
     }
     return signs;

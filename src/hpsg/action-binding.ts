@@ -9,12 +9,14 @@ interface BoundAction {
 }
 const bindings = new WeakMap<AdviceFrame, BoundAction>();
 const eventBindings = new WeakMap<AdviceFrame, WeakMap<HpsgEventSelection, AdviceFrame>>();
-const actionDomains = new WeakMap<AdviceFrame, { span: TextRange; opaque: readonly TextRange[] }>();
+const actionDomains = new WeakMap<AdviceFrame, { span: TextRange; opaque: readonly TextRange[]; dose?: HpsgDoseFeature }>();
 
 /** Candidate source valence is finalized before chart composition. An internal
  * phrase in a complete opaque complement cannot escape to an earlier head. */
-export function registerActionValenceDomain(frame: AdviceFrame, span: TextRange, opaque: readonly TextRange[]): void {
-  actionDomains.set(frame, { span, opaque });
+export function registerActionValenceDomain(
+  frame: AdviceFrame, span: TextRange, opaque: readonly TextRange[], dose?: HpsgDoseFeature
+): void {
+  actionDomains.set(frame, { span, opaque, dose });
 }
 
 function admitsSelectedComplement(frame: AdviceFrame, source: TextRange, detached: boolean): boolean {
@@ -73,30 +75,52 @@ function overlaps(left: TextRange, right: TextRange): boolean {
   return left.start < right.end && right.start < left.end;
 }
 
+/** An actual selected measured nominal discharges the exact Amount licensed
+ * by its selected head. Source containment and typed quantity must both agree. */
+function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
+  if (event.representation !== "instruction") return undefined;
+  const dose = actionDomains.get(selectedActionOrigin(frame))?.dose;
+  const amount = dose?.actionBinding?.argument, quantity = amount?.quantity, source = amount?.span;
+  if (!quantity || !source) return undefined;
+  return event.arguments?.some(argument => {
+    const selected = argument.quantity, span = argument.span;
+    return selected && span && span.start <= source.start && source.end <= span.end &&
+      selected.value === quantity.value && selected.unit === quantity.unit &&
+      selected.comparator === quantity.comparator &&
+      selected.range?.low === quantity.range?.low && selected.range?.high === quantity.range?.high;
+  }) ? dose : undefined;
+}
+
 function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
-  if (!event.arguments?.length) return frame;
+  if (!event.arguments?.length && event.representation !== "schedule") return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const cached = eventBindings.get(frame)?.get(event);
   if (cached) return cached;
-  const selected = event.arguments;
+  const selected = event.arguments ?? [];
+  const selectedAmount = measuredComplementDose(frame, event)?.actionBinding?.argument;
   let insertion = frame.args.length;
   const args: AdviceArgument[] = [];
   for (const argument of frame.args) {
-    if (argument.span && overlaps(argument.span, event.source)) {
+    const provisionalScheduleNominal = argument.role === "object" || argument.role === "theme";
+    // An exact schedule resolves an untyped nominal such as "1 hour". A
+    // selected Time/Duration remains a source daughter of its authored action;
+    // canonical schedule coverage decides only whether its wording is emitted.
+    if (argument !== selectedAmount && argument.span && overlaps(argument.span, event.source) &&
+        (event.representation !== "schedule" || provisionalScheduleNominal)) {
       insertion = Math.min(insertion, args.length);
     } else args.push(argument);
   }
   args.splice(insertion, 0, ...selected);
   // The frame-level relation is only a compatibility summary. Argument
   // relations above remain authoritative for every downstream consumer.
-  const relation = args.find(argument => argument.relation)?.relation ?? frame.relation;
+  const relation = args.find(argument => argument.relation)?.relation ??
+    (event.representation === "schedule" ? undefined : frame.relation);
   const span = { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
   const next: AdviceFrame = {
-    ...frame, args, span,
-    ...(relation ? { relation } : {}),
+    ...frame, args, span, relation,
     ...(provenance ? { sourceText: provenance(span.start, span.end) } : {})
   };
   bindings.set(next, { origin: prior?.origin ?? frame, events: [...(prior?.events ?? []), event],
@@ -114,6 +138,15 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
   if (left === right) return left;
   if (selectedActionOrigin(left) !== selectedActionOrigin(right)) return undefined;
   let result = left;
+  for (const selected of right.args) {
+    if (!selected.medicationReferenceI18n || !selected.span) continue;
+    const index = result.args.findIndex(argument => argument.role === selected.role && argument.span &&
+      argument.span.start === selected.span!.start && argument.span.end === selected.span!.end);
+    if (index < 0 || result.args[index].medicationReferenceI18n) continue;
+    const args = result.args.slice();
+    args[index] = { ...args[index], medicationReferenceI18n: selected.medicationReferenceI18n };
+    result = preserveSelectedActionOrigin(result, { ...result, args });
+  }
   for (const event of bindings.get(right)?.events ?? []) result = bindEvent(result, event, bindings.get(right)?.sourceText);
   return result;
 }
@@ -125,12 +158,15 @@ export function bindSelectedActionEvents(
   events: readonly HpsgEventSelection[] | undefined,
   instructions: CanonicalAdditionalInstructionExpr[] | undefined,
   sourceText?: (start: number, end: number) => string
-): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined } {
-  if (!actions?.length || !events?.some(event => event.arguments?.length)) return { actions, instructions };
+): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
+  doses?: HpsgDoseFeature[] } {
+  if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule"))
+    return { actions, instructions };
   let selected = actions;
   let rows = instructions;
+  let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
-    if (!event.arguments?.length) continue;
+    if (!event.arguments?.length && event.representation !== "schedule") continue;
     let ownerIndex = -1;
     for (let index = 0; index < selected.length; index++) {
       const frame = selected[index];
@@ -145,19 +181,21 @@ export function bindSelectedActionEvents(
       // intervening selected command starts a different valence domain.
       for (let index = 0; index < selected.length; index++) {
         const frame = selected[index];
-        if (frame.span.end > event.source.start) continue;
+        if (frame.span.start >= event.source.start) continue;
         if (!admitsSelectedComplement(frame, event.source, true)) continue;
         if (ownerIndex < 0 || selected[ownerIndex].span.start < frame.span.start) ownerIndex = index;
       }
     }
     if (ownerIndex < 0) continue;
     const owner = selected[ownerIndex];
+    const measuredDose = measuredComplementDose(owner, event);
+    if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
     const bound = bindEvent(owner, event, sourceText);
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
     }
-    if (rows?.length) rows = rows.map(row => {
+    if (event.arguments?.length && rows?.length) rows = rows.map(row => {
       if (row.attachment !== "administration") return row;
       const source = row.evidence?.reduce<TextRange & { text: string } | undefined>((found, evidence) =>
         found ?? evidence.spans.find(span => span.start === event.source.start && span.end === event.source.end), undefined);
@@ -165,6 +203,7 @@ export function bindSelectedActionEvents(
       const frame: AdviceFrame = {
         ...bound,
         args: event.arguments!.slice(),
+        relation: event.arguments!.find(argument => argument.relation)?.relation,
         span: { ...event.source },
         sourceText: source.text
       };
@@ -172,5 +211,5 @@ export function bindSelectedActionEvents(
       return { ...row, frames: [frame] };
     });
   }
-  return { actions: selected, instructions: rows };
+  return { actions: selected, instructions: rows, doses };
 }

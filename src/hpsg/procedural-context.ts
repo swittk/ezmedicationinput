@@ -823,6 +823,31 @@ function lexicalActionAttachment(
     ? "administration" : "procedure";
 }
 
+/** The registered head licenses one exact Amount. Both whole-action and
+ * head/complement constructions consume this value; neither invents a dose. */
+function actionDoseValence(
+  context: HpsgClauseContext, frame: AdviceFrame,
+  definition: ActionValenceSelection["definition"], attachmentClass: HpsgAttachmentClass,
+  program: InstructionActionProgram
+): ActionValenceSelection["dose"] {
+  if (frame.polarity === AdvicePolarity.Negate ||
+      isSupplementalHydrationInstruction(frame, true) && attachmentClass === "procedure") return undefined;
+  const preparation = selectedPreparationBinding(context, frame, program);
+  const amount = definition?.definesDose
+    ? frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ?? preparation?.argument
+    : preparation?.argument;
+  if (!amount?.quantity) return undefined;
+  return {
+    actionBinding: { frame, argument: amount,
+      ...(preparation?.argument === amount ? { administration: preparation.administration } : {}) },
+    attachmentClass: "administration",
+    value: amount.quantity.value,
+    range: amount.quantity.range ? { ...amount.quantity.range } : undefined,
+    unit: amount.quantity.unit,
+    ...(amount.quantity.comparator ? { comparator: amount.quantity.comparator } : {})
+  };
+}
+
 /** Lexical action/argument daughters exist before condition and PRN composition.
  * The later construction replaces these candidate owners once, before the chart. */
 function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState {
@@ -849,6 +874,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
     });
     return {
       selected: { frame, definition, attachmentClass, complements, intervals: [],
+        dose: actionDoseValence(context, frame, definition, attachmentClass, program),
         governorSpan: { start: frame.span.start, end: governorEnd } },
       amount: frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity),
       duration: frame.args.find(argument => argument.role === AdviceArgumentRole.Duration),
@@ -1077,17 +1103,26 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
   };
   for (let index = 0; index < selected.length; index++) {
     const action = selected[index];
-    selected[index] = { ...action, complements: action.complements.map(complement => ({
+    selected[index] = { ...action,
+      dose: conditional.has(action.frame) || daughters[index].firstAdministrationReference ? undefined
+        : actionDoseValence(context, action.frame, action.definition, action.attachmentClass, program),
+      complements: action.complements.map(complement => ({
       ...complement, attachmentClass: complement.span ? selectedValenceAttachment(selection,
         complement.span.start, complement.span.end, complement.argument.role === AdviceArgumentRole.Time ||
         complement.argument.role === AdviceArgumentRole.Duration ? "schedule" : "nominal") : action.attachmentClass
     })) };
   }
   for (const action of selected)
-    registerActionValenceDomain(action.frame, action.governorSpan, selection.opaque);
+    registerActionValenceDomain(action.frame, action.governorSpan, selection.opaque, action.dose);
   state.selection = selection;
   state.selected = true;
   return selection;
+}
+
+/** The full procedural construction consumes the same selected Amount license
+ * as an ordinary dose or measured material daughter. */
+export function selectedActionDose(context: HpsgClauseContext, frame: AdviceFrame): ActionValenceSelection["dose"] {
+  return actionValenceCandidates(context).selection.actions.find(action => action.frame === frame)?.dose;
 }
 
 /** A typed duration/nominal construction can ask for its selected lexical head. */

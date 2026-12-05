@@ -1,9 +1,9 @@
 import { preserveSelectedActionOrigin } from "../action-binding";
-import { selectedActionValenceAt } from "../procedural-context";
+import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
-import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
+import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { selectAdditionalInstructionFromFrames, resolveAdviceStyleAt, resolveAdviceNominalArgument, isAdviceNegativeNominalLead, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
@@ -17,12 +17,12 @@ import {
   relationHasGrammarFeature,
   relationHasSemanticClass
 } from "../../relation-terminology";
-import { composeLocalizedRecords } from "../../localization";
+import { composeLocalizedRecords, localeKeys } from "../../localization";
 import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-detection";
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, selectedPreparationBinding, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -82,7 +82,7 @@ import {
   rangeFromTokens,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
+import { HpsgLexicalRule, type HpsgSign, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
@@ -194,31 +194,6 @@ function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
   );
 }
 
-function frameDose(
-  context: HpsgClauseContext,
-  frame: AdviceFrame
-): import("../signature").HpsgDoseFeature | undefined {
-  // A prohibited amount selects the negative action's target; it is not a
-  // positive administration head competing with coordinated prohibitions.
-  if (frame.polarity === AdvicePolarity.Negate) return undefined;
-  const definition = frameActionDefinition(frame, context.options);
-  if (isSupplementalHydrationInstruction(frame, true) &&
-      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure") return undefined;
-  const preparation = !definition?.definesDose
-    ? selectedPreparationBinding(context, frame, getProceduralActionProgram(context)) : undefined;
-  const amount = definition?.definesDose
-    ? frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity)
-    : preparation?.argument;
-  if (!amount?.quantity) return undefined;
-  return {
-    actionBinding: { frame, argument: amount, ...(preparation ? { administration: preparation.administration } : {}) },
-    value: amount.quantity.value,
-    range: amount.quantity.range ? { ...amount.quantity.range } : undefined,
-    unit: amount.quantity.unit,
-    ...(amount.quantity.comparator ? { comparator: amount.quantity.comparator } : {})
-  };
-}
-
 /** Elliptical advice is a lexical nominal construction. It neither reparses an
  * action program nor manufactures an independent administration head. */
 export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -258,8 +233,24 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       sequenceIndex: 0, origin: "grammar"
     };
     if (owner) preserveSelectedActionOrigin(owner.frame, frame);
-    const row = { ...selectAdditionalInstructionFromFrames(frame.sourceText, [frame]),
-      attachment: negative ? "independent" as const : "administration" as const };
+    // A style daughter on an independent command contributes a qualifier to
+    // that complete authored occurrence. Retain its selected head/source in
+    // the row; a bare administration style remains an adjunct only.
+    const independent = negative || owner?.attachmentClass === "procedure";
+    const selectedFrame = independent && owner ? owner.frame : frame;
+    const row: CanonicalAdditionalInstructionExpr = {
+      ...selectAdditionalInstructionFromFrames(frame.sourceText, [selectedFrame]),
+      attachment: independent ? "independent" : "administration" };
+    if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner)
+      row.evidence = [{ rule: "hpsg.cx.advice-nominal", lexicalCategory: "instruction",
+        spans: [{ ...frame.span, text: frame.sourceText }] }];
+    if (independent && owner) {
+      row.text = realizeSelectedInstructionAction(selectedFrame, "en");
+      const labels: Record<string, string> = {};
+      for (const locale of localeKeys(selectedFrame.predicate.i18n, ...selectedFrame.args.map(argument => argument.i18n)))
+        labels[locale] = realizeSelectedInstructionAction(selectedFrame, locale);
+      if (Object.keys(labels).length) row.i18n = labels;
+    }
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
       synsem: { head: {}, valence: { instructions: [row] }, cont: { clauseKind: "administration" } },
       score: 18 + tokens.length });
@@ -273,6 +264,29 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       construction: { kind: "head-complement", operation: "unify", headSide: "left",
         leftType: head.type, rightType: daughter.type }, evidence: [...head.evidence, ...daughter.evidence] }] : [];
   });
+}
+
+type SelectedScheduleDaughterBuilder = Omit<HpsgSelectedScheduleDaughter, "tokenIndices"> & {
+  tokenIndices: number[];
+};
+
+/** Record only tokens removed by an already-selected schedule omission. */
+function appendSelectedScheduleDaughterToken(
+  daughter: SelectedScheduleDaughterBuilder | undefined,
+  token: Token
+): SelectedScheduleDaughterBuilder {
+  if (daughter) {
+    daughter.span.end = token.index + 1;
+    daughter.sourceRange.end = token.sourceEnd;
+    daughter.tokenIndices.push(token.index);
+    return daughter;
+  }
+  return {
+    role: "administration-schedule",
+    span: { start: token.index, end: token.index + 1 },
+    sourceRange: { start: token.sourceStart, end: token.sourceEnd },
+    tokenIndices: [token.index]
+  };
 }
 
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -372,11 +386,26 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
+      let selectedScheduleDaughters: HpsgSelectedScheduleDaughter[] | undefined;
       const interleavedCadence = program.interleavedCadences?.get(frame);
-      if (interleavedCadence) tokens = tokens.filter(token =>
-        (token.sourceEnd <= interleavedCadence.start || token.sourceStart >= interleavedCadence.end) &&
-        (!interleavedCadence.meal || token.sourceEnd <= interleavedCadence.meal.start ||
-          token.sourceStart >= interleavedCadence.meal.end));
+      if (interleavedCadence) {
+        let cadence: SelectedScheduleDaughterBuilder | undefined;
+        let meal: SelectedScheduleDaughterBuilder | undefined;
+        tokens = tokens.filter(token => {
+          if (token.sourceEnd > interleavedCadence.start && token.sourceStart < interleavedCadence.end) {
+            cadence = appendSelectedScheduleDaughterToken(cadence, token);
+            return false;
+          }
+          if (interleavedCadence.meal && token.sourceEnd > interleavedCadence.meal.start &&
+              token.sourceStart < interleavedCadence.meal.end) {
+            meal = appendSelectedScheduleDaughterToken(meal, token);
+            return false;
+          }
+          return true;
+        });
+        if (cadence) (selectedScheduleDaughters ??= []).push(cadence);
+        if (meal) (selectedScheduleDaughters ??= []).push(meal);
+      }
       const preparedUse = isPreparedMedicationUse(context, frame, program);
       if (preparedUse) {
         const head = actionMatchAt(context.tokens, frameStart, context.options);
@@ -389,7 +418,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           // The complete frame keeps its source and local Time. Its lexical
           // consumption leaves the independent recurrence to the same HPSG
           // cadence production and existing semantic-cover composition.
-          tokens = tokens.filter(token => token.sourceEnd <= first || token.sourceStart >= last);
+          let cadence: SelectedScheduleDaughterBuilder | undefined;
+          tokens = tokens.filter(token => {
+            if (token.sourceEnd <= first || token.sourceStart >= last) return true;
+            cadence = appendSelectedScheduleDaughterToken(cadence, token);
+            return false;
+          });
+          if (cadence) (selectedScheduleDaughters ??= []).push(cadence);
         }
       }
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
@@ -476,8 +511,9 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         type: "instruction-sign",
         rule: "hpsg.lex.patientInstruction.procedure",
         tokens,
+        selectedScheduleDaughters,
         synsem: {
-          head: { dose: frameDose(context, frame) },
+          head: { dose: selectedActionDose(context, frame) },
           valence: {
             instructionActions: directiveFrames,
             ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
@@ -1444,7 +1480,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const bodyStart = cursor;
     const selectedComplementEnd = firstBodyToken &&
       selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
-        .find(complement => complement.span && complement.span.start <= firstBodyToken.sourceStart &&
+        .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
           firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
     const implicitBodyNominal = !bodyRelation ? implicitInstructionNominalAt(context, bodyStart) : undefined;
     // A rejected course valence is still a complete detached instruction.

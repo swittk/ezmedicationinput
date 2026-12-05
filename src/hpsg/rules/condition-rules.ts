@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin } from "../action-binding";
 import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
@@ -368,18 +369,18 @@ function withholdingSiteAt(
  * one's breath or retaining a physical object is a different lexical sense.
  * Predicate and object semantics are already part of the HPSG action frames.
  */
-function withholdsMedicationAdministration(
+function selectMedicationWithholdingFrame(
   context: HpsgClauseContext,
   frame: AdviceFrame
-): boolean {
+): AdviceFrame | undefined {
   const action = frameActionDefinition(frame, context.options);
   // Absence of a requirement does not prohibit the selected dose.
-  if (frame.polarity === AdvicePolarity.Negate && frame.modality === AdviceModality.Need) return false;
+  if (frame.polarity === AdvicePolarity.Negate && frame.modality === AdviceModality.Need) return undefined;
   const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
     (action?.semanticClass === "administration" || action?.semanticClass === "ingest") &&
     (action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
   const effect = prohibitedAdministration ? "withhold" : action?.argumentParserConfig?.medicationConditionEffect;
-  if (frame.polarity === AdvicePolarity.Negate && !prohibitedAdministration || !effect) return false;
+  if (frame.polarity === AdvicePolarity.Negate && !prohibitedAdministration || !effect) return undefined;
   // A choice of medication targets/calendars cannot license withholding every
   // alternative. Conditional predicate disjunctions are separate daughters.
   if (frame.args.some(argument => {
@@ -388,7 +389,7 @@ function withholdsMedicationAdministration(
     const span = actionArgumentSpan(context.state.input, frame, argument);
     return span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction");
-  })) return false;
+  })) return undefined;
   // An explicit supplemental target belongs to a different dose. Its modifier
   // may be retained on the nominal while the typed Amount has a narrower span.
   for (const argument of frame.args) {
@@ -396,11 +397,11 @@ function withholdsMedicationAdministration(
         argument.role !== AdviceArgumentRole.Amount) continue;
     const span = actionArgumentSpan(context.state.input, frame, argument);
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
-      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
+      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return undefined;
   }
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
-  if (typedTarget !== undefined) return typedTarget;
+  if (typedTarget !== undefined) return typedTarget ? frame : undefined;
   // Only a selected conditional/calendar constituent licenses an omitted
   // medication target. An unguarded physical HOLD duration keeps its sense.
   if (!frame.args.length || frame.args.every(argument =>
@@ -419,12 +420,13 @@ function withholdsMedicationAdministration(
     })) {
       const head = context.tokens.findIndex(token => token.sourceStart === frame.span.start);
       if (head > 0 && hasPrecedingMedicationAmount({ tokens: context.tokens, options: context.options, limit: head }, head))
-        return true;
+        return frame;
     }
     return effect === "withhold" && (!prohibitedAdministration ||
-      action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
+      action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) ? frame : undefined;
   }
-  return frame.args.some((argument) => {
+  let selectedReference: { argument: AdviceFrame["args"][number]; labels: Readonly<Record<string, string>> } | undefined;
+  const selected = frame.args.some((argument) => {
     // Registered avoidance uses a Theme argument, whereas HOLD uses Object.
     // A medication/product noun is a legitimate explicit medication target;
     // unrelated food, breath, container and activity objects remain distinct.
@@ -437,16 +439,20 @@ function withholdsMedicationAdministration(
     // selected negative administration head and its known temporal daughter.
     // The existing target binder must still match that slot to an authored
     // administration; the reference itself is never a product/dose alias.
-    if (prohibitedAdministration &&
-        (action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) &&
-        !argument.conceptId && !argument.coding && !argument.relation && words.length === 1 &&
-        medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
-          .medicationTargetReferences?.has(words[0]) &&
+    const referenceLabels = prohibitedAdministration &&
+      (action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) &&
+      !argument.conceptId && !argument.coding && !argument.relation && words.length === 1
+      ? medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
+        .medicationTargetReferences?.get(words[0]) : undefined;
+    if (referenceLabels &&
         frame.args.every(member => member === argument ||
           member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
         frame.args.some(member => member.role === AdviceArgumentRole.Time && member.normalized &&
-          EVENT_TIMING_TOKENS[member.normalized.toLowerCase()])) return true;
+          EVENT_TIMING_TOKENS[member.normalized.toLowerCase()])) {
+      selectedReference = { argument, labels: referenceLabels };
+      return true;
+    }
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.
@@ -487,6 +493,13 @@ function withholdsMedicationAdministration(
     // Every object token must belong to that constituent: an explicit food
     // noun outside the slot head keeps its ordinary avoidance interpretation.
     return isMedicationDoseSlotNominal(words, context.options);
+  });
+  if (!selected) return undefined;
+  if (!selectedReference) return frame;
+  const reference = selectedReference;
+  return preserveSelectedActionOrigin(frame, { ...frame,
+    args: frame.args.map(argument => argument === reference.argument
+      ? { ...argument, medicationReferenceI18n: reference.labels } : argument)
   });
 }
 
@@ -725,8 +738,10 @@ function withholdingAdjunct(
   let guardSelected = false;
   const targets: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const selectedFrames: AdviceFrame[] = [];
-  for (const frame of scope.frames) {
-    if (!withholdsMedicationAdministration(context, frame)) continue;
+  let selectedReferences: Map<AdviceFrame, AdviceFrame> | undefined;
+  for (const candidate of scope.frames) {
+    const frame = selectMedicationWithholdingFrame(context, candidate);
+    if (!frame) continue;
     if (!guardSelected) {
       const cached = selectedGuard ?? medicationGuardForContext(context);
       applicable = cached?.start === range.start ? cached : undefined;
@@ -736,6 +751,7 @@ function withholdingAdjunct(
     if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
     targets.push(withholdingDoseTarget(context, frame));
     selectedFrames.push(frame);
+    if (frame !== candidate) (selectedReferences ??= new Map()).set(candidate, frame);
   }
   if (!targets.length) return undefined;
   // All selected targets share this already closed conditional daughter.
@@ -744,6 +760,7 @@ function withholdingAdjunct(
     : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
       { relation: scope.relation, start: range.start, markerEnd, end: range.end });
   if (!guard) return undefined;
+  if (selectedReferences) scope.frames = scope.frames.map(frame => selectedReferences!.get(frame) ?? frame);
   for (const frame of selectedFrames)
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
   if (selectedFrames.length > 1) scope.targetRanges = selectedFrames.map(frame => frame.span);
@@ -905,8 +922,9 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     const nominal = weekdayNominalAt({ tokens: context.tokens, state: context.state, limit }, head);
     return nominal && !nominal.alternative ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
   };
-  for (const frame of getProceduralFrames(context)) {
-    if (!withholdsMedicationAdministration(context, frame)) continue;
+  for (const candidate of getProceduralFrames(context)) {
+    const frame = selectMedicationWithholdingFrame(context, candidate);
+    if (!frame) continue;
     if (frame.span.start === lead.sourceStart) {
       // The very same registered activity-day constituent can modify a
       // withholding head. Its inverse belongs to administration, with the

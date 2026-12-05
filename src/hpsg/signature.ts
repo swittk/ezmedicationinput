@@ -179,6 +179,8 @@ export interface HpsgMethodFeature {
   /** Token extent of a complete registered compound head, independent of display. */
   lexicalHeadLength?: number;
   sourceRange?: TextRange;
+  /** Source heads unified as the same administration method. Procedure heads stay separate. */
+  sourceRanges?: TextRange[];
   /** Selected medication nominal explicitly referring to an existing amount. */
   doseReference?: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; unit?: string };
   durationValence?: HpsgAdministrationDurationValence;
@@ -532,6 +534,16 @@ export interface HpsgSynsem {
   };
 }
 
+/** A complete administration schedule already selected inside an instruction. */
+export interface HpsgSelectedScheduleDaughter {
+  role: "administration-schedule";
+  /** Half-open clause-local token interval of the omitted daughter. */
+  span: { start: number; end: number };
+  /** Authored source extent of the omitted tokens. */
+  sourceRange: { start: number; end: number };
+  tokenIndices: readonly number[];
+}
+
 export interface HpsgSign {
   type: HpsgType;
   span: { start: number; end: number };
@@ -543,6 +555,7 @@ export interface HpsgSign {
   construction?: HpsgConstruction;
   /** Clause-local start of an exact schedule daughter selected by this sign. */
   ownedScheduleDaughterStart?: number;
+  selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];
   warnings?: string[];
@@ -584,6 +597,7 @@ export function lexicalSign(args: {
   tokens: Token[];
   synsem: HpsgSynsem;
   consumedTokenIndices?: number[];
+  selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   siteTokenIndices?: number[];
   warnings?: string[];
   score?: number;
@@ -706,6 +720,7 @@ export function lexicalSign(args: {
     fs: signFeatureStructure(args.type, args.synsem),
     consumedTokenIndices:
       args.consumedTokenIndices ?? tokenIndices,
+    selectedScheduleDaughters: args.selectedScheduleDaughters,
     siteTokenIndices: args.siteTokenIndices,
     warnings: args.warnings,
     evidence: [evidence],

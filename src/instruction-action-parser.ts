@@ -1885,6 +1885,10 @@ function terminalMannerArgument(
     if (declared?.role === AdviceArgumentRole.Manner)
       return { start: index, argument: { ...argumentFromConceptDefinition(declared, surface),
         span: rangeFor(parts, index, endExclusive, offset) } };
+    const style = !declared ? resolveAdviceActionStyleArgument(canonical, surface) ??
+      resolveAdviceActionStyleArgument(surface, surface) : undefined;
+    if (style?.role === AdviceArgumentRole.Manner)
+      return { start: index, argument: { ...style, span: rangeFor(parts, index, endExclusive, offset) } };
     const modifier = resolveAdviceMannerModifier(canonical) ?? resolveAdviceMannerModifier(surface);
     if (modifier) return { start: index, argument: {
       role: AdviceArgumentRole.Manner, text: surface, normalized: modifier.lemma,
@@ -4490,8 +4494,9 @@ function actionTailIsRegimenModifier(
           argument.role === AdviceArgumentRole.MealState)) return true;
     }
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
-    const complement = argumentFromParts(parts, cursor + 1, index, input, undefined, options);
-    if (complement?.role === AdviceArgumentRole.Substance && complement.conceptId) {
+    const complement = nominalAccompanimentArgument(parts, cursor + 1, index, input, 0, relation, options)
+      ?? argumentFromParts(parts, cursor + 1, index, input, undefined, options);
+    if (complement?.role === AdviceArgumentRole.Substance && (complement.conceptId || complement.quantity)) {
       return true;
     }
   }

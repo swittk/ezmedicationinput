@@ -3510,6 +3510,8 @@ describe("round60 typed meaning and interchange ownership", () => {
   it("gives the explicit administration span precedence over equal preparation amounts", () => {
     const source = "Measure 5 mL of water; then drink 5 mL slowly";
     const actions = parseInstructionActions(source);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
     const clause = { kind: "administration" as const, dose: { value: 5, unit: "mL" },
       schedule: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day },
       instructionGraph: { sourceText: source, actions, primaryAdministrationSpan: actions[1].span } };
@@ -3518,7 +3520,7 @@ describe("round60 typed meaning and interchange ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(courseFromAdministrations([administrationFromClause(clause)], source),
           "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("slowly");
+        expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
         expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
       }
       const { primaryAdministrationSpan, ...spanlessGraph } = fresh(clause.instructionGraph);

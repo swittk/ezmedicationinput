@@ -54,7 +54,7 @@ fields in exact expected objects; the third required migration from an
 unsupported edited-parser-frame inference fixture to explicit selected Time
 relation. All clinical assertions remain. This checkpoint is not release-qualified.
 
-Second structural iteration is preparing its exact source checkpoint. It removes route, PRN, duration,
+The second structural iteration removes route, PRN, duration,
 native relation and action-attachment competing owners. Duration checks exposed
 and corrected preservation of formal derivation and an omitted inherited
 OVER complement; ten new controls assert meaning before projection and
@@ -125,3 +125,39 @@ two concerned realization. The fix and full integrated checkpoint require their
 own exact receipts. Nine course-end controls pass on an immutable source snapshot,
 including the existing generic dressing-change noun and independent medication
 clock. These are structural diagnostics, not final release evidence.
+
+
+## Second immutable source result and follow-up work
+
+Checkpoint `075a65efd2d8545c82acb93432c8d19e30154fe1`, tree
+`0c1b3e2edb8524beda599f3f988d91619534e2d2`, completed the unfiltered source
+suite with 18,490 passed, 332 failed and no skipped assertions across 101 files.
+Strict TypeScript with `skipLibCheck=false` passed. The checkpoint and tree stayed
+unchanged throughout the run. Its normal JSON SHA-256 is
+`f7316a21b5c294df10236f20d013272ac8dc81dbd56116e9f4dbd89ac0abdfec`.
+Complete failure inventory and strict output are under
+`AgentDeputy/runtime/reviews/ezmedinput/ezmed033-zero-open-work-20261205/milestone-2`.
+This is a structural diagnostic with known failures, not release qualification.
+
+Follow-up work replaces generic post-chart gap selection with source-ordered
+partial-clause constructions and exact selected schedule-daughter slots. Open
+Amount dependencies must discharge against their actual selected governor before
+an unrelated constituent extends the clause envelope; no generic overlap license
+or score preference is used. The isolated selected-cover donor is
+`cc19b9c1b287895bedfd48992244379f6a162dbf`; its port retains current action,
+event, default and duration ownership. Existing counted-site cases now pass in a
+source-pinned diagnostic; broader action and preparation work remains active.
+
+Medication-withholding reference wording is now selected once by its conditional
+head, carried with the exact argument through typed unification, and activated
+only after its medication target binds. Regimen coordination no longer rechecks
+source pronouns or event tokens to recreate that decision. Twenty-four existing
+reference/native/wire controls pass on the pinned follow-up snapshot.
+
+The next quantity correction makes the existing phase-adjustment head select an
+ordinary Amount daughter in a real headed construction. The phase construction
+owns that amount; the quantity daughter is never admitted as a free exception to
+preparation ownership. Registered total-quantity nominal prefixes likewise
+compose with the ordinary selected amount and preserve its exact action binding.
+Both corrections are undergoing the existing complete quantity and regimen
+family suites before any qualification claim.

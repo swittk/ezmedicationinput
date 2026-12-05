@@ -756,6 +756,7 @@
   "doseAdditiveQuantityConnectors": [
     "and"
   ],
+  "doseTotalNominalPrefixes": [["a", "total", "of"], ["total", "of"]],
   "doseFractionArticles": [
     "a",
     "an"

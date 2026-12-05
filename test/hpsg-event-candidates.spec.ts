@@ -141,7 +141,7 @@ describe("main-chart event candidate selection", () => {
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       expect(text.split(phrase)).toHaveLength(2);
       expect(text).not.toContain("at " + phrase);
     }
@@ -159,6 +159,68 @@ describe("main-chart event candidate selection", () => {
     const unmarked = { ...marked, args: [{ role: AdviceArgumentRole.Time, text: "10 am" }] };
     expect(realizeSelectedInstructionAction(unmarked, "en")).toBe("Take at 10 am");
     expect(unmarked.args[0]).not.toHaveProperty("authoredPhrase");
+  });
+
+  it("retains declared shared-head ellipsis and complete relation facts on selected anchors", () => {
+    const source = "หลังอาหารเช้าหรือเย็น";
+    const selected = eventChart(lexInput(source), undefined, undefined, source).best!;
+    const anchors = selected.synsem.valence.temporal?.eventAnchors;
+    expect(anchors).toMatchObject([
+      { event: EventTiming["After Breakfast"], relation: "after", nominalEvent: EventTiming.Breakfast },
+      { event: EventTiming["After Dinner"], relation: "after", nominalEvent: EventTiming.Dinner }
+    ]);
+    expect(anchors?.[0].nominalEllipsis).toMatchObject({
+      [EventTiming.Morning]: EventTiming.Breakfast, [EventTiming.Evening]: EventTiming.Dinner
+    });
+    expect(anchors?.[1].nominalEllipsis).toBe(anchors?.[0].nominalEllipsis);
+    expect(anchors?.some(anchor => anchor.bare)).toBe(false);
+    expect(parseClauseSign("evening")?.synsem.valence.temporal?.eventAnchors)
+      .toMatchObject([{ event: EventTiming.Evening, bare: true, nominalEvent: EventTiming.Evening }]);
+    expect(parseClauseSign("PCV")?.synsem.valence.temporal?.eventAnchors)
+      .toMatchObject([{ event: EventTiming["After Dinner"], relation: "after", nominalEvent: EventTiming.Dinner }]);
+    expect(parseClauseSign("PCV")?.synsem.valence.temporal?.eventAnchors?.[0].bare).toBeUndefined();
+  });
+
+  it("selects an unresolved activity and its internal material as one complete temporal daughter", () => {
+    const phrase = "after cleansing skin with water";
+    const selected = eventChart(lexInput(phrase), undefined, undefined, phrase).best!;
+    expect(selected.synsem.head.schedule).toBeUndefined();
+    expect(selected.synsem.cont.eventSelections).toMatchObject([{
+      source: { start: 0, end: phrase.length },
+      arguments: [{ role: AdviceArgumentRole.Time, text: phrase, authoredPhrase: true,
+        span: { start: 0, end: phrase.length } }]
+    }]);
+    const syntax = content(selected).EVENT_SYNTAX as HpsgFeatureNode;
+    const selection = syntax.features.SELECTION as HpsgFeatureNode;
+    const daughter = ((selection.features.DAUGHTERS as HpsgFeatureNode).features.FIRST as HpsgFeatureNode);
+    expect((daughter.features.NOMINAL as HpsgFeatureNode).features.ADJUNCTS).toBeDefined();
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const main = parseClauseSign("Apply 1 g gel twice daily " + phrase)!;
+    expect(main.synsem.head.dose).toMatchObject({ value: 1, unit: "g" });
+    expect(main.synsem.head.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(main.synsem.head.schedule?.when).toBeUndefined();
+    const action = main.synsem.valence.instructionActions?.find(frame => frame.predicate.lemma === "apply");
+    expect(action?.args.some(argument => argument.role === AdviceArgumentRole.Substance)).toBe(false);
+    expect(action?.args.find(argument => argument.role === AdviceArgumentRole.Time))
+      .toMatchObject({ text: phrase, authoredPhrase: true });
+  });
+
+  it("licenses registered activity nominals only under temporal governors", () => {
+    const source = "Swallow two tablets whole without chewing";
+    const selected = parseClauseSign(source)!;
+    expect(selected.synsem.cont.eventSelections).toBeUndefined();
+    expect(selected.synsem.valence.instructionActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ predicate: expect.objectContaining({ lemma: "chew" }),
+        polarity: "negate", sourceText: "without chewing" })
+    ]));
+    expect(selected.synsem.head.dose).toMatchObject({ value: 2, unit: "tab" });
+    const temporal = eventChart(lexInput("after rinsing with water"), undefined, undefined,
+      "after rinsing with water").best!;
+    expect(temporal.synsem.cont.eventSelections?.[0]).toMatchObject({
+      representation: "instruction",
+      arguments: [{ role: AdviceArgumentRole.Time, text: "after rinsing with water", authoredPhrase: true }]
+    });
+    expect(temporal.synsem.valence.instructionActions).toBeUndefined();
   });
 
   it("does not discharge an open event head through generic clause adjacency", () => {

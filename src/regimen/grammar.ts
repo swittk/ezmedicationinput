@@ -168,7 +168,9 @@ function typedNextPoint(f: BoundaryFacts): boolean {
   const schedule = f.right.clause.schedule;
   return Boolean(schedule?.phaseStartReference === "treatment-day-start" &&
     schedule.treatmentStartOffsetDays === 1 &&
-    (schedule.count === 1 || (schedule.timeOfDay?.length ?? 0) > 1 && schedule.count === schedule.timeOfDay!.length) &&
+    (schedule.count === 1 ||
+      (schedule.timeOfDay?.length ?? 0) > 1 && schedule.count === schedule.timeOfDay!.length ||
+      (schedule.when?.length ?? 0) > 1 && schedule.count === schedule.when!.length) &&
     schedule.countMax === undefined &&
     !f.right.hasRecurringCadence && !f.right.hasOffset && !f.right.hasDates &&
     schedule.frequencyMax === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
