@@ -6973,7 +6973,7 @@ describe("conditional warning ownership on fresh projections", () => {
       const source = "Take 1 tablet at 08:00 and 20:00 for 4 doses. " + warning + ".";
       const parsed = parseSig(source);
       const native = parsed.meta.canonical!.course!;
-      const rows: FhirDosage[] = JSON.parse(JSON.stringify(parsed.fhir));
+      const rows: FhirDosage[] = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)));
       const r6: FhirR6DosageInstruction = JSON.parse(JSON.stringify(parsed.fhirNext));
       const before = structuredClone({ native, rows, r6 });
       for (const input of [native, rows, r6]) {
@@ -6992,6 +6992,22 @@ describe("conditional warning ownership on fresh projections", () => {
           expect(graph?.actions).toHaveLength(1);
           expect(graph?.actions[0].polarity).toBe(AdvicePolarity.Negate);
           expect(graph?.relations).toMatchObject([{ kind: AdviceRelation.If, toActionIndex: 0 }]);
+          const target = graph!.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Object);
+          const amounts = graph!.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+          expect(target).toMatchObject({
+            text: "the 1-tablet morning dose", normalized: "the 1-tablet morning dose",
+            i18n: { en: "the morning dose", th: "มื้อเช้า" }
+          });
+          expect(target?.conceptId).toBeUndefined();
+          expect(target?.coding).toBeUndefined();
+          expect(target?.codings ?? []).toEqual([]);
+          expect(target?.quantity).toBeUndefined();
+          expect(amounts).toHaveLength(1);
+          expect(amounts[0]).toMatchObject({ text: "1-tablet", quantity: { value: 1, unit: "tab" } });
+          expect(target?.span).toBeDefined();
+          expect(amounts[0].span).toBeDefined();
+          expect(target!.span!.start).toBeLessThanOrEqual(amounts[0].span!.start);
+          expect(target!.span!.end).toBeGreaterThanOrEqual(amounts[0].span!.end);
         }
         const morning = members.find(member => member.schedule?.recurrence?.clocks?.[0] === "08:00:00")!;
         const evening = members.find(member => member.schedule?.recurrence?.clocks?.[0] === "20:00:00")!;
@@ -7005,6 +7021,8 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(en).toContain("1 tablet orally at 8:00 pm");
         expect(th.match(/ห้ามรับประทาน/gu)).toHaveLength(1);
         expect(th).not.toContain("ห้ามรับประทาน the 1 tablet morning dose");
+        expect(th).not.toContain("morning dose");
+        expect(th).toContain("ห้ามรับประทานมื้อเช้า 1 เม็ด");
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :

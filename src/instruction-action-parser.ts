@@ -1632,13 +1632,13 @@ function unresolvedObjectArgument(argument: AdviceArgument): boolean {
 /** The selected nominal owns its one registered restrictor; realization
  * composes that fact without assigning a code to the authored whole object. */
 function selectedDoseSlotObjectLabels(
-  timing: EventTiming, restrictive: boolean | undefined, source: string
+  timing: EventTiming, restrictive: boolean | undefined, source: string, preserveSource = true
 ): Readonly<Record<string, string>> | undefined {
   const labels = medicationDoseSlotNominalLabels(timing);
   if (!labels || !restrictive) return labels;
   const composed = composeLocalizedRecords([labels], ([head], locale) =>
     getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer?.(head, "restrictive"));
-  if (composed) composed[inferMedicationLocale(source)] = source;
+  if (composed && preserveSource) composed[inferMedicationLocale(source)] = source;
   return composed;
 }
 
@@ -2010,15 +2010,32 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
   let selectedDoseSlot: { timing?: EventTiming; restrictive?: boolean } | undefined;
+  let selectedMeasuredDoseSlot = false;
   for (let index = argumentStart; index < objectEnd; index += 1) {
     const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
       resolveCompoundAdviceNominalAt(parts, index)?.argument;
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
       // Complete registered nominals keep precedence over contained adjuncts.
-      const nominalWords = parts.slice(argumentStart, objectEnd).map(key);
+      const nominalParts = parts.slice(argumentStart, objectEnd);
+      const nominalWords = nominalParts.map(key);
       const slot: { timing?: EventTiming; restrictive?: boolean } = {};
-      if (medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length) {
+      let completeDoseSlot = medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length;
+      const amountSpan = !completeDoseSlot && c.amount?.quantity ? c.amount.span : undefined;
+      if (amountSpan) {
+        // Reuse the selected measurement daughter; the remaining whole nominal
+        // must independently name one complete registered medication dose slot.
+        const amountStart = nominalParts.findIndex(part => offset + part.sourceStart === amountSpan.start);
+        const amountEnd = amountStart < 0 ? 0 : nominalParts.findIndex((part, index) =>
+          index >= amountStart && offset + part.sourceEnd === amountSpan.end) + 1;
+        if (amountEnd > amountStart && amountStart >= 0) {
+          const words = nominalWords.slice(0, amountStart).concat(nominalWords.slice(amountEnd));
+          completeDoseSlot = medicationDoseSlotNominalEnd(words, options, true, slot) === words.length &&
+            slot.timing !== undefined;
+          selectedMeasuredDoseSlot = completeDoseSlot;
+        }
+      }
+      if (completeDoseSlot) {
         selectedDoseSlot = slot;
         break;
       }
@@ -2054,9 +2071,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
-    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive, object.text);
-    const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
-    if (labels && (dose || selectedDoseSlot.restrictive)) object = {
+    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive,
+      object.text, !selectedMeasuredDoseSlot);
+    const dose = labels && !selectedDoseSlot.restrictive && !selectedMeasuredDoseSlot &&
+      getMedicationInstructionConcept("medication-dose");
+    if (labels && (dose || selectedDoseSlot.restrictive || selectedMeasuredDoseSlot)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
       normalized: object.normalized, i18n: { ...labels },
       span: rangeFor(parts, argumentStart, objectEnd, offset)
