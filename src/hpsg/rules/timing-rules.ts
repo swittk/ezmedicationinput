@@ -1573,12 +1573,19 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
           // Each measured relation selects the same complete event list.
           // Reuse its ordinary conjunctive owner so a second meal cannot
           // escape the choice as an unrelated bare event.
-          const left = event && relatedEventSpanAt(context, followingIndex + 1, relation, true);
-          const right = event && (followingRelation === "before" || followingRelation === "after")
-            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true) : undefined;
+          const qualifiedEndAt = (start: number): number | undefined => {
+            const end = qualifiedMealStateNominalEnd(
+              context.tokens, start, context.options, context.state.input);
+            return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
+          };
+          const left = relatedEventSpanAt(context, followingIndex + 1, relation, true, 1, undefined, qualifiedEndAt);
+          const right = followingRelation === "before" || followingRelation === "after"
+            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true, 1, undefined, qualifiedEndAt)
+            : undefined;
           const shared = left && right && left.next === right.next;
+          const executable = shared && !left.hasQualifiedNominal && !right.hasQualifiedNominal;
           return { start: index, end: shared ? right.next : end!, alternative: true,
-            ...(shared ? { measuredAlternative: {
+            ...(executable ? { measuredAlternative: {
               left: left.timings, right: right.timings, quantity: followingQuantity
             } } : {}) };
         }
@@ -1845,6 +1852,7 @@ interface RelatedEventSpan {
   timings: EventTiming[];
   members: Token[];
   next: number;
+  hasQualifiedNominal: boolean;
 }
 
 /**
@@ -1859,21 +1867,27 @@ function relatedEventSpanAt(
   relation: "before" | "after" | "with",
   measuredOffset: boolean,
   minimumEvents: 1 | 2 = 1,
-  unqualifiedHead?: EventTimingExpression
+  unqualifiedHead?: EventTimingExpression,
+  qualifiedNominalEndAt?: (start: number) => number | undefined
 ): RelatedEventSpan | undefined {
-  const firstParts = unqualifiedHead ? undefined : eventExpressionPartsAt(context, start).parts;
-  const first = firstParts
+  const firstQualifiedEnd = qualifiedNominalEndAt?.(start);
+  const firstParts = unqualifiedHead || firstQualifiedEnd !== undefined
+    ? undefined : eventExpressionPartsAt(context, start).parts;
+  const first = firstQualifiedEnd !== undefined ? undefined : firstParts
     ? relatedEventTimingExpression(firstParts, relation)
     : eventTimingForRelation(unqualifiedHead, normalizeTokenLower(context.tokens[start]), relation);
-  if (!first) return undefined;
+  if (!first && firstQualifiedEnd === undefined) return undefined;
 
-  const members = context.tokens.slice(start, start + first.length);
-  const sharedHead = first.length > 1
+  const firstEnd = firstQualifiedEnd ?? start + first!.length;
+  const members = context.tokens.slice(start, firstEnd);
+  const sharedHead = first && first.length > 1
     ? firstParts?.slice(0, first.length - 1) ?? members.slice(0, -1).map(normalizeTokenLower)
     : [];
-  const timings: EventTiming[] = [first.timing];
+  const timings: EventTiming[] = first ? [first.timing] : [];
+  let hasQualifiedNominal = firstQualifiedEnd !== undefined;
+  let eventCount = 1;
   let inheritedRelation = relation;
-  let cursor = start + first.length;
+  let cursor = firstEnd;
 
   while (cursor < (context.limit ?? context.tokens.length)) {
     const connectors: Token[] = [];
@@ -1912,10 +1926,15 @@ function relatedEventSpanAt(
     if (measuredOffset && tailRelation === "with") break;
     const relationLength = overtRelation ? 1 : 0;
     const eventParts = tailExpression.parts.slice(relationLength);
-    const direct = relatedEventTimingExpression(eventParts, tailRelation);
-    let consumed = direct ? direct.length + relationLength : 0;
+    // A qualified daughter owns its complete nominal before any contained
+    // generic event. Its presence keeps the whole shared choice authored.
+    const qualifiedEnd = qualifiedNominalEndAt?.(tailStart + relationLength);
+    const direct = qualifiedEnd === undefined
+      ? relatedEventTimingExpression(eventParts, tailRelation) : undefined;
+    let consumed = qualifiedEnd !== undefined ? qualifiedEnd - tailStart
+      : direct ? direct.length + relationLength : 0;
     let timing = direct?.timing;
-    if (!timing && sharedHead.length && eventParts.length) {
+    if (qualifiedEnd === undefined && !timing && sharedHead.length && eventParts.length) {
       const synthetic = [...sharedHead, eventParts[0]];
       const resolved = relatedEventTimingExpression(synthetic, tailRelation);
       if (resolved?.length === synthetic.length) {
@@ -1923,13 +1942,15 @@ function relatedEventSpanAt(
         consumed = 1 + relationLength;
       }
     }
-    if (!timing || consumed < 1 || timings.indexOf(timing) !== -1) break;
-    members.push(...connectors, ...tailExpression.members.slice(0, consumed));
-    timings.push(timing);
+    if (consumed < 1 || (qualifiedEnd === undefined && (!timing || timings.indexOf(timing) !== -1))) break;
+    members.push(...connectors, ...context.tokens.slice(tailStart, tailStart + consumed));
+    if (timing) timings.push(timing);
+    hasQualifiedNominal ||= qualifiedEnd !== undefined;
+    eventCount += 1;
     inheritedRelation = tailRelation;
     cursor = tailStart + consumed;
   }
-  return timings.length >= minimumEvents ? { timings, members, next: cursor } : undefined;
+  return eventCount >= minimumEvents ? { timings, members, next: cursor, hasQualifiedNominal } : undefined;
 }
 
 /** Action lookahead admits an unqualified event, then extends its measured meal list. */

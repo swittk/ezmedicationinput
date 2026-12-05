@@ -1506,8 +1506,14 @@ function selectedConditionAnchors(
  */
 function cloneConditionTargetState(state: ParserState, schedule?: CanonicalScheduleExpr): ParserState {
   const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
-  Object.assign(selected.primaryClause, cloneStructuredValue(schedule
-    ? { ...state.primaryClause, schedule } : state.primaryClause));
+  const selectedSchedule = schedule ?? state.primaryClause.schedule;
+  const alternatives = selectedSchedule?.eventAlternatives;
+  Object.assign(selected.primaryClause, cloneStructuredValue(alternatives
+    ? { ...state.primaryClause, schedule: { ...selectedSchedule, eventAlternatives: undefined } }
+    : schedule ? { ...state.primaryClause, schedule } : state.primaryClause));
+  // Immutable alternative daughters identify one authored choice even when
+  // its administration is partitioned by site. Only the array shell is local.
+  if (alternatives) selected.primaryClause.schedule!.eventAlternatives = [...alternatives];
   selected.consumed = new Set(state.consumed);
   selected.siteLookups = cloneStructuredValue(state.siteLookups);
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
