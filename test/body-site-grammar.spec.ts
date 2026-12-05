@@ -828,10 +828,12 @@ describe("reviewd548 precise site identity and modifiers", () => {
     const sourceSite = "back of " + whole + " only";
     const selectedSite = "dorsum of " + whole;
     const source = "Apply 1 g to " + sourceSite + " daily";
-    const parsed = bodySitePublic.parseSig(source, { siteCodeSelections: {
+    const options = { siteCodeSelections: {
       text: sourceSite, resolution: { text: selectedSite,
         coding: { system: snomed, code: selectedCode, display: selectedSite } }
-    } });
+    } };
+    const savedOptions = JSON.stringify(options);
+    const parsed = bodySitePublic.parseSig(source, options);
     expect(parsed.input).toBe(source);
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const course = bodySitePublic.importCanonicalCourse(input);
@@ -846,6 +848,27 @@ describe("reviewd548 precise site identity and modifiers", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Apply 1 g once daily to the " + selectedSite + " only.");
     }
+    const stock = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const fallback = bodySitePublic.parseSig(source, options);
+      const saved = JSON.stringify(fallback);
+      expect(resolveBodySitePhrase(sourceSite)?.nominalModifiers).toEqual(["only"]);
+      for (const input of [
+        fallback.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(fallback.fhir, fallback.course))),
+        JSON.parse(JSON.stringify(fallback.fhirNext))
+      ]) {
+        const course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(row.site?.text).toBe(selectedSite);
+        expect(row.site?.coding?.[0]).toMatchObject({ system: snomed, code: selectedCode });
+        expect(course.instruction).toBe(source);
+        expect(course.stages[0].administrations[0].siteSpatialRelation?.sourceText).toBe(sourceSite);
+      }
+      expect(JSON.stringify(fallback)).toBe(saved);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+    expect(JSON.stringify(options)).toBe(savedOptions);
   });
   it.each([
     ["abdomen", "Use 1 g around the abdomen."],

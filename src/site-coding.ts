@@ -279,9 +279,10 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
     const focusedText = selectedText && composeBodySiteNominalModifiers(
       selectedText, modifiers.filter(modifier => !selectedWords?.has(modifier))
     );
+    // A missing wording capability must not undo the selected anatomy.
     internal.siteText = focusedText
       ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
-      : internal.siteLookupRequest.text;
+      : selectedText ?? internal.siteLookupRequest.text;
   } else if (selectedText) {
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
