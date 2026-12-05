@@ -89,7 +89,8 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
           let sign: HpsgSign | undefined = amountSign;
           if (preparationTheme) {
             const synsem = { ...amountSign.synsem, head: { ...amountSign.synsem.head,
-              dose: { ...dose, actionBinding: { ...binding, nominal: nominal.argument } } } };
+              dose: { ...dose, attachmentClass: licensed.attachmentClass,
+                actionBinding: { ...binding, nominal: nominal.argument } } } };
             sign = { ...amountSign, synsem, fs: { ...amountSign.fs,
               features: { ...amountSign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
           }

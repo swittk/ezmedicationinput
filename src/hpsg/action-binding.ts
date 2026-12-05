@@ -663,8 +663,10 @@ export function selectedActionEventsCompatible(
       if (argument.role === "activity" && !measuredEvent &&
           event.arguments?.some(selected => selected.role === "time" && selected.authoredPhrase &&
             selected.span?.end === argument.span!.end && selected.span.start <= argument.span!.start)) return false;
-      if (!(argument.role === "material" || argument.role === "substance" ||
-          argument.role === "time" && argument.quantity)) continue;
+      const material = argument.role === "material" || argument.role === "substance";
+      const qualitativeAmount = argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
+        Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length);
+      if (!(material || qualitativeAmount || argument.role === "time" && argument.quantity)) continue;
       if (overlaps(argument.span, event.source) &&
           !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
       // A complete selected material is closed by its actual action daughter.
@@ -673,9 +675,9 @@ export function selectedActionEventsCompatible(
           event.arguments?.some(selected => (selected.role === "material" || selected.role === "substance") &&
             selected.span && selected.span.start <= argument.span!.start &&
             argument.span!.end <= selected.span.end && selected.span.end > selectedActionOrigin(action).span.end)) return false;
-      // An opaque whole Object cannot replace a complete typed material
-      // daughter merely because its source envelope contains that daughter.
-      if ((argument.role === "material" || argument.role === "substance") &&
+      // An opaque Object cannot replace a complete typed material or qualitative
+      // amount merely because its source envelope contains that daughter.
+      if ((material || qualitativeAmount) &&
           event.arguments?.some(selected => selected.role === "object" && !selected.conceptId &&
             !selected.coding && !selected.codings?.length && selected.span &&
             selected.span.start <= argument.span!.start && argument.span!.end <= selected.span.end)) return false;
