@@ -467,6 +467,27 @@ function customDefinitionMatchesSurface(
   return false;
 }
 
+/** Resolve the existing candidate surfaces together before stock aliases.
+ * Configured insertion order stays authoritative when several forms match. */
+export function resolveConfiguredMedicationInstructionAction(
+  surfaces: readonly string[],
+  map: NonNullable<ParseOptions["instructionActionMap"]>,
+  includeSequence = false
+): { surface: string; definition: MedicationInstructionActionDefinition } | undefined {
+  const targets = surfaces.map(normalizeActionSurface);
+  for (const configuredSurface of Object.keys(map)) {
+    const input = map[configuredSurface];
+    for (let index = 0; index < targets.length; index++) {
+      const target = targets[index];
+      if (customDefinitionMatchesSurface(configuredSurface, input, target) ||
+          includeSequence && (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
+        return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+      }
+    }
+  }
+  return undefined;
+}
+
 export function resolveMedicationInstructionSequenceAction(
   surface: string,
   options?: ParseOptions

@@ -870,6 +870,30 @@ describe("procedural instruction graph", () => {
       open: { code: "custom-open", semanticClass: "open", display: "Open", aliases: ["แกะ"], procedural: true }
     } });
     expect(configured.map(action => action.predicate.lemma)).toEqual(["custom-open", "pour"]);
+    const rawSurface = parseInstructionActions(source, 0, { instructionActionMap: {
+      "แกะ": { code: "custom-open", semanticClass: "open", display: "Open", procedural: true }
+    } });
+    expect(rawSurface.map(action => action.predicate.lemma)).toEqual(["custom-open", "pour"]);
+    expect(rawSurface[0].sourceText).toBe("แกะแคปซูล");
+    const coded = { code: "custom-open", semanticClass: "open", display: "Open", procedural: true,
+      coding: { system: "urn:test:procedures", code: "open-capsule", display: "Open capsule" } };
+    const later = { code: "later-open", semanticClass: "open", display: "Later open", procedural: true };
+    const rawFirst = parseInstructionActions(source, 0, { instructionActionMap: { "แกะ": coded, open: later } });
+    expect(rawFirst.map(action => action.predicate.lemma)).toEqual(["custom-open", "pour"]);
+    expect(rawFirst[0].predicate.codings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ system: "urn:test:procedures", code: "open-capsule" })
+    ]));
+    const canonicalFirst = parseInstructionActions(source, 0, { instructionActionMap: { open: later, "แกะ": coded } });
+    expect(canonicalFirst.map(action => action.predicate.lemma)).toEqual(["later-open", "pour"]);
+  });
+
+  it.each([".", ";"])("keeps a later sentence's particle outside the preceding action at %s", separator => {
+    const source = `แกะแคปซูล${separator} เทยาออก`;
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["open", "pour"]);
+    expect(actions[0].sourceText).toBe("แกะแคปซูล");
+    expect(actions[1].sourceText).toBe("เทยาออก");
+    expect(actions[0].args.every(argument => !argument.span || argument.span.end <= actions[0].span.end)).toBe(true);
   });
 
   it("models Thai separable patch replacement as a scoped procedural program rather than PRN", () => {

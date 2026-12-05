@@ -125,6 +125,7 @@ import {
   medicationInstructionActionCodings,
   normalizeActionSurface,
   resolveMedicationInstructionAction,
+  resolveConfiguredMedicationInstructionAction,
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
   hasMedicationInstructionSeparableActionLead,
@@ -283,17 +284,17 @@ export function isInstructionConditionActivity(
 }
 
 function separableActionMatchAt(
-  parts: Lexeme[], index: number, options?: ParseOptions
+  parts: Lexeme[], index: number, options?: ParseOptions, endExclusive = parts.length
 ): ActionMatch | undefined {
   const lead = parts[index]?.original ?? "";
   if (!hasMedicationInstructionSeparableActionLead(lead, options)) return undefined;
-  for (let particleIndex = index + 1; particleIndex < Math.min(parts.length, index + 9); particleIndex += 1) {
+  for (let particleIndex = index + 1; particleIndex < Math.min(endExclusive, index + 9); particleIndex += 1) {
     const particle = parts[particleIndex];
-    if (!particle || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
+    if (!particle || /^[;.!?]$/u.test(particle.original) || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
     // A selected coordinated action owns its following particle. Probe its
     // ordinary head without recursively searching for another separable tail.
     if (ACTION_COORDINATION_CONNECTORS.has(key(particle)) &&
-        actionMatchAt(parts, particleIndex + 1, options, false, undefined, false, false)) break;
+        actionMatchAt(parts, particleIndex + 1, options, false, undefined, false, false, endExclusive)) break;
     const definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
     if (definition) return { definition, length: 1, separableParticleIndex: particleIndex };
   }
@@ -307,7 +308,8 @@ export function actionMatchAt(
   includeGovernedProcedure = false,
   directivePrefixEnd?: number,
   productComplement = false,
-  includeSeparable = true
+  includeSeparable = true,
+  endExclusive = parts.length
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -323,13 +325,20 @@ export function actionMatchAt(
   // A matched prefix already owns its final token, including relation-shaped words.
   const governingRelation = previous && index !== directivePrefixEnd
     ? resolveActionRelationSurface(key(previous)) : undefined;
-  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), parts.length - index);
+  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), endExclusive - index);
+  const afterSequence = Boolean(previous && ACTION_SEQUENCE_MARKERS.has(key(previous)));
   for (let length = maxSpan; length >= 1; length -= 1) {
-    for (const candidate of actionPhraseCandidates(parts, index, length)) {
-      const lexical = previous && ACTION_SEQUENCE_MARKERS.has(key(previous))
-        ? resolveMedicationInstructionSequenceAction(candidate, options) ??
-          resolveMedicationInstructionAction(candidate, options)
-        : resolveMedicationInstructionAction(candidate, options);
+    const candidates = actionPhraseCandidates(parts, index, length);
+    const configured = options?.instructionActionMap
+      ? resolveConfiguredMedicationInstructionAction(candidates, options.instructionActionMap, afterSequence) : undefined;
+    if (configured) {
+      candidates[0] = configured.surface;
+      candidates.length = 1;
+    }
+    for (const candidate of candidates) {
+      const lexical = configured?.definition ?? (afterSequence
+        ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionAction(candidate)
+        : resolveMedicationInstructionAction(candidate));
       const joined = length === 1 && lexical?.supportVerb && current
         ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
       const definition = joined ?? lexical;
@@ -380,7 +389,7 @@ export function actionMatchAt(
           if (!explicitAdministration && !definition.procedural) {
             let end = index + headLength;
             let resolvedSiteEnd = -1;
-            for (; end < parts.length; end += 1) {
+            for (; end < endExclusive; end += 1) {
               const tail = key(parts[end]);
               const relation = resolveActionRelationSurface(tail);
               if (/^[,;.!?]$/u.test(tail) || ACTION_SEQUENCE_MARKERS.has(tail) ||
@@ -396,7 +405,7 @@ export function actionMatchAt(
               // establish that complete event boundary.
               const repeated = resolvedSiteEnd === end &&
                 relationHasGrammarFeature(governingRelation, "activityFallback") &&
-                actionMatchAt(parts, end, options, false, undefined, false, includeSeparable)?.definition.code === definition.code;
+                actionMatchAt(parts, end, options, false, undefined, false, includeSeparable, endExclusive)?.definition.code === definition.code;
               explicitAdministration = !repeated;
             }
           }
@@ -422,12 +431,12 @@ export function actionMatchAt(
         // can select a different action (open the patch versus take it off).
         const separable = includeSeparable && headLength === 1 && (!options?.instructionActionMap ||
           getMedicationInstructionAction(definition.code) === definition)
-          ? separableActionMatchAt(parts, index, options) : undefined;
+          ? separableActionMatchAt(parts, index, options, endExclusive) : undefined;
         return separable ?? { definition, length: headLength };
       }
     }
   }
-  return includeSeparable ? separableActionMatchAt(parts, index, options) : undefined;
+  return includeSeparable ? separableActionMatchAt(parts, index, options, endExclusive) : undefined;
 }
 function sourceFor(parts: Lexeme[], start: number, endExclusive: number, input: string): string {
   const first = parts.slice(start, start + 1)[0];
@@ -3132,7 +3141,12 @@ function buildActionFrame(
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
   if (prefixed) actionIndex = prefixed.actionIndex;
-  const actionMatch = prefixed?.match ?? actionMatchAt(parts, actionIndex, options);
+  const selectedMatch = prefixed?.match;
+  // A discovered frame boundary also bounds any earlier particle lookahead.
+  const actionMatch = selectedMatch && (selectedMatch.separableParticleIndex === undefined ||
+      selectedMatch.separableParticleIndex < segmentEnd) ? selectedMatch
+    : actionMatchAt(parts, actionIndex, options, false, prefixed ? actionIndex : undefined,
+        polarity === AdvicePolarity.Negate, true, segmentEnd);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
   const argumentLimit = authoredBoundStart ?? segmentEnd;
@@ -5390,13 +5404,13 @@ export function parseInstructionActionProgram(
       // A selected relation already owns its complete nominal complement.
       // Preserve an ungoverned warning tail instead of guessing its polarity.
       const followingAction = ACTION_COORDINATION_CONNECTORS.has(key(parts[end])) ? end + 1 : end;
-      if (!pendingOpaque && (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "avoidance") &&
+      if (!pendingOpaque && followingAction < parts.length &&
+          (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "avoidance") &&
           frame.args.some(argument => !argument.relation && unresolvedObjectArgument(argument)) &&
           // A complete selected dose-slot nominal has source proof even when
           // its authored surface has no independent concept coding.
           !(startingMatch?.definition.argumentParserConfig?.medicationConditionEffect &&
             isMedicationDoseSlotNominal(parts.slice(argumentStart, end).map(key), options)) &&
-          followingAction < parts.length &&
           !prefixedActionAt(parts, followingAction, options) && actionMatchAt(parts, followingAction, options) &&
           withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[followingAction].sourceStart, baseOffset)) {
         const firstFrame = prefixed ? frames.length : sharedNegativeActionGroupStart(frames) ?? frames.length;
