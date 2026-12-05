@@ -769,7 +769,15 @@ function withholdingAdjunct(
     }
     // An explicit ELSE branch does not invert the earlier permission guard.
     if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
-    targets.push(withholdingDoseTarget(context, frame));
+    const target = withholdingDoseTarget(context, frame);
+    target.sourceActionRanges = [{ ...frame.span }];
+    if (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration))
+      target.durationBounded = true;
+    for (const member of target.members ?? []) {
+      member.sourceActionRanges = target.sourceActionRanges;
+      if (target.durationBounded) member.durationBounded = true;
+    }
+    targets.push(target);
     selectedFrames.push(frame);
   }
   if (!targets.length) return undefined;

@@ -844,12 +844,42 @@ function mergeCondition(
   return sameCondition(left, right) ? left : undefined;
 }
 
+/** Source occurrences distinguish authored actions, not their clinical target.
+ * Equal selected nominals can retain every occurrence without becoming a new
+ * predicate or collapsing two independently authored warning spans. */
+function conditionTargetMeaning(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const meaning = { ...target };
+  delete meaning.sourceActionRanges;
+  if (meaning.members) meaning.members = meaning.members.map(conditionTargetMeaning);
+  return meaning;
+}
+
+function mergeConditionTargetOccurrences(
+  left: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>,
+  right: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const ranges = [...(left.sourceActionRanges ?? [])];
+  for (const range of right.sourceActionRanges ?? []) {
+    if (!ranges.some(prior => prior.start === range.start && prior.end === range.end)) ranges.push(range);
+  }
+  return {
+    ...left,
+    ...(ranges.length ? { sourceActionRanges: ranges } : {}),
+    ...(left.members ? { members: left.members.map((member, index) =>
+      mergeConditionTargetOccurrences(member, right.members![index])) } : {})
+  };
+}
+
 function mergeConditionTargets(
   left: HpsgClinicalAdjunctFeature["conditionTarget"],
   right: HpsgClinicalAdjunctFeature["conditionTarget"]
 ): HpsgClinicalAdjunctFeature["conditionTarget"] {
   if (!left) return right;
   if (!right || equalStructuredValues(left, right)) return left;
+  if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
+    return mergeConditionTargetOccurrences(left, right);
   const members: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const append = (target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) => {
     // An aggregate owns its shared restriction; its members name selectors.

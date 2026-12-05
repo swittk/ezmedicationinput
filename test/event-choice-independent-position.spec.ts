@@ -250,3 +250,124 @@ describe("ordinary phase ellipsis shares the eligible predecessor anchor transfe
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 });
+
+
+describe("withholding actions retain their selected administration owners", () => {
+  const base = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner. ";
+  it.each([
+    { tail: "Hold the before-breakfast dose if systolic BP is over 100. Swallow whole.",
+      held: ["ACM"] },
+    { tail: "If systolic BP is over 100, hold the before-breakfast dose and omit the before-dinner dose. Swallow whole.",
+      held: ["ACM", "ACV"] },
+    { tail: "If systolic BP is over 100, hold the before-breakfast dose and omit the after-dinner dose. Swallow whole.",
+      held: ["ACM", "PCV"] }
+  ])("keeps independent directions and each hold on its selected option: $tail", ({ tail, held }) => {
+    const parsed = parseSig(base + tail), native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      for (const member of members) {
+        const anchors = member.schedule?.recurrence?.anchors ?? [];
+        const selected = anchors.some(anchor => held.includes(anchor));
+        expect(Boolean(member.predicate)).toBe(selected);
+        expect(member.amounts).toHaveLength(1);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.additionalInstructions?.some(row => row.text === "Swallow whole")).toBe(true);
+        const graph = member.syntax?.instructionGraph;
+        expect(graph?.actions.some(action => action.predicate.lemma === "swallow")).toBe(true);
+        const holds = graph?.actions.filter(action => action.predicate.semanticClass === "withhold-administration") ?? [];
+        expect(holds).toHaveLength(selected ? 1 : 0);
+        if (selected) {
+          const expected = anchors.includes("ACM") ? "before-breakfast"
+            : anchors.includes("ACV") ? "before-dinner" : "after-dinner";
+          expect(holds[0].args.map(arg => arg.text).join(" ")).toContain(expected);
+        }
+        const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
+        expect(formatSig(single, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/swallow whole/i);
+        expect(formatSig(single, "long", { locale: "th", realizationMode: "normalized" })).toContain("กลืนทั้งเม็ด");
+      }
+      for (const branchId of ["branch-1", "branch-2"]) {
+        const choices = members.filter(member => member.choice?.branchId === branchId);
+        const choice = choices[0].choice!;
+        for (const sbp of [100, 101]) {
+          const options = {
+            orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+            timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 4,
+            alternativeChoices: { [choice.groupId]: branchId },
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { sbp })
+          };
+          const allowed = choices.flatMap(member => member.schedule?.recurrence?.anchors ?? [])
+            .filter(anchor => sbp === 100 || !held.includes(anchor));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: allowed.length, unit: "tab" });
+          const due = nextDueDosesDetailed(input, options);
+          if (allowed.length) {
+            expect(due).toHaveLength(4);
+            expect(due.every(dose => dose.administration.schedule?.recurrence?.anchors
+              ?.every(anchor => sbp === 100 || !held.includes(anchor)))).toBe(true);
+          } else expect(due).toHaveLength(0);
+        }
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("retains a bounded negative reference as advice without an indefinite dose predicate", () => {
+    const source = "Take 1 tablet every evening. If dizzy, do not take it in the evening for 2 days";
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.amounts).toHaveLength(1);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.anchors).toEqual(["EVE"]);
+      expect(member.predicate).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.some(action => action.polarity === "negate" &&
+        action.args.some(arg => arg.role === "duration" && arg.quantity?.value === 2 && arg.quantity.unit === "d")))
+        .toBe(true);
+      expect(graph?.relations?.some(relation => relation.kind === "if" && relation.condition?.text === "dizzy")).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/for 2 days/);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/2\s*วัน/);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยานี้");
+      let evaluated = false;
+      const due = nextDueDosesDetailed(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        eventClock: { EVE: "18:00" }, limit: 2, evaluateCondition: () => { evaluated = true; return false; }
+      });
+      expect(due.map(dose => dose.time)).toEqual(["2027-01-04T18:00:00+00:00", "2027-01-05T18:00:00+00:00"]);
+      expect(evaluated).toBe(false);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    const unbounded = parseSig("Take 1 tablet every evening. If dizzy, do not take it in the evening");
+    expect(unbounded.meta.canonical.course!.stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+  });
+
+  it("keeps an unbounded sibling hold executable beside bounded advice", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. If dizzy, hold the before-breakfast dose for 2 days and hold the after-breakfast dose.";
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      const before = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACM"))!;
+      const after = members.find(member => member.schedule?.recurrence?.anchors?.includes("PCM"))!;
+      expect(before.predicate).toBeUndefined();
+      expect(after.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+      expect(before.syntax?.instructionGraph?.actions.some(action => action.args.some(argument =>
+        argument.role === "duration" && argument.quantity?.value === 2 && argument.quantity.unit === "d"))).toBe(true);
+      const single = { kind: "course" as const, stages: [{ administrations: [before] }] };
+      expect(formatSig(single, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/for 2 days/);
+      expect(formatSig(single, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/2\s*(?:วัน|days)/);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+});

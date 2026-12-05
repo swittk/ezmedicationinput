@@ -2352,6 +2352,11 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** Selected withholding action owning this nominal reference during binding. */
+    sourceActionRanges?: TextRange[];
+    /** The action owns a local Duration; retain bounded advice rather than an
+     * executable predicate with no temporal extent. */
+    durationBounded?: true;
     /** Parse-only source coverage: recognized target facts do not cover an
      * additional authored nominal remainder. Never serialized as wire state. */
     hasUnconsumedSource?: true;
