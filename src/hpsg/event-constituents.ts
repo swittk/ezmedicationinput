@@ -22,7 +22,7 @@ import { frameActionDefinition, realizeSelectedInstructionAction } from "../inst
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
+import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames } from "./procedural-context";
 import {
@@ -233,6 +233,14 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
           date.start < argument.span!.start && date.end === argument.span!.end)) continue;
     const last = context.tokens.findIndex(token => token.sourceEnd === argument.span!.end);
     if (last < start || !available(context, start, last + 1)) continue;
+    // A complete measured interval has its own temporal daughter. The preliminary
+    // action's uncoded Activity fallback must not replace that interval with an
+    // event nominal; complete registered/provider Activity candidates remain below.
+    if (governedActivity && argument.relation === AdviceRelation.After &&
+        !argument.conceptId && !argument.coding?.code && !argument.codings?.length) {
+      const interval = clinicalDurationAt(context, start);
+      if (interval && !interval.comparator && interval.end === last + 1) continue;
+    }
     // A provisional unknown Object cannot take the lexical coordinator's role.
     // Exact registered/provider nominal candidates retain their separate entry.
     if (governedObject && last === start && !argument.conceptId && !argument.coding?.code &&
