@@ -16932,7 +16932,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "en-call-second-pronoun",
@@ -16948,7 +16949,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "en-call-second-dose",
@@ -16964,7 +16966,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "th-call-first-bare",
@@ -16980,7 +16983,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "th-rash-first",
@@ -16996,7 +17000,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "contact"
   },
   {
     "id": "th-tha-control",
@@ -17012,7 +17017,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "contact"
   },
   {
     "id": "th-swelling-first",
@@ -17028,7 +17034,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีอาการบวม",
       "ยังมีผื่น"
-    ]
+    ],
+    "followUp": "contact"
   }
 ];
   const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
@@ -17047,6 +17054,8 @@ describe("selected bound medication target primary condition label wording", () 
         kind: "any", conditions: fixture.keys.map(name => ({ kind: "state", name, expected: true }))
       } });
       const graph = members[1].syntax?.instructionGraph!;
+      expect.soft(graph.actions.filter(frame => ["call", "contact"].includes(frame.predicate.lemma))
+        .map(frame => frame.predicate.lemma)).toEqual([fixture.followUp]);
       if (fixture.id.includes("pronoun")) {
         const negative = graph.actions.findIndex(frame => frame.polarity === AdvicePolarity.Negate &&
           frame.predicate.semanticClass === "administration");
@@ -17072,7 +17081,7 @@ describe("selected bound medication target primary condition label wording", () 
         expect.soft(primaryEn).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(primaryTh).not.toMatch(/rash|swelling|persists/iu);
         if (style === "long") {
-          expect.soft(en.toLowerCase()).toMatch(/call (?:the )?clinic/u);
+          expect.soft(en.toLowerCase()).toMatch(new RegExp(fixture.followUp + " (?:the )?clinic", "u"));
           expect.soft(th).toContain("ติดต่อคลินิก");
           if (fixture.id.includes("pronoun")) {
             expect.soft(en.toLowerCase()).toMatch(/do not take\b.*\bat bedtime/u);

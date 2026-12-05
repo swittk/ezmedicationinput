@@ -5279,7 +5279,7 @@ describe("guarded rate administration duration ownership", () => {
 
   it.each([
     ["if nauseated, take with food", "If nauseated, take with food."],
-    ["if nauseated, contact the doctor", "If nauseated, call the doctor."]
+    ["if nauseated, contact the doctor", "If nauseated, contact the doctor."]
   ])("keeps undosed conditional counseling separate: %s", (advice, expected) => {
       const source = `Take 1 tablet daily; ${advice}.`;
       const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);

@@ -11670,91 +11670,91 @@ describe("bounded bedtime medication references and phone follow-up", () => {
     "id": "en-control",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days.",
     "rule": "none",
-    "call": false
+    "followUp": null
   },
   {
     "id": "en-or",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take the bedtime dose and call the clinic.",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "en-and",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 and systolic BP is below 100, do not take the bedtime dose and call the clinic.",
     "rule": "and",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "th-control",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน",
     "rule": "none",
-    "call": false
+    "followUp": null
   },
   {
     "id": "th-or",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรติดต่อคลินิก",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "th-and",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 และความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรติดต่อคลินิก",
     "rule": "and",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "en-or-at-bedtime",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take it at bedtime and call the clinic.",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "th-or-contact",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและติดต่อคลินิก",
     "rule": "or",
-    "call": true
+    "followUp": "contact"
   },
   {
     "id": "th-or-phone",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรหาคลินิก",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "th-or-no-call",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอน",
     "rule": "or",
-    "call": false
+    "followUp": null
   },
   {
     "id": "en-or-omitted-object",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take at bedtime and call the clinic.",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "en-or-product-object",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take the medication at bedtime and call the clinic.",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "en-or-pronoun-no-call",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take it at bedtime.",
     "rule": "or",
-    "call": false
+    "followUp": null
   },
   {
     "id": "en-or-call-first",
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, call the clinic and do not take it at bedtime.",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   },
   {
     "id": "th-or-call-first",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้โทรติดต่อคลินิกและงดยาก่อนนอน",
     "rule": "or",
-    "call": true
+    "followUp": "call"
   }
 ];
   it.each(fixtures)("retains the selected bedtime guard and separate follow-up: $id", fixture => {
@@ -11779,18 +11779,21 @@ describe("bounded bedtime medication references and phone follow-up", () => {
         kind: "not", condition: { kind: fixture.rule === "and" ? "all" : "any" }
       });
       const graphs = members.map(member => member.syntax?.instructionGraph).filter(Boolean);
-      const calls = graphs.flatMap(graph => graph!.actions
+      const followUps = graphs.flatMap(graph => graph!.actions
         .map((action, index) => ({ action, relations: graph!.relations.filter(relation => relation.toActionIndex === index) }))
-        .filter(value => value.action.predicate.lemma === "call"));
-      if (fixture.call) {
-        expect(calls.length).toBeGreaterThan(0);
-        for (const { action, relations } of calls) {
+        .filter(value => ["call", "contact"].includes(value.action.predicate.lemma)));
+      if (fixture.followUp) {
+        expect(followUps.length).toBeGreaterThan(0);
+        for (const { action, relations } of followUps) {
+          expect(action.predicate.lemma).toBe(fixture.followUp);
+          expect(action.predicate.codings?.some(coding => coding.system === "http://snomed.info/sct" &&
+            coding.code === "420942008") ?? false).toBe(fixture.followUp === "call");
           expect(action.polarity).not.toBe(AdvicePolarity.Negate);
           expect(action.args.some(argument => argument.conceptId === "clinic")).toBe(true);
           expect(relations.some(relation => relation.kind === "if")).toBe(true);
           expect(relations.some(relation => relation.kind === "then")).toBe(false);
         }
-      } else expect(calls).toEqual([]);
+      } else expect(followUps).toEqual([]);
       for (const [pulse, sbp] of [[60, 100], [59, 100], [60, 99], [59, 99], [61, 101]]) {
         const hold = fixture.rule === "or" ? pulse < 60 || sbp < 100
           : fixture.rule === "and" ? pulse < 60 && sbp < 100 : false;
@@ -11822,9 +11825,9 @@ describe("bounded bedtime medication references and phone follow-up", () => {
         }
         if (fixture.id === "en-or-product-object")
           expect(text).not.toMatch(/take on product|บนผลิตภัณฑ์/u);
-        if (fixture.call) {
-          expect(text.toLowerCase()).toContain(locale === "en" ? "call" : "ติดต่อ");
-          expect(text).not.toMatch(/do not call|ห้ามติดต่อ/iu);
+        if (fixture.followUp) {
+          expect(text.toLowerCase()).toContain(locale === "en" ? fixture.followUp : "ติดต่อ");
+          expect(text).not.toMatch(/do not (?:call|contact)|ห้ามติดต่อ/iu);
         }
       }
       expect(course.instruction).toBe(fixture.source);
