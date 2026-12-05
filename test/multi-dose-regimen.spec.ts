@@ -5093,9 +5093,9 @@ describe("shared guard and explicit onset ownership", () => {
 
 describe("selected withholding occurrence realization", () => {
   it.each([
-    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", expected: 1, water: true },
-    { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", expected: 1 },
-    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", expected: 1 },
+    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", stateName: "having fever", expected: 1, water: true },
+    { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", stateName: "you have a fever", expected: 1 },
+    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
     { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "sbp", expected: 1 },
     { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
     { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
@@ -5134,13 +5134,13 @@ describe("selected withholding occurrence realization", () => {
       }
       if (fixture.needle === "rash") {
         expect.soft(administration.predicate).toMatchObject({
-          kind: "not", condition: { kind: "state", name: "rash" }
+          kind: "not", condition: { kind: "state", name: fixture.stateName ?? fixture.needle }
         });
         expect.soft(th).toContain("มีผื่น");
       }
       if (fixture.needle === "fever") {
         expect.soft(administration.predicate).toMatchObject({
-          kind: "not", condition: { kind: "state", name: "fever",
+          kind: "not", condition: { kind: "state", name: fixture.stateName ?? fixture.needle,
             finding: { system: "http://snomed.info/sct", code: "386661006" } }
         });
         expect.soft(th).toContain("มีไข้");

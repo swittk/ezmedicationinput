@@ -16338,6 +16338,98 @@ describe("preparation ownership across sentence boundaries", () => {
 });
 
 
+describe("typed condition qualifier coverage", () => {
+  it.each([
+    { aspect: "persists", th: ["ยังมีผื่น", "ยังมีอาการบวม"] },
+    { aspect: "worsens", th: ["ผื่นมากขึ้น", "บวมมากขึ้น"] },
+    { aspect: "", th: ["มีผื่น", "มีอาการบวม"] }
+  ])("retains the selected symptom aspect beside an executable compound guard: $aspect", fixture => {
+    const suffix = fixture.aspect ? " " + fixture.aspect : "";
+    const source = "1 tab PO every morning; hold if rash" + suffix + " or swelling" + suffix;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual(["MORN"]);
+      expect.soft(member.predicate).toMatchObject({ kind: "not", condition: {
+        kind: "any", conditions: [
+          { kind: "state", name: "rash" + suffix }, { kind: "state", name: "swelling" + suffix }
+        ]
+      } });
+      const relation = member.syntax?.instructionGraph?.relations?.find(value => value.kind === AdviceRelation.If);
+      const condition = relation?.condition;
+      expect.soft(condition).toMatchObject({ operator: "any" });
+      if (condition && "operator" in condition) expect.soft(condition.operands.map(operand =>
+        "operator" in operand ? undefined : operand.aspect))
+        .toEqual([fixture.aspect || undefined, fixture.aspect || undefined]);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const text of fixture.th) expect.soft(thai).toContain(text);
+      if (fixture.aspect) expect.soft(english).toContain("Hold if rash" + suffix + " or swelling" + suffix + ".");
+      else {
+        expect.soft(english).not.toContain("Hold");
+        expect.soft(thai.split("มีผื่น")).toHaveLength(2);
+      }
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps an independently supplied predicate time beside matching medication leaves through fresh FHIR", () => {
+    const row = independentTimedConditionRow();
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.predicate).toMatchObject({ kind: "not", condition: { kind: "any", conditions: [
+        { kind: "measurement", name: "sbp", operation: "lt", value: 90 },
+        { kind: "measurement", name: "hr", operation: "lt", value: 60 }
+      ] } });
+      expect.soft(member.syntax?.instructionGraph?.relations?.[0].conditionTiming).toMatchObject({
+        role: AdviceArgumentRole.Activity, conceptId: "drug-course-completed", relation: AdviceRelation.After
+      });
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("after completing the course of medication");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("หลังใช้ยาครบ");
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+function independentTimedConditionRow(): FhirDosage {
+  const original = "Insert 1 pessary vaginally at bedtime for 6 days. ห้ามรับประทานยา งดมีเพศสัมพันธ์และห้ามใช้ผ้าอนามัยแบบสอดระหว่างใช้ยา หากยังมีตกขาวหรือคันช่องคลอดหลังใช้ยาครบให้กลับมาพบแพทย์.";
+  const selected = parsePublicSig(original).meta.canonical.clauses[0].instructionGraph!.relations!
+    .find(relation => relation.conditionTiming)!.conditionTiming!;
+  const measurements: Extract<MedicationCondition, { kind: "measurement" }>[] = [
+    { kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" },
+    { kind: "measurement", name: "hr", operation: "lt", value: 60, unit: "bpm", text: "HR < 60 bpm" }
+  ];
+  const row: FhirDosage = {
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    extension: [buildInstructionGraphExtension({ actions: [{
+      force: AdviceForce.Instruction, span: { start: 0, end: 4 }, sourceText: "hold", sequenceIndex: 0,
+      predicate: { lemma: "hold", semanticClass: "withhold-administration", display: "Hold",
+        i18n: { th: "งดการให้ยา" }, realizer: "object-duration" }, args: []
+    }], relations: [{
+      kind: AdviceRelation.If, toActionIndex: 0, text: "if SBP < 90 mmHg or HR < 60 bpm",
+      span: { start: 5, end: 39 },
+      condition: { operator: "any", operands: measurements.map(measurement => ({
+        role: AdviceArgumentRole.Condition, text: measurement.text, measurement
+      })) },
+      conditionTiming: { role: selected.role, conceptId: selected.conceptId, relation: selected.relation,
+        text: selected.text, normalized: selected.normalized, coding: selected.coding, codings: selected.codings,
+        i18n: selected.i18n }
+    }] })!]
+  };
+  setDosageCondition(row, { kind: "not", condition: { kind: "any", conditions: measurements } });
+  return row;
+}
+
 describe("selected hydration action and coordination ownership", () => {
   it.each([
     { source: "1 tab po daily; drink plenty of water unless you are on fluid restriction",

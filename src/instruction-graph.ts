@@ -2843,9 +2843,18 @@ function primaryConditionOwnsRelation(
   condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
 ): boolean {
   const selected = relation.condition;
+  // Timing and symptom aspect remain owned by the richer instruction relation;
+  // the medication predicate has no corresponding fields to prove their coverage.
+  if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative)) return true;
   const body = conditionRelationBody(relation.text!, relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
+}
+
+function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
+  if (!("operator" in condition)) return condition.aspect !== undefined;
+  for (const operand of condition.operands) if (instructionConditionHasAspect(operand)) return true;
+  return false;
 }
 
 /** Compare the two already-selected representations in one paired walk.
@@ -2959,15 +2968,22 @@ function localizeConditionRelationText(
   if (!text) return undefined;
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
-  if (sourceLanguage === targetLanguage) return text;
+  // Retain source wording when the selected spans prove it includes the time.
+  // Otherwise realize that separately selected body before a wording shortcut.
+  const timing = relation.conditionTiming;
+  const sourceOwnsTiming = timing?.span && relation.span &&
+    timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
+  const timedPredicate = timing && !sourceOwnsTiming && relation.condition
+    ? realizeCodedCondition(relation.condition, targetLocale) : undefined;
+  if (sourceLanguage === targetLanguage && !timedPredicate) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
-  if (sourceLanguage === targetAdapter.locale &&
+  if (!timedPredicate && sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
-  const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
+  const predicate = timing && !sourceOwnsTiming ? timedPredicate
+    : relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
-    const timing = relation.conditionTiming;
     const body = timing ? joinLocalizedTokens(targetLocale, [predicate,
       timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
       translatedArgument(timing, targetLocale)]) : predicate;
