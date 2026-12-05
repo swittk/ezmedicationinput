@@ -22,7 +22,7 @@ import { normalizeLoosePhraseKey } from "./utils/text";
 import { equalStructuredValues } from "./stable-structure";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { getMedicationInstructionConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
@@ -886,6 +886,29 @@ function referentIdentity(argument: AdviceArgument): string {
   return getAdviceLocaleAdapter(inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
 }
 
+/** A selected uncoded reference keeps its own source identity. Registered
+ * wording is available only after the material-reference proof below. */
+function registeredMedicationMaterialReference(argument: AdviceArgument): Readonly<Record<string, string>> | undefined {
+  if (argument.role !== AdviceArgumentRole.Object || argument.relation || argument.conceptId ||
+      argument.coding || argument.codings?.length || argument.components?.length || argument.quantity) return undefined;
+  const text = normalizeLoosePhraseKey(argument.text);
+  if (argument.normalized !== undefined && normalizeLoosePhraseKey(argument.normalized) !== text) return undefined;
+  const labels = getAdviceLocaleAdapter(inferMedicationLocale(argument.text)).medicationConditions
+    ?.medicationTargetReferences?.get(text);
+  return labels && preservesAdviceTranslations(argument.i18n, labels) ? labels : undefined;
+}
+
+function completeMedicationMaterial(argument: AdviceArgument): boolean {
+  if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
+  if (argument.conceptId) return argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+    isMedicationDosageFormConcept(argument.conceptId);
+  if (argument.coding || argument.codings?.length) return false;
+  const heads = argument.components?.filter(component => component.role === "head");
+  const coding = heads?.length === 1 ? heads[0].coding : undefined;
+  return Boolean(coding?.code && isMedicationDosageFormConcept(
+    getMedicationInstructionConcept(coding.code, coding.system)?.code));
+}
+
 function framesShareMaterialReferent(
   left: AdviceFrame,
   right: AdviceFrame,
@@ -896,7 +919,9 @@ function framesShareMaterialReferent(
   // A body-site argument is not an administered medication referent.
   if (a?.role === AdviceArgumentRole.Site || b?.role === AdviceArgumentRole.Site) return false;
   if (!a && !b) return true;
-  if (a && b) {
+  const aReference = a && registeredMedicationMaterialReference(a);
+  const bReference = b && registeredMedicationMaterialReference(b);
+  if (a && b && !aReference && !bReference) {
     if (a.conceptId && b.conceptId && a.conceptId !== b.conceptId) return false;
     const leftKey = referentIdentity(a);
     const rightKey = referentIdentity(b);
@@ -904,13 +929,16 @@ function framesShareMaterialReferent(
     // necessarily the same physical medication; require explicit identity.
     return Boolean(leftKey && leftKey === rightKey);
   }
-  const explicitFrame = a ? left : right;
-  const impliedFrame = a ? right : left;
-  const explicitReferent = a ?? b;
-  if (!explicitReferent || explicitFrame.span.end > impliedFrame.span.start) return false;
+  const explicitFrame = a && !aReference ? left : b && !bReference ? right : undefined;
+  const impliedFrame = explicitFrame === left ? right : left;
+  const explicitReferent = explicitFrame === left ? a : b;
+  if (!explicitFrame || !explicitReferent || explicitFrame.span.end > impliedFrame.span.start) return false;
+  // A registered reference needs a complete selected medication; an arbitrary
+  // earlier object or two unbound pronouns cannot supply that identity.
+  if ((aReference || bReference) && !completeMedicationMaterial(explicitReferent)) return false;
   const key = referentIdentity(explicitReferent);
-  // Pronoun-free ellipsis may inherit an earlier material only if no
-  // intervening action has introduced a distinct explicit material.
+  // Both omitted-object ellipsis and the registered reference use the same
+  // ordered proof, with no intervening distinct explicit material.
   return !allFrames.some((frame) => {
     if (frame === left || frame === right ||
         frame.span.start < explicitFrame.span.end ||
@@ -919,6 +947,21 @@ function framesShareMaterialReferent(
     return Boolean(other && (other.role === AdviceArgumentRole.Site ||
       referentIdentity(other) !== key));
   });
+}
+
+/** Enrich only the output-owned selected action program. This function is
+ * pure: the parser installs the returned arguments on its own frame, and the
+ * original reference, provider objects and complete nominal remain untouched. */
+export function boundAdviceMaterialReferenceArguments(
+  frame: AdviceFrame, allFrames: readonly AdviceFrame[]
+): AdviceArgument[] | undefined {
+  const reference = materialReferent(frame);
+  const labels = reference && registeredMedicationMaterialReference(reference);
+  if (!reference || !labels || preservesAdviceTranslations(labels, reference.i18n) ||
+      !allFrames.some(candidate => candidate !== frame && framesShareMaterialReferent(candidate, frame, allFrames)))
+    return undefined;
+  return frame.args.map(argument => argument === reference
+    ? { ...argument, i18n: { ...labels, ...argument.i18n } } : argument);
 }
 
 /** Select the actual witness for shared-reference constraints. */

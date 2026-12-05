@@ -3,7 +3,7 @@ import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
+import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   formBodySiteRestriction,
@@ -5667,6 +5667,13 @@ export function parseInstructionActionProgram(
     if (cursor <= start) cursor = start + 1;
   }
 
+  // All source ownership and opaque boundaries have been selected. Retain a
+  // proved registered reference's wording without changing its authored object
+  // or the output frame identity used by interleaved cadence evidence.
+  for (const frame of frames) {
+    const args = boundAdviceMaterialReferenceArguments(frame, frames);
+    if (args) frame.args = args;
+  }
   return { frames, opaqueSpans, interleavedCadences };
 }
 

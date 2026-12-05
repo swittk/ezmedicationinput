@@ -6799,3 +6799,78 @@ describe("labeled whole-medication nominal realization", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+// The exact seven saved 22768 paired witnesses. A registered reference remains
+// authored and uncoded even when the selected medication antecedent is proved.
+describe("bounded whole-medication pronoun association", () => {
+  const fixtures = [
+  {
+    "name": "en-standing-same",
+    "source": "Take 1 tablet orally at 08:00 for 3 days. Swallow the tablet whole. Do not chew it.",
+    "same": true
+  },
+  {
+    "name": "th-standing-same",
+    "source": "รับประทาน 1 เม็ด เวลา 08:00 นาน 3 วัน ให้กลืนยาทั้งเม็ด ห้ามเคี้ยว",
+    "same": true
+  },
+  {
+    "name": "en-advice-same",
+    "source": "Swallow the tablet whole. Do not chew it.",
+    "same": true
+  },
+  {
+    "name": "th-advice-same",
+    "source": "กลืนยาเม็ดทั้งเม็ด ห้ามเคี้ยว",
+    "same": true
+  },
+  {
+    "name": "en-advice-distinct",
+    "source": "Swallow the capsule whole. Do not chew the tablet.",
+    "same": false
+  },
+  {
+    "name": "th-advice-distinct",
+    "source": "กลืนยาแคปซูลทั้งแคปซูล ห้ามเคี้ยวยาเม็ด",
+    "same": false
+  },
+  {
+    "name": "th-explicit-names-distinct",
+    "source": "กลืนยาเม็ด A ทั้งเม็ด ห้ามเคี้ยวยาเม็ด B",
+    "same": false
+  }
+];
+  it.each(fixtures)("retains the selected referent and combined advice across native and wires: $name", fixture => {
+    const parsed = parseProductionSig(fixture.source);
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const codes = projectCanonicalCourse(course).fhir.flatMap(row =>
+        row.additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? []) ?? []);
+      expect(codes.includes("418693002")).toBe(fixture.same);
+      expect(codes).not.toContain("418991002");
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const frames = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.filter(frame => frame.predicate.lemma === "chew").every(frame => frame.polarity === "negate")).toBe(true);
+      const amounts = members.flatMap(member => member.amounts ?? []).map(amount => amount.quantity?.value);
+      expect(amounts).toEqual(fixture.name.includes("standing") ? [1] : []);
+      if (fixture.source.endsWith("Do not chew it.")) {
+        const references = frames.flatMap(frame => frame.predicate.lemma === "chew" ? frame.args : [])
+          .filter(argument => argument.role === AdviceArgumentRole.Object && argument.text === "it");
+        expect(references).toHaveLength(1);
+        expect(references[0]).toMatchObject({ text: "it", normalized: "it", i18n: { en: "it", th: "ยานี้" } });
+        expect(references[0].conceptId).toBeUndefined();
+        expect(references[0].coding).toBeUndefined();
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toMatch(/ห้ามเคี้ยว\s*ยานี้/u);
+        expect(th).not.toMatch(/\bit\b/u);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
