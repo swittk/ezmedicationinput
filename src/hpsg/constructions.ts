@@ -1124,14 +1124,18 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   const authoredSurface = completeFinding ? body : worsening || persistence.body;
   const surface = completeFinding ? body
     : normalizeMedicationConditionStateText(authoredSurface, lexicon, true);
-  const definition = completeInstruction ?? (completeSymptom ? undefined : resolveMedicationInstructionConcept(authoredSurface, options) ??
+  // Reuse the exact-surface selection, including a miss, before resolving
+  // genuinely transformed wording through the same registry.
+  const definition = completeInstruction ?? (completeSymptom ? undefined :
+    (authoredSurface === body ? complete : resolveMedicationInstructionConcept(authoredSurface, options)) ??
     (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined));
   let leaf: AdviceArgument | undefined;
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
   } else {
-    const symptom = completeSymptom ?? resolveSymptomDefinition(surface, options?.symptomMap) ??
-      (!persistence.persists && !worsening && normalized && normalized !== surface
+    const symptom = completeSymptom ??
+      (surface !== body ? resolveSymptomDefinition(surface, options?.symptomMap) : undefined) ??
+      (!persistence.persists && !worsening && normalized && normalized !== surface && normalized !== body
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
     if (symptom) {
       leaf = { role: AdviceArgumentRole.Condition, text: body,
