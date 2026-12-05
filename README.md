@@ -197,8 +197,15 @@ parsed batches, single R5 `Dosage` values, ordered R5 arrays, and current R6
 
 The check uses existing structured meaning, registered terminology and explicit
 translations. It includes uncoded instructions, PRN reasons, leftover text and
-authored qualifiers that their codes do not fully represent. Generated narrative
-summaries do not by themselves set the flag.
+authored qualifiers that their codes do not fully represent. An independently
+authored R6 instruction without structured administrations is checked, including
+its language or translation metadata. Generated narrative summaries accompanying
+structured administrations do not by themselves set the flag.
+
+Quantity-unit labels follow the same rule: a registered localized label, shared
+metric notation, or an explicit whole-unit translation can cover the wording.
+A physical code alone does not cover an authored qualifier such as “blue
+measuring scoop” or the body-surface qualification in “% BSA”.
 
 ```ts
 import {
