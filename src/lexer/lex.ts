@@ -3,7 +3,7 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
+  parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
@@ -16,6 +16,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
+const CLOCK_SUFFIX_LOOKAHEAD = Math.max(1, ...lexicalVocabulary.clockSuffixSequences.map(parts => parts.length));
 // An optional partitive/article can precede the longest declared compound unit.
 const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
   Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
@@ -647,19 +648,28 @@ function compactMixedRangeParts(
   return { tokens, nextIndex };
 }
 
-/** Read the existing two-token clock without consuming its adjacent meridiem. */
-function clockWithFollowingMeridiem(
-  token: LexToken | undefined, surface: SurfaceToken | undefined, input: string, locale: string
+/** Read the registered clock suffix without consuming its adjacent surfaces. */
+function clockWithFollowingSuffix(
+  token: LexToken | undefined, surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
 ): ReturnType<typeof parseClockToken> {
-  if (!token || !isSurfaceText(surface)) return undefined;
-  // An intermediate meridiem can touch the slash that leads to the next clock.
-  const divider = surface.original.indexOf("/");
-  if (divider === 0) return undefined;
-  const meridiem = divider < 0 ? buildToken(surface.original, [surface], input) :
-    buildToken(surface.original.slice(0, divider), [surface], input, surface.start, surface.start + divider, true);
-  const clock = parseClockToken(token, meridiem) ??
-    parseClockToken(token, boundedLocaleToken(meridiem, input, locale));
-  return clock?.tokens.length === 2 ? clock : undefined;
+  if (!token || !isSurfaceText(surfaces[start])) return undefined;
+  const following: LexToken[] = [];
+  for (let index = start; index < surfaces.length && index < start + CLOCK_SUFFIX_LOOKAHEAD; index++) {
+    const surface = surfaces[index];
+    // An intermediate meridiem can touch the slash leading to the next clock.
+    const divider = surface.original.indexOf("/");
+    if (divider === 0) break;
+    following.push(divider < 0 ? buildToken(surface.original, [surface], input) :
+      buildToken(surface.original.slice(0, divider), [surface], input, surface.start, surface.start + divider, true));
+    if (divider >= 0) break;
+  }
+  let clock = parseClockAt([token, ...following], 0);
+  if (!clock) {
+    const localized = [token];
+    for (const part of following) localized.push(...boundedLocaleTokens(part, input, locale));
+    clock = parseClockAt(localized, 0);
+  }
+  return clock && clock.tokens.length > 1 ? clock : undefined;
 }
 
 /** The locale can expose a complete dose inside the operand or a numeric
@@ -969,7 +979,7 @@ function tryNumericSlashToken(
       const clockToken = isDose ? undefined : rawClock ? token : localized?.[0];
       let clock = rawClock ?? parseClockToken(clockToken);
       if (!isDose && !clock)
-        clock = clockWithFollowingMeridiem(clockToken, surfaces[index + 2], input, locale);
+        clock = clockWithFollowingSuffix(clockToken, surfaces, index + 2, input, locale);
       if (!isDose && !clock) return undefined;
       if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
@@ -1056,7 +1066,7 @@ function tryNumericSlashToken(
           clock = precedingClock;
           adjacentMeridiem = leadingMeridiem = true;
         } else if (operand === parts.length - 1) {
-          const followingClock = clockWithFollowingMeridiem(clockToken, slash, input, locale);
+          const followingClock = clockWithFollowingSuffix(clockToken, surfaces, index + 1, input, locale);
           if (followingClock) {
             clock = followingClock;
             adjacentMeridiem = true;

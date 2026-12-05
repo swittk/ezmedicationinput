@@ -5327,3 +5327,33 @@ describe("selected targeted withholding display ownership", () => {
     }
   });
 });
+
+describe("FULL6203456970 structured duration beside unknown advice", () => {
+  it("keeps the seven-day course and the authored unknown qualifier", () => {
+    const source = "Take 1 tablet daily, preferably for 7 days";
+    const parsed = parseProductionSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 7 }
+      });
+      expect(getQuantityDurationUnit(members[0].schedule!.recurrence!.courseLength!)).toBe("d");
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain("preferably");
+      }
+      expect(nextDueDoses(input, { ...query, limit: 10 }))
+        .toEqual(Array.from({ length: 7 }, (_, day) => "2027-01-0" + (day + 1) + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 10, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

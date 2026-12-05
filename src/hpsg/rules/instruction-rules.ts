@@ -1446,10 +1446,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
-      // A detached opaque nominal owns its complete FOR-duration daughter.
-      // Keep the authored boundary together without turning that local quantity
-      // into the preceding medication's course length.
+      // A licensed detached directive or complete nominal owns its local
+      // FOR-duration. An arbitrary unknown modifier beside the administration
+      // does not establish that ownership and leaves the typed course intact.
       if (unresolvedSeparatedBody && bodyTokens.length && scheduleLead &&
+          (FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower) || implicitBodyNominal?.end === cursor) &&
           resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
         const duration = durationNominalAt(context.tokens, cursor, context.limit);
         if (duration) opaqueDurationEnd = cursor + duration.tokens.length;

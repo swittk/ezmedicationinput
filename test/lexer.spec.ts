@@ -1,5 +1,5 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig as parseClockRegressionSig } from "../src/index";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -1324,5 +1324,30 @@ describe("FULL6202827684 registered clock operands", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
       expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
     }
+  });
+});
+
+describe("FULL6203456970 registered suffix in a slash clock list", () => {
+  it("retains both clocks and one tablet from the complete Thai clock suffix", () => {
+    const source = "รับประทาน 1 เม็ด เวลา 08:00/20 นาฬิกา";
+    const parsed = parseClockRegressionSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
