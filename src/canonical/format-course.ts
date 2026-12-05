@@ -935,6 +935,19 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     connectorSpans: _connectors,
     ...displayGraph
   } = graph;
+  // Regimen binding proves the target for one member, not another authored
+  // warning occurrence. Omit only that proof from this detached display view.
+  if (graph.relations) {
+    let relations = graph.relations;
+    for (let index = 0; index < relations.length; index++) {
+      const relation = relations[index];
+      if (!("targetBindingComplete" in relation)) continue;
+      if (relations === graph.relations) relations = relations.slice();
+      const { targetBindingComplete: _targetProof, ...selectedRelation } = relation;
+      relations[index] = selectedRelation;
+    }
+    displayGraph.relations = relations;
+  }
   displayGraph.sourceText = source;
   if (origin === 0) return { graph: displayGraph, instructions };
   const selected: CanonicalSigClause = cloneStructuredValue({
