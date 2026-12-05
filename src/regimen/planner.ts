@@ -1180,9 +1180,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     ({ action: 'keep', rule, priority, evidence: [{ feature, value }] });
 
   /** A juxtaposed independent administration is first visible at its numeric
-   * dose candidate, but a leading SITE-NP belongs to that right daughter. Find
+   * dose candidate, but a leading site or weekday-complement adjunct belongs to
+   * that right daughter. Find
    * the nearest bounded typed seam for which both daughters are already
-   * complete dosed schedules with distinct administration targets. Ordinary
+   * complete dosed schedules with distinct targets or an explicit weekday
+   * complement. Ordinary
    * one-dose inputs never enter this path. */
   const adjacentAdministrationHead = (
     candidate: BoundarySite,
@@ -1198,12 +1200,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       const seam = head.sourceStart;
       if (owners.owner(seam)) continue;
       const left = evidence.probe(start, seam);
-      if (!left.complete || !left.hasDose || !left.hasSchedule || !left.hasTargets) continue;
+      if (!left.complete || !left.hasDose || !left.hasSchedule ||
+          (!left.hasTargets && !left.clause.schedule?.dayOfWeek?.length)) continue;
       const right = evidence.probe(seam, end);
-      const targetsDiffer = left.targets.length !== right.targets.length ||
-        left.targets.some(target => right.targets.indexOf(target) < 0);
-      if (!right.complete || !right.hasDose || !right.hasSchedule || !right.hasTargets ||
-          !targetsDiffer) continue;
+      if (!right.complete || !right.hasDose || !right.hasSchedule) continue;
+      const targetsDiffer = left.hasTargets && right.hasTargets &&
+        (left.targets.length !== right.targets.length ||
+          left.targets.some(target => right.targets.indexOf(target) < 0));
+      const weekdayComplement = left.clause.schedule?.dayOfWeek?.length &&
+        right.clause.schedule?.timingReference === 'previous-weekday-complement';
+      if (!targetsDiffer && !weekdayComplement) continue;
       return {
         site: {
           ...candidate,

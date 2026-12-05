@@ -24,7 +24,8 @@ import { getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentC
 import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
-  mapIntervalUnit
+  mapIntervalUnit,
+  weekdayComplementNominalEnd
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
@@ -413,7 +414,8 @@ function routeTokenIsTemporalPrepositionBeforeTiming(
       cursor += 1;
       continue;
     }
-    return Boolean(EVENT_TIMING_TOKENS[lower]);
+    return Boolean(EVENT_TIMING_TOKENS[lower] ||
+      weekdayComplementNominalEnd(context.tokens, cursor, context.limit) !== undefined);
   }
   return false;
 }

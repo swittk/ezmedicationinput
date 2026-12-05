@@ -4,6 +4,7 @@ import { ParserState } from "../parser-state";
 import { EventTiming, FhirPeriodUnit } from "../types";
 import {
   COUNT_CONNECTOR_WORDS_DATA,
+  CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
   COURSE_CONTINUATION_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
   OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
   COUNT_MARKER_TOKENS_DATA,
@@ -212,6 +213,21 @@ export function mapIntervalUnit(token: string):
     unit === FhirPeriodUnit.Month
     ? unit
     : undefined;
+}
+
+/** Complete remaining-day nominal shared by calendar and preposition ownership. */
+export function weekdayComplementNominalEnd(tokens: readonly LexToken[], start: number, limit = tokens.length): number | undefined {
+  const wordAt = (index: number) => index < limit && tokens[index] ? normalizeTokenLower(tokens[index]) : "";
+  const previous = wordAt(start - 1);
+  // EVERY OTHER DAY is an interval, never a weekday-set anaphor.
+  if (CALENDAR_UNIVERSAL_DAY_QUANTIFIERS.has(previous) &&
+      !CALENDAR_COMPLEMENT_DETERMINERS.has(previous)) return undefined;
+  let cursor = start;
+  while (CALENDAR_COMPLEMENT_DETERMINERS.has(wordAt(cursor))) cursor += 1;
+  const first = wordAt(cursor), second = wordAt(cursor + 1);
+  const modifierFirst = CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(first) && mapIntervalUnit(second) === "d";
+  const nounFirst = mapIntervalUnit(first) === "d" && CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(second);
+  return modifierFirst || nounFirst ? cursor + 2 : undefined;
 }
 
 /** A course licenses temporal units from the shared instruction vocabulary. */

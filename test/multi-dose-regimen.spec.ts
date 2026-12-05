@@ -1508,13 +1508,18 @@ describe("weekday-set complement anaphora", () => {
     "Take 1 tablet on Mondays Wednesdays Fridays; take 0.5 tablet on the other days.",
     "Take 1 tablet on Monday Wednesday Friday. Take 0.5 tablet on all remaining days.",
     "Take 1 tablet on Monday Wednesday Friday; 0.5 tablet on the remaining days.",
-    "รับประทาน 1 เม็ดวันจันทร์ พุธ ศุกร์ และ 0.5 เม็ดวันอื่น"
+    "รับประทาน 1 เม็ดวันจันทร์ พุธ ศุกร์ และ 0.5 เม็ดวันอื่น",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ วันอื่นกินครึ่งเม็ด",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ และครึ่งเม็ดในวันอื่นๆ",
+    "Take 1 tablet on Monday, Wednesday and Friday and half a tablet on the other days.",
+    "กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ และครึ่งเม็ด วันอังคาร พฤหัสบดี เสาร์ อาทิตย์"
   ])("resolves the complement before projecting and scheduling: %s", input => {
     const parsed = parseSig(input);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 0.5]);
     expect(repeat(parsed, 0)?.dayOfWeek).toEqual(["mon", "wed", "fri"]);
     expect(repeat(parsed, 1)?.dayOfWeek).toEqual(["tue", "thu", "sat", "sun"]);
     expect(parsed.items[1].fhir.site).toBeUndefined();
+    expect(parsed.items.map(item => item.fhir.route?.coding?.[0]?.code)).toEqual(["26643006", "26643006"]);
     const strict = toFhirR5Dosages(parsed.fhirNext);
     expect(strict.map(row => row.timing?.repeat?.dayOfWeek)).toEqual([
       ["mon", "wed", "fri"], ["tue", "thu", "sat", "sun"]

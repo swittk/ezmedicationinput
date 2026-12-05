@@ -24,7 +24,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
@@ -34,7 +34,7 @@ import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../
 import { normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
-import { mapIntervalUnit } from "../timing-lexicon";
+import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
 import {
   HpsgClauseContext,
   lexicalRule,
@@ -836,20 +836,12 @@ export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
  * @param start Optional preposition/determiner or first noun constituent.
  */
 function weekdayComplementReferenceAt(context: HpsgClauseContext, start: number) {
-  const wordAt = (index: number) => context.tokens[index]
-    ? normalizeTokenLower(context.tokens[index]) : "";
-  const previous = wordAt(start - 1);
-  // EVERY OTHER DAY is the existing two-day interval, never an anaphor.
-  if (CALENDAR_UNIVERSAL_DAY_QUANTIFIERS.has(previous) &&
-      !CALENDAR_COMPLEMENT_DETERMINERS.has(previous)) return undefined;
-  let cursor = start;
-  if (resolveActionRelationSurface(wordAt(cursor)) === "on") cursor += 1;
-  while (CALENDAR_COMPLEMENT_DETERMINERS.has(wordAt(cursor))) cursor += 1;
-  const first = wordAt(cursor), second = wordAt(cursor + 1);
-  const modifierFirst = CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(first) && mapIntervalUnit(second) === "d";
-  const nounFirst = mapIntervalUnit(first) === "d" && CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(second);
-  if (!modifierFirst && !nounFirst) return undefined;
-  const tokens = tokensAvailable(context, start, cursor + 2 - start);
+  const token = context.tokens[start];
+  const relation = token && resolveActionRelationSurface(normalizeTokenLower(token));
+  const nominalStart = relation === AdviceRelation.On || relation === AdviceRelation.In ? start + 1 : start;
+  const end = weekdayComplementNominalEnd(context.tokens, nominalStart, context.limit);
+  if (end === undefined) return undefined;
+  const tokens = tokensAvailable(context, start, end - start);
   if (!tokens) return undefined;
   const range = rangeFromTokens(tokens);
   if (!range) return undefined;
