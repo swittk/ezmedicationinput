@@ -701,7 +701,7 @@ function argumentFromParts(
     nominalStart += 1;
   }
   for (let index = nominalStart; index < endExclusive; index += 1) {
-    const currentKey = key(parts.slice(index, index + 1)[0]);
+    const currentKey = key(parts[index]);
     if (currentKey) canonicalParts.push(currentKey);
   }
   const canonical = canonicalParts.join(" ");
@@ -791,15 +791,22 @@ export function knownTemporalActivity(
     const implicit = concept ? internalArgument(concept, text, options) : undefined;
     if (implicit?.role === AdviceArgumentRole.Activity) return implicit;
   }
-  // A licensed activity head and the generic medication object form one
-  // event nominal; the same tokens can still head independent commands.
-  if (start + 1 < end) {
+  // A licensed activity head and its complete typed complement form one
+  // event nominal; exact whole nominals above retain their selected meaning.
+  if (!argument && start + 1 < end) {
     const head = resolveMedicationInstructionConcept(key(parts[start]), options);
     const objectText = trimSemanticText(sourceFor(parts, start + 1, end, input));
     const object = resolveMedicationInstructionConcept(objectText, options) ??
       resolveMedicationInstructionConcept(parts.slice(start + 1, end).map(key).join(" "), options);
-    if (head?.role === AdviceArgumentRole.Activity && head.verbalAliases && head.verbalAliases.indexOf(key(parts[start])) >= 0 &&
-        object?.code === "product") return argumentFromConceptDefinition(head, text);
+    if (head?.role === AdviceArgumentRole.Activity) {
+      if (head.verbalAliases && head.verbalAliases.indexOf(key(parts[start])) >= 0 &&
+          object?.code === "product") return argumentFromConceptDefinition(head, text);
+      // A registered support verb supplies the event's verbal form; the
+      // complete Activity complement keeps its own identity and localization.
+      if (object?.role === AdviceArgumentRole.Activity &&
+          resolveMedicationInstructionAction(head.code, options)?.supportVerb)
+        return argumentFromConceptDefinition(object, text);
+    }
   }
   return undefined;
 }
@@ -2327,7 +2334,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     for (const alias of c.definition.aliases ?? []) {
       if (alias.length >= matched.length ||
           matched.slice(0, alias.length).toLowerCase() !== alias.toLowerCase() ||
-          resolveMedicationInstructionAction(alias, options) !== c.definition) continue;
+          resolveMedicationInstructionAction(alias, options)?.code !== c.definition.code) continue;
       const text = matched.slice(alias.length).trim();
       const nominal = internalArgument(text, text, options) ?? codingFromSite(text, options);
       if (nominal?.conceptId !== implicitConcept) continue;
@@ -3298,6 +3305,10 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  const modifier = prefixed?.preposedModifier;
+  if (modifier) pushArgument(args, {
+    ...modifier.argument, span: rangeFor(parts, modifier.index, modifier.index + 1, offset)
+  });
   const doseSlotTime = selectedDoseSlot?.time;
   if (doseSlotTime) {
     // The selected nominal keeps a local *target* Time. A fully registered
@@ -3585,6 +3596,7 @@ interface PrefixedActionMatch {
   modality?: AdviceModality;
   force?: AdviceForce;
   preposedTheme?: { start: number; end: number };
+  preposedModifier?: { index: number; argument: AdviceArgument };
   requiresCoordination?: true;
 }
 
@@ -3680,6 +3692,19 @@ function prefixedActionAt(
       ...(prefix.requiresCoordination ? { requiresCoordination: true } : {}),
       ...(prefix.complement === "contact-clause"
         ? { preposedTheme: { start: complementStart, end: actionIndex } } : {})
+    };
+  }
+  // A complete registered modifier immediately before a procedure belongs
+  // to that action, including across coordination. Retain the selected typed
+  // daughter so its meaning and source survive the same frame/wire owners.
+  const modifier = resolveMedicationInstructionConcept(key(parts[index]), options);
+  if (modifier?.role === AdviceArgumentRole.Manner ||
+      modifier?.role === AdviceArgumentRole.Time && modifier.code === "immediacy") {
+    const match = actionMatchAt(parts, index + 1, options);
+    if (match?.definition.procedural && !actionMatchAt(parts, index, options)) return {
+      actionIndex: index + 1, match,
+      preposedModifier: { index, argument: argumentFromConceptDefinition(modifier,
+        parts[index].sourceText ?? parts[index].original) }
     };
   }
   return unresolved;
@@ -4097,7 +4122,8 @@ function actionTailIsRegimenModifier(
   }
   // A procedural action's declared Time daughter has local scope; it cannot
   // become a second global medication administration event.
-  if (definition?.argumentParser === "duration-activity" &&
+  if ((definition?.argumentParser === "duration-activity" ||
+        definition?.procedural && EVENT_TIMING_TOKENS[token] === EventTiming.Immediate) &&
       resolveMedicationInstructionConcept(token, options)?.role === AdviceArgumentRole.Time) {
     return false;
   }

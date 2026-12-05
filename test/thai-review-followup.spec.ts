@@ -1334,3 +1334,109 @@ describe("Thai selected action directive ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("selected procedural modifiers and incorporated targets", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!,
+    fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    fresh(parsed.fhirNext)
+  ];
+
+  it.each([
+    ["urgent", "กินครั้งละ 1 เม็ด เช้าและเย็นหลังอาหาร ถ้ามีผื่นหรือหายใจลำบากให้หยุดยาและรีบพบแพทย์"],
+    ["plain", "กินครั้งละ 1 เม็ด เช้าและเย็นหลังอาหาร ถ้ามีผื่นหรือหายใจลำบากให้หยุดยาและพบแพทย์"],
+    ["immediate", "กิน 1 เม็ด วันละครั้ง ถ้ามีผื่นให้หยุดยาและพบแพทย์ทันที"]
+  ] as const)("keeps the %s consultation modifier inside the shared condition", (kind, source) => {
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members: CanonicalCourse["stages"][number]["administrations"] = [];
+      for (const stage of course.stages) members.push(...stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: kind === "immediate" ? 1 : 2, period: 1, periodUnit: "d" });
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["stop", "consult"]);
+      expect(graph.actions[0].args).toEqual([]);
+      expect(graph.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex)).toEqual([0, 1]);
+      expect(graph.relations?.some(relation => relation.kind === "then")).toBe(false);
+      const modifier = graph.actions[1].args.find(argument => argument.conceptId === (kind === "urgent" ? "urgency" : "immediacy"));
+      if (kind === "plain") expect(modifier).toBeUndefined();
+      else {
+        expect(modifier).toMatchObject({ role: kind === "urgent" ? AdviceArgumentRole.Manner : AdviceArgumentRole.Time,
+          text: kind === "urgent" ? "รีบ" : "ทันที" });
+        if (kind === "immediate") expect(modifier?.coding).toMatchObject({ system: SNOMED, code: "88694003" });
+        expect(graph.actions[1].sourceText).toContain(kind === "urgent" ? "รีบพบแพทย์" : "พบแพทย์ทันที");
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("If rash");
+      expect(en).toContain("consult a doctor");
+      expect(en).not.toMatch(/และรีบ|ทันที/);
+      if (kind !== "plain") {
+        expect(en).toContain(kind === "urgent" ? "urgently" : "immediately");
+        expect(th).toContain(kind === "urgent" ? "โดยด่วน" : "ทันที");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    ["using eye drops", "eye_drop_administration"],
+    ["eye drops", "eye_drop_administration"],
+    ["different eye drops", "different-eye-drop-administration"]
+  ] as const)("keeps the registered complete Activity in before %s", (activity, conceptId) => {
+    const source = "wait 5 minutes before " + activity;
+    const parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(1);
+      expect(graph.actions[0].predicate.lemma).toBe("wait");
+      expect(graph.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "min" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.Before, conceptId, text: activity })
+      ]));
+      if (conceptId === "eye_drop_administration")
+        expect(graph.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Activity)?.coding)
+          .toMatchObject({ system: SNOMED, code: "225698005" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("eye drops");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(conceptId === "eye_drop_administration" ? "ก่อนการหยอดตา" : "ก่อนการหยอดยาตาต่างชนิด");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["configured-target", "stock-target", "configured-bare"] as const)(
+    "retains only the authored incorporated target for %s", kind => {
+    const source = kind === "configured-bare" ? "close" : "close eyes";
+    const options: ParseOptions | undefined = kind === "stock-target" ? undefined : {
+      instructionActionMap: { close: {
+        code: "configured-close", display: "Close", i18n: { th: "ปิด" }, semanticClass: "manipulate",
+        aliases: ["close", "close eyes"], procedural: true, argumentParser: "bare-duration",
+        argumentParserConfig: { implicitMatchedConcept: "eye" }, realizer: "duration"
+      } }
+    };
+    const beforeOptions = JSON.stringify(options), parsed = parsePublicSig(source, options);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(1);
+      expect(graph.actions[0].predicate.lemma).toBe(kind === "stock-target" ? "close" : "configured-close");
+      if (kind === "configured-bare") expect(graph.actions[0].args).toEqual([]);
+      else expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, conceptId: "eye", text: "eyes", span: { start: 6, end: 10 }
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(kind === "configured-bare" ? "Close." : "Close the eye.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(beforeOptions);
+  });
+});

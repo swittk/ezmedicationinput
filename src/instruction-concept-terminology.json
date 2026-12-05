@@ -211,6 +211,13 @@
       "aliases": ["immediately", "immediate", "ทันที"]
     },
     {
+      "code": "urgency",
+      "role": "manner",
+      "display": "urgently",
+      "i18n": { "th": "โดยด่วน" },
+      "aliases": ["urgently", "รีบ"]
+    },
+    {
       "code": "medication-administration",
       "coding": {"system": "http://snomed.info/sct", "code": "18629005", "display": "Administration of medication"},
       "role": "activity",
@@ -816,6 +823,7 @@
       },
       "aliases": [
         "use",
+        "using",
         "ใช้"
       ],
       "verbalAliases": ["use", "ใช้"]
