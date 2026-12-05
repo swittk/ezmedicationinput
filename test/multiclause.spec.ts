@@ -4624,6 +4624,33 @@ describe("round33 complete native amount and cadence previews", () => {
     type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code }] },
     doseQuantity: { value, unit: "mg" }
   });
+  it.each([false, true])("uses one ordered amount as the primary administration (oral route %s)", oral => {
+    const type = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] };
+    const raw: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 24, periodUnit: FhirPeriodUnit.Hour } },
+      doseAndRate: [{ type, doseQuantity: { value: 1, unit: "tablet" } }],
+      ...(oral ? { route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] } } : {})
+    };
+    const native = importCanonicalCourse(raw), projection = projectCanonicalCourse(native);
+    const views = [raw, native, JSON.parse(JSON.stringify(projection.fhir)),
+      JSON.parse(JSON.stringify(projection.fhirNext))];
+    for (const input of views) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en" })).toBe(
+        oral ? "Take 1 tablet orally every 24 hours." : "Use 1 tablet every 24 hours.");
+      expect(formatSig(input, "long", { locale: "th" })).toBe(
+        oral ? "รับประทานครั้งละ 1 เม็ด ทุก 24 ชั่วโมง." : "ใช้ครั้งละ 1 เม็ด ทุก 24 ชั่วโมง.");
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0]).toMatchObject({
+        role: type, quantity: { value: 1, unit: "tablet" }
+      });
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].doseAndRate?.[0].type).toEqual(type);
+      expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].type).toEqual(type);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(fromFhirDosage(raw).meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tablet" });
+  });
   it.each([false, true])("labels ordered and calculated amounts independently of order (%s)", reverse => {
     const amounts = [dose("calculated", 2), dose("ordered", 3)];
     if (reverse) amounts.reverse();
@@ -4631,7 +4658,7 @@ describe("round33 complete native amount and cadence previews", () => {
       ...tablet, doseAndRate: amounts
     }] }] };
     const before = JSON.stringify(raw);
-    for (const input of [raw, toFhirR5Dosages(raw)]) for (const style of ["short", "long"] as const) {
+    for (const input of [raw, importCanonicalCourse(raw), JSON.parse(JSON.stringify(raw)), toFhirR5Dosages(raw)]) for (const style of ["short", "long"] as const) {
       const en = formatSig(input, style, { locale: "en" });
       const th = formatSig(input, style, { locale: "th" });
       expect(en).toContain("Calculated dose: 2 mg");
@@ -4697,8 +4724,10 @@ describe("round33 complete native amount and cadence previews", () => {
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (knownLow) {
-        expect(english).toContain("Ordered dose: 1 to 2 mg");
-        expect(thai).toContain("ขนาดยาที่สั่ง: ครั้งละ 1 ถึง 2 มิลลิกรัม");
+        expect(english).toContain("1 to 2 mg");
+        expect(english).not.toContain("Ordered dose:");
+        expect(thai).toContain("ครั้งละ 1 ถึง 2 มิลลิกรัม");
+        expect(thai).not.toContain("ขนาดยาที่สั่ง:");
       } else {
         expect(english).toContain("Ordered dose: 1 – 2 mg");
         expect(english).not.toContain("1 to 2 mg");
@@ -4711,8 +4740,11 @@ describe("round33 complete native amount and cadence previews", () => {
       expect(importCanonicalCourse(input).stages[0].administrations[0].amounts![0].range).toEqual(range);
     }
     const imported = fromFhir(raw);
-    expect(imported.meta.canonical.clauses[0].dose).toBeUndefined();
-    if (!knownLow) expect(imported.meta.normalized.unit).toBeUndefined();
+    if (knownLow) expect(imported.meta.canonical.clauses[0].dose).toMatchObject({ range: { low: 1, high: 2 }, unit: "mg" });
+    else {
+      expect(imported.meta.canonical.clauses[0].dose).toBeUndefined();
+      expect(imported.meta.normalized.unit).toBeUndefined();
+    }
     expect(rows[0].doseAndRate![0].doseRange).toEqual(range);
     expect(toDosageDetails(JSON.parse(JSON.stringify(rows))).step![0].component[0].doseAndRate![0].doseRange).toEqual(range);
     expect(JSON.stringify(raw)).toBe(before);
@@ -4742,7 +4774,7 @@ describe("round33 complete native amount and cadence previews", () => {
   it.each([
     [{ type: dose("calculated", 2).type, doseRange: { low: { value: 2, unit: "mg" }, high: { value: 4, unit: "mg" } } },
       "Calculated dose: 2 to 4 mg"],
-    [{ type: dose("ordered", 0).type, doseQuantity: { value: 0, unit: "mg" } }, "Ordered dose: 0 mg"],
+    [{ type: dose("ordered", 0).type, doseQuantity: { value: 0, unit: "mg" } }, "Use 0 mg"],
     [{ type: { text: "locally adjusted", coding: [{ system: "urn:example:role", code: "ordered" }] },
       doseQuantity: { value: 3, unit: "mg" } }, "Dose (locally adjusted): 3 mg"],
     [{ type: dose("calculated", 2).type, doseQuantity: { unit: "mg" } }, "Calculated dose: unspecified mg"],
@@ -4750,7 +4782,9 @@ describe("round33 complete native amount and cadence previews", () => {
   ] as const)("keeps the role on each native dose or rate choice %j", (amount, expected) => {
     const raw = { step: [{ component: [{ ...tablet, doseAndRate: [amount] }] }] } as FhirR6DosageInstruction;
     expect(formatSig(raw, "long", { locale: "en" })).toContain(expected);
-    expect(fromFhir(raw).meta.canonical.clauses[0].dose).toBeUndefined();
+    if ("doseQuantity" in amount && amount.doseQuantity.value === 0)
+      expect(fromFhir(raw).meta.canonical.clauses[0].dose).toMatchObject({ value: 0, unit: "mg" });
+    else expect(fromFhir(raw).meta.canonical.clauses[0].dose).toBeUndefined();
   });
   it.each(["en", "th"])("uses the registered %s event-window facet through inherited clause formatting", locale => {
     const tag = locale + "-x-round33-window";

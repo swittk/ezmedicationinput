@@ -14,7 +14,7 @@ import type {
   CanonicalStage,
   CanonicalBoundary,
 } from "./course";
-import { hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
+import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
 import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
@@ -680,9 +680,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   const r=a.schedule?.recurrence;
   const length=r?.courseLength??a.anchoredLength?.quantity;
   const range=r?.courseLengthRange??a.anchoredLength?.range;
-  // The compact dose has no role or multiple-amount representation. Native
-  // amounts remain complete; presentation labels these independent entries.
-  const value=a.amounts?.length===1 && !hasAmountRole(a.amounts[0].role) ? a.amounts[0] : undefined;
+  // A single untyped or ordered amount supplies the compact dose. Native
+  // role coding remains complete; multiple amounts keep independent labels.
+  const value=primaryAdministrationAmount(a);
   if(value?.quantity){
     const unitIdentity = a.target || a.siteReference || value.quantity.unit == null
       ? getDoseQuantityUnit(value.quantity) || undefined : undefined;

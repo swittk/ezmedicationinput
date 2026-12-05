@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -1078,7 +1078,7 @@ function formatCanonicalBaseNative(
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? a.text : undefined;
   const ranges: string[] = [];
-  const labelled = (a.amounts?.length ?? 0) > 1 || hasAmountRole(primary?.role);
+  const labelled = Boolean(a.amounts?.length && !primaryAdministrationAmount(a));
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
@@ -1093,8 +1093,8 @@ function formatCanonicalBaseNative(
     const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity) :
       amount.range && (amount.range.low?.value === undefined || usesTargetScope(amount.range.low)) &&
         (amount.range.high?.value === undefined || usesTargetScope(amount.range.high))) ? targetScope : undefined;
-    // A compact clause represents one untyped dose. Multiple entries and
-    // explicit roles remain complete, labelled amounts in the native preview.
+    // One untyped or ordered dose appears in the primary clause. Multiple
+    // entries and other roles remain complete, labelled native amounts.
     if (labelled && amount.quantity) {
       const unit = amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
       const fallback = (amount.quantity.value === undefined ? words.unspecified
