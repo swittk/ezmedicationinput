@@ -1998,6 +1998,20 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
             text: fixture.id === "th-dose-object-explicit-medication" ? "เฉพาะมื้อก่อนนอน" : "มื้อก่อนนอน"
           });
       }
+      if (fixture.id === "th-dose-object-explicit-medication") {
+        const object = graph.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Object)!;
+        expect.soft(object).toMatchObject({
+          text: "เฉพาะมื้อก่อนนอน", normalized: "เฉพาะมื้อก่อนนอน",
+          i18n: { en: "only the bedtime dose", th: "เฉพาะมื้อก่อนนอน" }
+        });
+        expect.soft(object.conceptId).toBeUndefined();
+        expect.soft(object.coding).toBeUndefined();
+        expect.soft(object.codings ?? []).toEqual([]);
+        expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("withhold only the bedtime dose");
+        expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("เฉพาะมื้อก่อนนอน");
+      }
       const guards = (graph.relations ?? []).filter(relation => relation.kind === "if");
       expect(guards.map(relation => relation.toActionIndex))
         .toEqual(fixture.id === "th-dose-object-no-call" ? [0] : [0, 1]);

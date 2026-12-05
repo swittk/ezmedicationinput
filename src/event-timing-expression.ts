@@ -46,10 +46,10 @@ export function resolveEventTimingExpression(
  * selected nominal end so an adjacent calendar daughter can keep its own role.
  * Withholding valence can also select the whole-medication noun without an event. */
 export function medicationDoseSlotNominalEnd(
-  words: readonly string[], options?: ParseOptions, requireEvent = true, selectedEvent?: { timing?: EventTiming }
+  words: readonly string[], options?: ParseOptions, requireEvent = true, selectedEvent?: { timing?: EventTiming; restrictive?: boolean }
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
-  let singleEvent: EventTiming | undefined, simple = true;
+  let singleEvent: EventTiming | undefined, simple = true, restrictive = false;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
@@ -60,8 +60,15 @@ export function medicationDoseSlotNominalEnd(
       index++;
     } else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
         concept?.code === "product") {
-      if (selectedEvent && (DOSE_TARGET_QUANTIFIERS.has(word) ||
-          DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !INSTRUCTION_NOMINAL_ARTICLES.has(word))) simple = false;
+      if (selectedEvent) {
+        if (DOSE_TARGET_QUANTIFIERS.has(word)) simple = false;
+        else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !INSTRUCTION_NOMINAL_ARTICLES.has(word)) {
+          // This registered non-article modifier restricts one complete dose
+          // nominal. Multiple modifiers do not gain a partial label.
+          if (restrictive) simple = false;
+          restrictive = true;
+        }
+      }
       index++;
     } else {
       // A selected food/material noun keeps its role even when its surface is
@@ -86,7 +93,10 @@ export function medicationDoseSlotNominalEnd(
     }
     if (head && (!requireEvent || event) && !pendingMember) completeEnd = index;
   }
-  if (selectedEvent) selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
+  if (selectedEvent) {
+    selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
+    selectedEvent.restrictive = selectedEvent.timing && restrictive ? true : undefined;
+  }
   return completeEnd;
 }
 

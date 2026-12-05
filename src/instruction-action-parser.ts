@@ -1629,6 +1629,19 @@ function unresolvedObjectArgument(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object && !argument.conceptId &&
     !argument.coding?.code && !argument.codings?.length && !argument.i18n && !argument.quantity;
 }
+/** The selected nominal owns its one registered restrictor; realization
+ * composes that fact without assigning a code to the authored whole object. */
+function selectedDoseSlotObjectLabels(
+  timing: EventTiming, restrictive: boolean | undefined, source: string
+): Readonly<Record<string, string>> | undefined {
+  const labels = medicationDoseSlotNominalLabels(timing);
+  if (!labels || !restrictive) return labels;
+  const composed = composeLocalizedRecords([labels], ([head], locale) =>
+    getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer?.(head, "restrictive"));
+  if (composed) composed[inferMedicationLocale(source)] = source;
+  return composed;
+}
+
 function actionComplementHasSelectedMeaning(arg: AdviceArgument): boolean {
   return (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
       arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
@@ -1996,7 +2009,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let finalManner = selectedManner?.argument;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
-  let selectedDoseSlot: { timing?: EventTiming } | undefined;
+  let selectedDoseSlot: { timing?: EventTiming; restrictive?: boolean } | undefined;
   for (let index = argumentStart; index < objectEnd; index += 1) {
     const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
@@ -2004,7 +2017,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
       // Complete registered nominals keep precedence over contained adjuncts.
       const nominalWords = parts.slice(argumentStart, objectEnd).map(key);
-      const slot: { timing?: EventTiming } = {};
+      const slot: { timing?: EventTiming; restrictive?: boolean } = {};
       if (medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length) {
         selectedDoseSlot = slot;
         break;
@@ -2041,10 +2054,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
-    const labels = medicationDoseSlotNominalLabels(selectedDoseSlot.timing);
-    const dose = labels && getMedicationInstructionConcept("medication-dose");
-    if (labels && dose) object = {
-      ...argumentFromConceptDefinition(dose, object.text),
+    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive, object.text);
+    const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
+    if (labels && (dose || selectedDoseSlot.restrictive)) object = {
+      ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
       normalized: object.normalized, i18n: { ...labels },
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
@@ -2402,7 +2415,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
-  let selectedDoseSlot: { timing?: EventTiming } | undefined;
+  let selectedDoseSlot: { timing?: EventTiming; restrictive?: boolean } | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
     selectedDoseSlot = {};
     const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false, selectedDoseSlot);
@@ -2427,11 +2440,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
     // never borrow a contained event for translation.
-    const labels = medicationDoseSlotNominalLabels(selectedDoseSlot.timing);
-    const dose = labels && getMedicationInstructionConcept("medication-dose");
-    if (labels && dose) object = {
-      ...argumentFromConceptDefinition(dose, object.text),
-      normalized: labels.en ?? object.normalized, i18n: { ...labels },
+    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive, object.text);
+    const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
+    if (labels && (dose || selectedDoseSlot.restrictive)) object = {
+      ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
+      normalized: selectedDoseSlot.restrictive ? object.normalized : labels.en ?? object.normalized,
+      i18n: { ...labels },
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
   }

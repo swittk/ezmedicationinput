@@ -75,7 +75,7 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal";
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive";
 
 export interface InstructionActionLocaleAdapter {
   locale: string;
@@ -1105,6 +1105,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       word === "that" ? "distal" : word === "the" ? "definite" : "indefinite" };
   },
   realizeObjectDeterminer(head, determiner) {
+    if (determiner === "restrictive") return `only ${head}`;
     // A site-reference label may already carry its default definite article.
     if (determiner === "distal") return `that ${head.replace(/^(?:the|an?)\s+/iu, "")}`;
     const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
@@ -1306,6 +1307,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
   },
   realizeObjectDeterminer(head, determiner) {
+    if (determiner === "restrictive") return `เฉพาะ${head}`;
     return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
   },
   selectLexicalRealization(input) {
