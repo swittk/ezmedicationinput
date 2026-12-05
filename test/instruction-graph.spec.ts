@@ -16841,3 +16841,120 @@ describe("saved capsule and patch selected nominal fidelity", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("selected negative Take primary condition label wording", () => {
+  const fixtures = [
+  {
+    "id": "en-call-first-pronoun",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If rash persists or swelling persists, call the clinic and do not take it at bedtime.",
+    "keys": [
+      "rash persists",
+      "swelling persists"
+    ]
+  },
+  {
+    "id": "en-call-second-pronoun",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If rash persists or swelling persists, do not take it at bedtime and call the clinic.",
+    "keys": [
+      "rash persists",
+      "swelling persists"
+    ]
+  },
+  {
+    "id": "en-call-second-dose",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If rash persists or swelling persists, hold the bedtime dose and call the clinic.",
+    "keys": [
+      "rash persists",
+      "swelling persists"
+    ]
+  },
+  {
+    "id": "th-call-first-bare",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้ายังมีผื่นหรือยังมีอาการบวม ให้โทรติดต่อคลินิกและงดยาก่อนนอน",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  }
+];
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+    timeZone: "UTC", limit: 12, eventClock: { MORN: "08:00", HS: "22:00" } };
+  it.each(fixtures)("keeps the complete bedtime target and bilingual labels: $id", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect.soft(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect.soft(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect.soft(members[0].predicate).toBeUndefined();
+      expect.soft(members[1].predicate).toMatchObject({ kind: "not", condition: {
+        kind: "any", conditions: fixture.keys.map(name => ({ kind: "state", name, expected: true }))
+      } });
+      const graph = members[1].syntax?.instructionGraph!;
+      if (fixture.id.includes("pronoun")) {
+        const negative = graph.actions.findIndex(frame => frame.polarity === AdvicePolarity.Negate &&
+          frame.predicate.semanticClass === "administration");
+        expect.soft(negative).toBeGreaterThanOrEqual(0);
+        expect.soft(graph.relations?.find(relation => relation.toActionIndex === negative)?.targetBindingComplete).toBe(true);
+        expect.soft(graph.actions[negative]?.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "HS" })
+        ]));
+      }
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        const primaryEn = en.split(". ")[0], primaryTh = th.split(". ")[0];
+        expect.soft(primaryEn).toContain("unless rash persists or edema persists");
+        expect.soft(primaryTh).toContain("เว้นแต่ ยังมีผื่น หรือ ยังมีอาการบวม");
+        expect.soft(primaryEn).not.toMatch(/[\u0E00-\u0E7F]/u);
+        expect.soft(primaryTh).not.toMatch(/rash|swelling|persists/iu);
+        if (style === "long") {
+          expect.soft(en.toLowerCase()).toMatch(/call (?:the )?clinic/u);
+          expect.soft(th).toContain("ติดต่อคลินิก");
+          if (fixture.id.includes("pronoun")) {
+            expect.soft(en.toLowerCase()).toMatch(/do not take\b.*\bat bedtime/u);
+            expect.soft(th).toContain("ห้ามรับประทานยานี้ก่อนนอน");
+          }
+        }
+      }
+      for (const [first, second, expected] of [[false, false, 6], [true, false, 2], [false, true, 2]] as const) {
+        const observed = { [fixture.keys[0]]: first, [fixture.keys[1]]: second };
+        const evaluateCondition = (condition: MedicationCondition) => evaluateMedicationCondition(condition, observed);
+        expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d",
+          evaluateCondition }).totalUnits).toBe(expected);
+        const expectedDue = ["2026-01-05", "2026-01-06"].flatMap(date =>
+          first || second ? [[date + "T08:00:00", 1, "26643006"]] :
+            [[date + "T08:00:00", 1, "26643006"], [date + "T22:00:00", 2, "26643006"]]);
+        expect.soft(nextDueDosesDetailed(input, { ...query, evaluateCondition })
+          .filter(event => event.time < "2026-01-08")
+          .map(event => [event.time.slice(0, 19), event.administration.amounts?.[0].quantity?.value,
+            event.administration.route?.coding?.[0].code])).toEqual(expectedDue);
+      }
+      expect.soft(course.instruction).toBe(fixture.source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("does not borrow another action's binding proof or an independent condition time", () => {
+    const parsed = parsePublicSig(fixtures[0].source);
+    const member = parsed.meta.canonical.course!.stages[0].administrations[1];
+    const clause = member.syntax!, graph = clause.instructionGraph!;
+    const before = JSON.stringify(clause), words = resolveCourseLanguage("th");
+    const time = importCanonicalCourse([independentTimedConditionRow()]).stages[0]
+      .administrations[0].syntax!.instructionGraph!.relations![0].conditionTiming!;
+    for (const independentTime of [false, true]) {
+      const supplied: CanonicalSigClause = { ...clause, instructionGraph: { ...graph,
+        relations: graph.relations!.map(relation => {
+          const negative = graph.actions[relation.toActionIndex].polarity === AdvicePolarity.Negate;
+          return { ...relation, targetBindingComplete: negative ? independentTime || undefined : true,
+            conditionTiming: negative && independentTime ? time : relation.conditionTiming };
+        })
+      } };
+      expect(instructionGraphPrimaryConditionBody(supplied, member.predicate!, "th", words)).toBeUndefined();
+    }
+    expect(JSON.stringify(clause)).toBe(before);
+  });
+});

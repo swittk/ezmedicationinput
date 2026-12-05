@@ -1825,6 +1825,7 @@ export function scopeMedicationConditionTargets(
         // reference. Keep the authored uncoded identity; no global product alias
         // or unmatched/partially matched target acquires medication wording.
         if (frame?.polarity !== AdvicePolarity.Negate || frame.predicate.semanticClass !== 'administration') continue;
+        relation.targetBindingComplete = true;
         const reference = frame.args.find(argument =>
           argument.role === AdviceArgumentRole.Object && !argument.conceptId && !argument.coding &&
           !argument.relation && !argument.i18n);
