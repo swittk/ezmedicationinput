@@ -197,3 +197,56 @@ it.each(["native", "r5", "r6"] as const)(
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
+
+
+describe("ordinary phase ellipsis shares the eligible predecessor anchor transfer", () => {
+  it.each([
+    { timing: "30 minutes before or 1 hour after breakfast", tail: "daily", choices: 2, clocks: ["07:30", "09:00"], supply: 13 },
+    { timing: "30 minutes before breakfast", tail: "daily", choices: 1, clocks: ["07:30"], supply: 13 },
+    { timing: "30 minutes before or 1 hour after breakfast", tail: "twice daily", choices: 1, clocks: ["09:00", "17:00"], supply: 19 },
+    { timing: "30 minutes before or 1 hour after breakfast", tail: "daily at bedtime", choices: 1, clocks: ["22:00"], supply: 13 }
+  ])("keeps the successor's $tail and the eligible $timing antecedent", ({ timing, tail, choices, clocks, supply }) => {
+    const source = "Take 1 tablet " + timing + " for 7 days, then take 2 tablets " + tail;
+    const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations, second = course.stages[1].administrations;
+      expect(second).toHaveLength(choices);
+      expect(second.every(member => member.amounts[0].quantity?.value === 2 && member.amounts[0].quantity?.unit === "tab")).toBe(true);
+      expect(second.every(member => !member.schedule?.recurrence?.courseLength)).toBe(true);
+      expect(course.stages[1].end).toBeUndefined();
+      if (tail === "daily") {
+        expect(second.map(member => member.schedule?.recurrence?.frequency)).toEqual(Array(choices).fill(1));
+        expect(second.map(member => member.schedule?.recurrence?.anchors))
+          .toEqual(first.map(member => member.schedule?.recurrence?.anchors));
+        expect(second.map(member => member.schedule?.recurrence?.offset))
+          .toEqual(first.map(member => member.schedule?.recurrence?.offset));
+        expect(second.map(member => member.choice)).toEqual(first.map(member => member.choice));
+      } else {
+        expect(second[0].choice).toBeUndefined();
+        expect(second[0].schedule?.recurrence?.offset).toBeUndefined();
+        expect(second[0].schedule?.recurrence?.anchors ?? []).toEqual(tail === "daily at bedtime" ? ["HS"] : []);
+        expect(second[0].schedule?.recurrence?.frequency).toBe(tail === "twice daily" ? 2 : 1);
+      }
+      for (const [index, member] of first.entries()) {
+        const choice = member.choice;
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00", HS: "22:00" },
+          config: { frequencyDefaults: { byCode: { BID: ["09:00", "17:00"] } } },
+          ...(choice ? { alternativeChoices: { [choice.groupId]: choice.branchId } } : {})
+        };
+        const selectedClocks = tail === "daily" ? [clocks[index]] : clocks;
+        const due = nextDueDosesDetailed(input, { ...options, limit: selectedClocks.length });
+        expect(due.map(dose => dose.time)).toEqual(selectedClocks.map(clock => "2027-01-08T" + clock + ":00+00:00"));
+        expect(due.every(dose => dose.administration.amounts[0].quantity?.value === 2)).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z", durationValue: 10, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: supply, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+});

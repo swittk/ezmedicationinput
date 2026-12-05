@@ -846,58 +846,65 @@ export function scopeSequentialPhaseSemantics(
           (schedule?.periodUnit === undefined || schedule.periodUnit === 'd')) &&
         (schedule?.frequencyMax === undefined || schedule.frequencyMax / selectedWeekdays === donorAnchorCount)
       );
+      const hadRecurrence = Boolean(schedule && hasPhaseRecurrence(schedule));
       const onsetOnlyContinuation = edge.relation.semanticLicense === "dose-continuation" &&
         (schedule?.treatmentStartOffsetDays !== undefined || Boolean(schedule?.phaseStartReference)) &&
-        !clause.prn?.enabled && prior.length === 1 && schedule && !hasPhaseRecurrence(schedule) &&
+        !clause.prn?.enabled && prior.length === 1 && schedule && !hadRecurrence &&
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
         (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
-      if (schedule && (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared) {
-        // A timing anaphor or licensed onset-only dose continuation inherits
-        // recurrence, not the preceding phase's duration, count or dates.
-        // The onset-only construction has one complete cadence antecedent.
-        // Explicit local cadence/anchors remain local.
+      const inheritsReference = Boolean(schedule &&
+        (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared);
+      if (schedule && (inheritsReference ||
+          !schedule.calendarEvents?.length && hadRecurrence && sharedAnchors)) {
+        // A local event, activity or clock owns the entire anchor group. The
+        // same eligible donor anchors serve explicit reference and ellipsis.
         const hasLocalAnchor = Boolean(schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
           schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length);
-        const hasLocalCadence = cadenceKeys.some(key => schedule[key] !== undefined);
-        const recurrence = {
-          ...(hasLocalCadence ? undefined : cadence),
-          ...(hasLocalAnchor || !matchesSuccessorCadence ? undefined : eventTiming),
-          timeOfDay: hasLocalAnchor || !matchesSuccessorCadence ? undefined : shared.timeOfDay,
-          eventAlternatives: hasLocalAnchor || !matchesSuccessorCadence ? undefined : eventAlternatives,
-          clockWindow: hasLocalAnchor ? undefined : shared.clockWindow,
-          eventWindow: hasLocalAnchor ? undefined : shared.eventWindow,
-          activityTiming: hasLocalAnchor ? undefined : shared.activityTiming
-        };
-        // ParserState setters may create own keys with an undefined value;
-        // only an actually defined local value can override inherited recurrence.
-        for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
+        const anchors = !hasLocalAnchor && matchesSuccessorCadence &&
+          (eventTiming || shared?.timeOfDay?.length || eventAlternatives?.length)
+          ? { ...eventTiming, timeOfDay: shared?.timeOfDay, eventAlternatives } : undefined;
+        // Only an explicit reference or licensed onset-only continuation
+        // inherits cadence/windows. Ordinary ellipsis retains its local cadence.
+        const recurrence: Partial<CanonicalScheduleExpr> | undefined = inheritsReference ? {
+          ...(cadenceKeys.some(key => schedule[key] !== undefined) ? undefined : cadence),
+          ...anchors,
+          clockWindow: hasLocalAnchor ? undefined : shared?.clockWindow,
+          eventWindow: hasLocalAnchor ? undefined : shared?.eventWindow,
+          activityTiming: hasLocalAnchor ? undefined : shared?.activityTiming
+        } : anchors;
+        if (recurrence) for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
           const inherited = recurrence[key];
           if (schedule[key] === undefined && inherited !== undefined) {
             // Immutable alternative daughters identify the original choice
             // across phases; only the schedule's array shell is local.
             (schedule as Record<string, unknown>)[key] = key === "eventAlternatives"
-              ? [...recurrence.eventAlternatives!] : cloneStructuredValue(inherited);
+              ? [...recurrence.eventAlternatives!] : key === "timeOfDay"
+                ? [...recurrence.timeOfDay!] : cloneStructuredValue(inherited);
+            if (!inheritsReference) fields.push(key);
           }
         }
-        // A selected recurrence supersedes the unowned single-dose default.
-        // A count with its own source daughter remains an independent bound.
-        if (hasImplicitSingleCount(clause)) delete schedule.count;
-        if (!hasLocalAnchor && schedule.timingReference === "previous" &&
-            (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
-             schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {
-          delete schedule.timingReference;
-          // Only remove the exact typed reference advice after it is resolved.
-          // Without a predecessor the source preference stays readable/editable.
-          if (clause.additionalInstructions?.length) {
-            clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
-              !instruction.evidence?.some(item =>
-                (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
-            if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
-          }
-          fields.push('timingReference');
-        } else fields.push('recurrence');
+        if (inheritsReference) {
+          // A selected recurrence supersedes the unowned single-dose default.
+          // A count with its own source daughter remains an independent bound.
+          if (hasImplicitSingleCount(clause)) delete schedule.count;
+          if (!hasLocalAnchor && schedule.timingReference === "previous" &&
+              (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
+               schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {
+            delete schedule.timingReference;
+            // Only remove the exact typed reference advice after it is resolved.
+            // Without a predecessor the source preference stays readable/editable.
+            if (clause.additionalInstructions?.length) {
+              clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
+                !instruction.evidence?.some(item =>
+                  (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
+              if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
+            }
+            fields.push('timingReference');
+          } else fields.push('recurrence');
+        }
       }
-      if (!schedule || schedule.calendarEvents?.length || !hasPhaseRecurrence(schedule)) {
+      if (!schedule || schedule.calendarEvents?.length ||
+          !(hadRecurrence || inheritsReference && hasPhaseRecurrence(schedule))) {
         if (fields.length) {
           clause.evidence.push({
             rule: 'hpsg.cx.regimen.shared-administration-method',
@@ -917,22 +924,6 @@ export function scopeSequentialPhaseSemantics(
         schedule.boundsStart = start;
         fields.push('boundsStart');
         materializeAnchoredScheduleWindow(schedule);
-      }
-      // An explicit local meal/event, activity or clock anchor owns the whole
-      // anchor group, so inherited anchors cannot create a mixed local/donor pair.
-      if (!schedule.when?.length && !schedule.timeOfDay?.length && !schedule.clockWindow &&
-          !schedule.eventWindow && !schedule.activityTiming?.length && !schedule.eventAlternatives?.length && sharedAnchors) {
-        if (eventTiming && matchesSuccessorCadence) for (const key of Object.keys(eventTiming) as (keyof typeof eventTiming)[]) {
-          const inherited = eventTiming[key];
-          if (schedule[key] === undefined && inherited !== undefined) {
-            (schedule as Record<string, unknown>)[key] = cloneStructuredValue(inherited);
-            fields.push(key);
-          }
-        }
-        if (shared?.timeOfDay?.length && matchesSuccessorCadence) {
-          schedule.timeOfDay = [...shared.timeOfDay];
-          fields.push('timeOfDay');
-        }
       }
       if (!fields.length) continue;
 
