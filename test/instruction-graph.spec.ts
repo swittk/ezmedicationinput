@@ -16842,7 +16842,7 @@ describe("saved capsule and patch selected nominal fidelity", () => {
   });
 });
 
-describe("selected negative Take primary condition label wording", () => {
+describe("selected bound medication target primary condition label wording", () => {
   const fixtures = [
   {
     "id": "en-call-first-pronoun",
@@ -16850,6 +16850,14 @@ describe("selected negative Take primary condition label wording", () => {
     "keys": [
       "rash persists",
       "swelling persists"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
     ]
   },
   {
@@ -16858,6 +16866,14 @@ describe("selected negative Take primary condition label wording", () => {
     "keys": [
       "rash persists",
       "swelling persists"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
     ]
   },
   {
@@ -16866,6 +16882,14 @@ describe("selected negative Take primary condition label wording", () => {
     "keys": [
       "rash persists",
       "swelling persists"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
     ]
   },
   {
@@ -16874,6 +16898,62 @@ describe("selected negative Take primary condition label wording", () => {
     "keys": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-rash-first",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-tha-control",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้ายังมีผื่นหรือยังมีอาการบวม ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ],
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-swelling-first",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีอาการบวมหรือยังมีผื่น ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
+    ],
+    "en": [
+      "edema persists",
+      "rash persists"
+    ],
+    "th": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
     ]
   }
 ];
@@ -16902,12 +16982,19 @@ describe("selected negative Take primary condition label wording", () => {
           expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "HS" })
         ]));
       }
+      if (["th-rash-first", "th-tha-control", "th-swelling-first"].indexOf(fixture.id) >= 0) {
+        const hold = graph.actions.findIndex(frame => frame.predicate.semanticClass === "withhold-administration");
+        expect.soft(graph.relations?.find(relation => relation.toActionIndex === hold)?.targetBindingComplete).toBe(true);
+        expect.soft(graph.actions[hold]?.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "bedtime", relation: AdviceRelation.Before })
+        ]));
+      }
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         const primaryEn = en.split(". ")[0], primaryTh = th.split(". ")[0];
-        expect.soft(primaryEn).toContain("unless rash persists or edema persists");
-        expect.soft(primaryTh).toContain("เว้นแต่ ยังมีผื่น หรือ ยังมีอาการบวม");
+        expect.soft(primaryEn).toContain("unless " + fixture.en.join(" or "));
+        expect.soft(primaryTh).toContain("เว้นแต่ " + fixture.th.join(" หรือ "));
         expect.soft(primaryEn).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(primaryTh).not.toMatch(/rash|swelling|persists/iu);
         if (style === "long") {
@@ -16938,8 +17025,8 @@ describe("selected negative Take primary condition label wording", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it("does not borrow another action's binding proof or an independent condition time", () => {
-    const parsed = parsePublicSig(fixtures[0].source);
+  it.each([fixtures[0], fixtures[4]])("does not borrow another action's binding proof or an independent condition time: $id", fixture => {
+    const parsed = parsePublicSig(fixture.source);
     const member = parsed.meta.canonical.course!.stages[0].administrations[1];
     const clause = member.syntax!, graph = clause.instructionGraph!;
     const before = JSON.stringify(clause), words = resolveCourseLanguage("th");
@@ -16948,9 +17035,10 @@ describe("selected negative Take primary condition label wording", () => {
     for (const independentTime of [false, true]) {
       const supplied: CanonicalSigClause = { ...clause, instructionGraph: { ...graph,
         relations: graph.relations!.map(relation => {
-          const negative = graph.actions[relation.toActionIndex].polarity === AdvicePolarity.Negate;
-          return { ...relation, targetBindingComplete: negative ? independentTime || undefined : true,
-            conditionTiming: negative && independentTime ? time : relation.conditionTiming };
+          const action = graph.actions[relation.toActionIndex];
+          const target = action.polarity === AdvicePolarity.Negate || action.predicate.semanticClass === "withhold-administration";
+          return { ...relation, targetBindingComplete: target ? independentTime || undefined : true,
+            conditionTiming: target && independentTime ? time : relation.conditionTiming };
         })
       } };
       expect(instructionGraphPrimaryConditionBody(supplied, member.predicate!, "th", words)).toBeUndefined();

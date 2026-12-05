@@ -2844,12 +2844,12 @@ function canonicalWithholdingOccurrence(
   const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
-  // A bound administration target can lend labels without covering its explicit
-  // action or target arguments in the ordinary advice-suppression path.
-  const selectedAdministrationTargetForWording = Boolean(conditionForWording && frame.args.length && prohibitedAdministration);
-  if ((!frame.args.length || selectedMedicationTarget || selectedAdministrationTargetForWording) &&
+  // An eligible action's bound target can lend labels without covering its
+  // explicit action or arguments in the ordinary advice-suppression path.
+  const selectedTargetForWording = Boolean(conditionForWording && frame.args.length);
+  if ((!frame.args.length || selectedMedicationTarget || selectedTargetForWording) &&
       currentCondition && incoming.length && incoming.every(relation => {
-    if ((selectedMedicationTarget || selectedAdministrationTargetForWording) && relation.targetBindingComplete !== true) return false;
+    if ((selectedMedicationTarget || selectedTargetForWording) && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
     return conditionForWording
       ? Boolean(relation.condition && !relation.conditionTiming &&
