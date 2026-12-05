@@ -780,11 +780,19 @@ describe('HPSG coordination cadence scope', () => {
     const clause = parsed.meta.canonical.clauses[0];
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     expect((clause.instructionGraph?.actions ?? []).map(action => action.predicate.lemma)).toEqual(outsideActions);
-    expect(clause.instructionScopes).toHaveLength(1);
-    const scope = clause.instructionScopes![0];
-    expect(source.slice(scope.span.start, scope.span.end).trim()).toMatch(/^Only if you can drink water[,:]?$|^only if you can drink water$/);
-    expect(source.slice(scope.target.start, scope.target.end).toLowerCase()).toContain("take 1 tablet");
-    for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    expect(clause.clinicalAdjuncts?.condition).toMatchObject({
+      kind: "state", name: "you can drink water", expected: true
+    });
+    const scopes = parseClauseSign(source)?.synsem.valence.instructionConditionAntecedents;
+    expect(scopes).toHaveLength(1);
+    const scope = scopes![0];
+    expect(source.slice(scope.sourceStart, scope.sourceEnd).trim()).toMatch(/^Only if you can drink water[,:]?$|^only if you can drink water$/);
+    expect(source.slice(scope.targetStart, scope.targetEnd).toLowerCase()).toContain("take 1 tablet");
+    expect(scope.frames).toHaveLength(1);
+    expect(scope.frames[0].predicate.lemma).toBe("take");
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const member = importCanonicalCourse(view).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.predicate).toMatchObject({ kind: "state", name: "you can drink water", expected: true });

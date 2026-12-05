@@ -603,9 +603,10 @@ export function selectedInstructionCondition(
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   const gapStart = daughter.sourceEnd <= first.sourceStart ? daughter.sourceEnd : last.sourceEnd;
   const gapEnd = daughter.sourceEnd <= first.sourceStart ? first.sourceStart : daughter.sourceStart;
-  if (last.sourceEnd <= daughter.sourceStart &&
-      [...conditionSign.tokens, ...targetSign.tokens].some(token => /^[;.!?]$/u.test(token.original) &&
-        gapStart <= token.sourceStart && token.sourceEnd <= gapEnd)) return undefined;
+  // A sentence boundary separates the selected predicate and its target in
+  // either order; a following command cannot capture a postfix condition.
+  if ([...conditionSign.tokens, ...targetSign.tokens].some(token => /^[;.!?]$/u.test(token.original) &&
+      gapStart <= token.sourceStart && token.sourceEnd <= gapEnd)) return undefined;
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
   if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&

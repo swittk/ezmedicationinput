@@ -991,10 +991,15 @@ function intrinsicConditionSign(
   relation: AdviceRelation, guard?: ParsedMedicationGuard
 ): HpsgSign | undefined {
   const first = context.tokens[start];
-  const tokens = conditionTokens(context, first.sourceStart, end);
+  // The selected guard owns its actual tokens even when a terminal delimiter
+  // shares the predicate's final lexical token. Its semantic extent remains
+  // the complete predicate range established by that daughter.
+  const tokens = guard
+    ? guard.sign.tokens.filter(token => !context.state.consumed.has(token.index))
+    : conditionTokens(context, first.sourceStart, end);
   while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
   if (!tokens.length || tokens[tokens.length - 1].sourceEnd <= markerEnd) return undefined;
-  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  const sourceEnd = guard?.end ?? tokens[tokens.length - 1].sourceEnd;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const selected = guard ? {
     sign: guard.sign, predicate: selectedGuardInstructionPredicate(context.state.input, guard),
