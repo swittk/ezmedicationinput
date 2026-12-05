@@ -1027,17 +1027,28 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   // A bare fronted event is still an instruction fragment until a local
   // administration owns it. Planner prefix probes must not manufacture a
   // separate Take before the following procedural head has arrived.
-  const localAdministration = frames.some(frame => {
+  let localAdministration = false, precedingAdministration = false;
+  for (const frame of frames) {
     const definition = frameActionDefinition(frame, context.options);
-    if (!definition || definition.procedural && !definition.primaryAdministrationHead) return false;
+    if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
     const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
       : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
-    return !/[.!?;]/u.test(gap);
-  });
-  if (!localAdministration && !hasPrecedingMedicationAmount(context, start)) return undefined;
+    if (/[.!?;]/u.test(gap)) continue;
+    localAdministration = true;
+    if (frame.span.end <= range.start) {
+      precedingAdministration = true;
+      break;
+    }
+  }
+  const precedingAmount = !localAdministration && hasPrecedingMedicationAmount(context, start);
+  const followingAmountStart = context.tokens[activityEnd]?.original === "," ? activityEnd + 1 : activityEnd;
+  const followingAmount = !localAdministration && !precedingAmount &&
+    followingAmountStart < context.limit && medicationAmountAt(context, followingAmountStart);
+  if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
   if (preparedUseOwnsActivity(context, range.start, range.end) ||
       sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
-      followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
+      !precedingAdministration && !precedingAmount &&
+        followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
     return undefined;
   }
   return lexicalSign({

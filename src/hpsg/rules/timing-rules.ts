@@ -1477,16 +1477,19 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     const following = context.tokens[followingIndex];
     const followingRelation = following && mealRelationFromToken(normalizeTokenLower(following));
     if (followingRelation) {
+      const nominalEnd = followingQuantity
+        ? qualifiedMealStateNominalEnd(context.tokens, followingIndex + 1, context.options, context.state.input)
+        : undefined;
       const expression = eventExpressionPartsAt(context, followingIndex + 1);
-      const event = relatedEventTimingExpression(expression.parts, followingRelation);
-      const end = event ? followingIndex + 1 + event.length : undefined;
+      const event = nominalEnd === undefined ? relatedEventTimingExpression(expression.parts, followingRelation) : undefined;
+      const end = nominalEnd ?? (event ? followingIndex + 1 + event.length : undefined);
       const tokens = end === undefined ? undefined : tokensAvailable(context, index, end - index);
       if (tokens?.length) {
         // A measured alternative shares this event nominal with the left
         // relation. Preserve the complete choice without selecting either
         // offset as a definite administration schedule.
         if (followingQuantity) {
-          const left = relatedEventTimingExpression(expression.parts, relation)?.timing;
+          const left = event && relatedEventTimingExpression(expression.parts, relation)?.timing;
           const right = event?.timing;
           return { start: index, end: end!, alternative: true,
             ...(left && right && (followingRelation === "before" || followingRelation === "after")
@@ -3211,6 +3214,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
       const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
+        qualifiedEventAdviceAt(context, duration.span.end) ||
         opaqueEventOffsetTokens(context, start, duration.span.end));
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.

@@ -381,3 +381,64 @@ describe("measured disjunctive event ownership", () => {
     expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 });
+
+
+describe("selected meal nominal in measured alternatives", () => {
+  const options: ParseOptions = { instructionConceptMap: {
+    "breakfast with milk": { code: "breakfast-with-milk", display: "breakfast with milk", role: AdviceArgumentRole.MealState }
+  } };
+
+  it.each(["Take 1 tablet daily; take ", "Take 1 tablet "])("keeps the complete configured meal choice as authored timing: %s", lead => {
+    const phrase = "1 hour before or 2 hours after breakfast with milk";
+    const source = lead + phrase;
+    const parsed = parseSig(source, options), original = JSON.stringify(parsed), originalOptions = JSON.stringify(options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      if (lead.indexOf("daily") >= 0)
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
+      expect(members[0].choice).toBeUndefined();
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(phrase)).toHaveLength(2);
+        expect(text).not.toContain("take with milk");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+    expect(JSON.stringify(options)).toBe(originalOptions);
+  });
+
+  it("retains both executable offsets for ordinary breakfast", () => {
+    const source = "Take 1 tablet daily; take 1 hour before or 2 hours after breakfast";
+    const parsed = parseSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence)).toMatchObject([
+        { frequency: 1, period: 1, periodUnit: "d", anchors: ["ACM"], offset: 60 },
+        { frequency: 1, period: 1, periodUnit: "d", anchors: ["PCM"], offset: 120 }
+      ]);
+      expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
+      expect(new Set(members.map(member => member.choice?.branchId)).size).toBe(2);
+      expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/);
+      for (const [index, member] of members.entries()) {
+        const choice = member.choice!;
+        expect(nextDueDoses(input, { ...timing, eventClock: { CM: "08:00" }, limit: 1,
+          alternativeChoices: { [choice.groupId]: choice.branchId } }))
+          .toEqual([index ? "2027-01-01T10:00:00+00:00" : "2027-01-01T07:00:00+00:00"]);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

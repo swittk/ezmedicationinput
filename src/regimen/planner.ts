@@ -1569,10 +1569,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           const prefix = evidence.probe(start, site.start);
           const guardLead = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
             !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(start, site.start);
-          const fronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
-            (prefix.hasSchedule || prefix.prn || guardLead) ? evidence.probe(start, end) : undefined;
+          const inheritedFronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+            (prefix.hasSchedule || prefix.prn || guardLead);
+          // A fronted Activity can qualify its first explicit dose. Its prefix
+          // alone is not an administration; require the whole HPSG constituent.
+          const activityCandidate = !prefix.hasDose && !prefix.method && !prefix.hasTargets &&
+            Boolean(prefix.clause.schedule?.activityTiming?.length || prefix.clause.patientInstruction) &&
+            explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined;
+          const fronted = inheritedFronted || activityCandidate ? evidence.probe(start, end) : undefined;
+          const ownsFrontedActivity = activityCandidate && fronted?.clause.schedule?.activityTiming?.length &&
+            fronted.clause.schedule.evidence?.some(item => item.scheduleFields && item.scheduleFields.indexOf('activityTiming') >= 0 &&
+              item.spans.some(span => span.start < site.start - start && span.end <= site.start - start));
           const guarded = prefix.prn || Boolean(guardLead && fronted && hasFrontedCondition(fronted, site.start));
-          if (fronted?.complete && (!guardLead || guarded) &&
+          if (fronted?.complete && (inheritedFronted || ownsFrontedActivity) && (!guardLead || guarded) &&
               (fronted.hasDose || guarded && fronted.hasOffset && Boolean(fronted.clause.schedule?.when?.length))) {
             proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
           } else if (prefix.complete && prefix.clause.route && !prefix.hasHead && !prefix.hasSchedule && !prefix.prn) {

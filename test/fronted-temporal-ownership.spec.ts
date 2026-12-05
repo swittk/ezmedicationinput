@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdvicePolarity, AdviceRelation, importCanonicalCourse,
-  nextDueDoses, parseSig, projectCanonicalCourse
+  formatSig, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 
@@ -67,4 +67,68 @@ describe("fronted temporal procedure ownership", () => {
     expect(program.frames).toEqual([]);
     expect(program.opaqueSpans).toEqual([{ start: 0, end: source.length, text: source }]);
   });
+});
+
+
+describe("administration activity retains its local temporal adjunct", () => {
+  it("keeps a bare fronted Activity from manufacturing an administration", () => {
+    const parsed = parseSig("Before exercising");
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members.every(member => member.amounts === undefined && member.method === undefined && member.schedule === undefined)).toBe(true);
+    expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])).toEqual([]);
+  });
+
+  it.each(["Before exercising, 2 puffs", "before exercise, 2 puffs"])(
+    "keeps the explicit dose and its fronted activity: %s", source => {
+      const parsed = parseSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+        expect(members[0].schedule?.recurrence?.activityTiming).toMatchObject([
+          { relation: AdviceRelation.Before, activity: { text: "exercise" } }
+        ]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("before exercise");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ก่อนออกกำลังกาย");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    }
+  );
+
+  it.each(["", " หลีกเลี่ยงบริเวณรอบดวงตา"])(
+    "keeps after-bathing on the administration before independent avoidance: %s", suffix => {
+      const source = "ทาบางๆ บริเวณผื่น วันละ 2 ครั้ง หลังอาบน้ำ" + suffix;
+      const parsed = parseSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0], graph = member.syntax?.instructionGraph;
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 2, period: 1, periodUnit: "d", activityTiming: [
+            { relation: AdviceRelation.After, activity: { text: "showering" } }
+          ]
+        });
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english.split("after showering")).toHaveLength(2);
+        expect(thai.split("หลังการอาบน้ำ")).toHaveLength(2);
+        expect(thai).not.toContain("หลังอาบน้ำให้หลังอาบน้ำ");
+        if (suffix) {
+          const avoid = graph?.actions.findIndex(action => action.predicate.lemma === "avoid") ?? -1;
+          expect(avoid).toBeGreaterThanOrEqual(0);
+          expect(graph?.relations?.some(relation => relation.kind === "after" && relation.toActionIndex === avoid)).toBeFalsy();
+          expect(english.toLowerCase()).toContain("avoid บริเวณรอบดวงตา");
+        }
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    }
+  );
 });

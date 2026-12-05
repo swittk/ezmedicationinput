@@ -267,6 +267,7 @@ describe("cadence and guard after a dotted dose unit", () => {
 
   it.each([
     { cadence: "q4-6h", expected: { period: 4, periodMax: 6, periodUnit: "h" } },
+    { cadence: "every other breakfast", expected: { period: 2, periodUnit: "d", anchors: [EventTiming.Breakfast] } },
     { cadence: "every Monday", expected: { period: 1, periodUnit: "wk", dayOfWeek: ["mon"] } },
     { cadence: "first Monday of every month", expected: { period: 1, periodUnit: "mo", dayOfWeek: ["mon"], weekdayOrdinal: 1 } },
     { cadence: "at bedtime", expected: { anchors: [EventTiming["Before Sleep"]] } },

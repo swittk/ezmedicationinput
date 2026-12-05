@@ -885,8 +885,8 @@ function tryNumericSlashToken(
         // the later slash remains part of that dose's registered unit.
         const original = left.original.slice(parts[0].length + 1);
         const dose = { ...left, original, lower: original.toLowerCase(), start: first.end + 1 };
-        const amount: LexToken[] = [];
-        pushSplitParts(amount, dose, splitNumericRangeEndpoint(original), input);
+        const amount = tryNumericRangeToken([dose], 0, input, [], locale, options)?.tokens ?? [];
+        if (!amount.length) pushSplitParts(amount, dose, splitNumericRangeEndpoint(original), input);
         if (amount.length === 2 && directDoseUnitAfter({ tokens: amount, options }, 1)?.end === amount.length) {
           return { tokens: [{ ...clock, kind: LexKind.TimeLike },
             buildToken("/", [left], input, first.end, first.end + 1, true), ...amount], nextIndex: index + 1 };

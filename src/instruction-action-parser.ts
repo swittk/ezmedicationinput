@@ -5220,8 +5220,15 @@ export function parseInstructionActionProgram(
         previousRelation = next;
       }
       if (governedActivity) {
-        const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
         const activityEvent = governedEventNominal;
+        if (activityEvent) {
+          const doseStart = key(parts[activityEvent.end]) === "," ? activityEvent.end + 1 : activityEvent.end;
+          // A complete registered event ends before its dose-only consequent.
+          // Prefix probes still have no amount and cannot create an imperative.
+          if (doseStart < end && explicitDoseLexicalEnd(parts, doseStart, options) !== undefined)
+            end = activityEvent.end;
+        }
+        const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
         const measurement = activityEvent?.activity && !activityEvent.hasEventPhase
           ? eventOffsetQuantityAt({ tokens: parts, options }, activityEvent.end) : undefined;
         // A complete registered Activity and trailing measure share the

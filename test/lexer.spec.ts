@@ -1248,3 +1248,35 @@ describe("configured compound units in the clock-slash range lookahead", () => {
     expect(options).toEqual({ unitMap: { "clinicdose/kg": "mg/kg" } });
   });
 });
+
+
+describe("compact range after a clock with a slash-bearing unit", () => {
+  it("retains both independent doses and the complete range unit", () => {
+    const source = "Give 1 mg/kg at 08:00/1-2mg/kg at 20:00";
+    const parsed = parseClockRegressionSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[1].amounts?.[0].range).toMatchObject({
+        low: { value: 1, unit: "mg/kg" }, high: { value: 2, unit: "mg/kg" }
+      });
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2, sourceText: "1-2" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("requires the complete registered unit before admitting the attached range", () => {
+    const source = "Give 1 mg/kg at 08:00/1-2mg/kgx at 20:00";
+    const tokens = lexInput(source);
+    expect(tokens.some(token => token.sourceText === "/" && token.sourceStart === source.indexOf("/1-2"))).toBe(false);
+    expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+});
