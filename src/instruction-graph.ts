@@ -3848,8 +3848,10 @@ function realizeInstructionGraphInternal(
     let explicitWording = binding && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
       ? localizedValue(binding.instruction.i18n, locale) : undefined;
     // Generated stock labels remain exported but do not freeze a registered
-    // wording provider. A different authored translation keeps its priority.
-    if (explicitWording && registeredAdviceWording &&
+    // wording provider or repeat an external relation owned by this graph.
+    // A different authored translation keeps its priority.
+    if (explicitWording && (registeredAdviceWording ||
+        graphOwnsWording && binding?.completeRow && !binding.instruction.coding?.code && uncoveredExternalRelation) &&
         binding?.instruction.frames?.length === 1 &&
         explicitWording === realizeInstructionAction(frame, locale, graph, false)) {
       explicitWording = undefined;

@@ -1029,6 +1029,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   // separate Take before the following procedural head has arrived.
   let localAdministration = context.inheritedAdministration === true;
   let precedingAdministration = localAdministration;
+  let precedingAction: AdviceFrame | undefined;
   for (const frame of frames) {
     const definition = frameActionDefinition(frame, context.options);
     if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
@@ -1038,6 +1039,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     localAdministration = true;
     if (frame.span.end <= range.start) {
       precedingAdministration = true;
+      precedingAction = frame;
       break;
     }
   }
@@ -1047,10 +1049,16 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     followingAmountStart < context.limit && medicationAmountAt(context, followingAmountStart);
   if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
   if (preparedUseOwnsActivity(context, range.start, range.end) ||
-      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
-      !precedingAdministration && !precedingAmount &&
-        followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
-    return undefined;
+      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") return undefined;
+  if (followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
+    // A named occurrence of the preceding administration qualifies its next
+    // procedure. A different activity still qualifies that administration.
+    const priorActivity = precedingAction && activity?.coding
+      ? resolveMedicationInstructionConcept(precedingAction.predicate.lemma, context.options) : undefined;
+    const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
+      medicationInstructionConceptCodings(priorActivity).some(coding =>
+        coding.code === activity?.coding?.code && coding.system === activity?.coding?.system);
+    if (!precedingAdministration && !precedingAmount || administrationReference) return undefined;
   }
   return lexicalSign({
     type: "schedule-sign",

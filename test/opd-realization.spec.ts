@@ -729,8 +729,9 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(graph?.relations).toContainEqual(expect.objectContaining({
       kind: "after", toActionIndex: caution?.sequenceIndex, text: "หลังทา"
     }));
+    expect(parsed.meta.canonical.clauses[0]?.schedule?.activityTiming).toBeUndefined();
     expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("After application");
-    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain("หลังทา");
+    expect(formatSig(parsed.fhir, "long", { locale: "th" }).match(/หลังทา/gu)).toHaveLength(1);
   });
 
 
