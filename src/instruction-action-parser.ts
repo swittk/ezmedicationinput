@@ -1837,7 +1837,9 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   }
   if (!qualifier) return object;
   const definition = resolveMedicationInstructionConcept(qualifier.head, options);
-  if (definition?.role !== AdviceArgumentRole.Object || object.conceptId && definition.code !== object.conceptId) return object;
+  const referent = definition?.role === AdviceArgumentRole.Object ||
+    definition?.role === AdviceArgumentRole.Site && definition.administrationSiteReference;
+  if (!referent || !definition || object.conceptId && definition.code !== object.conceptId) return object;
 
   const headLength = qualifier.incorporatedHeadLength;
   const bounds = semanticArgumentBounds(parts, start, end);
@@ -1851,7 +1853,7 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   // from a head-only entry that still needs determiner composition.
   const complete = object.conceptId && options?.instructionConceptMap
     ? resolveMedicationInstructionConcept(text, options) : undefined;
-  const suppliedNominal = complete?.role === AdviceArgumentRole.Object &&
+  const suppliedNominal = complete?.role === definition.role &&
     complete.code === object.conceptId && complete !== getMedicationInstructionConcept(complete.code);
   if (!suppliedNominal) {
     const localized = composeLocalizedRecords([selected.i18n], ([head], target) =>
@@ -2197,6 +2199,8 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
     if (objectEnd > argumentStart) {
       let object = argumentFromParts(parts, argumentStart, objectEnd, input, AdviceArgumentRole.Object, options);
+      if (object?.role === AdviceArgumentRole.Object && !object.conceptId)
+        object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
       const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
       const immediateStart = bounds.endExclusive - 1;
       // Complete selected nominals retain priority over a possible modifier.

@@ -75,7 +75,7 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee";
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal";
 
 export interface InstructionActionLocaleAdapter {
   locale: string;
@@ -1085,12 +1085,15 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (/^as\s+directed$/iu.test(source)) return "bare";
   },
   qualifiedObjectNominal(source) {
-    const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
+    const match = /^(your|the|an?|that)\s+(.+)$/iu.exec(source);
     if (!match) return undefined;
     const word = match[1].toLowerCase();
-    return { head: match[2], determiner: word === "your" ? "addressee" : word === "the" ? "definite" : "indefinite" };
+    return { head: match[2], determiner: word === "your" ? "addressee" :
+      word === "that" ? "distal" : word === "the" ? "definite" : "indefinite" };
   },
   realizeObjectDeterminer(head, determiner) {
+    // A site-reference label may already carry its default definite article.
+    if (determiner === "distal") return `that ${head.replace(/^(?:the|an?)\s+/iu, "")}`;
     const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
     return `${word} ${head}`;
   },
@@ -1281,13 +1284,17 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (source === "ตามคำแนะนำ") return "bare";
   },
   qualifiedObjectNominal(source, actionHead) {
+    const distal = /^(.+?)\s*นั้น$/u.exec(source);
+    if (distal) return { head: distal[1].trim(), determiner: "distal" };
     const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
     if (!match) return undefined;
     if (match[1]) return { head: match[1], determiner: "addressee" };
     const head = "แพทย์";
     return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
   },
-  realizeObjectDeterminer(head, determiner) { return determiner === "addressee" ? `${head}ของคุณ` : head; },
+  realizeObjectDeterminer(head, determiner) {
+    return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
+  },
   selectLexicalRealization(input) {
     // Whole-unit manner agrees with the already typed dosage form.
     // For solid tablets/capsules, use the registered Thai unit classifier;

@@ -1669,6 +1669,13 @@ describe("Paired Until and modifier ownership", () => {
         expect.soft(result?.span && graph.sourceText.slice(result.span.start, result.span.end)).toBe(endpoint);
         expect.soft(en).toContain("until " + endpoint);
         expect.soft(th).toContain("จนกว่า" + endpoint);
+        if (id.endsWith("-th")) {
+          const site = action.args.find(argument => argument.role === AdviceArgumentRole.Site);
+          expect.soft(site).toMatchObject({ conceptId: "area", text: "บริเวณนั้น",
+            i18n: { en: "that area", th: "บริเวณนั้น" } });
+          expect.soft(site?.span && graph.sourceText.slice(site.span.start, site.span.end)).toBe("บริเวณนั้น");
+          expect.soft(en).toContain("Do not cover that area until เจลจะแห้ง");
+        }
         expect.soft(member!.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
         expect.soft(member!.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       } else {
@@ -1713,6 +1720,31 @@ describe("Configured Until endpoint precedence", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not drive until dizziness resolves");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("จนกว่าจุดสิ้นสุดที่กำหนด");
       expect(course.instruction).toBe(source);
+    }
+  });
+});
+
+
+describe("Configured complete area nominal precedence", () => {
+  it("retains the complete supplied site instead of composing a contained reference", () => {
+    const source = "ทายา 1 กรัม ที่เข่าซ้าย เวลา 08:00 นาน 3 วัน ห้ามปิดคลุมบริเวณนั้นจนกว่าเจลจะแห้ง";
+    const parsed = parsePublicSig(source, { instructionConceptMap: {
+      "บริเวณนั้น": { code: "area", role: AdviceArgumentRole.Site, display: "the configured site",
+        i18n: { en: "the configured site", th: "บริเวณที่กำหนด" } }
+    } });
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const cover = course.stages[0].administrations[0].syntax!.instructionGraph!.actions
+        .find(action => action.predicate.lemma === "cover")!;
+      expect(cover.args.find(argument => argument.role === AdviceArgumentRole.Site)).toMatchObject({
+        conceptId: "area", text: "บริเวณนั้น", i18n: { en: "the configured site", th: "บริเวณที่กำหนด" }
+      });
+      expect(cover.args.find(argument => argument.role === AdviceArgumentRole.Result))
+        .toMatchObject({ text: "เจลจะแห้ง", relation: AdviceRelation.Until });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not cover the configured site until เจลจะแห้ง");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });
