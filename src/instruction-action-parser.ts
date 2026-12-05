@@ -4151,9 +4151,11 @@ function actionHasResolvedSiteBefore(
     const relation = resolveActionRelationSurface(key(parts[start - 1]));
     if (start !== directObjectStart &&
         (!relation || !relationHasSemanticClass(relation, "locative")) &&
-        !(directObjectStart !== undefined && (
-          BODY_SITE_LOCATIVE_RELATION_ALIASES.has(key(parts[start - 1])) ||
-          tokenBelongsToBodySiteRelationPhrase(parts, start - 1, directObjectStart, index)))) continue;
+        // A registered anatomical governor keeps the same Site boundary even
+        // when its advice sense is an interval (for example, BETWEEN).
+        !BODY_SITE_LOCATIVE_RELATION_ALIASES.has(key(parts[start - 1])) &&
+        !(directObjectStart !== undefined &&
+          tokenBelongsToBodySiteRelationPhrase(parts, start - 1, directObjectStart, index))) continue;
     const siteText = parts
       .slice(start, index)
       .map((part) => part.original)
