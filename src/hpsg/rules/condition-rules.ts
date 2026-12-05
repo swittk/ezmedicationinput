@@ -433,6 +433,20 @@ function withholdsMedicationAdministration(
     const nominalTokens = span ? context.tokens.filter(token =>
       token.sourceStart >= span.start && token.sourceEnd <= span.end) : [];
     const words = nominalTokens.map(normalizeTokenLower);
+    // An exact object reference can inherit a medication reading only from a
+    // selected negative administration head and its known temporal daughter.
+    // The existing target binder must still match that slot to an authored
+    // administration; the reference itself is never a product/dose alias.
+    if (prohibitedAdministration &&
+        (action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) &&
+        !argument.conceptId && !argument.coding && !argument.relation && words.length === 1 &&
+        medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
+          .medicationTargetReferences?.has(words[0]) &&
+        frame.args.every(member => member === argument ||
+          member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
+          member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
+        frame.args.some(member => member.role === AdviceArgumentRole.Time && member.normalized &&
+          EVENT_TIMING_TOKENS[member.normalized.toLowerCase()])) return true;
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.

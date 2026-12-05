@@ -2655,7 +2655,9 @@
       "aliases": [
         "call",
         "contact",
-        "ติดต่อ"
+        "ติดต่อ",
+        "โทรหา",
+        "โทรติดต่อ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",

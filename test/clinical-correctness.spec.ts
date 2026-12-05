@@ -11662,3 +11662,146 @@ describe("registered procedural condition families", () => {
     }
   });
 });
+
+// Retained original witnesses from owner22683/22684, with independent dose/guard/Call oracles.
+describe("bounded bedtime medication references and phone follow-up", () => {
+  const fixtures = [
+  {
+    "id": "en-control",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days.",
+    "rule": "none",
+    "call": false
+  },
+  {
+    "id": "en-or",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take the bedtime dose and call the clinic.",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "en-and",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 and systolic BP is below 100, do not take the bedtime dose and call the clinic.",
+    "rule": "and",
+    "call": true
+  },
+  {
+    "id": "th-control",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน",
+    "rule": "none",
+    "call": false
+  },
+  {
+    "id": "th-or",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรติดต่อคลินิก",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "th-and",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 และความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรติดต่อคลินิก",
+    "rule": "and",
+    "call": true
+  },
+  {
+    "id": "en-or-at-bedtime",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take it at bedtime and call the clinic.",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "th-or-contact",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "th-or-phone",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอนและโทรหาคลินิก",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "th-or-no-call",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้งดยาก่อนนอน",
+    "rule": "or",
+    "call": false
+  },
+  {
+    "id": "en-or-omitted-object",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take at bedtime and call the clinic.",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "en-or-product-object",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take the medication at bedtime and call the clinic.",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "en-or-pronoun-no-call",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take it at bedtime.",
+    "rule": "or",
+    "call": false
+  }
+];
+  it.each(fixtures)("retains the selected bedtime guard and separate follow-up: $id", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => ({ value: member.amounts?.[0]?.quantity?.value,
+        unit: member.amounts?.[0]?.quantity?.unit }))).toEqual([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([
+        [EventTiming.Morning], [EventTiming["Before Sleep"]]
+      ]);
+      expect(members.every(member => member.route?.coding?.[0]?.code === "26643006")).toBe(true);
+      expect(members.every(member => member.schedule?.recurrence?.courseLength?.value === 2)).toBe(true);
+      expect(members[0].predicate).toBeUndefined();
+      if (fixture.rule === "none") expect(members[1].predicate).toBeUndefined();
+      else expect(members[1].predicate).toMatchObject({
+        kind: "not", condition: { kind: fixture.rule === "and" ? "all" : "any" }
+      });
+      const graphs = members.map(member => member.syntax?.instructionGraph).filter(Boolean);
+      const calls = graphs.flatMap(graph => graph!.actions
+        .map((action, index) => ({ action, relations: graph!.relations.filter(relation => relation.toActionIndex === index) }))
+        .filter(value => value.action.predicate.lemma === "call"));
+      if (fixture.call) {
+        expect(calls.length).toBeGreaterThan(0);
+        for (const { action, relations } of calls) {
+          expect(action.polarity).not.toBe(AdvicePolarity.Negate);
+          expect(action.args.some(argument => argument.conceptId === "clinic")).toBe(true);
+          expect(relations.some(relation => relation.kind === "if")).toBe(true);
+          expect(relations.some(relation => relation.kind === "then")).toBe(false);
+        }
+      } else expect(calls).toEqual([]);
+      for (const [pulse, sbp] of [[60, 100], [59, 100], [60, 99], [59, 99], [61, 101]]) {
+        const hold = fixture.rule === "or" ? pulse < 60 || sbp < 100
+          : fixture.rule === "and" ? pulse < 60 && sbp < 100 : false;
+        const options = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+          timeZone: "UTC", limit: 12, eventClock: { MORN: "08:00", HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { pulse, sbp, "ชีพจร": pulse, "ความดันตัวบน": sbp }) };
+        const expected = ["2026-01-05", "2026-01-06"].flatMap(day =>
+          (hold ? ["08:00"] : ["08:00", "22:00"]).map(clock => day + "T" + clock + ":00+00:00"));
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: hold ? 2 : 6, unit: "tab" });
+      }
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (fixture.call) {
+          expect(text.toLowerCase()).toContain(locale === "en" ? "call" : "ติดต่อ");
+          expect(text).not.toMatch(/do not call|ห้ามติดต่อ/iu);
+        }
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
