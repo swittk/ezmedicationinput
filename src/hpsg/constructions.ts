@@ -556,14 +556,16 @@ export function composeCoordinatedActionDirective(
   frames: AdviceFrame[],
   right: AdviceFrame,
   coordination: "conjunction" | "disjunction" | "unknown",
-  explicitRightDirective: boolean
+  explicitRightDirective: boolean,
+  localModifierSpan?: TextRange
 ): AdviceFrame {
   const left = frames[frames.length - 1];
   if (coordination === "unknown" || explicitRightDirective || left?.polarity !== AdvicePolarity.Negate)
     return right;
   const scopedRight: AdviceFrame = { ...right, polarity: AdvicePolarity.Negate,
     polaritySource: "shared", force: AdviceForce.Warning, modality: right.modality ?? left.modality };
-  const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right))
+  const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right) &&
+      (!localModifierSpan || argument.span?.start !== localModifierSpan.start || argument.span.end !== localModifierSpan.end))
     .map(argument => {
       // A copied temporal target keeps the governor owned by its source frame.
       // A bare Duration has its own default, not the following event's relation.

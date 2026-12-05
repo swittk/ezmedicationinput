@@ -7,6 +7,7 @@ import { medicationGuardLeadLexeme } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
+import { argumentEventTiming } from "../../instruction-graph-ownership";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
@@ -445,8 +446,7 @@ function withholdsMedicationAdministration(
         frame.args.every(member => member === argument ||
           member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
-        frame.args.some(member => member.role === AdviceArgumentRole.Time && member.normalized &&
-          EVENT_TIMING_TOKENS[member.normalized.toLowerCase()])) return true;
+        frame.args.some(member => argumentEventTiming(member))) return true;
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.

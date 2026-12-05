@@ -21,7 +21,7 @@ import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-ru
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
-import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
+import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
   maximumCountLeadAt,
@@ -589,7 +589,7 @@ function timeArgumentFromParts(
   if (!event) return undefined;
   const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
   if (!text) return undefined;
-  // Site-relation valence keeps its existing single nominal complement;
+  // Governed nominal valences keep their complete selected Time complement;
   // event adjuncts and coordinated daughters retain canonical EventTiming.
   if (nominalComplement) {
     const nominal = internalArgument(canonicalParts.slice(first).join(" "), text, options);
@@ -1632,10 +1632,15 @@ function unresolvedObjectArgument(argument: AdviceArgument): boolean {
 /** The selected nominal owns its one registered restrictor; realization
  * composes that fact without assigning a code to the authored whole object. */
 function selectedDoseSlotObjectLabels(
-  timing: EventTiming, restrictive: boolean | undefined, source: string, preserveSource = true
+  selected: MedicationDoseSlotEventSelection, source: string, preserveSource = true
 ): Readonly<Record<string, string>> | undefined {
-  const labels = medicationDoseSlotNominalLabels(timing);
-  if (!labels || !restrictive) return labels;
+  if (!selected.timing) return undefined;
+  // A directional target keeps its governor. HS already denotes Before Sleep;
+  // other temporal relations are separate daughters, not bare slot labels.
+  if (selected.relation && !relationHasGrammarFeature(selected.relation, "directTimeRealization") &&
+      !(selected.relation === AdviceRelation.Before && selected.timing === EventTiming["Before Sleep"])) return undefined;
+  const labels = medicationDoseSlotNominalLabels(selected.timing);
+  if (!labels || !selected.restrictive) return labels;
   const composed = composeLocalizedRecords([labels], ([head], locale) =>
     getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer?.(head, "restrictive"));
   if (composed && preserveSource) composed[inferMedicationLocale(source)] = source;
@@ -2009,7 +2014,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let finalManner = selectedManner?.argument;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
-  let selectedDoseSlot: { timing?: EventTiming; restrictive?: boolean } | undefined;
+  let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
   for (let index = argumentStart; index < objectEnd; index += 1) {
     const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
@@ -2019,7 +2024,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       // Complete registered nominals keep precedence over contained adjuncts.
       const nominalParts = parts.slice(argumentStart, objectEnd);
       const nominalWords = nominalParts.map(key);
-      const slot: { timing?: EventTiming; restrictive?: boolean } = {};
+      const slot: MedicationDoseSlotEventSelection = {};
       let completeDoseSlot = medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length;
       const amountSpan = !completeDoseSlot && c.amount?.quantity ? c.amount.span : undefined;
       if (amountSpan) {
@@ -2071,8 +2076,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
-    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive,
-      object.text, !selectedMeasuredDoseSlot);
+    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text, !selectedMeasuredDoseSlot);
     const dose = labels && !selectedDoseSlot.restrictive && !selectedMeasuredDoseSlot &&
       getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive || selectedMeasuredDoseSlot)) object = {
@@ -2466,7 +2470,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
-  let selectedDoseSlot: { timing?: EventTiming; restrictive?: boolean } | undefined;
+  let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
     selectedDoseSlot = {};
     const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false, selectedDoseSlot);
@@ -2491,7 +2495,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
     // never borrow a contained event for translation.
-    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot.timing, selectedDoseSlot.restrictive, object.text);
+    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text);
     const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
@@ -3500,7 +3504,7 @@ function buildActionFrame(
     const objectIndex = args.findIndex(arg => unresolvedObjectArgument(arg) && arg.text === slotText);
     if (objectIndex >= 0) {
       const eventStart = governorIndex + 1;
-      const time = timeArgumentFromParts(parts, eventStart, end, input, true, options);
+      const time = timeArgumentFromParts(parts, eventStart, end, input, true, options, true);
       const dose = time && argumentFromParts(parts, argumentStart, governorIndex, input, AdviceArgumentRole.Object, options);
       if (time && dose?.conceptId === "medication-dose") {
         dose.span = rangeFor(parts, argumentStart, governorIndex, offset);
@@ -3774,6 +3778,7 @@ function buildActionFrame(
 interface PrefixedActionMatch {
   actionIndex: number;
   match: ActionMatch;
+  explicitDirective?: true;
   polarity?: AdvicePolarity;
   modality?: AdviceModality;
   force?: AdviceForce;
@@ -3872,7 +3877,7 @@ function prefixedActionAt(
       if (retainUnknown && !unresolved && prefix.polarity === AdvicePolarity.Negate &&
           !prefix.complement && parts[actionIndex]?.kind === "WORD" &&
           directivePrefixIsLicensed(parts, prefixStart, prefix))
-        unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
+        unresolved = { actionIndex, explicitDirective: true, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
       continue;
     }
     if (productSubject && (!prefix.modality || match.definition.semanticClass !== "effect")) continue;
@@ -3888,6 +3893,7 @@ function prefixedActionAt(
     return {
       actionIndex,
       match,
+      explicitDirective: true,
       polarity: prefix.polarity,
       modality: prefix.modality,
       force: prefix.force,
@@ -4678,8 +4684,11 @@ function measuredTemporalReferenceAt(
       if (coordinationConnectorKind(key(parts[sequence])) === "conjunction") sequence++;
       if (!ACTION_SEQUENCE_MARKERS.has(key(parts[sequence]))) return undefined;
       const sequelStart = sequence + 1;
-      const sequel = actionMatchAt(parts, sequelStart, options);
-      if (!sequel || actionActivityForm(parts, sequelStart, sequelStart + sequel.length,
+      const bareSequel = actionMatchAt(parts, sequelStart, options);
+      const prefixedSequel = bareSequel ? undefined : prefixedActionAt(parts, sequelStart, options);
+      const sequel = bareSequel ?? prefixedSequel?.match;
+      const sequelHead = prefixedSequel?.actionIndex ?? sequelStart;
+      if (!sequel || actionActivityForm(parts, sequelHead, sequelHead + sequel.length,
           sequel.definition, options) === "nonfinite") return undefined;
       // A sequenced directive closes the embedded activity. Its connector
       // joins the enclosing procedure to the next action in this clause.
@@ -5648,7 +5657,9 @@ export function parseInstructionActionProgram(
             frame.args.some(arg => actionComplementHasSelectedMeaning(arg)))) pendingOpaque = undefined;
         frame = composeCoordinatedActionDirective(
           frames, frame, typeof coordination === "string" ? coordination : "unknown",
-          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp) || independentOpaqueCommand
+          prefixed?.explicitDirective === true || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp) || independentOpaqueCommand,
+          prefixed?.preposedModifier
+            ? rangeFor(parts, prefixed.preposedModifier.index, prefixed.preposedModifier.index + 1, baseOffset) : undefined
         );
       }
       // An unresolved direct-object tail supplies no connective or argument

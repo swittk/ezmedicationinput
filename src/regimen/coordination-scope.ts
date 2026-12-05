@@ -12,6 +12,7 @@ import {
 import { grammaticalTrailingInstructionScope, hasAdministrationAdjunct } from './grammar';
 import { findUnparsedTokenGroups } from '../parser';
 import { buildInstructionCoverage, instructionSourceRange } from '../instruction-graph';
+import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
@@ -1797,8 +1798,7 @@ function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
     if (!reference || !frame.args.every(argument => argument === reference ||
         argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
         argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code)) ||
-        !frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized &&
-          EVENT_TIMING_TOKENS[argument.normalized.toLowerCase()])) continue;
+        !frame.args.some(argument => argumentEventTiming(argument))) continue;
     const labels = medicationConditionLexicalFeatures(graph!.sourceLocale)
       .medicationTargetReferences?.get(reference.normalized ?? reference.text);
     if (labels) reference.i18n = { ...labels };

@@ -42,14 +42,21 @@ export function resolveEventTimingExpression(
 }
 
 
+export interface MedicationDoseSlotEventSelection {
+  timing?: EventTiming;
+  restrictive?: boolean;
+  relation?: AdviceRelation;
+}
+
 /** A dose head owns its complete registered event modifiers. Return the
  * selected nominal end so an adjacent calendar daughter can keep its own role.
  * Withholding valence can also select the whole-medication noun without an event. */
 export function medicationDoseSlotNominalEnd(
-  words: readonly string[], options?: ParseOptions, requireEvent = true, selectedEvent?: { timing?: EventTiming; restrictive?: boolean }
+  words: readonly string[], options?: ParseOptions, requireEvent = true, selectedEvent?: MedicationDoseSlotEventSelection
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
   let singleEvent: EventTiming | undefined, simple = true, restrictive = false;
+  let singleRelation: AdviceRelation | undefined;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
@@ -81,6 +88,7 @@ export function medicationDoseSlotNominalEnd(
         if (selectedEvent) {
           if (singleEvent) simple = false;
           singleEvent = selected.timing;
+          singleRelation = eventStart > index ? relation : undefined;
         }
         event = true;
         pendingMember = false;
@@ -96,6 +104,7 @@ export function medicationDoseSlotNominalEnd(
   if (selectedEvent) {
     selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
     selectedEvent.restrictive = selectedEvent.timing && restrictive ? true : undefined;
+    selectedEvent.relation = selectedEvent.timing ? singleRelation : undefined;
   }
   return completeEnd;
 }
