@@ -2854,7 +2854,7 @@ function canonicalWithholdingOccurrence(
     return conditionForWording
       ? Boolean(relation.condition && !relation.conditionTiming &&
           samePrimaryConditionOccurrence(currentCondition, relation.condition, relation.kind !== AdviceRelation.Unless, true))
-      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
+      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless, graph.sourceLocale);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2890,17 +2890,53 @@ export function instructionGraphPrimaryConditionBody(
   return selected && realizeCodedCondition(selected, locale, words);
 }
 
-/** A compound occurrence owns its complete selected tree, not the full
- * source phrase repeated against each individual leaf. Keep scalar and
- * partial-coverage behavior in the existing source-occurrence check. */
+/** Compose retained leaf wording through the selected Boolean tree. This
+ * proves wording coverage without assigning meaning to any extra source text. */
+function instructionConditionSourceWording(
+  condition: CanonicalInstructionCondition, locale: string, repeatedConnector = false
+): string | undefined {
+  if (!("operator" in condition)) return condition.text;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  if (!adapter.joinConditionOperands) return undefined;
+  const parts: string[] = [];
+  for (const operand of condition.operands) {
+    const text = instructionConditionSourceWording(operand, locale, repeatedConnector);
+    if (!text) return undefined;
+    parts.push("operator" in operand && operand.operator !== condition.operator ? "(" + text + ")" : text);
+  }
+  if (repeatedConnector && parts.length > 2) {
+    let text = parts[0];
+    for (let index = 1; index < parts.length; index++)
+      text = adapter.joinConditionOperands(condition.operator, [text, parts[index]]);
+    return text;
+  }
+  return adapter.joinConditionOperands(condition.operator, parts);
+}
+
+function instructionConditionOwnsWording(relation: CanonicalInstructionRelation, sourceLocale: string): boolean {
+  const body = conditionRelationBody(relation.text ?? "", relation.kind);
+  if (!body || !relation.condition) return false;
+  const source = normalizedInstructionSurface(body);
+  const selected = instructionConditionSourceWording(relation.condition, sourceLocale);
+  if (selected && source === normalizedInstructionSurface(selected)) return true;
+  // The same provider composition can spell a list with a repeated connective
+  // rather than its multi-item list style. Both preserve the selected tree.
+  const repeated = instructionConditionSourceWording(relation.condition, sourceLocale, true);
+  return Boolean(repeated && source === normalizedInstructionSurface(repeated));
+}
+
+/** Equal selected trees prove the shared predicate, not coverage of an
+ * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
-  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean,
+  sourceLocale = inferMedicationLocale(relation.text ?? "")
 ): boolean {
   const selected = relation.condition;
   // Timing and symptom aspect remain owned by the richer instruction relation;
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
-  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative)) return true;
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
+    return instructionConditionOwnsWording(relation, sourceLocale);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
 }
@@ -3040,6 +3076,10 @@ function localizeConditionRelationText(
   // label for the requested locale still belongs to the selected condition.
   if (text && !timedPredicate && sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
+  // Selected daughters may cover only part of a compound relation's wording.
+  // Keep any independent qualifier intact instead of translating only the tree.
+  if (text && !timing && relation.condition && "operator" in relation.condition &&
+      !instructionConditionOwnsWording(relation, sourceLocale)) return text;
   const predicate = timing && !sourceOwnsTiming ? timedPredicate
     : relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
@@ -4002,7 +4042,7 @@ function realizeInstructionGraphInternal(
     const currentCondition = options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition;
     if (currentCondition && relation.toActionIndex === coveredPrimaryAction &&
         relationHasSemanticClass(relation.kind, "conditional")) {
-      if (primaryConditionOwnsRelation(currentCondition, relation, relation.kind === AdviceRelation.Unless)) {
+      if (primaryConditionOwnsRelation(currentCondition, relation, relation.kind === AdviceRelation.Unless, sourceLocale)) {
         if (relation.span) coveredRanges?.push(relation.span);
         coveredConditions?.add(relation);
         continue;

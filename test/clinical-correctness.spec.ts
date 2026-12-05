@@ -11836,3 +11836,56 @@ describe("bounded bedtime medication references and phone follow-up", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("directional bedtime withholding target ownership", () => {
+  it.each(["after", "at"] as const)("keeps the authored %s bedtime limit distinct from the selected dose", relation => {
+    const source = "Take 1 tablet at bedtime. If dizzy, do not take it " + relation + " bedtime.";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+      expect(members[0].route?.coding?.[0]?.code).toBe("26643006");
+      if (relation === "after") expect(members[0].predicate).toBeUndefined();
+      else expect(members[0].predicate).toMatchObject({
+        kind: "not", condition: { kind: "state", name: "dizzy", expected: true }
+      });
+      const graph = members[0].syntax!.instructionGraph!;
+      const action = graph.actions.find(frame => frame.polarity === AdvicePolarity.Negate)!;
+      expect(action.predicate.lemma).toBe("take");
+      expect(action.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "HS",
+        relation: relation === "after" ? AdviceRelation.After : AdviceRelation.On
+      }));
+      expect(graph.relations?.some(edge => edge.kind === AdviceRelation.If)).toBe(true);
+      for (const dizzy of [false, true]) {
+        const options = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+          timeZone: "UTC", limit: 2, eventClock: { HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy }) };
+        const withheld = relation === "at" && dizzy;
+        expect(nextDueDoses(input, options)).toEqual(withheld ? [] :
+          ["2026-01-05T22:00:00+00:00", "2026-01-06T22:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: withheld ? 0 : 2, unit: "tab" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("If dizzy, do not take it " + relation + " bedtime");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (relation === "after") {
+        expect(th).toContain("ห้ามรับประทาน"); expect(th).toContain("หลังนอน");
+        // An unbound target retains its authored reference rather than gaining
+        // the medication label that belongs to a complete dose-target binding.
+        const reference = action.args.find(argument => argument.text === "it")!;
+        expect(reference.coding).toBeUndefined(); expect(reference.i18n).toBeUndefined();
+      } else expect(th).toContain("ห้ามรับประทานยานี้ก่อนนอน");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -3632,3 +3632,80 @@ describe("fresh withholding row wording beyond complete action evidence", () => 
     expect(JSON.stringify(input)).toBe(saved);
   });
 });
+
+
+function freshCompoundWithholdingInput(qualified: boolean) {
+  const body = qualified ? "dizzy when standing or nauseated" : "dizzy or nauseated";
+  const relationText = "If " + body;
+  const source = "Take 1 tablet daily. " + relationText + ", skip.";
+  const actionStart = source.indexOf("skip");
+  const predicate: import("../src/types").MedicationCondition = { kind: "not", condition: { kind: "any", conditions: [
+    { kind: "state", name: "dizzy", expected: true, text: "dizzy" },
+    { kind: "state", name: "nauseated", expected: true, text: "nauseated" }
+  ] } };
+  const graph: CanonicalInstructionGraph = {
+    sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, polarity: AdvicePolarity.Affirm,
+      predicate: { lemma: "withhold-administration", semanticClass: "withhold-administration",
+        display: "Withhold administration", i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+      args: [], sourceText: "skip", span: { start: actionStart, end: actionStart + 4 }
+    }], relations: [{
+      kind: AdviceRelation.If, toActionIndex: 0, text: relationText,
+      span: { start: source.indexOf("If"), end: source.indexOf(", skip") },
+      condition: { operator: "any", operands: [
+        { role: AdviceArgumentRole.Condition, text: "dizzy" },
+        { role: AdviceArgumentRole.Condition, text: "nauseated" }
+      ] }
+    }]
+  };
+  const input: FhirR6DosageInstruction = { step: [{ component: [{
+    method: { coding: [{ system: "http://snomed.info/sct", code: "419652001", display: "Take" }] },
+    route: { coding: [{ system: "http://snomed.info/sct", code: "26643006", display: "Oral" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    condition: [conditionToR6(predicate)], extension: [buildInstructionGraphExtension(graph)!]
+  }] }] };
+  return { input, source, predicate };
+}
+
+describe("fresh compound withholding relation wording coverage", () => {
+  it.each([true, false])("retains the complete independent qualifier only when present: %s", qualified => {
+    // A fresh R6 component supplies its typed guard and graph independently;
+    // neither a parse result nor a historical serialized export is edited.
+    const { input, source, predicate } = freshCompoundWithholdingInput(qualified);
+    const saved = JSON.stringify(input), native = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(native);
+    for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].predicate).toEqual(predicate);
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(source);
+      expect(graph.relations?.[0].text).toBe(qualified ? "If dizzy when standing or nauseated" : "If dizzy or nauseated");
+      expect(graph.relations?.[0].condition).toMatchObject({ operator: "any",
+        operands: [{ text: "dizzy" }, { text: "nauseated" }] });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+        if (qualified) expect(text).toContain("If dizzy when standing or nauseated");
+        else {
+          expect(text).not.toContain("If dizzy or nauseated");
+          expect(text).not.toMatch(/Withhold administration|งดการให้ยา/);
+        }
+      }
+      const options = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+        timeZone: "UTC", limit: 2, evaluateCondition: () => true };
+      expect(nextDueDoses(view, options)).toEqual([
+        "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...options, dosage: view, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(nextDueDoses(view, { ...options, evaluateCondition: () => false })).toEqual([]);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });
+});

@@ -28,7 +28,7 @@ import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
+import { relatedEventTimingExpression, weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -398,6 +398,21 @@ function withholdsMedicationAdministration(
     const span = actionArgumentSpan(context.state.input, frame, argument);
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
+  }
+  // A directional limit can name a dose only when the existing event owner
+  // represents that complete relation. AFTER bedtime is not the bedtime dose;
+  // ordinary AT bedtime and supported meal/sleep relations keep their meaning.
+  for (const argument of frame.args) {
+    const relation = argument.relation;
+    if ((relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
+        !argumentEventTiming(argument)) continue;
+    const span = actionArgumentSpan(context.state.input, frame, argument);
+    if (!span) return false;
+    const parts = context.tokens.filter(token => token.sourceStart >= span.start &&
+      token.sourceEnd <= span.end).map(normalizeTokenLower);
+    if (resolveActionRelationSurface(parts[0] ?? "") === relation) parts.shift();
+    const event = relatedEventTimingExpression(parts, relation);
+    if (!event || event.length !== parts.length) return false;
   }
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
