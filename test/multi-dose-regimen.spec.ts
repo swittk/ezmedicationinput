@@ -432,6 +432,19 @@ describe("heterogeneous multi-dose regimens", () => {
       ]);
       expect(item.meta.leftoverText).toBeUndefined();
     }
+    for (const view of [result.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(result.dosageDetails))),
+      JSON.parse(JSON.stringify(result.dosageDetails))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const members = course.stages.reduce<CanonicalAdministration[]>((all, stage) =>
+        all.concat(stage.administrations), []);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 1.5]);
+      for (const member of members)
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })
+        .split("ความดันโลหิตต่ำ")).toHaveLength(4);
+      expect(JSON.stringify(view)).toBe(before);
+    }
   });
 
   it("does not split ordinary coordination that lacks a new typed dose", () => {

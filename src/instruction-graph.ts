@@ -3661,8 +3661,11 @@ function realizeInstructionGraphInternal(
       // The guard represents the selected withholding decision, not extra
       // clinician wording supplied on an independently authored row.
       for (const binding of rowByAction?.get(actionIndex) ?? []) {
+        const wording = localizedValue(binding.instruction.i18n, locale);
+        // A complete source row can carry that same label in its own locale.
+        // Its identical copy adds no wording beyond the covered guard.
         if (!binding.stockWording && (!binding.completeRow ||
-            localizedValue(binding.instruction.i18n, locale)))
+            wording && wording !== binding.instruction.text))
           (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
       }
       coveredRanges?.push(sourceFrame.span);
