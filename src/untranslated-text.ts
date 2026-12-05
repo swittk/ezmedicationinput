@@ -151,14 +151,14 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     case "all": case "any":
       return condition.conditions.some(item => untranslatedCondition(item, locale, sourceLocale));
     case "measurement": {
-      if (!resolveSigLocalization(locale)) return true;
-      if (baseLanguageTag(locale) === "en") return false;
-      const name = condition.name.toLowerCase();
-      // The existing name owner returns its input when no label is registered.
-      // Compare the English owner too: a registered target-language label may
-      // already equal the supplied name (and abbreviations are shared).
-      return resolveCourseLanguage(locale).measurementName(name) === name &&
-        resolveCourseLanguage("en").measurementName(name) === name;
+      if (!resolveSigLocalization(locale) ||
+          !resolveCourseLanguage(locale).measurementName(condition.name.toLowerCase())?.trim()) return true;
+      const unit = condition.unit?.trim();
+      if (!unit) return false;
+      // The measurement realizer retains this exact unit; dose-label translations
+      // and aliases do not replace it. Only an unchanged registered symbol is neutral.
+      const coding = getStandardDoseUnitCoding(unit);
+      return coding?.system !== "http://unitsofmeasure.org" || coding.code !== unit;
     }
     case "state": {
       const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
@@ -172,6 +172,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
 function untranslatedGraphCondition(condition: CanonicalInstructionCondition, locale: string, sourceLocale?: string): boolean {
   if ("operator" in condition)
     return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
+  if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   return condition.measurement ? untranslatedCondition(condition.measurement, locale, sourceLocale) :
     untranslatedArgument(condition, locale, sourceLocale);
 }
@@ -329,12 +330,18 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
       !suppliedTranslation(target, course.provenance.data._renderedInstruction as FhirR6PrimitiveElement | undefined))
     return true;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
+  const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
+  let batchSourceCompatible: boolean | undefined;
   for (const stage of course.stages) {
     if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||
         untranslatedSafety(stage.safety, stage.provenance?.safety, target)) return true;
-    for (const administration of stage.administrations)
+    for (const administration of stage.administrations) {
       if (untranslatedAdministration(administration, target)) return true;
+      if (batchLeftover)
+        batchSourceCompatible = (batchSourceCompatible ?? true) &&
+          compatibleLocale(administration.syntax?.instructionGraph?.sourceLocale, target);
+    }
   }
-  if (!Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim()) return true;
-  return false;
+  // Every source owner must agree; absent and mixed source evidence remain unknown.
+  return Boolean(batchLeftover && !batchSourceCompatible);
 }

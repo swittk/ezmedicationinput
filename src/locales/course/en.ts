@@ -89,7 +89,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   ifLimitExceeded: (action) => "If the limit is exceeded: " + action,
   eventWindow: (start, end) => `between ${start.replace(/^(?:with |at |in the )/u, "")} and ${end.replace(/^(?:with |at |in the )/u, "")}`,
   weekdayName: (day) => ENGLISH_DAY_NAMES[day] ?? day,
-  measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
+  measurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"and"),
   timeUnit: (unit, value) => UNITS[unit]?.[value === 1 ? 0 : 1],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,

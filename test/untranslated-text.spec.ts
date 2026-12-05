@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
+  AdviceArgumentRole, AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
   toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
-import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput } from "../src";
+import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 const tablet = (): FhirDosage => ({
@@ -434,5 +434,91 @@ describe("hasUntranslatedText", () => {
       hasUntranslatedText(input, "th");
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+
+  describe("measurement and batch source wording", () => {
+    function measurement(name: string, unit?: string, i18n?: Record<string, string>,
+      sourceLocale?: string): FhirDosage {
+      const text = name + " > 38" + (unit ? " " + unit : "");
+      return { ...tablet(), extension: [buildInstructionGraphExtension({
+        sourceText: "Take 1 tablet if " + text, sourceLocale,
+        actions: parseInstructionActions("Take 1 tablet"), relations: [{
+          kind: AdviceRelation.If, toActionIndex: 0, text,
+          condition: { role: AdviceArgumentRole.Condition, text, normalized: text, i18n,
+            measurement: { kind: "measurement", name, operation: "gt", value: 38, unit, text } }
+        }]
+      })!] };
+    }
+
+    it("detects retained Thai measurement wording in native and fresh wire English output", () => {
+      const parsed = parseSig("รับประทาน 5 มล. ทุก 6 ชั่วโมง ถ้าไข้สูงกว่า 38 องศา ต่ออีก 2 วัน", { locale: "th" });
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("องศา");
+      for (const [label, input] of [
+        ["native", parsed], ["R5", fresh(toFhirR5Dosages(parsed.fhir))], ["R6", fresh(parsed.fhirNext)]
+      ] as const) {
+        expect(hasUntranslatedText(input, "en-US"), label).toBe(true);
+        // This clinical predicate has no retained graph source locale, including
+        // in the native result. A Thai parse option is not a wire language claim.
+        const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(administrations.some(a => a.syntax?.instructionGraph?.sourceLocale), label).toBe(false);
+        expect(hasUntranslatedText(input, "th-TH"), label).toBe(true);
+      }
+    });
+
+    it.each([
+      ["pulse", undefined, false],
+      ["ชีพจร", undefined, false],
+      ["sbp", undefined, false],
+      ["ชีพจร", "องศา", true],
+      ["ชีพจร", "มล.", true],
+      ["ชีพจร", "mL", false],
+      ["ชื่อเฉพาะ", undefined, true],
+      ["pulse", "custom scale", true]
+    ] as const)("checks measurement name=%s and retained unit=%s", (name, unit, expected) => {
+      const source = measurement(name, unit);
+      for (const input of wireInputs(source))
+        expect(hasUntranslatedText(input, "en")).toBe(expected);
+    });
+
+    it("honors a supplied translation of the complete graph measurement", () => {
+      const source = measurement("ชื่อเฉพาะ", "หน่วยเฉพาะ",
+        { en: "your clinic measurement exceeds the prescribed threshold" });
+      for (const input of wireInputs(source))
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+    });
+
+    it("keeps same-source measurement wording covered without guessing unknown source language", () => {
+      for (const input of wireInputs(measurement("ชื่อเฉพาะ", "หน่วยเฉพาะ", undefined, "th"))) {
+        expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+        expect(hasUntranslatedText(input, "en")).toBe(true);
+      }
+    });
+
+    it("uses the known source locale for actual native batch leftovers", () => {
+      const parsed = parseSig("1 teaspoon po q6h", { locale: "en", allowHouseholdVolumeUnits: false });
+      expect(parsed.meta.leftoverText).toContain("teaspoon");
+      expect(hasUntranslatedText(parsed, "en-US")).toBe(false);
+      expect(hasUntranslatedText(parsed, "th")).toBe(true);
+    });
+
+    it.each([
+      { locales: ["en", "en-US"], expected: false },
+      { locales: ["th"], expected: true },
+      { locales: [undefined], expected: true },
+      { locales: ["en", undefined], expected: true },
+      { locales: [] as Array<string | undefined>, expected: true }
+    ])("keeps batch leftover source ownership conservative for $locales", ({ locales, expected }) => {
+      const dosages = locales.map(sourceLocale => ({ ...tablet(), extension: [
+        buildInstructionGraphExtension({ sourceText: "Take 1 tablet", sourceLocale,
+          actions: parseInstructionActions("Take 1 tablet") })!
+      ] }));
+      const source: ParseBatchResult = {
+        input: "use the blue bottle", count: dosages.length, items: [], fhir: dosages,
+        fhirNext: { step: [{ component: dosages }] }, shortText: "", longText: "", warnings: [],
+        meta: { consumedTokens: [], leftoverText: "use the blue bottle", normalized: {},
+          canonical: { clauses: [], course: importCanonicalCourse(dosages) }, segments: [] }
+      };
+      expect(hasUntranslatedText(source, "en-US")).toBe(expected);
+    });
   });
 });

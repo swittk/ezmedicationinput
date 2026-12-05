@@ -206,7 +206,8 @@ export interface CourseLanguage {
   namedCycleTiming?(cycle: string, days: string, startDay?: number, maxTreatmentDays?: number): string;
   cycleDayOneDefinition?(event: string): string;
   weekdayName(day: string): string;
-  measurementName(name: string): string;
+  /** Registered observation wording; undefined leaves the source name to the realizer. */
+  measurementName(name: string): string | undefined;
   conditionFindingName?(fallback: string, translations?: Readonly<Record<string, string>>, label?: string): string;
   joinList(items: readonly string[]): string;
   timeUnit(unit: string, value: number | undefined): string | undefined;
