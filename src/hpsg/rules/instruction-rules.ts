@@ -1050,16 +1050,15 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
   if (preparedUseOwnsActivity(context, range.start, range.end) ||
       sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") return undefined;
-  if (followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
-    // A named occurrence of the preceding administration qualifies its next
-    // procedure. A different activity still qualifies that administration.
-    const priorActivity = precedingAction && activity?.coding
-      ? resolveMedicationInstructionConcept(precedingAction.predicate.lemma, context.options) : undefined;
-    const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
-      medicationInstructionConceptCodings(priorActivity).some(coding =>
-        coding.code === activity?.coding?.code && coding.system === activity?.coding?.system);
-    if (!precedingAdministration && !precedingAmount || administrationReference) return undefined;
-  }
+  // A named occurrence of the preceding administration qualifies its next
+  // procedure. A different activity still qualifies that administration.
+  const priorActivity = precedingAction && activity?.coding
+    ? resolveMedicationInstructionConcept(precedingAction.predicate.lemma, context.options) : undefined;
+  const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
+    medicationInstructionConceptCodings(priorActivity).some(coding =>
+      coding.code === activity?.coding?.code && coding.system === activity?.coding?.system);
+  if (followingProcedureOwnsTemporalAdjunct(context, range.start, range.end, administrationReference) &&
+      (!precedingAdministration && !precedingAmount || administrationReference)) return undefined;
   return lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.activityTiming.registeredNoun",

@@ -1859,21 +1859,25 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   const definition = resolveMedicationInstructionConcept(qualifier.head, options);
   const referent = definition?.role === AdviceArgumentRole.Object ||
     definition?.role === AdviceArgumentRole.Site && definition.administrationSiteReference;
-  if (!referent || !definition || object.conceptId && definition.code !== object.conceptId) return object;
+  // The declared Site valence can select a registered anatomical head under
+  // this same determiner. A complete configured nominal keeps its selection.
+  const site = !definition && c.definition.argumentParser === "site-relation" && unresolvedObjectArgument(object)
+    ? codingFromSite(qualifier.head, options) : undefined;
+  if ((!referent || !definition) && !site || definition && object.conceptId && definition.code !== object.conceptId) return object;
 
   const headLength = qualifier.incorporatedHeadLength;
   const bounds = semanticArgumentBounds(parts, start, end);
   const from = headLength ? parts[argumentStart - 1].sourceEnd - headLength : parts[bounds.start].sourceStart;
   const to = parts[bounds.endExclusive - 1].sourceEnd;
   const text = input.slice(from, to);
-  const selected = object.conceptId ? object : argumentFromConceptDefinition(definition, text);
+  const selected = site ? { ...site, text } : object.conceptId ? object : argumentFromConceptDefinition(definition!, text);
   // A complete caller nominal already owns its labels, even when it uses
   // the same concept code as the stock head. Default definitions have stable
   // identity; resolving the whole surface distinguishes that supplied nominal
   // from a head-only entry that still needs determiner composition.
   const complete = object.conceptId && options?.instructionConceptMap
     ? resolveMedicationInstructionConcept(text, options) : undefined;
-  const suppliedNominal = complete?.role === definition.role &&
+  const suppliedNominal = definition && complete?.role === definition.role &&
     complete.code === object.conceptId && complete !== getMedicationInstructionConcept(complete.code);
   if (!suppliedNominal) {
     const localized = composeLocalizedRecords([selected.i18n], ([head], target) =>
@@ -3034,7 +3038,11 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const localTarget = argumentFromParts(
       parts, argumentStart, relIndex, input, AdviceArgumentRole.Site, options);
     if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
-    else pushArgument(args, argumentFromParts(parts, argumentStart, relIndex, input, undefined, options));
+    else {
+      const nominal = argumentFromParts(parts, argumentStart, relIndex, input, undefined, options);
+      pushArgument(args, nominal && unresolvedObjectArgument(nominal)
+        ? selectDeterminedAdviceObject(c, nominal, argumentStart, relIndex) : nominal);
+    }
   }
   // An explicit duration complement has its own typed bound,
   // separate from the material used for rinsing. Reuse the same source-backed duration
@@ -3066,8 +3074,9 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const durationStart = c.duration?.span
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
     const nominalEnd = durationStart === undefined ? semanticEnd : Math.min(semanticEnd, durationStart);
-    pushArgument(args, argumentFromParts(
-      parts, argumentStart, nominalEnd, input, preferredRinseRole(relation), options));
+    const nominal = argumentFromParts(parts, argumentStart, nominalEnd, input, preferredRinseRole(relation), options);
+    pushArgument(args, nominal && unresolvedObjectArgument(nominal)
+      ? selectDeterminedAdviceObject(c, nominal, argumentStart, nominalEnd) : nominal);
   }
   // A material or time complement does not consume the selected elapsed duration.
   if (!elapsed) pushArgument(args, c.duration);

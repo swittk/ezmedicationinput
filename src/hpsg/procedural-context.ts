@@ -714,14 +714,19 @@ export function preparedUseOwnsActivity(
 export function followingProcedureOwnsTemporalAdjunct(
   context: HpsgClauseContext,
   start: number,
-  end: number
+  end: number,
+  referencesAdministration = false
 ): boolean {
   const frames = getProceduralFrames(context);
   if (frames.some(frame => frame.span.start <= start && end <= frame.span.end)) return false;
   const following = frames.find(frame => frame.span.start >= end &&
     /^[\s,:]*$/u.test(context.state.input.slice(end, frame.span.start)));
-  return Boolean(following &&
-    sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure");
+  if (!following) return false;
+  // A selected reference to the preceding administration licenses its undosed
+  // procedural consequent even when that verb can otherwise be a dose head.
+  if (referencesAdministration && !frameHasQuantifiedAmount(following) &&
+      frameActionDefinition(following, context.options)?.procedural) return true;
+  return sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure";
 }
 
 /** A later unquantified meal directive describes the existing fixed doses.

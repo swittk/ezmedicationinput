@@ -1827,7 +1827,26 @@ export function buildInstructionGraph(
   // than asking each locale or imported view to recognize those words again.
   let source: string | undefined;
   let connectors: TextRange[] | undefined;
+  let relationRows: Set<CanonicalAdditionalInstructionExpr> | undefined;
   for (const instruction of clause.additionalInstructions ?? []) {
+    // A bare lexical qualifier can repeat the graph's selected external
+    // relation. Reconcile its exact occurrence before native/wire projection;
+    // coded, translated, framed and independently evidenced rows keep authority.
+    if (!instruction.coding && !instruction.i18n && !instruction.frames?.length &&
+        !instruction.evidence?.length && !instruction.unresolvedMaximum) {
+      const relation = graph.relations?.find(item => item.fromActionIndex === undefined &&
+        graph.actions[item.toActionIndex] && item.span && item.text === instruction.text);
+      const range = relation?.span && instructionSourceRange(graph, instruction.text, source ??= input.toLocaleLowerCase("en"));
+      if (range && range.start === relation!.span!.start && range.end === relation!.span!.end &&
+          clause.evidence.some(item => item.lexicalCategory === "instruction" && item.spans.some(span => {
+            if (input.slice(span.start, span.end) !== span.text) return false;
+            const selected = trimOpaqueSpan(input, span.start, span.end);
+            return selected?.start === range.start && selected.end === range.end && selected.text === instruction.text;
+          }))) {
+        (relationRows ??= new Set()).add(instruction);
+        continue;
+      }
+    }
     if (instruction.coding?.code || !instruction.frames || instruction.frames.length < 2 ||
         instructionHasCompleteFrameEvidence(instruction)) continue;
     const indices = instruction.frames.map(frame =>
@@ -1845,6 +1864,10 @@ export function buildInstructionGraph(
         trimOpaqueSpan(input, part.start, part.end, connectors ??= selectedConnectorRanges(input, clause.evidence)))) continue;
     instruction.evidence = [{ rule: "instruction-graph.selected-source", lexicalCategory: "instruction",
       spans: instruction.frames.map(frame => ({ ...frame.span, text: frame.sourceText })) }];
+  }
+  if (relationRows) {
+    const remaining = clause.additionalInstructions!.filter(instruction => !relationRows!.has(instruction));
+    clause.additionalInstructions = remaining.length ? remaining : undefined;
   }
   // Selected advice already owns its complete typed action occurrence. A
   // separate patient-text projection is still needed for an unowned action

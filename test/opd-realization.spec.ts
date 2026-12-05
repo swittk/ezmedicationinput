@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, nextDueDoses, parseSig as parseCompleteSig, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
+import { calculateTotalUnits, formatSig, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, importCanonicalCourse, nextDueDoses, parseSig as parseCompleteSig, toFhirR5Dosages, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
 import type { FhirDosage, FhirR6DosageInstruction } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
@@ -734,6 +734,51 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(formatSig(parsed.fhir, "long", { locale: "th" }).match(/หลังทา/gu)).toHaveLength(1);
   });
 
+
+  it.each([
+    "Apply 1 g between the toes in the morning and evening for 3 days. After applying, wash your hands.",
+    "ทา 1 กรัม ระหว่างร่องนิ้ว เช้าและเย็น นาน 3 วัน หลังทาให้ล้างมือ"
+  ])("keeps post-application handwashing on the procedural consequent: %s", source => {
+    const parsed = parseCompleteSig(source), saved = JSON.stringify(parsed);
+    const query = {
+      orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8,
+      eventClock: { MORN: "08:00", EVE: "18:00" }
+    };
+    const expectedDue = ["2026-01-05", "2026-01-06", "2026-01-07"]
+      .flatMap(day => ["08:00", "18:00"].map(clock => day + "T" + clock + ":00+00:00"));
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "g" } }]);
+      expect(members[0].route?.coding?.[0]?.code).toBe("6064005");
+      expect.soft(members[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+      const graph = members[0].syntax?.instructionGraph;
+      const wash = graph?.actions.find(action => action.predicate.lemma === "wash");
+      expect(wash).toBeDefined();
+      expect.soft(wash?.args).toContainEqual(expect.objectContaining({
+        role: "site", coding: expect.objectContaining({ code: "85562004" })
+      }));
+      expect.soft(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: "after", toActionIndex: wash?.sequenceIndex
+      }));
+      expect(nextDueDoses(input, query)).toEqual(expectedDue);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "g", quantityKind: "scheduled" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/after (?:application|applying)/giu)).toHaveLength(1);
+      expect.soft(th.match(/หลัง(?:การ)?ทา/gu)).toHaveLength(1);
+      expect.soft(th).toContain("ล้าง");
+      expect.soft(th).toContain("มือ");
+      expect.soft(th).not.toContain("รับประทาน");
+      expect.soft(th).not.toContain("wash your hands");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
 
   it.each(["sl", "sublingual"])("keeps explicit sublingual route outside procedural object: %s", (routeSurface) => {
     const parsed = parseSig(`dissolve 1 tab ${routeSurface} prn chest pain`);
