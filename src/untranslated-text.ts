@@ -1,5 +1,5 @@
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
-import { importCanonicalCourse } from "./adapters/canonical-course";
+import { importCanonicalCourse, unchangedR6SourceDisplay } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
@@ -15,10 +15,11 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
-import { FHIR_GTS_TIMING_CODES, isCompactIntervalTimingCode } from "./timing-summary";
+import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
+import { relationHasGrammarFeature } from "./relation-terminology";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition
+  FhirCoding, FhirR6DosageInstructionInput, FhirR6PrimitiveElement, MedicationCondition
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -192,8 +193,13 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
   if (untranslatedWording(boundary.contextCode, locale)) return true;
+  const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
+  const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
+    boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
+  if (!contextSuppliesLabel && untranslatedWording({ text: reference?.display, _text: reference?._display }, locale))
+    return true;
   return Boolean(boundary.description?.trim() && boundary.description !== boundary.contextCode?.text &&
-    !suppliedTranslation(locale, boundary.provenance?._description as FhirR6PrimitiveElement | undefined));
+    !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined));
 }
 
 function untranslatedExpression(expression: CanonicalExpression | undefined, locale: string): boolean {
@@ -275,17 +281,25 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
+      if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
+          untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;
       if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale)) return true;
     }
   }
 
   const timing = a.schedule?.code as Wording | undefined;
-  if (timing?.text?.trim()) {
-    const coding = timing.coding?.[0];
-    const stock = coding?.system === "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" &&
-      coding.code && (FHIR_GTS_TIMING_CODES.has(coding.code) || isCompactIntervalTimingCode(coding.code)) &&
-      (timing.text === coding.code || timing.text === coding.display);
-    if (!stock && untranslatedWording(timing, locale, "concept", undefined, sourceLocale)) return true;
+  if (timing) {
+    const coding = (preferredPreviewTimingCoding({ code: timing }) ??
+      timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
+    const stock = coding && isPreviewTimingCoding(coding) &&
+      (!timing.text?.trim() || timing.text === coding.code || timing.text === coding.display);
+    if (!stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
+        locale, "concept", undefined, sourceLocale)) return true;
+  }
+  for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
+    const activity = placement.activity;
+    if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
+        locale, "concept", activity.i18n, sourceLocale)) return true;
   }
   for (const amount of a.amounts ?? [])
     if (untranslatedWording(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
@@ -308,6 +322,12 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
 export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
   const target = normalizeLocaleTag(locale) ?? "";
   const course: CanonicalCourse = importCanonicalCourse(dosage);
+  // The adapter already distinguishes an independently authored source-only
+  // header from narrative accompanying structured administrations.
+  if (course.instruction?.trim() && course.provenance?.format === "r6" &&
+      unchangedR6SourceDisplay(course.provenance.data as FhirR6DosageInstructionInput) &&
+      !suppliedTranslation(target, course.provenance.data._renderedInstruction as FhirR6PrimitiveElement | undefined))
+    return true;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   for (const stage of course.stages) {
     if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||

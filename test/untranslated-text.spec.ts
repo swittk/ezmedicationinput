@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, parseSig,
+  AdviceRelation, combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, parseSig,
   toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { parseInstructionActions } from "../src/instruction-action-parser";
+import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
 import type { FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
@@ -115,6 +118,80 @@ describe("hasUntranslatedText", () => {
     const r6: FhirR6DosageInstruction = { renderedInstruction: "untranslated generated narrative",
       step: [{ component: [{ ...tablet(), text: "another generated summary" }] }] };
     for (const input of [r5, [r5], r6]) expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks an independently authored source-only R6 instruction", () => {
+    const source: FhirR6DosageInstruction = { renderedInstruction: "Use the blue bottle" };
+    for (const input of [source, fromFhir(source)]) expect(hasUntranslatedText(input, "th")).toBe(true);
+    source._renderedInstruction = withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า");
+    for (const input of [source, fromFhir(source)]) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source._renderedInstruction = withPrimitiveLanguage(undefined, "en");
+    expect(hasUntranslatedText(source, "en-US")).toBe(false);
+    expect(hasUntranslatedText(source, "th")).toBe(true);
+  });
+
+  it("checks the selected boundary reference display without requiring identifier translations", () => {
+    const reference = { reference: "Appointment/next-infusion", display: "Your next infusion appointment" };
+    const source: FhirR6DosageInstruction = { step: [{ start: { contextReference: reference },
+      component: [tablet()] }] };
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(reference, { _display: withPrimitiveTranslation(undefined, "th", "นัดให้ยาครั้งถัดไปของคุณ") });
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source.step![0].start = { contextReference: { reference: "Appointment/next-infusion",
+      identifier: { system: "urn:clinic:appointments", value: "next-infusion" } } };
+    expect(hasUntranslatedText(source, "th")).toBe(false);
+  });
+
+  it("reads a boundary description translation from its retained text companion", () => {
+    const boundary = { text: "At your next appointment" };
+    const source: FhirR6DosageInstruction = { step: [{ start: boundary, component: [tablet()] }] };
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(boundary, { _text: withPrimitiveTranslation(undefined, "th", "เมื่อถึงนัดครั้งถัดไปของคุณ") });
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it("checks fallback conditional wording and honors its source or covering patient translation", () => {
+    const text = "Take 1 tablet if your clinician tells you to restart";
+    const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en",
+      actions: parseInstructionActions("Take 1 tablet"), relations: [{
+        kind: AdviceRelation.If, toActionIndex: 0, text: "if your clinician tells you to restart"
+      }] })!;
+    const source: FhirDosage = { ...tablet(), extension: [graph] };
+    for (const input of wireInputs(source)) {
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "en-US")).toBe(false);
+    }
+    source.patientInstruction = text;
+    source._patientInstruction = withPrimitiveTranslation(undefined, "th", "รับประทาน 1 เม็ดเมื่อแพทย์สั่งให้เริ่มยาใหม่");
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks the activity label retained by a structured timing extension", () => {
+    const activity = { text: "your weekly balance class" };
+    const source: FhirDosage = { ...tablet(), timing: { repeat: {
+      ...tablet().timing!.repeat, extension: [{ url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL,
+        extension: [{ url: "relation", valueCode: "before" },
+          { url: "activity", valueCodeableConcept: activity }] }]
+    } } };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(activity, { _text: withPrimitiveTranslation(undefined, "th", "ชั้นฝึกการทรงตัวประจำสัปดาห์ของคุณ") });
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it.each([true, false])("checks a selected local timing display with code=%s", coded => {
+    const coding = { ...(coded ? { system: "urn:clinic:timing", code: "post-dialysis" } : {}),
+      display: "After dialysis" };
+    const source: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] } } };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(coding, { _display: withPrimitiveTranslation(undefined, "th", "หลังฟอกไต") });
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source.timing!.code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+      code: "BID", display: "Twice daily" }] };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
   });
 
   it("checks genuine patient instructions and their primitive translations", () => {
