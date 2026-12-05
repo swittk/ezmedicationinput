@@ -331,7 +331,7 @@
       "role": "time",
       "display": "the same time",
       "i18n": { "th": "เวลาเดิม" },
-      "aliases": ["same time", "the same time", "เวลาเดิม"]
+      "aliases": ["same time", "the same time", "at same time", "at the same time", "เวลาเดิม"]
     },
     {
       "code": "each-dose",
