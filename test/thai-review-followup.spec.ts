@@ -5,7 +5,7 @@ import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { getPrimitiveTranslation, buildTranslationPrimitiveElement } from "../src/fhir-translations";
 import { type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
-import { formatSig } from "../src/index";
+import { formatSig, nextDueDosesDetailed, calculateTotalUnits } from "../src/index";
 import { getPrimitiveTranslations } from "../src/fhir-translations";
 import { parseSig } from "./helpers/r5-parser";
 import { FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirDosage } from "../src/types";
@@ -1747,4 +1747,116 @@ describe("Configured complete area nominal precedence", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+});
+
+describe("Distal Site with selected postposed Immediate", () => {
+  const fixtures = [
+  {
+    "name": "until-cover-thai",
+    "source": "ทายา 1 กรัม ที่เข่าซ้าย เวลา 08:00 นาน 3 วัน ห้ามปิดคลุมบริเวณนั้นจนกว่าเจลจะแห้ง",
+    "until": true,
+    "bare": false
+  },
+  {
+    "name": "until-cover-thai-postposed-bare",
+    "source": "ทายา 1 กรัม ที่เข่าซ้าย เวลา 08:00 นาน 3 วัน ห้ามปิดคลุมบริเวณทันที",
+    "until": false,
+    "bare": true
+  },
+  {
+    "name": "en-distal-postposed",
+    "source": "Apply 1 g to the left knee at 08:00 for 3 days. Do not cover that area immediately.",
+    "until": false,
+    "bare": false
+  },
+  {
+    "name": "en-distal-preposed",
+    "source": "Apply 1 g to the left knee at 08:00 for 3 days. Do not immediately cover that area.",
+    "until": false,
+    "bare": false
+  },
+  {
+    "name": "en-distal-until",
+    "source": "Apply 1 g to the left knee at 08:00 for 3 days. Do not cover that area until the gel dries.",
+    "until": true,
+    "bare": false
+  },
+  {
+    "name": "until-cover-thai-postposed",
+    "source": "ทายา 1 กรัม ที่เข่าซ้าย เวลา 08:00 นาน 3 วัน ห้ามปิดคลุมบริเวณนั้นทันที",
+    "until": false,
+    "bare": false
+  }
+];
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 40 };
+  it.each(fixtures)("retains the known nominal and modifier: $name", ({ source, until, bare }) => {
+    const parsed = parsePublicSig(source), parsedBefore = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const member = members[0], graph = member.syntax!.instructionGraph!;
+      const cover = graph.actions.find(action => action.predicate.lemma === "cover")!;
+      expect.soft(members).toHaveLength(1);
+      expect.soft(cover.polarity).toBe("negate");
+      const site = cover.args.find(argument => argument.role === AdviceArgumentRole.Site);
+      expect.soft(site?.conceptId).toBe("area");
+      if (!bare) expect.soft(site?.i18n).toMatchObject({ en: "that area", th: "บริเวณนั้น" });
+      const siteText = source.startsWith("Apply") ? "that area" : bare ? "บริเวณ" : "บริเวณนั้น";
+      expect.soft(site?.text).toBe(siteText);
+      if (!bare) expect.soft(site?.span && graph.sourceText.slice(site.span.start, site.span.end)).toBe(siteText);
+      const time = cover.args.find(argument => argument.role === AdviceArgumentRole.Time);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (until) {
+        const endpoint = source.startsWith("Apply") ? "the gel dries" : "เจลจะแห้ง";
+        expect.soft(time).toBeUndefined();
+        expect.soft(cover.args.find(argument => argument.role === AdviceArgumentRole.Result))
+          .toMatchObject({ text: endpoint, relation: AdviceRelation.Until });
+        expect.soft(en).toContain("Do not cover that area until " + endpoint);
+        expect.soft(th).toContain("ห้ามปิดคลุมบริเวณนั้นจนกว่า" + endpoint);
+      } else {
+        expect.soft(time).toMatchObject({ conceptId: "immediacy", coding: { code: "88694003" } });
+        expect.soft(time?.span && graph.sourceText.slice(time.span.start, time.span.end))
+          .toBe(source.startsWith("Apply") ? "immediately" : "ทันที");
+        expect.soft(en).toMatch(bare ? /Do not cover the area immediately\.?$/u
+          : /Do not (?:cover that area immediately|immediately cover that area)\.?$/u);
+        expect.soft(th).toContain(bare ? "ห้ามปิดคลุมบริเวณทันที" : "ห้ามปิดคลุมบริเวณนั้นทันที");
+      }
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect.soft(member.target?.coding?.[0].code).toBe("82169009");
+      expect.soft(member.route?.coding?.[0].code).toBe("6064005");
+      expect.soft(member.schedule?.recurrence).toMatchObject({ courseLength: { value: 3 }, clocks: ["08:00:00"] });
+      expect.soft(JSON.stringify(member.schedule)).not.toContain("IMD");
+      expect.soft(nextDueDosesDetailed(input, query).map(d => [d.time, d.administration.amounts?.[0].quantity.value]))
+        .toEqual([5, 6, 7].map(day => ["2026-01-0" + day + "T08:00:00+00:00", 1]));
+      expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "g" });
+      expect.soft(formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
+        .toBe("1 g TOP to the left knee 08:00 x3d");
+      expect.soft(formatSig(input, "short", { locale: "th", realizationMode: "normalized" }))
+        .toBe("1 g TOP บริเวณเข่าซ้าย 08:00 x3d");
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+
+  it.each(fixtures.filter(fixture => ["en-distal-postposed", "until-cover-thai-postposed"].includes(fixture.name)))(
+    "preserves a complete configured nominal before splitting Time: $name", ({ source }) => {
+      const nominal = source.startsWith("Apply") ? "that area immediately" : "บริเวณนั้นทันที";
+      const parsed = parsePublicSig(source, { instructionConceptMap: {
+        [nominal]: { code: "area", role: AdviceArgumentRole.Site, display: "the configured site",
+          i18n: { en: "the configured site", th: "บริเวณที่กำหนด" } }
+      } });
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input);
+        const cover = course.stages[0].administrations[0].syntax!.instructionGraph!.actions
+          .find(action => action.predicate.lemma === "cover")!;
+        expect(cover.args.find(argument => argument.role === AdviceArgumentRole.Site))
+          .toMatchObject({ text: nominal, conceptId: "area", i18n: { en: "the configured site", th: "บริเวณที่กำหนด" } });
+        expect(cover.args.some(argument => argument.conceptId === "immediacy")).toBe(false);
+        expect(course.instruction).toBe(source);
+      }
+    });
 });

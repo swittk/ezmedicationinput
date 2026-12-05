@@ -2222,7 +2222,9 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       // Otherwise the same lexical Time can follow a complete known object.
       if (!object?.conceptId && !object?.coding && !object?.components &&
           immediateStart > bounds.start && EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate) {
-        const nominal = argumentFromParts(parts, bounds.start, immediateStart, input, AdviceArgumentRole.Object, options);
+        let nominal = argumentFromParts(parts, bounds.start, immediateStart, input, AdviceArgumentRole.Object, options);
+        if (nominal?.role === AdviceArgumentRole.Object && !nominal.conceptId)
+          nominal = selectDeterminedAdviceObject(c, nominal, bounds.start, immediateStart);
         const time = nominal && (nominal.conceptId || nominal.coding)
           ? timeArgumentFromParts(parts, immediateStart, bounds.endExclusive, input, true, options, true) : undefined;
         if (time) {
