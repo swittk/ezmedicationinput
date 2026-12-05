@@ -1226,7 +1226,8 @@ describe("Thai selected action directive ownership", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))];
     for (const input of inputs) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members: CanonicalCourse["stages"][number]["administrations"] = [];
+      for (const stage of course.stages) members.push(...stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0], clause = member.syntax;
       const graph = clause?.instructionGraph, actions = graph?.actions ?? [];
