@@ -1157,19 +1157,21 @@ export function parseClockAt<T extends LexToken>(
   if (start >= limit) return undefined;
   const token = tokens[start];
   let clock = parseClockToken(token, start + 1 < limit ? tokens[start + 1] : undefined);
-  // A registered clock unit can license a whole-hour numeric daughter. The
-  // number alone remains ambiguous and contributes no clock without that unit.
-  const wholeHour = !clock && token?.kind === LexKind.Number && /^\p{Nd}{1,2}$/u.test(normalizeTokenLower(token)) &&
-    token.value !== undefined && Number.isInteger(token.value) && token.value >= 0 && token.value <= 23
-    ? token.value : undefined;
-  if (!clock && wholeHour === undefined) return undefined;
+  // A number needs a complete registered clock unit before its whole-hour
+  // spelling and value matter. Ordinary dose numbers keep the cheap miss.
+  if (!clock && token?.kind !== LexKind.Number) return undefined;
   const cursor = start + (clock?.tokens.length ?? 1);
   for (const suffix of source.clockSuffixSequences) {
     if (cursor + suffix.length > limit || !suffix.every((part, index) =>
       !consumed?.has(tokens[cursor + index].index) &&
       (tokens[cursor + index].original.toLowerCase() === part ||
        normalizeTokenLower(tokens[cursor + index]) === part))) continue;
-    if (!clock) clock = { value: `${pad2(wholeHour!)}:00:00`, tokens: [token] };
+    if (!clock) {
+      const wholeHour = token.value;
+      if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
+          !/^\p{Nd}{1,2}$/u.test(normalizeTokenLower(token))) return undefined;
+      clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token] };
+    }
     for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
     break;
   }
