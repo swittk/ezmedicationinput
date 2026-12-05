@@ -2682,7 +2682,7 @@ describe("condition and successor timing ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily at 8:00 am for 2 days only if it is a dialysis day. Call the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. ติดต่อคลินิก.");
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. โทรติดต่อคลินิก.");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -2797,7 +2797,7 @@ describe("condition and successor timing ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
         evaluateCondition: () => false }).totalUnits).toBe(0);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
+        .toBe("โทรติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic if SBP > 160. Take 1 tablet orally every 6 hours for 2 days maximum 2 doses per day only if SBP > 160.");
       expect(input).toEqual(saved);
@@ -2807,8 +2807,8 @@ describe("condition and successor timing ownership", () => {
   });
 
   it.each([
-    ["Call the clinic if dizzy.", "ติดต่อคลินิกถ้าเวียนศีรษะ."],
-    ["Call the clinic if อาการ persists.", "ติดต่อคลินิก if อาการ persists."]
+    ["Call the clinic if dizzy.", "โทรติดต่อคลินิกถ้าเวียนศีรษะ."],
+    ["Call the clinic if อาการ persists.", "โทรติดต่อคลินิก if อาการ persists."]
   ])("preserves the realized condition boundary beside opaque fallback words: %s", (source, expected) => {
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),

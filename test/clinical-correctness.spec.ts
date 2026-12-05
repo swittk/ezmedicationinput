@@ -9761,7 +9761,7 @@ describe("single-source withholding on partitioned timing", () => {
           ? "at bedtime on monday and wednesday unless pulse < 60"
           : "ก่อนนอน ในวันจันทร์ และ วันพุธ เว้นแต่ ชีพจร < 60");
         if (sharedCondition) expect(preview).toContain(locale === "en"
-          ? "if pulse < 60, call the clinic" : "ถ้าชีพจร < 60 ให้ติดต่อคลินิก");
+          ? "if pulse < 60, call the clinic" : "ถ้าชีพจร < 60 ให้โทรติดต่อคลินิก");
         if (call) expect(preview.split(clinic)).toHaveLength(2);
         if (locale === "th") expect(preview).not.toMatch(/pulse|call the clinic/iu);
         if (opaque) expect(preview.split("follow clinic protocol")).toHaveLength(2);
