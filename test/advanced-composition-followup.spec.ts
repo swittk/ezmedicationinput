@@ -1255,6 +1255,14 @@ describe("Thai whole-medication manner, polarity and referent identity", () => {
     ["ห้ามเคี้ยวยาเม็ด", false]
   ])("preserves composed clinical meaning and conditional SNOMED: %s", (text, codeExpected) => {
     const parsed = parseSig(text, { locale: "th" });
+    const actions = parsed.meta.canonical.clauses[0].instructionGraph?.actions ?? [];
+    const swallow = actions.find(action => action.predicate.lemma === "swallow");
+    if (swallow) expect(swallow.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "manner", conceptId: "whole" })
+    ]));
+    expect(actions.filter(action => action.predicate.lemma === "chew").every(action =>
+      action.polarity === "negate")).toBe(true);
+    expect(actions.some(action => action.predicate.lemma === "avoid")).toBe(false);
     const values = parsed.fhir.additionalInstruction?.flatMap((instruction) =>
       instruction.coding?.map((coding) => coding.code ?? "") ?? []) ?? [];
     expect(values.includes("418693002")).toBe(codeExpected);

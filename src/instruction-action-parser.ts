@@ -3784,7 +3784,9 @@ function prefixedActionAt(
   // to that action, including across coordination. Retain the selected typed
   // daughter so its meaning and source survive the same frame/wire owners.
   const modifier = preposedActionModifierAt(parts, index, options);
-  if (modifier) {
+  // A following directive head keeps its own polarity and complement. It
+  // cannot absorb a preceding action's postposed Manner as a bare procedure.
+  if (modifier && !NEGATIVE_ACTION_DIRECTIVE_LEADS.has(key(parts[index + 1]))) {
     const match = actionMatchAt(parts, index + 1, options);
     if (match?.definition.procedural && !actionMatchAt(parts, index, options)) return {
       actionIndex: index + 1, match,
