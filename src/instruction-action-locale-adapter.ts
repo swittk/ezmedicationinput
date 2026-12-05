@@ -169,7 +169,12 @@ export function localizedTemporalInstruction(
   const selectedWording = localizedValue(instruction.i18n, locale);
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
-  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) return selectedWording;
+  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
+    // An already governed head is complete wording only when the source has
+    // no further qualification; keep its governor without realizing it twice.
+    return instruction.text && isRegisteredTemporalInstructionText(selectedWording, concept) &&
+      !isRegisteredTemporalInstructionText(instruction.text, concept) ? instruction.text : selectedWording;
+  }
   if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept)) return instruction.text;
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);

@@ -2302,7 +2302,7 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (tailStart < segmentEnd) {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
-      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options) : undefined;
+      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
     if (times) for (const time of times) pushArgument(args, time);
     else if (relation === AdviceRelation.Until) {
       const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);

@@ -2447,7 +2447,7 @@ describe("selected optional action meaning", () => {
 
   it.each([
     { name: "governed bedtime", text: "at bedtime", code: "21029003", system: "http://snomed.info/sct",
-      en: "at bedtime", th: "ก่อนนอน" },
+      translation: "at bedtime", en: "at bedtime", th: "ก่อนนอน" },
     { name: "bare bedtime", text: "bedtime", code: "21029003", system: "http://snomed.info/sct",
       en: "at bedtime", th: "ก่อนนอน" },
     { name: "Thai governed bedtime", text: "ก่อนนอน", code: "21029003", system: "http://snomed.info/sct",
@@ -2468,14 +2468,23 @@ describe("selected optional action meaning", () => {
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
     { name: "authored qualifier", text: "at the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
-      en: "at the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" }
+      en: "at the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
+    { name: "supplied governed head label", text: "At the usual time on non-dialysis days", code: "usual-regimen-time",
+      system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, translation: "At the usual time",
+      en: "At the usual time on non-dialysis days", th: "At the usual time on non-dialysis days" }
   ])("retains the complete coded Time instruction: $name", fixture => {
     const coding = { system: fixture.system, code: fixture.code };
     const rows: FhirDosage[] = [{
       route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] },
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
-      additionalInstruction: [{ text: fixture.text, coding: [coding] }]
+      additionalInstruction: [{ text: fixture.text, coding: [coding],
+        ...("translation" in fixture ? { _text: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+            { url: "lang", valueCode: "en" }, { url: "content", valueString: fixture.translation }
+          ]
+        }] } } : {})
+      }]
     }];
     const original = JSON.stringify(rows), native = importCanonicalCourse(structuredClone(rows));
     const projected = projectCanonicalCourse(native);
@@ -2488,11 +2497,44 @@ describe("selected optional action meaning", () => {
       expect(exported.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(exported.additionalInstruction).toContainEqual(expect.objectContaining({ text: fixture.text,
         coding: expect.arrayContaining([expect.objectContaining(coding)]) }));
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(fixture.en);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain(fixture.en);
+      if (fixture.name === "governed bedtime") expect(en).toBe("Take 1 tablet orally once daily at bedtime.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.th);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(rows)).toBe(original);
+  });
+
+  it.each([
+    { tail: "breakfast cereal", role: AdviceArgumentRole.Material },
+    { tail: "breakfast", role: AdviceArgumentRole.Time }
+  ])("requires a complete temporal daughter before classifying the Sprinkle tail: $tail", fixture => {
+    const source = "Sprinkle the granules with " + fixture.tail;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("sprinkle");
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: fixture.role, text: fixture.tail }));
+      if (fixture.role === AdviceArgumentRole.Material) {
+        expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Time)).toBe(false);
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("breakfast cereal");
+        }
+      } else {
+        expect(actions[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With
+        }));
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with breakfast");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("retains advice annotations and the code-only template beside an uncoded selected frame", () => {

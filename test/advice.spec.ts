@@ -729,6 +729,32 @@ describe("selected advice evidence and supporting occurrences", () => {
     }
   });
 
+  it("binds repeated registered medication references to the same explicit material", () => {
+    const source = "Swallow the capsule whole. Do not chew it. Do not crush it.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["swallow", "chew", "crush"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "medication-capsule" }));
+      for (const action of actions.slice(1)) {
+        expect(action.polarity).toBe(AdvicePolarity.Negate);
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Object, text: "it", i18n: { en: "it", th: "ยานี้" }
+        }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swallow capsule whole. Do not chew it. Do not crush it.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลืนยาแคปซูลทั้งแคปซูล. ห้ามเคี้ยวยานี้. ห้ามบดยานี้.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it("selects the first complete shared-material witness when two valid pairs exist", () => {
     const source = "Swallow the tablet whole. Do not chew the tablet. Swallow the capsule whole. Do not chew the capsule.";
     const actions = parseInstructionActions(source);

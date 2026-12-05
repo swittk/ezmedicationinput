@@ -958,8 +958,8 @@ function framesShareMaterialReferent(
         frame.span.start < explicitFrame.span.end ||
         frame.span.end > impliedFrame.span.start) return false;
     const other = materialReferent(frame);
-    return Boolean(other && (other.role === AdviceArgumentRole.Site ||
-      referentIdentity(other) !== key));
+    return Boolean(other && !registeredMedicationMaterialReference(other) &&
+      (other.role === AdviceArgumentRole.Site || referentIdentity(other) !== key));
   });
 }
 
