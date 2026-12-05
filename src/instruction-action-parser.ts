@@ -5214,8 +5214,19 @@ export function parseInstructionActionProgram(
         end = index;
         break;
       }
-      const nextPrefixed = prefixedActionAt(parts, index, options, false,
+      let nextPrefixed = prefixedActionAt(parts, index, options, false,
         key(parts[index - 1]) === "," && (negative || scopedWithout || activeWithout || localWithoutGovernor));
+      if (nextPrefixed?.preposedModifier?.index === index &&
+          nextPrefixed.preposedModifier.argument.conceptId === "immediacy" && index > argumentStart) {
+        // A complete local medication referent already licenses its postposed
+        // Time. A bare following procedure cannot take that selected daughter;
+        // an overt directive/connector still starts its own frame.
+        const nominalSource = sourceFor(parts, argumentStart, index, sourceText).trim();
+        const nominal = resolveMedicationInstructionConcept(nominalSource, options) ??
+          resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options);
+        if (nominal?.role === AdviceArgumentRole.Object && nominal.localInstructionObject)
+          nextPrefixed = undefined;
+      }
       if (nextPrefixed && !actionCandidateBelongsToCurrentFrame(parts, nextPrefixed.actionIndex,
           argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
