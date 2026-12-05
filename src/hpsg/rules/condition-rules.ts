@@ -929,6 +929,13 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       const days = weekdayAt(members[0].index, members[members.length - 1].index + 1);
       if (!days || !days.tokens.every(token =>
         token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end)) continue;
+      const calendarRelation = argument.relation ?? frame.relation;
+      if (calendarRelation && calendarRelation !== AdviceRelation.On) {
+        // The selected calendar still proves the omitted medication target.
+        // Its directional boundary is local advice, not a recurring exclusion.
+        refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
+        continue;
+      }
       for (const day of days.dayOfWeek) {
         if (excluded.indexOf(day) < 0) excluded.push(day);
       }

@@ -1440,3 +1440,166 @@ describe("selected procedural modifiers and incorporated targets", () => {
     expect(JSON.stringify(options)).toBe(beforeOptions);
   });
 });
+
+
+describe("Until boundaries and selected directive modifiers", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ];
+  const membersOf = (course: CanonicalCourse) => {
+    const members: CanonicalCourse["stages"][number]["administrations"] = [];
+    for (const stage of course.stages) members.push(...stage.administrations);
+    return members;
+  };
+
+  it("retains a negated action's opaque Until result in both languages", () => {
+    const source = "1 tab po daily; do not drive until dizziness resolves";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), members = membersOf(course);
+      const member = members.find(candidate => candidate.amounts?.length)!;
+      const graph = member.syntax!.instructionGraph!, drive = graph.actions.find(action => action.predicate.lemma === "drive")!;
+      expect.soft(drive.polarity).toBe("negate");
+      expect.soft(drive.force).toBe(AdviceForce.Warning);
+      const result = drive.args.find(argument => argument.role === AdviceArgumentRole.Result);
+      expect.soft(result).toMatchObject({ relation: AdviceRelation.Until, text: "dizziness resolves" });
+      expect.soft(result?.coding).toBeUndefined();
+      expect.soft(result?.span && graph.sourceText.slice(result.span.start, result.span.end)).toBe("dizziness resolves");
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect.soft(member.predicate).toBeUndefined();
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Do not drive until dizziness resolves");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/ห้ามขับรถ\s*จนกว่า\s*dizziness resolves/u);
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    ["Take 1 tablet daily except Mondays; hold until Monday.", true],
+    ["hold until Monday.", false]
+  ] as const)("retains the local Until weekday without inventing recurrence: %s", (source, explicitExclusion) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), members = membersOf(course);
+      const member = members.find(candidate => candidate.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "hold"))!;
+      const graph = member.syntax!.instructionGraph!, hold = graph.actions.find(action => action.predicate.lemma === "hold")!;
+      expect.soft(hold.predicate.semanticClass).toBe("withhold-administration");
+      const time = hold.args.find(argument => argument.role === AdviceArgumentRole.Time);
+      expect.soft(time).toMatchObject({ text: "Monday", normalized: "mon", relation: AdviceRelation.Until });
+      expect.soft(time?.span && graph.sourceText.slice(time.span.start, time.span.end)).toBe("Monday");
+      expect.soft(member.excludedWeekdays).toEqual(explicitExclusion ? ["mon"] : undefined);
+      expect.soft(member.predicate).toBeUndefined();
+      if (explicitExclusion) {
+        expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      } else {
+        expect.soft(member.amounts).toBeUndefined();
+        expect.soft(member.schedule).toBeUndefined();
+      }
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/งดการให้ยา.*จน(?:กว่า|ถึง).*วันจันทร์/u);
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    ["1 tab po daily; do not drive while dizzy", "while"],
+    ["1 tab po daily; do not lie down for 30 minutes after taking", "for-after"]
+  ] as const)("keeps the existing %s conditional and elapsed-time owners distinct", (source, kind) => {
+    const parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), members = membersOf(course);
+      const member = members.find(candidate => candidate.amounts?.length)!;
+      const graph = member.syntax!.instructionGraph!;
+      const action = graph.actions.find(frame => frame.predicate.lemma === (kind === "while" ? "drive" : "lie-down"))!;
+      expect(action.polarity).toBe("negate");
+      expect(member.predicate).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      if (kind === "while") {
+        expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "while", condition: expect.objectContaining({ text: "dizzy" }) }));
+        expect(action.args.some(argument => argument.relation === AdviceRelation.Until)).toBe(false);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not drive while dizzy");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/ห้ามขับรถ.*ขณะที่.*เวียนศีรษะ/u);
+      } else {
+        expect(action.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Duration, relation: AdviceRelation.For, quantity: { value: 30, unit: "min" } }),
+          expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, conceptId: "medication-administration" })
+        ]));
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/Do not lie down for 30 minutes after taking/);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/ห้ามนอนราบ.*30 นาที.*หลังการรับประทานยา/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    ["preposed", "do not immediately cover the area", true, true],
+    ["postposed", "do not cover the area immediately", true, false],
+    ["negative", "do not cover the area", true, false],
+    ["positive", "immediately cover the area", false, true]
+  ] as const)("keeps the %s Cover directive and its local modifier together", (_name, instruction, negative, selectedModifier) => {
+    const source = "Apply a thin layer to the affected area daily; " + instruction;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), members = membersOf(course);
+      const member = members.find(candidate => candidate.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "cover"))!;
+      const graph = member.syntax!.instructionGraph!, covers = graph.actions.filter(action => action.predicate.lemma === "cover");
+      expect(covers).toHaveLength(1);
+      const cover = covers[0];
+      expect.soft(cover.polarity).toBe(negative ? "negate" : undefined);
+      expect.soft(cover.force).toBe(negative ? AdviceForce.Warning : AdviceForce.Sequence);
+      expect.soft(cover.sourceText).toBe(instruction);
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect.soft(member.predicate).toBeUndefined();
+      if (selectedModifier) {
+        expect.soft(member.schedule?.recurrence?.anchors).toBeUndefined();
+        const modifier = cover.args.find(argument => argument.conceptId === "immediacy");
+        expect.soft(modifier).toMatchObject({ role: AdviceArgumentRole.Time, text: "immediately" });
+        expect.soft(modifier?.span && graph.sourceText.slice(modifier.span.start, modifier.span.end)).toBe("immediately");
+        expect.soft(cover.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, conceptId: "area" }));
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toMatch(negative ? /Do not (?:immediately )?cover/ : /Cover/);
+      expect.soft(th).toMatch(negative ? /ห้ามปิดคลุม/u : /ปิดคลุม/u);
+      if (selectedModifier) {
+        expect.soft(en).toMatch(negative
+          ? /Do not (?:immediately cover the area|cover the area immediately)\.?$/
+          : /Cover the area immediately\.?$/);
+        expect.soft(th).toMatch(negative ? /ห้ามปิดคลุมบริเวณทันที\.?$/u : /ปิดคลุมบริเวณทันที\.?$/u);
+      }
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a configured complete action ahead of decomposing its modifier", () => {
+    const source = "Apply a thin layer to the affected area daily; do not immediately cover the area";
+    const options: ParseOptions = { instructionActionMap: {
+      "immediately cover": { code: "configured-cover", display: "Cover", semanticClass: "cover",
+        aliases: ["immediately cover"], i18n: { th: "ปิดคลุม" }, procedural: true,
+        argumentParser: "object-amount-material", realizer: "object-amount-material" }
+    } };
+    const optionsBefore = JSON.stringify(options), parsed = parsePublicSig(source, options);
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input), members = membersOf(course);
+      const member = members.find(candidate => candidate.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "configured-cover"))!;
+      const cover = member.syntax!.instructionGraph!.actions.find(action => action.predicate.lemma === "configured-cover")!;
+      expect(cover.polarity).toBe("negate");
+      expect(cover.args.some(argument => argument.conceptId === "immediacy")).toBe(false);
+      expect(cover.sourceText).toBe("do not immediately cover the area");
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+  });
+});

@@ -9686,7 +9686,7 @@ describe("selected temporal activity and result condition boundaries", () => {
     { source: "Rinse mouth with warm water for 30 seconds before taking medication.", lemma: "rinse_mouth", role: AdviceArgumentRole.Activity, text: "taking medication", relation: AdviceRelation.Before, concept: "medication-administration", duration: true },
     { source: "Rinse mouth with warm water until clear if instructed.", lemma: "rinse_mouth", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until, conditional: true },
     { source: "Rinse mouth with warm water until clear.", lemma: "rinse_mouth", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until },
-    { source: "Do not eat until you can swallow normally.", lemma: "eat-food", role: AdviceArgumentRole.Object, text: "you can swallow normally", relation: AdviceRelation.Until, frameRelation: true },
+    { source: "Do not eat until you can swallow normally.", lemma: "eat-food", role: AdviceArgumentRole.Result, text: "you can swallow normally", relation: AdviceRelation.Until, frameRelation: false },
     { source: "Dilute with water to 10 mL until clear if instructed.", lemma: "dilute", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until, conditional: true },
     { source: "Dilute with water to 10 mL until clear.", lemma: "dilute", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until }
   ])("keeps the selected complement separate from a condition: $source", fixture => {

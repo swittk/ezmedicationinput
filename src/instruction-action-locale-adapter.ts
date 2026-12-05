@@ -721,7 +721,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const object = siteRelationObject(c);
       const relation = c.material ? materialRelation(c) : undefined;
       const lead = relation && (localizeAdviceRelation(relation, c.locale, "complement") ?? relation);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -896,7 +897,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const lead = c.material ? thaiAccompanimentRelation(materialRelation(c), c.locale) : undefined;
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;

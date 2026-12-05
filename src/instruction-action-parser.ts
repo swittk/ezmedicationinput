@@ -2049,8 +2049,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const relationDuration = relationHasGrammarFeature(relation, "durationComplement")
       ? parseAnyDurationArgument(parts, relIndex + 1, relationTargetEnd, input, offset)
       : undefined;
-    const fallbackRole = relationHasGrammarFeature(relation, "activityFallback")
-      ? AdviceArgumentRole.Activity : undefined;
+    const fallbackRole = relation === AdviceRelation.Until ? AdviceArgumentRole.Result
+      : relationHasGrammarFeature(relation, "activityFallback") ? AdviceArgumentRole.Activity : undefined;
     const complement = relationDuration ??
       (relationHasSemanticClass(relation, "temporal")
         ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
@@ -2077,7 +2077,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (argument && (accompaniment || argument.role === AdviceArgumentRole.Time &&
         relationHasGrammarFeature(relation, "timeComplement") ||
         (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
-          relationHasSemanticClass(relation, "temporal"))) argument.relation = relation;
+          relationHasSemanticClass(relation, "temporal"))) {
+      argument.relation = relation;
+      if (argument.role === AdviceArgumentRole.Result)
+        argument.span ??= rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
+    }
     if (argument && relation === AdviceRelation.Without && unresolvedObjectArgument(argument)) {
       // The governor owns this unresolved complement; it is not an invented
       // imperative or a recognized activity. Keep its complete source bound.
@@ -3636,6 +3640,14 @@ function actionCandidateIsNominalComplement(
     Boolean(actionArgumentRelation(key(next)));
 }
 
+/** A selected local modifier can precede the same registered procedural head
+ * with or without an overt directive. Whole action phrases retain priority. */
+function preposedActionModifierAt(parts: Lexeme[], index: number, options?: ParseOptions) {
+  const modifier = resolveMedicationInstructionConcept(key(parts[index]), options);
+  return modifier?.role === AdviceArgumentRole.Manner ||
+    modifier?.role === AdviceArgumentRole.Time && modifier.code === "immediacy" ? modifier : undefined;
+}
+
 function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions,
   retainUnknown?: false, coordinated?: boolean): PrefixedActionMatch | undefined;
 function prefixedActionAt(parts: Lexeme[], index: number, options: ParseOptions | undefined,
@@ -3658,10 +3670,22 @@ function prefixedActionAt(
   for (const prefix of prefixes) {
     if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
     const complementStart = prefixStart + prefix.parts.length;
-    const actionIndex = prefix.complement === "contact-clause"
+    let actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
-    const match = actionMatchAt(parts, actionIndex, options, false, complementStart,
+    let match = actionMatchAt(parts, actionIndex, options, false, complementStart,
       prefix.polarity === AdvicePolarity.Negate);
+    let preposedModifier: PrefixedActionMatch["preposedModifier"];
+    if (!match && !prefix.complement) {
+      const modifier = preposedActionModifierAt(parts, actionIndex, options);
+      const modified = modifier && actionMatchAt(parts, actionIndex + 1, options, false, complementStart,
+        prefix.polarity === AdvicePolarity.Negate);
+      if (modifier && modified?.definition.procedural) {
+        preposedModifier = { index: actionIndex, argument: argumentFromConceptDefinition(modifier,
+          parts[actionIndex].sourceText ?? parts[actionIndex].original) };
+        actionIndex++;
+        match = modified;
+      }
+    }
     if (prefix.complement === "activity" && (!directivePrefixIsLicensed(parts, prefixStart, prefix) ||
         (match?.definition.activityAliases?.indexOf(normalizeActionSurface(key(parts[actionIndex]))) ?? -1) < 0)) continue;
     if (!match) {
@@ -3689,6 +3713,7 @@ function prefixedActionAt(
       polarity: prefix.polarity,
       modality: prefix.modality,
       force: prefix.force,
+      ...(preposedModifier ? { preposedModifier } : {}),
       ...(prefix.requiresCoordination ? { requiresCoordination: true } : {}),
       ...(prefix.complement === "contact-clause"
         ? { preposedTheme: { start: complementStart, end: actionIndex } } : {})
@@ -3697,9 +3722,8 @@ function prefixedActionAt(
   // A complete registered modifier immediately before a procedure belongs
   // to that action, including across coordination. Retain the selected typed
   // daughter so its meaning and source survive the same frame/wire owners.
-  const modifier = resolveMedicationInstructionConcept(key(parts[index]), options);
-  if (modifier?.role === AdviceArgumentRole.Manner ||
-      modifier?.role === AdviceArgumentRole.Time && modifier.code === "immediacy") {
+  const modifier = preposedActionModifierAt(parts, index, options);
+  if (modifier) {
     const match = actionMatchAt(parts, index + 1, options);
     if (match?.definition.procedural && !actionMatchAt(parts, index, options)) return {
       actionIndex: index + 1, match,

@@ -849,6 +849,11 @@ export function sourceRangeAttachmentClass(
   if (reference?.start === enclosing.span.start && reference.end === enclosing.span.end &&
       frameHasQuantifiedAmount(enclosing)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
+  // A selected Immediate daughter of an auxiliary procedure stays local even
+  // when that procedure also has a Site. It cannot make the standing dose STAT.
+  if (definition?.procedural && !definition.definesDose && !definition.primaryAdministrationHead &&
+      enclosing.args.some(arg => arg.span && arg.span.start <= start && end <= arg.span.end &&
+        isImmediateTime(context, arg))) return "procedure";
   // The selected elapsed Duration and following related Time are daughters of
   // this measured administration. Admit the exact registered event, while
   // local elapsed quantities and independently scoped procedures stay local.
