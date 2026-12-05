@@ -1432,7 +1432,7 @@ interface QualifiedEventAdvice {
   end: number;
   frame?: AdviceFrame;
   alternative?: true;
-  measuredAlternative?: { left: EventTiming; right: EventTiming; quantity: EventOffsetQuantity };
+  measuredAlternative?: { left: EventTiming[]; right: EventTiming[]; quantity: EventOffsetQuantity };
   registeredInstruction?: CanonicalAdditionalInstructionExpr;
 }
 
@@ -1570,11 +1570,17 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
         // relation. Preserve the complete choice without selecting either
         // offset as a definite administration schedule.
         if (followingQuantity) {
-          const left = event && relatedEventTimingExpression(expression.parts, relation)?.timing;
-          const right = event?.timing;
-          return { start: index, end: end!, alternative: true,
-            ...(left && right && (followingRelation === "before" || followingRelation === "after")
-              ? { measuredAlternative: { left, right, quantity: followingQuantity } } : {}) };
+          // Each measured relation selects the same complete event list.
+          // Reuse its ordinary conjunctive owner so a second meal cannot
+          // escape the choice as an unrelated bare event.
+          const left = event && relatedEventSpanAt(context, followingIndex + 1, relation, true);
+          const right = event && (followingRelation === "before" || followingRelation === "after")
+            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true) : undefined;
+          const shared = left && right && left.next === right.next;
+          return { start: index, end: shared ? right.next : end!, alternative: true,
+            ...(shared ? { measuredAlternative: {
+              left: left.timings, right: right.timings, quantity: followingQuantity
+            } } : {}) };
         }
         const span = { start: last.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
         const frame = getProceduralFrames(context).find(candidate =>
@@ -2323,8 +2329,8 @@ function measuredEventOffsetSign(
   if (qualified?.start === relationIndex) {
     const tokens = context.tokens.slice(start, qualified.end);
     const alternative = qualified.measuredAlternative;
-    const left = alternative && eventOffsetSchedule(quantity, [alternative.left]);
-    const right = alternative && eventOffsetSchedule(alternative.quantity, [alternative.right]);
+    const left = alternative && eventOffsetSchedule(quantity, alternative.left);
+    const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
     if (left && right) return lexicalSign({
       type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
       tokens, synsem: { head: { schedule: { eventAlternatives: [left, right],

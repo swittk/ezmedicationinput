@@ -633,18 +633,32 @@ function previewStageCanDisappear(
   groups: PreviewChoiceGroups,
   selectedGroup?: string
 ): boolean {
-  if (!members.length || members.some(member => !member.choice || member.choice.groupId === selectedGroup)) return false;
-  const present = new Map<string, Set<string>>();
-  for (const member of members) {
-    const choice = member.choice!;
-    let branches = present.get(choice.groupId);
-    if (!branches) present.set(choice.groupId, branches = new Set());
-    branches.add(choice.branchId);
-  }
-  for (const [group, branches] of present) {
-    if (branches.size === groups.get(group)!.branches.size) return false;
-  }
-  return true;
+  if (!members.length || members.some(member => !member.choice)) return false;
+  type Choice = CanonicalAdministration["choice"];
+  // A branch covers a stage only if its nested choices also cover it.
+  // Visit the authored choice tree; do not enumerate selection combinations.
+  const covers = (choices: readonly Choice[]): boolean => {
+    const present = new Map<string, Map<string, Choice[]>>();
+    for (let choice of choices) {
+      while (choice && choice.groupId === selectedGroup) choice = choice.nested;
+      if (!choice) return true;
+      let branches = present.get(choice.groupId);
+      if (!branches) present.set(choice.groupId, branches = new Map());
+      let nested = branches.get(choice.branchId);
+      if (!nested) branches.set(choice.branchId, nested = []);
+      nested.push(choice.nested);
+    }
+    for (const [group, branches] of present) {
+      if (branches.size !== groups.get(group)!.branches.size) continue;
+      let complete = true;
+      for (const nested of branches.values()) {
+        if (!covers(nested)) { complete = false; break; }
+      }
+      if (complete) return true;
+    }
+    return false;
+  };
+  return !covers(members.map(member => member.choice));
 }
 /** Unknown branch-dependent starts cannot license a global no-dose window.
  * Selecting one branch uses the same member/stage filtering as execution;
@@ -667,9 +681,11 @@ function previewCourseWindows(
   }> = [];
   const activeWindows: Array<{ start: number | undefined; end: number | undefined }> = [];
   for (const step of course.stages) {
-    const members = selected ? step.administrations.filter(member =>
-      !member.choice || member.choice.groupId !== selected.groupId || member.choice.branchId === selected.branchId)
-      : step.administrations;
+    const members = selected ? step.administrations.filter(member => {
+      for (let choice = member.choice; choice; choice = choice.nested)
+        if (choice.groupId === selected.groupId && choice.branchId !== selected.branchId) return false;
+      return true;
+    }) : step.administrations;
     // A choice can remove its own stage, but never an authored empty pause.
     if (selected && !members.length && step.administrations.length > 0) continue;
     if (step.start || step.end) hasTimedStages = true;
