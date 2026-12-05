@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -918,9 +918,9 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
   for (const coding of role.coding ?? []) {
-    if (coding.system === "http://terminology.hl7.org/CodeSystem/dose-rate-type" &&
-        (coding.code === "ordered" || coding.code === "calculated"))
-      return words.amountRoleLabel(kind, coding.code, source ?? coding.display ?? coding.code);
+    const standardRole = standardAmountRoleCode(coding);
+    if (standardRole)
+      return words.amountRoleLabel(kind, standardRole, source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
   return source ? words.amountRoleLabel(kind, undefined, source) : ordinary;
