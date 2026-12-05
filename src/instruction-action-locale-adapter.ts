@@ -1,7 +1,7 @@
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
-  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
@@ -1037,6 +1037,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
   bodySiteDisplay: featureDisplayText,
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
   bodySiteLaterality: (text, laterality) => laterality === "both"
     ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`,
   bodySiteSpatialText(relation, target, kind) {
@@ -1191,6 +1192,13 @@ export function selectThaiApplyLabel(
 }
 
 /** Reuse the registered nominal classes for both site and action realization. */
+export function applyBodySiteNominalModifiersEnglish(text: string, modifiers: readonly string[]): string {
+  const before: string[] = [], after: string[] = [];
+  for (const modifier of modifiers)
+    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
+  return [...before, text, ...after].join(" ");
+}
+
 export function applyBodySiteNominalModifiersThai(
   translatedBase: string,
   modifierWords: readonly string[] | undefined

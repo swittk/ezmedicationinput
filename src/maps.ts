@@ -1650,7 +1650,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "362207005", display: "Entire external genitalia" },
         text: "external genitalia",
-        i18n: { th: "บริเวณอวัยวะเพศภายนอก" },
+        i18n: { en: "external genitalia", th: "บริเวณอวัยวะเพศภายนอก" },
         routeHint: RouteCode["Topical route"]
       }
     },

@@ -1,3 +1,4 @@
+import { applyBodySiteNominalModifiersEnglish } from "./instruction-action-locale-adapter";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
@@ -861,10 +862,8 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
 
 /** Position already resolved nominal modifiers through their registered class. */
 export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string {
-  const before: string[] = [], after: string[] = [];
-  for (const modifier of modifiers)
-    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
-  return [...before, text, ...after].join(" ");
+  return getInstructionActionLocaleAdapter("en").bodySiteNominalModifiers?.(text, modifiers) ??
+    applyBodySiteNominalModifiersEnglish(text, modifiers);
 }
 
 /** Exact anatomy retains precedence over focus-only modifier inheritance. */
@@ -1208,10 +1207,7 @@ export function resolveBodySiteLexeme(
   const terminal = directDefinition ? undefined
     : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance));
   const baseDefinition = directDefinition ?? terminal?.definition;
-  const finalDisplayText = directDefinition?.text ??
-    (terminal?.modifiers.length && terminal.definition.text &&
-      normalizeBodySiteKey(terminal.definition.text) !== terminal.canonical
-      ? composeBodySiteNominalModifiers(terminal.definition.text, terminal.modifiers) : displayText);
+  const finalDisplayText = directDefinition?.text ?? displayText;
   let inheritedDefinition: BodySiteDefinition | undefined;
   if (!baseDefinition) {
     const candidateFeatures = parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);
