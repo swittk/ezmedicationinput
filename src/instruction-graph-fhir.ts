@@ -934,15 +934,18 @@ function buildConditionExtension(condition: CanonicalInstructionCondition): Fhir
   if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
   if (condition.measurement) {
     const measurement = condition.measurement;
+    const sourceIndex = nested.findIndex(field => field.url === "measurement");
+    const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
+    const sourceText = source?.extension?.find(field => field.url === "text");
     const fields: FhirExtension[] = [
       { url: "name", valueString: measurement.name },
       { url: "operation", valueCode: measurement.operation },
-      { url: "value", valueDecimal: measurement.value },
-      { url: "text", valueString: measurement.text }
+      { url: "value", valueDecimal: measurement.value }
     ];
+    // An imported display fallback is not a supplied primitive value.
+    if (!source || sourceText?.valueString !== undefined)
+      add(fields, valueString("text", measurement.text || undefined));
     add(fields, valueString("unit", measurement.unit));
-    const sourceIndex = nested.findIndex(field => field.url === "measurement");
-    const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
     addFieldSources(fields, source?.extension);
     const node: FhirExtension = { ...source, url: "measurement", extension: fields };
     if (sourceIndex >= 0) nested[sourceIndex] = node;
@@ -996,7 +999,7 @@ function parseConditionExtension(extension: FhirExtension): CanonicalInstruction
          operation === "le" || operation === "eq" || operation === "ne")) {
       condition.measurement = { kind: "measurement", name, operation, value,
         ...(unit !== undefined ? { unit } : {}), text: text ?? leaf.text };
-      if (!retainSource) {
+      if (!retainSource && text !== undefined) {
         const source = condition.sourceExtensions?.filter(field => field !== node);
         condition.sourceExtensions = source?.length ? source : undefined;
       }

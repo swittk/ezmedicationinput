@@ -12,7 +12,7 @@ import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, Advice
 import { describe, expect, it } from "vitest";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
-import { buildActionExtension, buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { buildActionExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
 import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
@@ -17219,5 +17219,138 @@ describe("fresh structured preparation dose ownership", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(rows)).toBe(original);
+  });
+});
+
+function independentMeasurementConditionRow(id: string): FhirDosage {
+  const qualified = id === "standing" || id === "extension-only" || id === "localized";
+  const text = qualified ? "standing SBP < 100 mmHg" : "SBP < 90 mmHg";
+  const noText = id === "no-text";
+  const condition: FhirExtension[] = [{ url: "role", valueCode: AdviceArgumentRole.Condition }];
+  if (!noText) condition.push({ url: "text", valueString: text });
+  if (id === "localized") condition.push({ url: "translation", extension: [
+    { url: "locale", valueCode: "th" }, { url: "text", valueString: "ความดันตัวบนขณะยืน < 100 mmHg" }
+  ] });
+  const measurement: FhirExtension[] = [
+    { url: "name", valueString: "sbp" }, { url: "operation", valueCode: "lt" },
+    { url: "value", valueDecimal: qualified ? 100 : 90 }, { url: "unit", valueString: "mmHg" }
+  ];
+  if (id === "extension-only") measurement.push({ url: "text", _valueString: {
+    extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }]
+  } });
+  else if (!noText) measurement.push({ url: "text", valueString: text });
+  condition.push({ url: "measurement", extension: measurement });
+  const relation: FhirExtension[] = [
+    { url: "kind", valueCode: AdviceRelation.If }, { url: "toActionIndex", valueInteger: 0 },
+    { url: "condition", extension: condition }
+  ];
+  if (id !== "textless-relation" && !noText) relation.push({ url: "text", valueString: "if " + text });
+  return {
+    route: { coding: [{ system: "http://snomed.info/sct", code: "26643006", display: "Oral route" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00"] } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    extension: [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+      { url: "sourceText", valueString: "Call the clinic" }, { url: "sourceLocale", valueCode: "en" },
+      buildActionExtension(parseInstructionActions("Call the clinic")[0]),
+      { url: "graphRelation", extension: relation }
+    ] }]
+  };
+}
+
+
+describe("fresh graph measurement wording and primitive presence", () => {
+  function inputsFor(row: FhirDosage) {
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    return [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))];
+  }
+  function measurementText(graph: FhirExtension | undefined): FhirExtension | undefined {
+    const relation = graph?.extension?.find(field => field.url === "graphRelation");
+    const condition = relation?.extension?.find(field => field.url === "condition");
+    return condition?.extension?.find(field => field.url === "measurement")?.extension
+      ?.find(field => field.url === "text");
+  }
+  function assertIndependentMedication(input: ReturnType<typeof importCanonicalCourse>) {
+    const member = input.stages[0].administrations[0];
+    expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect.soft(member.predicate).toBeUndefined();
+    expect.soft(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+  }
+
+  it.each(["standing", "localized"])("retains the qualified observation and selected complete wording: %s", id => {
+    const row = independentMeasurementConditionRow(id), original = JSON.stringify(row);
+    for (const input of inputsFor(row)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const condition = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition;
+      expect.soft(condition).toMatchObject({ measurement: {
+        kind: "measurement", name: "sbp", operation: "lt", value: 100, unit: "mmHg",
+        text: "standing SBP < 100 mmHg"
+      } });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toContain("standing SBP < 100 mmHg");
+      expect.soft(th).toContain(id === "localized" ? "ความดันตัวบนขณะยืน < 100 mmHg" : "standing SBP < 100 mmHg");
+      if (id === "localized") expect.soft(th).not.toContain("standing");
+      assertIndependentMedication(course);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+  it.each(["textless-relation", "no-text"])("renders the typed IF without an authored relation string: %s", id => {
+    const row = independentMeasurementConditionRow(id), original = JSON.stringify(row);
+    for (const input of inputsFor(row)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const relation = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0];
+      expect.soft(relation?.text).toBeUndefined();
+      expect.soft(relation?.condition).toMatchObject({ measurement: {
+        name: "sbp", operation: "lt", value: 90, unit: "mmHg"
+      } });
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Call the clinic if SBP < 90 mmHg.");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("โทรติดต่อคลินิกถ้าSBP < 90 mmHg.");
+      assertIndependentMedication(course);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+  it.each(["extension-only", "no-text", "standing"])("keeps supplied text primitive presence in the no-edit graph codec: %s", id => {
+    const row = independentMeasurementConditionRow(id), original = JSON.stringify(row);
+    const graph = parseInstructionGraphExtension(row.extension)!;
+    const before = JSON.stringify(graph), output = buildInstructionGraphExtension(graph)!;
+    const supplied = measurementText(row.extension![0]), emitted = measurementText(output);
+    expect.soft(emitted).toEqual(supplied);
+    if (id === "extension-only") expect.soft(emitted?.valueString).toBeUndefined();
+    if (id === "no-text") expect.soft(emitted).toBeUndefined();
+    if (id === "standing") expect.soft(emitted?.valueString).toBe("standing SBP < 100 mmHg");
+    expect.soft(JSON.stringify(graph)).toBe(before);
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet orally as needed for wound itching", en: "wound itching", th: "คันแผล" },
+    { source: "Take 1 tablet orally as needed for itching", en: "itching", th: "คัน" },
+    { source: "กินยา 1 เม็ด เมื่อคันแผล", en: "wound itching", th: "คันแผล" }
+  ])("retains wound qualification with the established itch coding: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect.soft(member.asNeeded).toBe(true);
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const reason = projectCanonicalCourse(course).fhir[0].asNeededFor?.[0];
+      expect.soft(reason?.coding?.[0].code).toBe("418363000");
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally as needed for " + fixture.en + ".");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด ใช้เมื่อ" + fixture.th + ".");
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });

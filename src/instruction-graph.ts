@@ -2901,7 +2901,7 @@ function primaryConditionOwnsRelation(
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative)) return true;
-  const body = conditionRelationBody(relation.text!, relation.kind);
+  const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
 }
 
@@ -3024,7 +3024,7 @@ function localizeConditionRelationText(
   targetLocale: string
 ): string | undefined {
   const text = trimSemanticText(relation.text ?? "");
-  if (!text) return undefined;
+  if (!text && !relation.condition) return undefined;
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   // Retain source wording when the selected spans prove it includes the time.
@@ -3034,11 +3034,11 @@ function localizeConditionRelationText(
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
   const timedPredicate = timing && !sourceOwnsTiming && relation.condition
     ? realizeCodedCondition(relation.condition, targetLocale) : undefined;
-  if (sourceLanguage === targetLanguage && !timedPredicate) return text;
+  if (text && sourceLanguage === targetLanguage && !timedPredicate) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
-  if (!timedPredicate && sourceLanguage === targetAdapter.locale &&
+  if (text && !timedPredicate && sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
   const predicate = timing && !sourceOwnsTiming ? timedPredicate
     : relation.condition && realizeCodedCondition(relation.condition, targetLocale);
@@ -3122,20 +3122,20 @@ function instructionGraphCondition(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, sourceReplayed = false
 ): InstructionGraphPrimaryCondition | undefined {
-  if (!relation.text) return undefined;
+  if (!relation.text && !relation.condition) return undefined;
   if (sourceReplayed) {
     // Only the selected replay can cover a source-scoped edge. An argument
     // retained in the frame is not evidence that its canonical renderer used it.
     if (relation.span && target.span.start <= relation.span.start &&
         relation.span.end <= target.span.end) return undefined;
     if (!relation.span && target.relation === relation.kind) {
-      const body = conditionRelationBody(relation.text, relation.kind);
+      const body = conditionRelationBody(relation.text ?? "", relation.kind);
       if (body && target.args.some(arg =>
           arg.role === AdviceArgumentRole.Free && arg.text.trim() === body)) return undefined;
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale);
-  const text = localized ?? trimSemanticText(relation.text);
+  const text = localized ?? trimSemanticText(relation.text ?? "");
   return text ? {
     text,
     ...(localized === undefined ? { sourceLocale } : {}),
@@ -3968,7 +3968,7 @@ function realizeInstructionGraphInternal(
     if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
         temporalOrder?.primaryRelations?.has(relation) || coveredConditions?.has(relation)) continue;
     const target = conditionTargets.get(relation.toActionIndex);
-    if (!target || !relation.text || relation.span &&
+    if (!target || (!relation.text && !relation.condition) || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
     if (rowByAction?.get(relation.toActionIndex)?.some(binding => directRowCoversRelation!(binding, relation))) {
       coveredRanges?.push(relation.span!);

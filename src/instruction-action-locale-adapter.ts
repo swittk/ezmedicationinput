@@ -136,11 +136,17 @@ export interface InstructionActionLocaleAdapter {
  * language provider owns only the registered observation name. */
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
-  words: Pick<CourseLanguage, "measurementName">
+  words: Pick<CourseLanguage, "measurementName">,
+  preserveAuthoredWording = false
 ): string {
   const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  return words.measurementName(condition.name) + " " + operator + " " + condition.value +
+  const comparison = words.measurementName(condition.name) + " " + operator + " " + condition.value +
     (condition.unit ? " " + condition.unit : "");
+  const authored = preserveAuthoredWording && condition.text.trim();
+  // A measurement name does not account for qualifications in an authored label.
+  // Keep that complete wording beside the live comparison; do not reinterpret it.
+  return authored && authored.toLowerCase() !== comparison.toLowerCase()
+    ? comparison + " (" + authored + ")" : comparison;
 }
 
 /** A complete registered governor can introduce the same selected Time head.
@@ -1202,7 +1208,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
-  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, ENGLISH_COURSE); },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
@@ -1407,7 +1413,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
-  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, THAI_COURSE); },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, THAI_COURSE, true); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },
