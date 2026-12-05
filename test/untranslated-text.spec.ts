@@ -473,11 +473,22 @@ describe("hasUntranslatedText", () => {
       ["ชีพจร", "มล.", true],
       ["ชีพจร", "mL", false],
       ["ชื่อเฉพาะ", undefined, true],
-      ["pulse", "custom scale", true]
+      ["pulse", "custom scale", true],
+      ["sbp", "mmHg while standing", true]
     ] as const)("checks measurement name=%s and retained unit=%s", (name, unit, expected) => {
       const source = measurement(name, unit);
       for (const input of wireInputs(source))
         expect(hasUntranslatedText(input, "en")).toBe(expected);
+    });
+
+    it("keeps the existing neutral mmHg measurement symbol covered in either locale", () => {
+      const source = measurement("sbp", "mmHg");
+      for (const input of wireInputs(source)) {
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale })).toContain("mmHg");
+          expect(hasUntranslatedText(input, locale), locale).toBe(false);
+        }
+      }
     });
 
     it("honors a supplied translation of the complete graph measurement", () => {

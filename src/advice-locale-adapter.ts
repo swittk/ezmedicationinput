@@ -10,6 +10,15 @@ import {
   AdvicePolarity
 } from "./types";
 
+// The existing unit grammar captures neutral symbols separately from authored words.
+// Whole-field matching preserves added qualifications as translation obligations.
+const MEASUREMENT_UNIT_WORDING = new RegExp(
+  "^" + lexicalSource.medicationConditionLexicon.measurementUnit + "$", "iu"
+);
+export function isRegisteredMeasurementUnitSymbol(unit: string): boolean {
+  return Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
+}
+
 export interface AdviceLocaleRealizationInput {
   frame: AdviceFrame;
   predicate: string;

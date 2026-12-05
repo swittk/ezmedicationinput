@@ -3,6 +3,7 @@ import { importCanonicalCourse, unchangedR6SourceDisplay } from "./adapters/cano
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
+import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
@@ -154,7 +155,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
       if (!resolveSigLocalization(locale) ||
           !resolveCourseLanguage(locale).measurementName(condition.name.toLowerCase())?.trim()) return true;
       const unit = condition.unit?.trim();
-      if (!unit) return false;
+      if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
       // The measurement realizer retains this exact unit; dose-label translations
       // and aliases do not replace it. Only an unchanged registered symbol is neutral.
       const coding = getStandardDoseUnitCoding(unit);
