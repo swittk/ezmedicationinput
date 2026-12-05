@@ -32,7 +32,13 @@ describe("one authored trailing event choice across eye doses", () => {
       const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
       const due = nextDueDosesDetailed(input, selected);
       expect(due.map(dose => dose.time)).toEqual(Array(2).fill("2027-01-01T" + clock + ":00+00:00"));
-      expect(due.map(dose => dose.administration.amounts[0].quantity?.value).sort()).toEqual([1, 2]);
+      expect(due.map(dose => ({
+        target: dose.administration.target?.coding?.[0].code,
+        quantity: dose.administration.amounts[0].quantity?.value
+      }))).toEqual([
+        { target: "1290031003", quantity: 1 },
+        { target: "1290032005", quantity: 2 }
+      ]);
       expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 3, unit: "drop" });
     }
@@ -224,15 +230,21 @@ describe("site-qualified withholding retains the original timing choice", () => 
     for (const [index, clock] of ["07:30", "09:00"].entries()) {
       const choice = members[index].choice!;
       for (const painful of [false, true]) {
-        const selected = { ...query, limit: painful ? 1 : 2,
+        const selected = { ...query, limit: 3,
           alternativeChoices: { [choice.groupId]: choice.branchId },
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, { "eye pain": painful, pain: painful }) };
         const due = nextDueDosesDetailed(input, selected);
-        expect(due.map(dose => dose.time))
+        const firstDay = due.filter(dose => dose.time.startsWith("2027-01-01T"));
+        expect(firstDay.map(dose => dose.time))
           .toEqual(Array(painful ? 1 : 2).fill("2027-01-01T" + clock + ":00+00:00"));
-        expect(due.map(dose => dose.administration.target?.coding?.[0].code))
+        expect(firstDay.map(dose => dose.administration.target?.coding?.[0].code))
           .toEqual(painful ? ["1290031003"] : ["1290031003", "1290032005"]);
+        if (painful) expect(due.map(dose => ({
+          time: dose.time, target: dose.administration.target?.coding?.[0].code
+        }))).toEqual([1, 2, 3].map(day => ({
+          time: "2027-01-0" + day + "T" + clock + ":00+00:00", target: "1290031003"
+        })));
         expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
           .toMatchObject({ totalUnits: painful ? 1 : 2, unit: "drop" });
       }

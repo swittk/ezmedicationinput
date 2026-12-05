@@ -283,6 +283,7 @@ function hasPhaseRecurrence(schedule: CanonicalSigClause['schedule']): boolean {
   return hasIndependentRecurrence(schedule, false) || Boolean(schedule && (
     schedule.timingCode ||
     schedule.when?.some(event => event !== SequenceEventTiming.Immediate) ||
+    schedule.eventAlternatives?.some(alternative => alternative.when?.some(event => event !== SequenceEventTiming.Immediate)) ||
     schedule.timeOfDay?.length
   ));
 }
@@ -727,7 +728,14 @@ export function scopeSequentialPhaseSemantics(
     const recurringAnchors = shared?.when?.filter(event => event !== SequenceEventTiming.Immediate);
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
       offset: shared?.offset, offsetMin: shared?.offsetMin, offsetMax: shared?.offsetMax } : undefined;
+    const eventAlternatives = shared?.eventAlternatives;
+    const alternativeAnchorCount = eventAlternatives?.[0]?.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0;
+    const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
+      (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
     const sharedAnchors = schedules.every(schedule =>
+      // Equal wording in independently authored choices is not one antecedent.
+      (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0) &&
+      (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index]) ?? true) &&
       sameSet(schedule?.when, shared?.when) &&
       sameSet(schedule?.timeOfDay, shared?.timeOfDay) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
@@ -820,7 +828,7 @@ export function scopeSequentialPhaseSemantics(
       // A local cadence owns compatibility of the complete recurring anchor set.
       // Both the timing anaphor and ordinary ellipsis use the same decision
       // before copying clocks or events and their offsets.
-      const donorAnchorCount = (shared?.timeOfDay?.length ?? 0) + (recurringAnchors?.length ?? 0);
+      const donorAnchorCount = (shared?.timeOfDay?.length ?? 0) + (recurringAnchors?.length ?? 0) + alternativeAnchorCount;
       const calendarPeriod = schedule?.period ?? 1;
       const singleCalendarAnchor = donorAnchorCount === 1 &&
         Number.isInteger(calendarPeriod) && calendarPeriod > 0 &&
@@ -832,7 +840,7 @@ export function scopeSequentialPhaseSemantics(
         ? schedule.dayOfWeek?.length || 1 : 1;
       // A weekly frequency counts the selected days; donor clocks count slots
       // within one such day. Leave every existing period/anchor guard intact.
-      const matchesSuccessorCadence = successorFrequency === undefined || (
+      const matchesSuccessorCadence = successorFrequency === undefined || sameAlternativeAnchorCount && (
         successorFrequency / selectedWeekdays === donorAnchorCount &&
         (singleCalendarAnchor || (schedule?.period === undefined || schedule.period === 1) &&
           (schedule?.periodUnit === undefined || schedule.periodUnit === 'd')) &&
@@ -849,12 +857,13 @@ export function scopeSequentialPhaseSemantics(
         // The onset-only construction has one complete cadence antecedent.
         // Explicit local cadence/anchors remain local.
         const hasLocalAnchor = Boolean(schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
-          schedule.when?.length || schedule.timeOfDay?.length);
+          schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length);
         const hasLocalCadence = cadenceKeys.some(key => schedule[key] !== undefined);
         const recurrence = {
           ...(hasLocalCadence ? undefined : cadence),
           ...(hasLocalAnchor || !matchesSuccessorCadence ? undefined : eventTiming),
           timeOfDay: hasLocalAnchor || !matchesSuccessorCadence ? undefined : shared.timeOfDay,
+          eventAlternatives: hasLocalAnchor || !matchesSuccessorCadence ? undefined : eventAlternatives,
           clockWindow: hasLocalAnchor ? undefined : shared.clockWindow,
           eventWindow: hasLocalAnchor ? undefined : shared.eventWindow,
           activityTiming: hasLocalAnchor ? undefined : shared.activityTiming
@@ -864,7 +873,10 @@ export function scopeSequentialPhaseSemantics(
         for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
           const inherited = recurrence[key];
           if (schedule[key] === undefined && inherited !== undefined) {
-            (schedule as Record<string, unknown>)[key] = cloneStructuredValue(inherited);
+            // Immutable alternative daughters identify the original choice
+            // across phases; only the schedule's array shell is local.
+            (schedule as Record<string, unknown>)[key] = key === "eventAlternatives"
+              ? [...recurrence.eventAlternatives!] : cloneStructuredValue(inherited);
           }
         }
         // A selected recurrence supersedes the unowned single-dose default.
@@ -872,7 +884,7 @@ export function scopeSequentialPhaseSemantics(
         if (hasImplicitSingleCount(clause)) delete schedule.count;
         if (!hasLocalAnchor && schedule.timingReference === "previous" &&
             (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
-             schedule.activityTiming?.length)) {
+             schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {
           delete schedule.timingReference;
           // Only remove the exact typed reference advice after it is resolved.
           // Without a predecessor the source preference stays readable/editable.
@@ -909,7 +921,7 @@ export function scopeSequentialPhaseSemantics(
       // An explicit local meal/event, activity or clock anchor owns the whole
       // anchor group, so inherited anchors cannot create a mixed local/donor pair.
       if (!schedule.when?.length && !schedule.timeOfDay?.length && !schedule.clockWindow &&
-          !schedule.eventWindow && !schedule.activityTiming?.length && sharedAnchors) {
+          !schedule.eventWindow && !schedule.activityTiming?.length && !schedule.eventAlternatives?.length && sharedAnchors) {
         if (eventTiming && matchesSuccessorCadence) for (const key of Object.keys(eventTiming) as (keyof typeof eventTiming)[]) {
           const inherited = eventTiming[key];
           if (schedule[key] === undefined && inherited !== undefined) {
