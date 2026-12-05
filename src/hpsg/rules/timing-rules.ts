@@ -1610,11 +1610,13 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     const leftEnd = memberStart - 1;
     const bound = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS,
       medicationInstructionConceptSpanLimit(normalizeTokenLower(context.tokens[leftEnd - 1]), context.options, "end"));
-    // Reuse the complete left daughter, including its governor. A bare final
-    // noun cannot establish the source ownership of the whole alternative.
+    // Reuse the complete left daughter, including its governor. A relation
+    // alone may share the right nominal; its exact forward owner still has
+    // to recognize the complete alternative before either event is admitted.
     for (let ownerStart = Math.max(0, leftEnd - bound - 1); ownerStart < leftEnd; ownerStart++) {
-      const left = qualifiedEventAdviceMemberAt(context, ownerStart);
-      if (left?.end !== leftEnd) continue;
+      const sharedNominalGovernor = ownerStart === leftEnd - 1 &&
+        mealRelationFromToken(normalizeTokenLower(context.tokens[ownerStart]));
+      if (!sharedNominalGovernor && qualifiedEventAdviceMemberAt(context, ownerStart)?.end !== leftEnd) continue;
       const owner = qualifiedEventAdviceAt(context, ownerStart);
       if (owner?.alternative && owner.end > index) return owner;
     }
