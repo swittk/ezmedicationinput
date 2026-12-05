@@ -1,5 +1,5 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { buildTranslationPrimitiveElement, clonePrimitiveElement, getPrimitiveTranslations } from "../fhir-translations";
+import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
@@ -485,10 +485,10 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
   if (contextCode) {
     const i18n = getPrimitiveTranslations(b.contextCode?._text);
     if (i18n) {
-      // The canonical label owns translations; keep unrelated primitive metadata
-      // without a stale translation mirror that could overwrite a later edit.
+      // Retain supplied translation elements beside their selected labels, including
+      // primitive types and annotations on ordinary no-edit conversion.
       const { _text, ...concept } = b.contextCode!;
-      const metadata = buildTranslationPrimitiveElement(undefined, clonePrimitiveElement(_text));
+      const metadata = clonePrimitiveElement(_text);
       contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
     }
   }
@@ -1186,7 +1186,7 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     if (b.contextCode && "i18n" in b.contextCode) {
       const { i18n, ...concept } = b.contextCode;
       contextCode = { ...concept,
-        _text: buildTranslationPrimitiveElement(i18n, clonePrimitiveElement(contextCode?._text)) };
+        _text: mergeTranslationPrimitiveElement(clonePrimitiveElement(contextCode?._text), i18n) };
     }
     assign(output, "contextCode", contextCode);
   }

@@ -2315,7 +2315,7 @@ function formatLongThai(
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-      if (temporal) {
+      if (temporal && hasCanonicalAdministration) {
         (temporalQualifiers ??= new Map()).set(instruction, temporal);
         continue;
       }
@@ -2500,7 +2500,9 @@ function formatLongThai(
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: richRoutePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: timingText, clock: clockPart, asNeeded: asNeeded,
+        independentTiming: temporalQualifiers
+          ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
+        clock: clockPart, asNeeded: asNeeded,
         site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })

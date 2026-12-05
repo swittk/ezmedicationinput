@@ -8810,3 +8810,105 @@ describe("review934 standalone graph quantity annotations", () => {
     expect(JSON.stringify(marker)).toBe(before);
   });
 });
+
+
+describe("reviewed public boundary, lookup and Time ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  it("retains supplied R6 boundary translation elements without editing the input", () => {
+    const translation = { id: "event-label", extension: [{
+      id: "thai-event", url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { id: "thai-language", url: "lang", valueCode: "th" },
+        { id: "thai-content", url: "content", valueMarkdown: "สิ้นสุดการฟอกไต",
+          _valueMarkdown: { id: "thai-markdown" } }
+      ]
+    }] };
+    const start = { contextCode: { text: "End of dialysis",
+      coding: [{ system: "urn:clinic:events", code: "dialysis-end" }], _text: translation } };
+    const input: FhirR6DosageInstruction = { step: [{ start, component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }] }] };
+    const before = JSON.stringify(input);
+    const native = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(native);
+    for (const output of [projected.fhirNext, toDosageDetails(fresh(toFhirR5Dosages(input)))]) {
+      expect(output.step[0].start).toEqual(start);
+      expect(output.step[0].component[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tablet" });
+      expect(output.step[0].component[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each([false, true])("rebases each selected PRN lookup once after a later meal choice: %s", alternative => {
+    const source = "Take 1 tablet daily for 3 days, then take 1 tablet 1 hour before " +
+      (alternative ? "or 2 hours after " : "") + "breakfast as needed for {nausea}";
+    const parsed = parseSig(source), before = JSON.stringify(parsed);
+    const lookups = parsed.items.flatMap(item => item.meta.prnReasonLookups ?? []);
+    expect(lookups).toHaveLength(alternative ? 2 : 1);
+    for (const lookup of lookups) {
+      expect(lookup.request).toMatchObject({ inputText: source, sourceText: "nausea",
+        range: { start: source.indexOf("nausea"), end: source.indexOf("nausea") + "nausea".length } });
+      expect(source.slice(lookup.request.range!.start, lookup.request.range!.end)).toBe("nausea");
+    }
+    const rows = toFhirR5Dosages(parsed.fhirNext);
+    expect(rows).toHaveLength(alternative ? 3 : 2);
+    for (const row of rows) expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(rows.slice(1).map(row => [row.timing?.repeat?.when, row.timing?.repeat?.offset]))
+      .toEqual(alternative ? [[["ACM"], 60], [["PCM"], 120]] : [[["ACM"], 60]]);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([false, true])("retains independent temporal advice with administration facts %s", withDose => {
+    const rows: FhirDosage[] = [{ additionalInstruction: [{ coding: [{
+      system: "http://snomed.info/sct", code: "73775008", display: "Morning"
+    }] }], ...(withDose ? {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    } : {}) }];
+    const original = JSON.stringify(rows), native = importCanonicalCourse(rows);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [rows, native, fresh(toFhirR5Dosages(projected.fhirNext)), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase().match(/morning/g)).toHaveLength(1);
+      expect(th.match(/เช้า/g)).toHaveLength(1);
+      const current = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(current.additionalInstruction?.[0].coding?.[0].code).toBe("73775008");
+      if (withDose) {
+        expect(current.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tablet" });
+        expect(current.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      } else {
+        expect(current.doseAndRate ?? []).toHaveLength(0);
+        expect(current.timing).toBeUndefined();
+        expect(current.method).toBeUndefined();
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(rows)).toBe(original);
+  });
+
+  it.each([
+    { source: "Swallow 1 tablet whole at bedtime at the same time every day.", event: "HS", en: "bedtime", th: "ก่อนนอน" },
+    { source: "Swallow 1 tablet with 200 mL water before breakfast at the same time every day.", event: "ACM", en: "before breakfast", th: "ก่อนอาหารเช้า" }
+  ])("retains independent Time beside a rich primary event: $source", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhirNext)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/at the same time/g)).toHaveLength(1);
+      expect(th.match(/เวลาเดิม/g)).toHaveLength(1);
+      expect(en.split(fixture.en)).toHaveLength(2);
+      expect(th.split(fixture.th)).toHaveLength(2);
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat).toMatchObject({ when: [fixture.event], frequency: 1, period: 1, periodUnit: "d" });
+      expect(row.additionalInstruction).toContainEqual(expect.objectContaining({ text: "at the same time" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

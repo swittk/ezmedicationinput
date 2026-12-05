@@ -1249,7 +1249,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-    if (temporal) {
+    if (temporal && hasCanonicalAdministration) {
       (temporalQualifiers ??= new Map()).set(instruction, temporal);
       continue;
     }
@@ -1405,7 +1405,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: routePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: timingText, clock: clockPart, asNeeded: asNeededPart, site: sitePart,
+        independentTiming: temporalQualifiers
+          ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
+        clock: clockPart, asNeeded: asNeededPart, site: sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];

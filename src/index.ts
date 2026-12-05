@@ -2130,6 +2130,8 @@ function rebaseParseResult(
   const rebaseRequest = <T extends { inputText: string; sourceText?: string; range?: TextRange }>(
     request: T
   ) => {
+    if (shiftedSpans.has(request)) return;
+    shiftedSpans.add(request);
     request.inputText = fullInput;
     if (request.range) {
       request.range = shiftRange(request.range, offset);
