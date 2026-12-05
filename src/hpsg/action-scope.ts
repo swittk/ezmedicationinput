@@ -1,14 +1,9 @@
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import type { HpsgConditionFeature, HpsgActivityDaughter } from "./signature";
+import type { HpsgConditionFeature, HpsgActivityDaughter, HpsgPrnFeature } from "./signature";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
-
-function ownsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
-  const sources = method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []);
-  return sources.some(source => frame.span.start <= source.start && source.end <= frame.span.end);
-}
 
 /** An unmeasured selected head cannot acquire another head's measured daughter.
  * An explicit preparation/reference construction names the consuming head. */
@@ -17,10 +12,15 @@ export function selectedMethodScope(
   actions: readonly AdviceFrame[] | undefined
 ): HpsgMethodFeature | undefined {
   if (!method?.sourceRange) return method;
-  const action = actions?.find(frame => ownsMethod(selectedActionOrigin(frame), method));
-  if (!action) return method;
+  const action = actions?.find(frame => selectedActionOwnsMethod(selectedActionOrigin(frame), method));
+  if (!action) {
+    const sources = method.sourceRanges ?? [method.sourceRange];
+    const governed = actions?.some(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+      argument.span && sources.every(source => source && argument.span!.start <= source.start && source.end <= argument.span!.end)));
+    return governed ? { ...method, headClass: "procedure" } : method;
+  }
   const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
-  if (bindings.some(binding => ownsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
+  if (bindings.some(binding => selectedActionOwnsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   const repeatedAdministration = action.predicate.semanticClass === "administration" &&
     bindings.some(binding => binding.frame.predicate.lemma === action.predicate.lemma &&
@@ -59,7 +59,7 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): re
   return result.map(member => {
     const binding = member.dose.actionBinding!;
     const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-    const method = [left.head.method, right.head.method].find(value => value && ownsMethod(owner, value));
+    const method = [left.head.method, right.head.method].find(value => value && selectedActionOwnsMethod(owner, value));
     if (!method || method === member.method) return member;
     const sources = (method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []))
       .filter(range => owner.span.start <= range.start && range.end <= owner.span.end);
@@ -147,24 +147,7 @@ export function selectedActionScope(
     if (expectedOwner && !owner) owner = action;
   }
   if (!owner) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
-  const selected = (attachmentClass: SelectedActionScope["attachmentClass"]): SelectedActionScope =>
-    ({ owner, argument, attachmentClass });
-  if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
-      owner.force === AdviceForce.Caution) return selected("procedure");
-  const origin = selectedActionOrigin(owner), binding = dose?.actionBinding;
-  const bound = binding && selectedActionOrigin(binding.administration ?? binding.frame);
-  if (binding?.preparation && binding.administration) {
-    if (selectedActionOrigin(binding.frame) === origin && bound !== origin) return selected("procedure");
-    // A selected local elapsed Activity is a complement of prepared use, not
-    // an executable administration occurrence. Its independent cadence remains.
-    if (bound === origin && argument?.role === AdviceArgumentRole.Activity &&
-        owner.args.some(value => value.role === AdviceArgumentRole.Duration && value.quantity &&
-          value.relation === argument!.relation)) return selected("procedure");
-  }
-  if (method && ownsMethod(origin, method)) return selected(method.headClass ?? "administration");
-  if (bound === origin) return selected(dose?.attachmentClass ?? "administration");
-  if (bound || method) return selected("procedure");
-  return selected("procedure");
+  return { owner, argument, attachmentClass: selectedActionAttachment(owner, dose, method, argument) };
 }
 
 /** Scope is selected from actual daughters, never from other lexical candidates. */
@@ -220,12 +203,16 @@ export function scopeSelectedSite(
 /** A route supplied by a lexical method or Site keeps that daughter's scope. */
 export function scopeSelectedRoute(
   route: HpsgRouteFeature | undefined, method: HpsgMethodFeature | undefined,
-  site: HpsgSiteFeature | undefined
+  site: HpsgSiteFeature | undefined, actions?: readonly AdviceFrame[], dose?: HpsgDoseFeature
 ): HpsgRouteFeature | undefined {
   if (!route?.sourceRange) return route;
   const overlaps = (span: TextRange | undefined) => span &&
     span.start < route.sourceRange!.end && route.sourceRange!.start < span.end;
-  const attachmentClass = overlaps(method?.sourceRange) ? method?.headClass :
+  const activity = selectedActionScope(route.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Activity);
+  const activityOwns = activity.argument?.span && activity.argument.span.start <= route.sourceRange.start &&
+    route.sourceRange.end <= activity.argument.span.end;
+  const attachmentClass = activityOwns ? activity.attachmentClass :
+    overlaps(method?.sourceRange) ? method?.headClass :
     site?.actionOwner && overlaps(site.range) ? site.attachmentClass : undefined;
   return attachmentClass && route.attachmentClass !== attachmentClass ? { ...route, attachmentClass } : route;
 }
@@ -255,14 +242,14 @@ export function bindTreatmentSiteDaughters(
       preparationHeads: [...(site.preparationHeads ?? []), ...continuing] } } }, right: rightSynsem };
   }
   const application = rightSynsem.valence.instructionActions?.find(action =>
-    ownsMethod(selectedActionOrigin(action), method));
+    selectedActionOwnsMethod(selectedActionOrigin(action), method));
   if (!application || application.polarity === AdvicePolarity.Negate ||
       application.args.some(argument => argument.role === AdviceArgumentRole.Site)) return undefined;
   // An intervening selected head is a separate daughter, not an implicit bridge.
   if (leftSynsem.valence.instructionActions?.some(action =>
       selectedActionOrigin(action) !== origin && action.span.start >= origin.span.end &&
       !site.preparationHeads?.some(head => selectedActionOrigin(head) === selectedActionOrigin(action)))) return undefined;
-  const localMethod = leftSynsem.head.method && ownsMethod(origin, leftSynsem.head.method)
+  const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(origin, leftSynsem.head.method)
     ? { ...leftSynsem.head.method, headClass: "procedure" as const } : leftSynsem.head.method;
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, method: localMethod },
     valence: { ...leftSynsem.valence, site: { ...site, administrationOwner: application,
@@ -479,4 +466,80 @@ export function scopeDirectEventSchedule(
     ["when", "sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
   return !when.length && !other ? undefined : { ...schedule, when: when.length ? when : undefined };
+}
+
+/** The actual complete head determines whether this predicate is a dose guard
+ * or an instruction condition. A reference Time keeps its measured follow-up local. */
+export function conditionTargetIsAdministration(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+  if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
+      target.valence.instructionReferences?.some(reference =>
+        selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return false;
+  const dose = target.head.dose, binding = dose?.actionBinding;
+  if (dose && dose.attachmentClass !== "procedure" && (!binding || frames.some(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)))) return true;
+  const method = target.head.method, schedule = target.head.schedule;
+  if (!method || method.headClass === "procedure" || frames.length > 1 ||
+      frames.length && !selectedActionOwnsMethod(selectedActionOrigin(frames[0]), method)) return false;
+  const localAccompaniment = frames.some(frame => frame.args.some(argument =>
+    (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Substance ||
+      argument.role === AdviceArgumentRole.Material) && argument.relation === "with"));
+  return !localAccompaniment && Boolean(target.valence.site && method.applicationVerb || schedule &&
+    (schedule.frequency !== undefined || schedule.period !== undefined || schedule.timeOfDay?.length ||
+      schedule.when?.length || schedule.activityTiming?.length));
+}
+
+/** The condition and its target are opposite daughters. No source program or
+ * preassigned target interval participates in this selection. */
+export function selectedInstructionCondition(
+  conditionSign: HpsgSign, targetSign: HpsgSign,
+  sourceText?: (start: number, end: number) => string
+): HpsgConditionFeature | undefined {
+  const daughter = conditionSign.synsem.valence.instructionCondition;
+  if (!daughter || conditionSign.synsem.cont.scopeClosed || targetSign.synsem.valence.instructionCondition) return undefined;
+  const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
+  const first = members[0], last = members[members.length - 1];
+  if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  // A complete separate sentence cannot become this condition's target merely
+  // because it was composed with the adjacent instruction earlier in the chart.
+  if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&
+      first.sourceStart < token.sourceStart && token.sourceEnd < last.sourceEnd)) return undefined;
+  const frames = targetSign.synsem.valence.instructionActions ?? [];
+  if (!frames.length && !targetSign.synsem.head.dose) return undefined;
+  if (frames.some(frame => frame.span.start < first.sourceStart || last.sourceEnd < frame.span.end)) return undefined;
+  const binding = targetSign.synsem.head.dose?.actionBinding;
+  if (binding && !frames.some(frame => selectedActionOrigin(frame) ===
+      selectedActionOrigin(binding.administration ?? binding.frame)) && !targetSign.synsem.valence.instructionReferences?.length)
+    return undefined;
+  const administration = conditionTargetIsAdministration(targetSign.synsem, frames);
+  if (administration && !daughter.clinicalGuard) return undefined;
+  const safety = frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
+    frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution);
+  return { relation: daughter.relation, text: daughter.text,
+    fullText: sourceText?.(Math.min(first.sourceStart, daughter.sourceStart), Math.max(last.sourceEnd, daughter.sourceEnd)) ??
+      daughter.text + " " + frames.map(frame => frame.sourceText).join(" "),
+    sourceStart: daughter.sourceStart, sourceEnd: daughter.sourceEnd,
+    targetStart: first.sourceStart, targetEnd: last.sourceEnd, frames, safety,
+    ...(daughter.predicate ? { predicate: daughter.predicate } : {}),
+    ...(daughter.predicateTiming ? { predicateTiming: daughter.predicateTiming } : {}) };
+}
+
+/** A conditional PRN nominal cannot escape a selected neighboring instruction
+ * and turn an unrelated standing administration into an as-needed dose. */
+export function selectedPrnTargetCompatible(
+  prn: HpsgPrnFeature | undefined, target: HpsgSynsem
+): boolean {
+  if (!prn?.conditional || !prn.sourceRange) return true;
+  const source = prn.sourceRange;
+  const actions = target.valence.instructionActions;
+  if (!actions?.length) return true;
+  let adjacent: AdviceFrame | undefined;
+  for (const frame of actions) {
+    if (frame.span.end <= source.start && (!adjacent || adjacent.span.end < frame.span.end)) adjacent = frame;
+  }
+  if (!adjacent) for (const frame of actions) {
+    if (source.end <= frame.span.start && (!adjacent || frame.span.start < adjacent.span.start)) adjacent = frame;
+  }
+  if (!adjacent) return true;
+  return conditionTargetIsAdministration(target, [adjacent]);
 }

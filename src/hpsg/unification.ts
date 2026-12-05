@@ -1,6 +1,7 @@
+import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectClockDaughters, scopeClockSchedule, selectActivityDaughters, scopeActivitySchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, preparedUseSchedule, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { opaqueInstructionDaughters, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, preparedUseSchedule, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -234,7 +235,9 @@ function coordinatedSite(
 ): HpsgSiteFeature | undefined {
   const preferred = preferredAttachment(left, right);
   if (preferred || left.actionOwner && right.actionOwner &&
-      selectedActionOrigin(left.actionOwner) !== selectedActionOrigin(right.actionOwner)) return undefined;
+      selectedActionOrigin(left.actionOwner) !== selectedActionOrigin(right.actionOwner) ||
+      left.administrationOwner && right.administrationOwner &&
+      selectedActionOrigin(left.administrationOwner) !== selectedActionOrigin(right.administrationOwner)) return undefined;
   const leftRange = left.coordination?.range ?? left.range;
   const rightRange = right.coordination?.range ?? right.range;
   if (!leftRange || !rightRange) return undefined;
@@ -280,6 +283,12 @@ function coordinatedSite(
     source: "text",
     range,
     coordination: { coordination, sourceText, range, targets },
+    actionOwner: left.actionOwner ?? right.actionOwner,
+    administrationOwner: left.administrationOwner ?? right.administrationOwner,
+    treatmentLocus: left.treatmentLocus && right.treatmentLocus ? true : undefined,
+    preparationHeads: left.preparationHeads && right.preparationHeads
+      ? [...new Set([...left.preparationHeads, ...right.preparationHeads])]
+      : left.preparationHeads ?? right.preparationHeads,
     routeHint: targets.length && targets.every(target => target.routeHint === targets[0].routeHint)
       ? targets[0].routeHint : undefined
   };
@@ -301,6 +310,8 @@ function mergePrn(
   }
   return {
     enabled: true,
+    sourceRange: left.sourceRange ?? right.sourceRange,
+    conditional: left.conditional || right.conditional ? true : undefined,
     reasonText: mergedReasonText,
     triggerPhase: mergeOptionalScalar(left.triggerPhase, right.triggerPhase),
     lookupRequest: mergeOptionalScalar(left.lookupRequest, right.lookupRequest),
@@ -1171,6 +1182,11 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     condition.frames.length && condition.frames.every(frame =>
       target.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame))));
+  const predicateDaughter = conditionSign.synsem.valence.instructionCondition;
+  if (predicateDaughter && predicateDaughter.sourceStart === condition.sourceStart &&
+      predicateDaughter.sourceEnd === condition.sourceEnd && condition.frames.every(frame =>
+        target.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame))))
+    closedScope = true;
   if (!targetRequirements?.length && !closedScope) return undefined;
   let remainingRequirements: HpsgConditionFeature[] | undefined;
   for (const requirement of targetRequirements ?? []) {
@@ -1178,6 +1194,36 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     else (remainingRequirements ??= []).push(requirement);
   }
   if (!closedScope) return undefined;
+  if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
+      conditionTargetIsAdministration(target, condition.frames)) {
+    const range = { start: condition.sourceStart, end: condition.sourceEnd };
+    const adjunct: HpsgClinicalAdjunctFeature = {
+      condition: predicateDaughter.clinicalCondition,
+      ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
+      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.administration", kind: "condition", ranges: [range] }]
+    };
+    const clinicalAdjunct = mergeClinicalAdjunct(target.cont.clinicalAdjunct, adjunct);
+    if (!clinicalAdjunct) return undefined;
+    return { ...target, valence: { ...target.valence, instructionCondition: undefined },
+      cont: { ...target.cont, clinicalAdjunct, scopeClosed: true } };
+  }
+  if (predicateDaughter?.clinicalCondition && target.valence.instructionWithholding?.length) {
+    const selected = target.valence.instructionWithholding.filter(member => condition!.frames.some(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(member.frame)));
+    if (selected.length) {
+      const antecedent = predicateDaughter.clinicalCondition;
+      const value = antecedent.kind === "not" ? antecedent.condition : { kind: "not" as const, condition: antecedent };
+      const range = { start: condition.sourceStart, end: condition.sourceEnd };
+      const adjunct: HpsgClinicalAdjunctFeature = {
+        condition: value, withholding: { antecedent, frames: selected.map(member => member.frame) },
+        conditionTarget: selected.length === 1 ? selected[0].target : { members: selected.map(member => member.target) },
+        ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: value } : {}),
+        localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+      };
+      conditionSign = { ...conditionSign, synsem: { ...conditionSign.synsem,
+        cont: { ...conditionSign.synsem.cont, clinicalAdjunct: adjunct } } };
+    }
+  }
   let instructionActions = target.valence.instructionActions ?? condition.frames;
   const selectedReferences = condition.frames.filter(frame =>
     frame.args.some(argument => argument.medicationReferenceI18n));
@@ -1270,10 +1316,20 @@ export function unifySynsem(
   right: HpsgSynsem,
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
+  if (left.valence.opaqueInstruction && right.valence.opaqueInstruction &&
+      left.valence.opaqueInstruction !== right.valence.opaqueInstruction) return undefined;
+  if (!selectedPrnTargetCompatible(left.valence.prn, right) || !selectedPrnTargetCompatible(right.valence.prn, left))
+    return undefined;
   let instructionActions = mergeInstructionActions(left.valence.instructionActions, right.valence.instructionActions);
   if (instructionActions === null) return undefined;
   const instructionAmounts = mergeInstructionAmounts(left, right);
   const instructionReferences = mergeInstructionReferences(left.valence.instructionReferences, right.valence.instructionReferences);
+  const instructionCondition = left.valence.instructionCondition ?? right.valence.instructionCondition;
+  if (left.valence.instructionCondition && right.valence.instructionCondition &&
+      left.valence.instructionCondition !== right.valence.instructionCondition) return undefined;
+  const instructionWithholding = left.valence.instructionWithholding?.length && right.valence.instructionWithholding?.length
+    ? [...left.valence.instructionWithholding, ...right.valence.instructionWithholding]
+    : left.valence.instructionWithholding ?? right.valence.instructionWithholding;
   const referenced = referencedAdministrationDaughter(left, right, instructionAmounts, instructionActions);
   const selectedDoses = [left.head.dose, right.head.dose];
   const leftMethod = selectedMethodScope(left.head.method, selectedDoses, instructionActions);
@@ -1290,17 +1346,18 @@ export function unifySynsem(
     : undefined;
   let eventSelections = left.cont.eventSelections?.length || right.cont.eventSelections?.length
     ? [...(left.cont.eventSelections ?? []), ...(right.cont.eventSelections ?? [])] : undefined;
-  if (!selectedActionEventsCompatible(instructionActions, eventSelections,
-      left.head.dose?.actionBinding?.preparation && left.head.dose.actionBinding.administration
-        ? left.head.dose : right.head.dose)) return undefined;
+  const durationDaughters = left.valence.temporal?.durations
+    ? left.valence.temporal.durations.concat(right.valence.temporal?.durations ?? [])
+    : right.valence.temporal?.durations;
+  if (!selectedActionEventsCompatible(instructionActions, eventSelections, dose, method, durationDaughters)) return undefined;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
     mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed), context.sourceText);
   instructionActions = bound.actions;
   eventSelections = bound.events ? [...bound.events] : eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
   const rightRouteSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
-  const route = mergeRoute(scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite),
-    scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite), context);
+  const route = mergeRoute(scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite, instructionActions, dose),
+    scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite, instructionActions, dose), context);
   if (route === undefined && left.head.route && right.head.route) {
     return undefined;
   }
@@ -1523,9 +1580,12 @@ export function unifySynsem(
       instructionActions,
       instructionAmounts,
       instructionReferences,
+      instructionCondition,
+      instructionWithholding,
       ...(supports?.supports?.length ? { instructionSupports: supports.supports } : {}),
       ...(manners?.manners?.length ? { instructionManners: manners.manners } : {}),
       ...(relative?.interval ? { relativeInterval: relative.interval } : {}),
+      opaqueInstruction: left.valence.opaqueInstruction ?? right.valence.opaqueInstruction,
       instructions: bound.instructions,
       patientInstruction: mergePatientInstruction(
         left.valence.patientInstruction,
@@ -1652,7 +1712,8 @@ function siteCoordinationSynsem(
   if (!base || !site) return undefined;
   return {
     ...base,
-    valence: { ...base.valence, site },
+    valence: { ...base.valence, site: scopeSelectedSite(site,
+      base.valence.instructionActions, base.head.dose, base.head.method) },
     cont: { ...base.cont, coordinationMarker: undefined }
   };
 }
@@ -1990,8 +2051,19 @@ export function combineSigns(
   context: HpsgUnificationContext,
   rule: string
 ): HpsgSign | undefined {
-  const leftCondition = selectedActivityCondition(left, right, context.sourceText);
-  const rightCondition = leftCondition ? undefined : selectedActivityCondition(right, left, context.sourceText);
+  for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
+    const prn = prnSign.synsem.valence.prn;
+    if (!prn?.conditional || !prn.sourceRange) continue;
+    const source = prn.sourceRange;
+    const prior = targetSign.synsem.valence.instructionActions?.filter(frame => frame.span.end <= source.start);
+    const end = prior?.reduce((value, frame) => Math.max(value, frame.span.end), -1) ?? -1;
+    if (end >= 0 && [...targetSign.tokens, ...prnSign.tokens].some(token =>
+        end <= token.sourceStart && token.sourceEnd <= source.start && /^[;.!?]$/u.test(token.original))) return undefined;
+  }
+  const leftCondition = selectedInstructionCondition(left, right, context.sourceText) ??
+    selectedActivityCondition(left, right, context.sourceText);
+  const rightCondition = leftCondition ? undefined : selectedInstructionCondition(right, left, context.sourceText) ??
+    selectedActivityCondition(right, left, context.sourceText);
   const selectedLeftSign = leftCondition ? { ...left, synsem: { ...left.synsem, head: {},
     cont: { ...left.synsem.cont, condition: leftCondition } } } : left;
   const selectedRightSign = rightCondition ? { ...right, synsem: { ...right.synsem, head: {},
@@ -2001,7 +2073,9 @@ export function combineSigns(
   const leftHeads = selectedConstruction.construction.headSide === "left";
   const target = leftHeads ? selectedLeftSign : selectedRightSign;
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
-  const refinement = scheduleRefinementSynsems(left, right, context);
+  const opaque = opaqueInstructionDaughters(left, right, context.sourceText);
+  const refinement = opaque ? { ...opaque, refined: false, qualifiedDaypartTokens: undefined }
+    : scheduleRefinementSynsems(left, right, context);
   const preparation = preparationUseDaughters(left, right, refinement.left, refinement.right);
   const treatment = bindTreatmentSiteDaughters(left, right,
     preparation?.left ?? refinement.left, preparation?.right ?? refinement.right);
@@ -2025,6 +2099,7 @@ export function combineSigns(
     right.fs,
     selectedConstruction.motherType,
     selectedConstruction.construction.headSide,
+    Boolean(opaque) || left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
     selectedConstruction.construction.operation === "scope" ||
       selectedConstruction.construction.operation === "form-site-relative" ||
       selectedConstruction.construction.operation === "restrict-site" ||
@@ -2033,6 +2108,10 @@ export function combineSigns(
       // feature equality cannot unify two different list heads into a sequence.
       synsem.valence.instructionSupports?.length || synsem.valence.instructionManners?.length || synsem.valence.relativeInterval ||
       synsem.valence.instructionActions?.length || synsem.cont.eventSelections?.length ||
+      // The mother concatenates actual temporal daughters. Their distinct
+      // source/value list heads are not equality constraints on one daughter.
+      synsem.valence.temporal?.clocks?.length || synsem.valence.temporal?.activities?.length ||
+      synsem.valence.temporal?.eventAnchors?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length ||
       refinement.refined
       ? synsem

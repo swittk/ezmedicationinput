@@ -23,7 +23,7 @@ import { actionMatchAt, isInstructionConditionActivity } from "../../instruction
 import { buildTranslationPrimitiveElement } from "../../fhir-translations";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
-import { getProceduralFrames, actionEventRelationAt } from "../procedural-context";
+import { actionEventRelationAt } from "../procedural-context";
 import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
@@ -223,38 +223,6 @@ export function phaseAdjustmentAt(tokens: readonly Token[], start: number, limit
   return undefined;
 }
 
-/** Select a complete medication amount under its phase head. The ordinary
- * quantity rule is reused, but its daughter is never admitted independently of
- * this owner. Material/destination complements keep the procedural reading. */
-function phaseAmountConstructions(
-  context: HpsgClauseContext,
-  head: HpsgSign,
-  amountStart: number
-): HpsgSign[] {
-  const action = getProceduralFrames(context).find(frame =>
-    frame.span.start === head.tokens[0]?.sourceStart);
-  if (action && (action.predicate.semanticClass !== "regimen-adjustment" ||
-      action.relation === AdviceRelation.To || action.relation === AdviceRelation.Into ||
-      action.args.some(argument => argument.role === AdviceArgumentRole.Material ||
-        argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Container ||
-        argument.role === AdviceArgumentRole.Destination || argument.role === AdviceArgumentRole.Result))) return [];
-  const signs: HpsgSign[] = [];
-  for (const amount of doseLexicalRule(head).match(context, amountStart)) {
-    if (!amount.synsem.head.dose || amount.span.start !== head.span.end) continue;
-    // A coarse object must be exactly the selected dose nominal. Extra authored
-    // material in that object cannot be detached and reinterpreted as a dose.
-    const source = joinTokenText(amount.tokens);
-    if (action?.args.some(argument => argument.role === AdviceArgumentRole.Object &&
-        argument.text.trim().toLocaleLowerCase() !== source.trim().toLocaleLowerCase())) continue;
-    const synsem = { ...amount.synsem, head: { ...amount.synsem.head,
-      dose: { ...amount.synsem.head.dose, attachmentClass: "administration" as const } } };
-    const selectedAmount = { ...amount, synsem, fs: signFeatureStructure(amount.type, synsem) };
-    const combined = combineSigns(head, selectedAmount, context.deps, "hpsg.cx.regimen.adjustment-amount");
-    if (combined) signs.push(combined);
-  }
-  return signs;
-}
-
 /** A typed ADD/REPLACE operator composes with ordinary dose/time daughters. */
 export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.regimen.phaseAdjustment", (context, start) => {
@@ -277,7 +245,7 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
           cont: { regimenAdjustment: "replace-target" } },
         score: 25 + tokens.length
       });
-      return [head, ...phaseAmountConstructions(context, head, match.end)];
+      return [head];
     }
     if (match.kind === "add") {
       let cursor = match.end;
@@ -309,7 +277,7 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
       },
       score: 8 + tokens.length
     });
-    return [head, ...phaseAmountConstructions(context, head, match.end)];
+    return [head];
   });
 }
 
@@ -373,9 +341,6 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         !methodDefinition.definesDose &&
         !actionValence?.frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
       ? "procedure" : "administration";
-    // A selected temporal reference contributes its complete action constituent;
-    // its method cannot compete for the governing administration head.
-    if (actionValence?.reference) return [];
     const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
       ? actionValence.frame : undefined;
     const referenceArgument = selectedAction && !selectedAction.args.some(argument =>
@@ -1335,7 +1300,7 @@ export function selectedDoseArgumentBinding(
   return { ...dose, actionBinding: { frame: action.frame, argument } };
 }
 
-export function doseLexicalRule(selectedPhaseHead?: HpsgSign): HpsgLexicalRule<HpsgClauseContext> {
+export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
     const token = tokens?.[0];
@@ -1353,7 +1318,7 @@ export function doseLexicalRule(selectedPhaseHead?: HpsgSign): HpsgLexicalRule<H
       const marker = lexicalSign({ type: "connector-sign", rule: "hpsg.lex.dose.totalNominal",
         tokens: prefixTokens, synsem: emptySynsem(), score: prefix.length });
       const signs: HpsgSign[] = [];
-      for (const amount of doseLexicalRule(selectedPhaseHead).match(context, start + prefix.length)) {
+      for (const amount of doseLexicalRule().match(context, start + prefix.length)) {
         if (!amount.synsem.head.dose || marker.span.end !== amount.span.start) continue;
         const range = rangeFromTokens(amount.tokens);
         if (!range) continue;

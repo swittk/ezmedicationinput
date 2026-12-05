@@ -112,7 +112,7 @@ interface ConstructionSchema {
 
 function signTraits(sign: HpsgSign): Set<SignTrait> {
   const traits = new Set<SignTrait>(["any"]);
-  if (sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits.add("condition");
+  if ((sign.synsem.cont.condition || sign.synsem.valence.instructionCondition) && !sign.synsem.cont.scopeClosed) traits.add("condition");
   if (sign.type === "connector-sign") traits.add("marker");
   if (sign.synsem.valence.instructionActions?.length) {
     traits.add("instruction-action");
@@ -150,7 +150,8 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
   if (sign.synsem.valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
     traits.add("procedure");
   }
-  if (sign.synsem.valence.patientInstruction || sign.synsem.valence.instructions?.length) {
+  if (sign.synsem.valence.instructionActions?.length || sign.synsem.head.dose ||
+      sign.synsem.valence.patientInstruction || sign.synsem.valence.instructions?.length) {
     traits.add("scope-target");
   }
   if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
@@ -1299,10 +1300,10 @@ export function selectedGuardInstructionPredicate(
 
 /** The same predicate constituent is also the daughter of a procedural
  * advice conditional. It need not license a medication administration guard. */
-export function closedInstructionPredicate(
+export function instructionConditionDaughter(
   source: string, tokens: Token[], start: number, end: number,
   lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions
-): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> {
+): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; clinicalGuard?: true } {
   // A terminal, explicitly governed registered activity is the event
   // adjunct of the entire closed predicate. Reuse the action valence's
   // exact lexical resolver; do not infer a time from an unknown phrase.
@@ -1327,7 +1328,10 @@ export function closedInstructionPredicate(
     proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
-  return expression ? { predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
+  return expression ? { sign, predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
+    clinicalCondition: guardPredicateValue(expression),
+    ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(guardPredicateValue(expression))
+      ? { clinicalGuard: true as const } : {}),
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }
 

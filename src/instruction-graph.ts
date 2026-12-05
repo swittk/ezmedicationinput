@@ -454,11 +454,6 @@ function availableInstructionSourceSpan(span: TextRange | undefined, sourceLengt
   return Boolean(span && span.start >= 0 && span.end > span.start && span.end <= sourceLength);
 }
 
-interface EmbeddedProcedureReference {
-  procedure: AdviceFrame;
-  reference: AdviceFrame;
-}
-
 /** Projection indexes endpoints selected by the main-chart construction. */
 function projectInstructionRelations(
   input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined
@@ -673,31 +668,6 @@ function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["sche
   return selected;
 }
 
-function procedureGapAfterPrimary(
-  actions: readonly AdviceFrame[], primary: TextRange, sourceEnd: number, options?: ParseOptions,
-  program?: InstructionActionProgram
-): (TextRange & { procedureReference?: EmbeddedProcedureReference }) | undefined {
-  const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
-  const definition = action && frameActionDefinition(action, options);
-  if (!action || !definition?.definesDose || definition.argumentParser !== "amount-duration") return undefined;
-  let reference: AdviceFrame | undefined;
-  if (program?.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
-    const measured = cadence.measuredReference;
-    if (!measured || !selectedAdviceFrameMatchesGraph(frame, action)) continue;
-    reference = actions.find(candidate => candidate.span.start === measured.start && candidate.span.end === measured.end);
-    break;
-  }
-  const after = reference?.span.end ?? action.span.end;
-  let end = reference ? sourceEnd : Infinity;
-  for (const next of actions) {
-    if (next === action) continue;
-    if (next.span.start >= after) end = Math.min(end, next.span.start);
-  }
-  return Number.isFinite(end)
-    ? { start: action.span.end, end, procedureReference: reference ? { procedure: action, reference } : undefined }
-    : undefined;
-}
-
 function reconcileOpaqueWithSemanticCoverage(
   input: string,
   opaqueSpans: CanonicalSourceSpan[],
@@ -756,10 +726,7 @@ function conditionRelationsFromHpsgScopes(
   return result;
 }
 
-export function refreshInstructionGraphDerivedState(
-  graph: CanonicalInstructionGraph, selectedOpaqueSpans?: readonly CanonicalSourceSpan[],
-  selectedGapSpans?: readonly TextRange[], procedureReference?: EmbeddedProcedureReference
-): void {
+export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionGraph): void {
   const previousActions = graph.relations?.length || graph.primaryOwnership ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
     left.span.start - right.span.start || left.span.end - right.span.end
@@ -949,7 +916,7 @@ export function buildInstructionGraph(
   clause: CanonicalSigClause,
   options: ParseOptions | undefined,
   semanticOwnershipRanges: readonly TextRange[] | undefined,
-  program: InstructionActionProgram,
+  program: Pick<InstructionActionProgram, "frames" | "opaqueSpans">,
   selection: {
     primaryAdministrationSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
@@ -996,12 +963,6 @@ export function buildInstructionGraph(
       return undefined;
     return { start: primaryAdministrationSpan.end, end: amount.span!.start, owner };
   })();
-  let procedureSequences: Array<{ procedure: AdviceFrame; connector: TextRange; lemma: string }> | undefined;
-  if (program.interleavedCadences) for (const [procedure, cadence] of program.interleavedCadences) {
-    const continuation = cadence.measuredReference?.continuation;
-    if (!continuation) continue;
-    (procedureSequences ??= []).push({ procedure, connector: continuation.span, lemma: continuation.lemma });
-  }
   const temporalEndpoints = new Set<AdviceFrame>();
   for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations)) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
@@ -1141,31 +1102,11 @@ export function buildInstructionGraph(
       floor = Math.max(floor, action.span.end);
     }
   }
-  const procedureGap = actions.length > 1 && primaryAdministrationSpan && (clause.schedule?.evidence?.length || clause.prn?.enabled)
-    ? procedureGapAfterPrimary(actions, primaryAdministrationSpan, input.length, options,
-        clause.prn?.enabled ? program : undefined) : undefined;
   const postfixPatientScopes = clause.patientInstruction ? clause.instructionScopes?.filter(scope =>
     scope.target.end <= scope.span.start && actions.some(action =>
       scope.target.start <= action.span.start && action.span.end < scope.target.end)) : undefined;
-  const scheduleSpans = opaqueSpans.length || procedureGap || postfixPatientScopes?.length
+  const scheduleSpans = opaqueSpans.length || actions.length || postfixPatientScopes?.length
     ? selectedScheduleSpans(input, clause.schedule) : undefined;
-  let betweenProcedureActions = procedureGap && scheduleSpans?.filter(span =>
-    procedureGap.start <= span.start && span.end <= procedureGap.end);
-  let procedureReference: EmbeddedProcedureReference | undefined;
-  // An admitted indication already owns its words in this gap. The authored
-  // connector can relate the procedure and its sequel independently.
-  if (procedureGap && clause.prn?.enabled) for (const evidence of clause.evidence) {
-    if (evidence.lexicalCategory !== "prn") continue;
-    for (const span of evidence.spans) {
-      if (procedureGap.start <= span.start && span.end <= procedureGap.end &&
-          span.text === input.slice(span.start, span.end)) {
-        (betweenProcedureActions ??= []).push(span);
-        if (procedureGap.procedureReference && procedureGap.procedureReference.reference.span.end <= span.start) {
-          procedureReference = procedureGap.procedureReference;
-        }
-      }
-    }
-  }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
     input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
     clause.evidence, scheduleSpans);
@@ -1180,17 +1121,8 @@ export function buildInstructionGraph(
   };
   const selectedRelations = conditionRelationsFromHpsgScopes(clause, input, actions)
     .concat(projectInstructionRelations(input, actions, selection.relations));
-  if (procedureSequences) for (const { procedure, connector, lemma } of procedureSequences) {
-    const from = actions.findIndex(action => selectedAdviceFrameMatchesGraph(procedure, action));
-    const to = actions.findIndex(action => action.span.start === connector.end &&
-      action.predicate.lemma === lemma && action.polarity !== AdvicePolarity.Negate);
-    if (from >= 0 && to >= 0) selectedRelations.push({
-      kind: AdviceRelation.Then, fromActionIndex: from, toActionIndex: to, span: connector,
-      text: input.slice(connector.start, connector.end).trim()
-    });
-  }
   graph.relations = selectedRelations.length ? selectedRelations : undefined;
-  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans, betweenProcedureActions, procedureReference);
+  refreshInstructionGraphDerivedState(graph);
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
@@ -1259,8 +1191,8 @@ export function buildInstructionGraph(
     }
     // Keep the authored action fragments and sequence marker here. A
     // schedule between their frames already has its own selected source.
-    const exactProcedureText = betweenProcedureActions?.length
-      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, betweenProcedureActions)
+    const exactProcedureText = scheduleSpans?.length
+      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, scheduleSpans)
         .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
       : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;

@@ -75,7 +75,7 @@ function selectedActionValenceFeature(frames: readonly AdviceFrame[]): HpsgFeatu
 
 
 function hasInstructionComplements(synsem: HpsgSynsem): boolean {
-  return Boolean(synsem.valence.instructionSupports?.length ||
+  return Boolean(synsem.valence.opaqueInstruction || synsem.valence.instructionSupports?.length ||
     synsem.valence.instructionManners?.length || synsem.valence.instructionReferences?.length || synsem.valence.relativeInterval);
 }
 
@@ -101,6 +101,12 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ARGUMENT: selectedActionArgumentFeature(reference.argument),
     SOURCE_START: featureAtom(reference.sourceRange.start, "number"),
     SOURCE_END: featureAtom(reference.sourceRange.end, "number")
+  }));
+  const opaque = synsem.valence.opaqueInstruction;
+  if (opaque) members.push(featureNode("instruction-complement-feature", {
+    KIND: featureAtom("opaque-instruction", "string"),
+    SOURCE_START: featureAtom(opaque.sourceRange.start, "number"),
+    SOURCE_END: featureAtom(opaque.sourceRange.end, "number")
   }));
   const interval = synsem.valence.relativeInterval;
   if (interval) members.push(featureNode("instruction-complement-feature", {
@@ -365,14 +371,36 @@ function selectedAmountsFeature(amounts: readonly HpsgInstructionAmount[]): Hpsg
   return list;
 }
 
+function instructionConditionFeature(value: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>): HpsgFeatureNode {
+  return featureNode("instruction-condition-daughter-feature", {
+    RELATION: featureAtom(value.relation, "string"),
+    SOURCE_START: featureAtom(value.sourceStart, "number"),
+    SOURCE_END: featureAtom(value.sourceEnd, "number"),
+    ...(value.predicate ? { PREDICATE: featureAtom(value.predicate, "json") } : {}),
+    ...(value.predicateTiming ? { TIMING: selectedActionArgumentFeature(value.predicateTiming) } : {}),
+    ...(value.clinicalCondition ? { CLINICAL: featureAtom(value.clinicalCondition, "json") } : {}),
+    ...(value.clinicalGuard ? { CLINICAL_GUARD: featureAtom(true, "boolean") } : {})
+  });
+}
+
+function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>): HpsgFeatureNode {
+  let result = featureNode("instruction-withholding-list-end");
+  for (let index = values.length - 1; index >= 0; index--) result = featureNode("instruction-withholding-list-cell", {
+    FIRST: featureNode("instruction-withholding-daughter-feature", {
+      OWNER: selectedActionFeature(values[index].frame), TARGET: featureAtom(values[index].target, "json")
+    }), REST: result
+  });
+  return result;
+}
+
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.valence.instructionCondition || synsem.valence.instructionWithholding?.length || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
     const base = synsemFeatureStructure({ ...synsem,
       head: { ...synsem.head, dose: synsem.head.dose ? { ...synsem.head.dose, actionBinding: undefined } : undefined },
-      valence: { ...synsem.valence, nominalArgument: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
+      valence: { ...synsem.valence, instructionCondition: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
       instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
       temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, clocks: undefined, activities: undefined, eventAnchors: undefined } : undefined,
       site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
@@ -390,8 +418,10 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
             ? { NOMINAL: selectedActionArgumentFeature(synsem.head.dose.actionBinding.nominal) } : {})
         })
       }) } : {}),
-      VALENCE: synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner ? featureNode("valence", {
+      VALENCE: synsem.valence.instructionCondition || synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner ? featureNode("valence", {
         ...valence.features,
+        ...(synsem.valence.instructionCondition ? { INSTRUCTION_CONDITION: instructionConditionFeature(synsem.valence.instructionCondition) } : {}),
+        ...(synsem.valence.instructionWithholding?.length ? { INSTRUCTION_WITHHOLDING: instructionWithholdingFeature(synsem.valence.instructionWithholding) } : {}),
         ...(synsem.valence.nominalArgument ? { NOMINAL: selectedActionArgumentFeature(synsem.valence.nominalArgument) } : {}),
         ...(synsem.valence.instructionAmounts?.length ? { AMOUNTS: selectedAmountsFeature(synsem.valence.instructionAmounts) } : {}),
         ...(hasTemporalDaughters(synsem) ? { TEMPORAL: temporalDaughtersFeature(synsem) } : {}),

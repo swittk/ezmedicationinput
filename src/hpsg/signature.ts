@@ -302,6 +302,9 @@ export interface HpsgSitePredicateFeature extends BodySiteRestrictionPredicate {
 
 export interface HpsgPrnFeature {
   enabled: true;
+  /** Intrinsic authored lead/predicate range, used only by the selected head mother. */
+  sourceRange?: TextRange;
+  conditional?: true;
   reasonText?: string;
   triggerPhase?: "onset";
   lookupRequest?: PrnReasonLookupRequest;
@@ -333,6 +336,26 @@ export interface HpsgInstructionManner {
 
 export interface HpsgPatientInstructionFeature {
   text: string;
+}
+
+/** A selected predicate daughter has no action target until its mother closes scope. */
+export interface HpsgInstructionConditionDaughter {
+  relation: AdviceRelation;
+  text: string;
+  sourceStart: number;
+  sourceEnd: number;
+  predicate?: CanonicalInstructionCondition;
+  predicateTiming?: AdviceArgument;
+  /** The same selected Boolean predicate can license a clinical guard or withholding. */
+  clinicalCondition?: MedicationCondition;
+  calendarDayCondition?: MedicationCondition;
+  clinicalGuard?: true;
+}
+
+/** A complete selected withholding head owns this exact medication-target nominal. */
+export interface HpsgInstructionWithholdingDaughter {
+  frame: AdviceFrame;
+  target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
 }
 
 export interface HpsgConditionFeature {
@@ -614,11 +637,15 @@ export interface HpsgSynsem {
     temporal?: HpsgTemporalValence;
     /** A lexical nominal daughter consumed by an actual head-complement construction. */
     nominalArgument?: AdviceArgument;
+    /** The selected opaque head waits for its own complete authored qualifier. */
+    opaqueInstruction?: { sourceRange: TextRange; instruction: HpsgInstructionFeature };
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
     instructionActions?: AdviceFrame[];
     /** Selected bound Amount daughters remain available until reference valence closes. */
     instructionAmounts?: readonly HpsgInstructionAmount[];
     instructionReferences?: readonly HpsgInstructionReference[];
+    instructionCondition?: HpsgInstructionConditionDaughter;
+    instructionWithholding?: readonly HpsgInstructionWithholdingDaughter[];
     /** Selected head and adjunct dependencies, resolved by their mother construction. */
     instructionSupports?: readonly HpsgInstructionSupport[];
     instructionManners?: readonly HpsgInstructionManner[];

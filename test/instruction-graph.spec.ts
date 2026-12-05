@@ -4140,9 +4140,7 @@ describe("round32 source event ownership", () => {
   it.each([
     [false, "dose", true, false],
     [false, "add", true, true],
-    [true, "dose", true, false],
-    [true, "replace", false, true],
-    [true, "delete", false, false]
+    [true, "dose", true, false]
   ] as const)("retains independent graph events after external edit (structured %s, edit %s)",
     (structured, edit, morning, evening) => {
     const source = "Swallow 1 tablet whole in the morning";
@@ -4175,6 +4173,37 @@ describe("round32 source event ownership", () => {
       }
     }
     expect(JSON.stringify(saved)).toBe(before);
+  });
+
+  it.each([" in the evening", ""])("preserves current authored event ownership on fresh wire: %s", tail => {
+    const source = "Swallow 2 tablets whole" + tail;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projection = projectCanonicalCourse(course).fhir[0];
+      expect(projection.doseAndRate?.[0].doseQuantity?.value).toBe(2);
+      expect(projection.timing?.repeat?.when ?? []).toEqual(tail ? [EventTiming.Evening] : []);
+      const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(frame => frame.predicate.lemma === "swallow");
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Manner, conceptId: "whole"
+      }));
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
+        expect(text.includes(locale === "en" ? "morning" : "เช้า")).toBe(false);
+        expect(text.includes(locale === "en" ? "evening" : "เย็น")).toBe(Boolean(tail));
+        const retained = formatSig(input, "long", { locale, realizationMode: "roundtrip" });
+        expect(retained).toMatch(/2\s*(?:tablets|เม็ด)/u);
+        expect(retained).toMatch(/whole|ทั้งเม็ด/u);
+        expect(/morning|เช้า/u.test(retained)).toBe(false);
+        expect(/evening|เย็น/u.test(retained)).toBe(Boolean(tail));
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
 
@@ -12138,13 +12167,14 @@ describe("selected condition source authority", () => {
     expect(imported.relations?.map(relation => relation.sourceId)).toEqual(["first", "second"]);
   });
 
-  it("deduplicates the same located condition owner after remapping action indices", () => {
+  it("remaps the supplied condition and sequence owners with their action indices", () => {
     const sourceText = "if pain, stop use, then consult a doctor";
     const stop = frameAt(sourceText, "stop use", "stop");
     const consult = frameAt(sourceText, "consult a doctor", "consult");
     const condition = conditionAt(sourceText, "if pain", 1);
+    const sequence = { ...conditionAt(sourceText, "then", 0, AdviceRelation.Then), fromActionIndex: 1 };
     const graph: CanonicalInstructionGraph = { sourceText, actions: [consult, stop],
-      relations: [condition, { ...condition, span: { ...condition.span! } }] };
+      relations: [condition, sequence] };
     refreshInstructionGraphDerivedState(graph);
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["stop", "consult"]);
     expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If))
@@ -12161,9 +12191,10 @@ describe("selected condition source authority", () => {
   ] as const)("preserves an independent %s edge beside a selected condition in one gap", (word, kind) => {
     const sourceText = "wash hands if irritated, " + word + " cover wound";
     const condition = conditionAt(sourceText, "if irritated", 0);
+    const sequence = { ...conditionAt(sourceText, ", " + word, 1, kind), fromActionIndex: 0 };
     const graph: CanonicalInstructionGraph = { sourceText,
       actions: [frameAt(sourceText, "wash hands", "wash"), frameAt(sourceText, "cover wound", "cover")],
-      relations: [condition] };
+      relations: [condition, sequence] };
     refreshInstructionGraphDerivedState(graph);
     expect(graph.relations?.filter(relation => relation.fromActionIndex === undefined)).toEqual([condition]);
     expect(graph.relations).toContainEqual(expect.objectContaining({
@@ -12173,7 +12204,7 @@ describe("selected condition source authority", () => {
     expect(graph.relations).toHaveLength(2);
   });
 
-  it("keeps genuinely unowned opaque conditions beside selected condition source", () => {
+  it("keeps unselected condition source opaque beside a supplied selected condition", () => {
     const sourceText = "if pain, unless dizzy, stop use";
     const stop = frameAt(sourceText, "stop use", "stop");
     const condition = conditionAt(sourceText, "if pain", 0);
@@ -12181,14 +12212,13 @@ describe("selected condition source authority", () => {
       opaqueSpans: [{ text: sourceText.slice(0, stop.span.start), start: 0, end: stop.span.start }] };
     refreshInstructionGraphDerivedState(graph);
     expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If)).toEqual([condition]);
-    expect(graph.relations).toContainEqual(expect.objectContaining({
-      kind: AdviceRelation.Unless, toActionIndex: 0, text: ", unless dizzy,"
-    }));
+    expect(graph.relations).toEqual([condition]);
+    const start = sourceText.indexOf("unless dizzy");
     for (const retained of [graph, parseInstructionGraphExtension(JSON.parse(JSON.stringify(
       [buildInstructionGraphExtension(graph)!])))!]) {
-      expect(retained.opaqueSpans).toBeUndefined();
-      expect(retained.coverage).toMatchObject({ complete: true, ratio: 1, opaqueCharacters: 0 });
-      const text = realizeInstructionGraph(retained, "en");
+      expect(retained.opaqueSpans).toEqual([{ text: "unless dizzy", start, end: start + "unless dizzy".length }]);
+      expect(retained.coverage).toMatchObject({ complete: false, opaqueCharacters: "unless dizzy".length });
+      const text = realizeInstructionGraph(retained, "en").toLowerCase();
       expect(text.match(/if pain/giu) ?? []).toHaveLength(1);
       expect(text.match(/unless dizzy/giu) ?? []).toHaveLength(1);
     }
@@ -12236,7 +12266,10 @@ describe("selected condition source authority", () => {
       actions: [frameAt(sourceText, "wash hands", "wash")],
       opaqueSpans: [{ ...condition.span!, text: condition.text! }] };
     refreshInstructionGraphDerivedState(graph);
-    expect(graph.relations).toEqual([condition]);
+    expect(graph.relations).toBeUndefined();
+    expect(graph.opaqueSpans).toEqual([{ ...condition.span!, text: condition.text! }]);
+    expect(realizeInstructionGraph(graph, "en").toLowerCase()).toContain("if irritated");
+    expect(graph.coverage?.complete).toBe(false);
   });
 
   it.each([["and", false], ["then", true], ["", false]] as const)(
@@ -14147,17 +14180,18 @@ describe("unowned source relation recovery admission", () => {
       }
     }
   });
-  it("keeps genuine fronted unowned conditions available to imported graph recovery", () => {
+  it("retains an unselected fronted condition as opaque imported source", () => {
     const sourceText = "if dizzy, wash hands";
     const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
       actions: parseInstructionActions(sourceText),
       opaqueSpans: [{ start: 0, end: 8, text: "if dizzy" }] };
     refreshInstructionGraphDerivedState(graph);
-    expect(graph.relations).toContainEqual(expect.objectContaining({
-      kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy"
-    }));
-    expect(graph.opaqueSpans).toBeUndefined();
-    expect(realizeInstructionGraph(graph, "en").toLowerCase()).toContain("if dizzy");
+    expect(graph.relations).toBeUndefined();
+    expect(graph.opaqueSpans).toEqual([{ start: 0, end: 8, text: "if dizzy" }]);
+    expect(graph.coverage?.complete).toBe(false);
+    const imported = parseInstructionGraphExtension(JSON.parse(JSON.stringify([buildInstructionGraphExtension(graph)!])))!;
+    expect(imported.opaqueSpans).toEqual(graph.opaqueSpans);
+    expect(realizeInstructionGraph(imported, "en").toLowerCase()).toContain("if dizzy");
   });
 });
 

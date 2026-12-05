@@ -46,7 +46,6 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule,
-  getConditionFeatures,
   medicationGuardLexicalRule
 } from "./rules/condition-rules";
 import { resolveOpaquePrnNominals, prepareInstructionCandidates } from "./procedural-context";
@@ -75,14 +74,13 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, type TextRange } from "../types";
 import { measuredActionNominalRule } from "./rules/action-nominal-rules";
 
-function withScopeRequirements(
+function withLexicalArguments(
   rule: HpsgLexicalRule<HpsgClauseContext>
 ): HpsgLexicalRule<HpsgClauseContext> {
   return {
     id: rule.id,
     type: rule.type,
     match(context, start) {
-      const conditions = getConditionFeatures(context);
       const signs = rule.match(context, start);
       if (!signs.length) return signs;
       return signs.map((sign) => {
@@ -91,20 +89,6 @@ function withScopeRequirements(
         for (const token of sign.tokens) {
           sourceStart = Math.min(sourceStart, token.sourceStart);
           sourceEnd = Math.max(sourceEnd, token.sourceEnd);
-        }
-        const existing = sign.synsem.nonlocal?.scopeRequirements ?? [];
-        let merged = existing;
-        for (const requirement of conditions) {
-          if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
-          if (!merged.some((candidate) =>
-            candidate.sourceStart === requirement.sourceStart &&
-            candidate.sourceEnd === requirement.sourceEnd &&
-            candidate.targetStart === requirement.targetStart &&
-            candidate.targetEnd === requirement.targetEnd
-          )) {
-            if (merged === existing) merged = [...existing];
-            merged.push(requirement);
-          }
         }
         // These are plain immutable feature records. Native shallow copies
         // retain every field without per-property descriptor construction.
@@ -120,8 +104,7 @@ function withScopeRequirements(
         }
         const synsem = Object.assign({}, sign.synsem, {
           head,
-          valence,
-          nonlocal: Object.assign({}, sign.synsem.nonlocal, { scopeRequirements: merged })
+          valence
         });
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
@@ -144,7 +127,7 @@ const CONDITION_RULE = conditionLexicalRule();
 const MEDICATION_GUARD_RULE = medicationGuardLexicalRule();
 const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
-const SCOPED_WEEKDAY_COMPLEMENT_RULE = withScopeRequirements(WEEKDAY_COMPLEMENT_RULE);
+const BOUND_WEEKDAY_COMPLEMENT_RULE = withLexicalArguments(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
 const ROUTE_RULE = routeLexicalRule();
 const LEXICAL_RULES = [
@@ -190,7 +173,7 @@ const LEXICAL_RULES = [
   fillerLexicalRule(),
   connectorLexicalRule()
 ];
-const SCOPED_LEXICAL_RULES = LEXICAL_RULES.map(rule => withScopeRequirements(rule));
+const BOUND_LEXICAL_RULES = LEXICAL_RULES.map(rule => withLexicalArguments(rule));
 
 function withConfiguredRouteOwnership(
   grammar: HpsgGrammar<HpsgClauseContext>
@@ -243,13 +226,13 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
   if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length
-    ? withScopeRequirements(WEEKDAY_COMPLEMENT_RULE)
-    : SCOPED_WEEKDAY_COMPLEMENT_RULE);
+    ? withLexicalArguments(WEEKDAY_COMPLEMENT_RULE)
+    : BOUND_WEEKDAY_COMPLEMENT_RULE);
   for (let index = 0; index < LEXICAL_RULES.length; index++) {
     const rule = LEXICAL_RULES[index];
     lexicalRules.push(opaqueSpans?.length && rule !== PROCEDURAL_RULE
-      ? withScopeRequirements(rule)
-      : SCOPED_LEXICAL_RULES[index]);
+      ? withLexicalArguments(rule)
+      : BOUND_LEXICAL_RULES[index]);
   }
   const grammar = { lexicalRules, phraseRules: PHRASE_RULES };
   return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;
@@ -280,7 +263,7 @@ function hasClinicalAdjunctAnalysis(sign: HpsgSign): boolean {
 
 
 function hasOpenConstituentValence(sign: HpsgSign): boolean {
-  return Boolean(sign.synsem.valence.instructionSiteEllipsis ||
+  return Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionSiteEllipsis ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 
@@ -451,7 +434,7 @@ const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
 }, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
-  lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
+  lexicalRules: [CONDITION_RULE, ...BOUND_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
 };
 

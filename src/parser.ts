@@ -437,7 +437,7 @@ function finalizeClause(
     clause,
     options,
     semanticOwnershipRanges,
-    { ...proceduralProgram, frames: state.selectedInstructionActions ?? [] },
+    { frames: state.selectedInstructionActions ?? [], opaqueSpans: proceduralProgram.opaqueSpans },
     {
       primaryAdministrationSpan: state.selectedAdministrationHeadRange ??
         state.selectedInstructionDoseBinding?.frame.span ??

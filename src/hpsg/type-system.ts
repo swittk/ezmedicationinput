@@ -382,6 +382,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       NOMINAL: { valueType: "action-argument-feature" },
       ACTIONS: { valueType: "action-valence-feature" },
       AMOUNTS: { valueType: "selected-amount-list" },
+      INSTRUCTION_CONDITION: { valueType: "instruction-condition-daughter-feature" },
+      INSTRUCTION_WITHHOLDING: { valueType: "instruction-withholding-list" },
       INSTRUCTION_COMPLEMENTS: { valueType: "instruction-complement-list" },
       INSTRUCTION_ELLIPSIS: { valueType: "instruction-site-ellipsis-feature" },
       INSTRUCTIONS: { valueType: "instruction-feature" },
@@ -575,6 +577,21 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "instruction-feature", parents: ["top"] },
   { name: "patient-instruction-feature", parents: ["top"] },
+  { name: "instruction-condition-daughter-feature", parents: ["top"], features: {
+    RELATION: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    PREDICATE: { valueType: "json" }, TIMING: { valueType: "action-argument-feature" },
+    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" }
+  } },
+  { name: "instruction-withholding-list", parents: ["top"] },
+  { name: "instruction-withholding-list-end", parents: ["instruction-withholding-list"] },
+  { name: "instruction-withholding-list-cell", parents: ["instruction-withholding-list"], features: {
+    FIRST: { valueType: "instruction-withholding-daughter-feature", required: true },
+    REST: { valueType: "instruction-withholding-list", required: true }
+  } },
+  { name: "instruction-withholding-daughter-feature", parents: ["top"], features: {
+    OWNER: { valueType: "selected-action-feature", required: true }, TARGET: { valueType: "json", required: true }
+  } },
   { name: "condition-feature", parents: ["top"] },
   { name: "clinical-adjunct-feature", parents: ["top"] },
   { name: "guard-feature", parents: ["top"] },

@@ -27,24 +27,34 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedTemporalSourceLength(sign: HpsgSign): number {
+function ownedClinicalSourceLength(sign: HpsgSign): number {
   const scheduleRanges = sign.synsem.head.schedule?.sourceRanges;
   const events = sign.synsem.cont.eventSelections;
   const clinical = sign.synsem.cont.clinicalAdjunct;
   const scoped = sign.synsem.cont.scopedAdministrations;
-  if (!events?.length && !clinical && !scoped?.length) {
-    if (!scheduleRanges?.length) return 0;
-    if (scheduleRanges.length === 1)
-      return Math.max(0, scheduleRanges[0].end - scheduleRanges[0].start);
-  }
   const ranges = scheduleRanges ? [...scheduleRanges] : [];
+  const { head, valence } = sign.synsem;
+  // Compare the source owned by actual clinical daughters across categories.
+  // A temporal reading of an ambiguous word is not intrinsically more specific
+  // than its selected anatomical, method, route or quantity reading.
+  if (head.method?.sourceRanges) ranges.push(...head.method.sourceRanges);
+  else if (head.method?.sourceRange) ranges.push(head.method.sourceRange);
+  if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
+  if (valence.site?.range) ranges.push(valence.site.range);
+  if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
+  if (head.dose) {
+    ranges.push(...(valence.temporal?.doseRanges ?? []));
+    if (head.dose.actionBinding?.argument.span) ranges.push(head.dose.actionBinding.argument.span);
+    if (head.dose.actionBinding?.nominal?.span) ranges.push(head.dose.actionBinding.nominal.span);
+  }
   // A completed temporal daughter owns its whole selected extent, including
   // non-recurring events, course bounds, pauses and calendar exclusions.
   for (const event of events ?? []) ranges.push(event.source);
   const addClinical = (adjunct: HpsgSign["synsem"]["cont"]["clinicalAdjunct"]) => {
     if (!adjunct) return;
     for (const evidence of adjunct.evidence) {
-      const selected = evidence.kind === "course-boundary" && (adjunct.courseStart || adjunct.courseEnd) ||
+      const selected = evidence.kind === "condition" && (adjunct.condition || adjunct.conditionTarget) ||
+        evidence.kind === "course-boundary" && (adjunct.courseStart || adjunct.courseEnd) ||
         evidence.kind === "treatment-pause" && adjunct.treatmentPause ||
         evidence.kind === "calendar-exclusion" &&
           (adjunct.excludedDates?.length || adjunct.excludedWeekdays?.length || adjunct.conditionTarget);
@@ -54,7 +64,10 @@ function ownedTemporalSourceLength(sign: HpsgSign): number {
     }
   };
   addClinical(clinical);
-  for (const member of scoped ?? []) addClinical(member.clinicalAdjunct);
+  for (const member of scoped ?? []) {
+    addClinical(member.clinicalAdjunct);
+    ranges.push({ start: member.condition.sourceStart, end: member.condition.sourceEnd });
+  }
   if (!ranges.length) return 0;
   // Parent and daughter evidence can overlap. Count each source position once,
   // without mutating any caller-owned range array or changing candidate order.
@@ -92,9 +105,9 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.valence.instructionSiteEllipsis ||
+  const candidateOpenEvent = candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.valence.instructionSiteEllipsis ||
+  const bestOpenEvent = best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
@@ -110,10 +123,10 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
   }
-  // Equal-span constructions that retain typed schedule ownership are more
+  // Equal-span constructions that retain typed clinical ownership are more
   // specific than decompositions that cover the same tokens generically.
-  const candidateOwnedSource = ownedTemporalSourceLength(candidate);
-  const bestOwnedSource = ownedTemporalSourceLength(best);
+  const candidateOwnedSource = ownedClinicalSourceLength(candidate);
+  const bestOwnedSource = ownedClinicalSourceLength(best);
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
   }

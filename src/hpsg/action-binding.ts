@@ -1,4 +1,4 @@
-import { EventTiming } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
 import type { HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
@@ -12,28 +12,55 @@ interface BoundAction {
 }
 const bindings = new WeakMap<AdviceFrame, BoundAction>();
 const eventBindings = new WeakMap<AdviceFrame, WeakMap<HpsgEventSelection, AdviceFrame>>();
-const actionDomains = new WeakMap<AdviceFrame, { span: TextRange; opaque: readonly TextRange[];
+const actionLexicalValences = new WeakMap<AdviceFrame, {
   dose?: HpsgDoseFeature; localDuration?: AdviceArgument }>();
 
-/** Candidate source valence is finalized before chart composition. An internal
- * phrase in a complete opaque complement cannot escape to an earlier head. */
-export function registerActionValenceDomain(
-  frame: AdviceFrame, span: TextRange, opaque: readonly TextRange[], dose?: HpsgDoseFeature,
-  localDuration?: AdviceArgument
+/** These are intrinsic argument licenses of a lexical head. They assign no
+ * scope to neighboring candidates or to any unselected source interval. */
+export function registerActionLexicalValence(
+  frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument
 ): void {
-  actionDomains.set(frame, { span, opaque, dose, localDuration });
+  actionLexicalValences.set(frame, { dose, localDuration });
 }
-
-function admitsSelectedComplement(frame: AdviceFrame, source: TextRange, detached: boolean): boolean {
-  const domain = actionDomains.get(selectedActionOrigin(frame));
-  if (!domain) return !detached;
-  return domain.span.start <= source.start && source.end <= domain.span.end &&
-    !domain.opaque.some(span => overlaps(span, source) && !(source.start <= span.start && span.end <= source.end));
-}
-
 
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
+}
+
+/** The selected method may contain several actual source heads of one method. */
+export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
+  const origin = selectedActionOrigin(frame);
+  const sources = method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []);
+  return sources.some(source => origin.span.start <= source.start && source.end <= origin.span.end &&
+    !origin.args.some(argument => argument.role === AdviceArgumentRole.Activity && argument.span &&
+      argument.span.start <= source.start && source.end <= argument.span.end));
+}
+
+/** Intrinsic Duration valence belongs to the selected authored head. */
+export function selectedActionLocalDuration(frame: AdviceFrame): AdviceArgument | undefined {
+  return actionLexicalValences.get(selectedActionOrigin(frame))?.localDuration;
+}
+
+/** One actual selected owner decides the scope of its selected complement. */
+export function selectedActionAttachment(
+  owner: AdviceFrame, dose: HpsgDoseFeature | undefined,
+  method: HpsgMethodFeature | undefined, argument?: AdviceArgument
+): "administration" | "procedure" {
+  if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
+      owner.force === AdviceForce.Caution) return "procedure";
+  const origin = selectedActionOrigin(owner), binding = dose?.actionBinding;
+  const bound = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+  if (binding?.preparation && binding.administration) {
+    if (selectedActionOrigin(binding.frame) === origin && bound !== origin) return "procedure";
+    // The complete elapsed Activity remains local to the actual prepared-use
+    // head while an independently selected cadence schedules its consumption.
+    if (bound === origin && argument?.role === AdviceArgumentRole.Activity &&
+        owner.args.some(value => value.role === AdviceArgumentRole.Duration && value.quantity &&
+          value.relation === argument.relation)) return "procedure";
+  }
+  if (method && selectedActionOwnsMethod(origin, method)) return method.headClass ?? "administration";
+  if (bound === origin) return dose?.attachmentClass ?? "administration";
+  return "procedure";
 }
 
 /** Preserve the selected authored head when compiling a detached output shell. */
@@ -311,6 +338,34 @@ export function bindSelectedDoseArgument(
   return selected;
 }
 
+/** An actual closed event completes the exact opaque instruction constituent
+ * that selected its prefix. No action meaning or coding is inferred. */
+export function opaqueInstructionDaughters(
+  left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
+): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+  const opaque = left.synsem.valence.opaqueInstruction;
+  const syntax = right.synsem.cont.eventSyntax;
+  if (!opaque || !sourceText || left.span.end !== right.span.start || syntax?.kind !== "phrase" ||
+      right.synsem.valence.instructionActions?.length || right.synsem.head.method || right.synsem.head.dose)
+    return undefined;
+  const event = syntax.selection;
+  const first = right.tokens[0], last = right.tokens[right.tokens.length - 1];
+  if (!first || !last || event.source.start !== first.sourceStart || event.source.end !== last.sourceEnd ||
+      event.source.end !== opaque.sourceRange.end || opaque.sourceRange.start >= event.source.start)
+    return undefined;
+  const row = opaque.instruction;
+  if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(row) < 0) return undefined;
+  const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);
+  const instruction = { ...row, text, frames: [] };
+  return {
+    left: { ...left.synsem, valence: { ...left.synsem.valence, opaqueInstruction: undefined,
+      instructions: left.synsem.valence.instructions.map(value => value === row ? instruction : value) } },
+    // The event is an actual qualifier of an unresolved head. It remains a
+    // derivation daughter, but has no independent administration projection.
+    right: { head: {}, valence: {}, cont: {} }
+  };
+}
+
 /** Open bound amounts remain chart daughters until their selected head is present. */
 export function hasOpenActionDose(synsem: HpsgSynsem): boolean {
   const binding = synsem.head.dose?.actionBinding;
@@ -329,7 +384,7 @@ function overlaps(left: TextRange, right: TextRange): boolean {
  * by its selected head. Source containment and typed quantity must both agree. */
 function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
   if (event.representation !== "instruction") return undefined;
-  const dose = actionDomains.get(selectedActionOrigin(frame))?.dose;
+  const dose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
   const amount = dose?.actionBinding?.argument, quantity = amount?.quantity, source = amount?.span;
   if (!quantity || !source) return undefined;
   return event.arguments?.some(argument => {
@@ -339,6 +394,27 @@ function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): 
       selected.comparator === quantity.comparator &&
       selected.range?.low === quantity.range?.low && selected.range?.high === quantity.range?.high;
   }) ? dose : undefined;
+}
+
+/** The selected action and event nominal may name the same Time with its
+ * declared event value or concept label. Preserve that actual action reading
+ * when both daughters identify the exact same nominal occurrence. */
+function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): HpsgEventSelection {
+  if (event.representation !== "instruction" || !event.timing ||
+      event.arguments?.length !== event.daughters.length) return event;
+  let changed = false;
+  const args = event.arguments.map((argument, index) => {
+    const daughter = event.daughters[index];
+    if (argument.role !== AdviceArgumentRole.Time || !argument.span || daughter.timing ||
+        !daughter.nominal.event) return argument;
+    const existing = frame.args.find(value => value.role === AdviceArgumentRole.Time && value.span &&
+      value.span.start === argument.span!.start && value.span.end === argument.span!.end &&
+      value.normalized === daughter.nominal.event!.timing);
+    if (!existing || existing.normalized === argument.normalized) return argument;
+    changed = true;
+    return { ...argument, normalized: existing.normalized };
+  });
+  return changed ? { ...event, arguments: args, timing: { ...event.timing, arguments: args } } : event;
 }
 
 function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
@@ -414,9 +490,23 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
  * must select compatible daughters before binding either interpretation. */
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
-  dose?: HpsgDoseFeature
+  dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
+  durations?: readonly HpsgDurationComplement[]
 ): boolean {
-  if (!actions?.length || !events?.length) return true;
+  if (!actions?.length) return true;
+  for (const duration of durations ?? []) {
+    if (duration.kind !== "duration" || duration.selectedScope === "administration") continue;
+    for (const action of actions) for (const argument of action.args) {
+      if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || !argument.span ||
+          duration.sourceRange.start > argument.span.start || argument.span.end > duration.sourceRange.end) continue;
+      const localDuration = selectedActionLocalDuration(action);
+      // The same actual Duration cannot be both a procedure's complement and
+      // a medication course. Its full action daughter retains the local value.
+      if (argument === localDuration || selectedActionAttachment(action, dose, method, argument) === "procedure")
+        return false;
+    }
+  }
+  if (!events?.length) return true;
   const binding = dose?.actionBinding;
   const consumingHead = binding?.preparation && binding.administration
     ? actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(binding.administration!)) : undefined;
@@ -429,14 +519,15 @@ export function selectedActionEventsCompatible(
       return false;
     for (const action of actions) {
     if (!overlaps(action.span, event.source)) continue;
-    const localDuration = actionDomains.get(selectedActionOrigin(action))?.localDuration;
+    const localDuration = selectedActionLocalDuration(action);
     const measuredEvent = event.daughters.some(daughter => daughter.quantity);
     for (const argument of action.args) {
       if (!argument.span) continue;
       // Only the exact Duration licensed by the selected procedural head is
       // closed here. A provisional bound on a dose can still select its event.
-      if (argument === localDuration && measuredEvent &&
-          overlaps(argument.span, event.source)) return false;
+      if (measuredEvent && overlaps(argument.span, event.source) &&
+          (argument === localDuration || argument.role === AdviceArgumentRole.Duration && argument.quantity &&
+            selectedActionAttachment(action, dose, method, argument) === "procedure")) return false;
       // The complete Activity keeps its selected role and governor. A shorter
       // registered head plus location must not weaken that same source into an
       // opaque Time wrapper; genuinely expanded unknown events remain eligible.
@@ -476,30 +567,23 @@ export function bindSelectedActionEvents(
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
     if (!event.arguments?.length && event.representation !== "schedule") continue;
-    let ownerIndex = -1;
-    for (let index = 0; index < selected.length; index++) {
+    let ownerIndex = event.owner ? selected.findIndex(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(event.owner!)) : -1;
+    const hasSelectedOwner = ownerIndex >= 0;
+    for (let index = 0; !hasSelectedOwner && index < selected.length; index++) {
       const frame = selected[index];
       if (frame.span.start > event.source.start || event.source.end > frame.span.end) continue;
-      if (!admitsSelectedComplement(frame, event.source, false)) continue;
       if (ownerIndex < 0 || frame.span.end - frame.span.start <
           selected[ownerIndex].span.end - selected[ownerIndex].span.start) ownerIndex = index;
     }
-    if (ownerIndex < 0) {
-      // The completed adjunct can follow an independently selected cadence.
-      // The closest preceding selected head is its syntactic governor; an
-      // intervening selected command starts a different valence domain.
-      for (let index = 0; index < selected.length; index++) {
-        const frame = selected[index];
-        if (frame.span.start >= event.source.start) continue;
-        if (!admitsSelectedComplement(frame, event.source, true)) continue;
-        if (ownerIndex < 0 || selected[ownerIndex].span.start < frame.span.start) ownerIndex = index;
-      }
-    }
     if (ownerIndex < 0) continue;
     const owner = selected[ownerIndex];
-    const measuredDose = measuredComplementDose(owner, event);
+    const reading = selectEventTimeReading(owner, event);
+    const measuredDose = measuredComplementDose(owner, reading);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
-    const bound = bindEvent(owner, event, sourceText);
+    const bound = bindEvent(owner, reading, sourceText);
+    if (reading !== event) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+      selectedEvent === event ? reading : selectedEvent);
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
@@ -511,8 +595,8 @@ export function bindSelectedActionEvents(
       if (!source) return row;
       const frame: AdviceFrame = {
         ...bound,
-        args: event.arguments!.slice(),
-        relation: event.arguments!.find(argument => argument.relation)?.relation,
+        args: reading.arguments!.slice(),
+        relation: reading.arguments!.find(argument => argument.relation)?.relation,
         span: { ...event.source },
         sourceText: source.text
       };
@@ -522,7 +606,7 @@ export function bindSelectedActionEvents(
       // action identity rather than generating a second competing row here.
       const instruction = { ...row, frames: [frame] };
       selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === event ? { ...event, instruction, owner: bound } : selectedEvent);
+        selectedEvent === reading ? { ...reading, instruction, owner: bound } : selectedEvent);
       return instruction;
     });
   }

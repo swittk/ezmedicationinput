@@ -1,3 +1,5 @@
+import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
+import { actionMatchAt } from "../../instruction-action-parser";
 import {
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -16,7 +18,7 @@ import { LexKind } from "../../lexer/token-types";
 import { isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
-import { getProceduralFrames, conditionalAdviceOwnerAt } from "../procedural-context";
+import { getProceduralFrames } from "../procedural-context";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type TextRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -262,12 +264,10 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
 function endsPrnReasonAt(
-  context: HpsgClauseContext, cursor: number, hasReason: boolean, requireConditionalOwner = true
+  context: HpsgClauseContext, cursor: number, hasReason: boolean
 ): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
-  // An independently selected conditional advice keeps its own antecedent.
-  if (requireConditionalOwner && hasReason && conditionalAdviceOwnerAt(context, cursor)) return true;
   // A repeated PRN or onset head introduces its own indication daughter.
   // Its phase cannot be absorbed into the preceding reason noun phrase.
   if (hasReason && PRN_REASON_COORDINATORS.has(lower) && (
@@ -277,8 +277,7 @@ function endsPrnReasonAt(
       PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
     const next = context.tokens[cursor + 1];
     if (next && cursor + 1 < context.limit && !context.state.consumed.has(next.index) &&
-        getProceduralFrames(context).some(frame => frame.span.start === next.sourceStart &&
-          frameActionDefinition(frame, context.options)?.procedural)) return true;
+        actionMatchAt(context.tokens, cursor + 1, context.options)?.definition.procedural) return true;
   }
   if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
@@ -292,7 +291,7 @@ function endsPrnReasonAt(
  * available administration-site complement. A selected symptom head alone
  * does not choose its attachment. */
 function selectedPrnReasonEnd(
-  context: HpsgClauseContext, reasonTokens: Token[], start: number, requireConditionalOwner: boolean
+  context: HpsgClauseContext, reasonTokens: Token[], start: number
 ): number | undefined {
   const options = context.options;
   const selections = options?.prnReasonSelections;
@@ -303,7 +302,7 @@ function selectedPrnReasonEnd(
   for (let cursor = start; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
     if (!token || context.state.consumed.has(token.index) ||
-        endsPrnReasonAt(context, cursor, true, requireConditionalOwner)) break;
+        endsPrnReasonAt(context, cursor, true)) break;
     parts.push(token);
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
@@ -537,46 +536,6 @@ function parsePrnReasonAtoms(
   return atoms;
 }
 
-function conditionalLeadBelongsToSafetyActionBefore(
-  context: HpsgClauseContext,
-  start: number
-): boolean {
-  const lead = context.tokens[start];
-  if (!lead) return false;
-  // A full typed safety/cessation action may contain its own object BEFORE
-  // the "if/when" complement. Use the existing action frames to assign the
-  // conditional to the nearest governing action, not an unrelated drug dose.
-  const preceding = getProceduralFrames(context)
-    .filter(frame => frame.span.end <= lead.sourceStart)
-    .sort((left, right) => right.span.end - left.span.end)[0];
-  if (preceding && medicationInstructionActionIsSafetyScopeTarget(
-    preceding.predicate.lemma, context.options
-  ) && !context.state.input.slice(preceding.span.end, lead.sourceStart).trim()) {
-    return true;
-  }
-  const action = context.tokens[start - 1];
-  if (!action) return false;
-  const actionLower = normalizeTokenLower(action);
-  const definition = resolveMedicationInstructionAction(actionLower, context.options);
-  if (!isMedicationAdministrationMethod(actionLower, context.options) && !definition) {
-    return false;
-  }
-  // A condition immediately licensed by an explicitly registered safety or
-  // cessation predicate belongs to THAT action, not to the medication dose.
-  // The graph already owns its temporal condition; creating an extra PRN sign
-  // would incorrectly turn a course-stopping instruction into "take PRN".
-  if (medicationInstructionActionIsSafetyScopeTarget(actionLower, context.options)) return true;
-  const actionIndex = start - 1;
-  return ACTION_DIRECTIVE_PREFIXES.some((prefix) => {
-    if (prefix.polarity !== AdvicePolarity.Negate) return false;
-    const prefixStart = actionIndex - prefix.parts.length;
-    if (prefixStart < 0) return false;
-    return prefix.parts.every((part, offset) => {
-      const token = context.tokens[prefixStart + offset];
-      return Boolean(token && normalizeTokenLower(token) === part);
-    });
-  });
-}
 
 export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.symptomAdjustment", (context, start) => {
@@ -810,7 +769,7 @@ export function hasSymptomOnsetPrnAt(context: HpsgClauseContext, start: number):
 export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn.symptomOnset", (context, start) => {
     const match = symptomOnsetMatch(context, start);
-    if (!match || conditionalAdviceOwnerAt(context, start)) return [];
+    if (!match) return [];
     const atoms = parsePrnReasonAtoms(context, match.reasonTokens, { predicative: true });
     const primary = atoms[0];
     if (!primary) return [];
@@ -824,6 +783,7 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
         valence: {
           prn: {
             enabled: true,
+            sourceRange: rangeFromTokens(match.tokens), conditional: true,
             reasonText: primary.text || match.reasonText,
             triggerPhase: "onset",
             lookupRequest: request,
@@ -855,7 +815,7 @@ export function prnNominalOwnsUnresolvedToken(context: HpsgClauseContext, index:
   return owns;
 }
 
-function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<HpsgClauseContext> {
+function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = tokensAvailable(context, start, 1)?.[0];
     if (!lead) {
@@ -878,8 +838,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     let hasConditionalReasonLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
     if (contextualLead) {
       if (
-        previousTokensEndNegatedDirectivePrefix(context, start) ||
-        requireConditionalOwner && conditionalAdviceOwnerAt(context, start)
+        previousTokensEndNegatedDirectivePrefix(context, start)
       ) {
         return [];
       }
@@ -895,9 +854,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       // A complete declared route owns its lead; its prefix is not an indication.
       if (routeLexicalRule().match(context, start).length) return [];
       if (
-        previousTokensEndNegatedDirectivePrefix(context, start) ||
-        conditionalLeadBelongsToSafetyActionBefore(context, start) ||
-        requireConditionalOwner && conditionalAdviceOwnerAt(context, start)
+        previousTokensEndNegatedDirectivePrefix(context, start)
       ) {
         return [];
       }
@@ -905,16 +862,6 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       const nextLower = next && !context.state.consumed.has(next.index)
         ? normalizeTokenLower(next)
         : undefined;
-      // A selected procedural duration or purpose stays with that action.
-      const reasonOwnedByInstruction = leadLower === AdviceRelation.For &&
-        getProceduralFrames(context).some(frame =>
-          frame.span.start < lead.sourceStart && frame.args.some(arg =>
-            arg.span && arg.span.start <= lead.sourceStart && arg.span.end > lead.sourceEnd &&
-            (arg.role === AdviceArgumentRole.Duration ||
-              arg.role === AdviceArgumentRole.Free && arg.relation === AdviceRelation.For)
-          )
-        );
-      if (reasonOwnedByInstruction) return [];
       // A complete following-course duration owns its modifier and quantity;
       // the prefix is not an incomplete PRN reason ("for next").
       if (followingCourseDurationHeaderAt(context.tokens, start)) return [];
@@ -934,12 +881,8 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     } else if (!PRN_LEADS.has(leadLower)) {
       return [];
     }
-    // Nominal lookahead may share its parsed reason only after this branch's
-    // original lexical and conditional-owner gates have admitted the lead.
-    if (requireConditionalOwner) {
-      const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
-      if (nominal) return nominal;
-    }
+    const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
+    if (nominal) return nominal;
     while (cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
@@ -975,14 +918,14 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, requireConditionalOwner)) break;
+      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
         startsDosageSiteComplement(context, cursor) &&
         cursor >= selectedReasonEnd
       ) {
-        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, requireConditionalOwner) ?? -1;
+        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor) ?? -1;
         if (selectedReasonEnd <= cursor) break;
       }
       tokens.push(candidate);
@@ -1011,6 +954,9 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
           valence: {
             prn: {
               enabled: true,
+              sourceRange: rangeFromTokens(tokens),
+              ...(relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail")
+                ? { conditional: true as const } : {}),
               reasonText: reasonText || undefined,
               lookupRequest: reasonAtoms.length === 1
                 ? primaryRequest
@@ -1053,7 +999,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
 }
 
 const PRN_LEXICAL_RULE = createPrnLexicalRule();
-const PRN_NOMINAL_RULE = createPrnLexicalRule(false);
+const PRN_NOMINAL_RULE = PRN_LEXICAL_RULE;
 
 /** Locate the end of an established indication before conditional attachment. */
 export function knownPrnNominalEndBefore(

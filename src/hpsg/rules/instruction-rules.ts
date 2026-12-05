@@ -1,3 +1,5 @@
+import { selectedWithholdingDaughter } from "./condition-rules";
+import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-binding";
 import { combineSigns } from "../unification";
@@ -25,7 +27,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, actionEventRelationAt, localAdministrationDurationSpan, localProcedureDurationSpan, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, actionEventRelationAt, localAdministrationDurationSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -89,10 +91,11 @@ import {
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
+import { doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const MODAL_METHOD_HEAD_RULE = methodLexicalRule();
+const DOSE_COMPLEMENT_RULE = doseLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
@@ -258,7 +261,6 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
 }
 
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
-  if (selectedActionValenceAt(context, frame.span.start, frame.span.end)?.reference) return true;
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
     definition?.safetyScopeTarget === true || definition?.adviceClauseHead === true ||
@@ -378,7 +380,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
         score: 8 + head.length
       }));
-      if (!isProceduralInstructionFrame(context, frame)) {
+      // A complete typed reference complement is an independent constituent
+      // candidate even for an ordinary administration verb. Its actual mother
+      // binds the referenced head; the bare method alternative stays available.
+      const referenceComplement = frame.args.some(argument => isFirstAdministrationReference(argument) ||
+        argument.role === AdviceArgumentRole.Activity && argument.conceptId === "medication-administration");
+      if (!isProceduralInstructionFrame(context, frame) && !referenceComplement) {
         if (frame.modality && frame.polarity !== AdvicePolarity.Negate) {
           // The typed modal prefix composes with the ordinary registered
           // method daughter. Dose and timing remain separate chart daughters.
@@ -531,6 +538,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           head: { dose: selectedActionDose(context, frame) },
           valence: {
             instructionActions: directiveFrames,
+            instructionWithholding: directiveFrames.map(selected => selectedWithholdingDaughter(context, selected))
+              .filter((selected): selected is NonNullable<typeof selected> => Boolean(selected)),
             ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
               ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
               : { patientInstruction: { text } })
@@ -1230,6 +1239,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
+    // An explicit sequence marker and a complete measured daughter compose in
+    // the chart; generic prose cannot claim that same closed dose constituent.
+    if (sequenceLead && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequenceLead)) &&
+        DOSE_COMPLEMENT_RULE.match(context, cursor + 1).some(sign => Boolean(sign.synsem.head.dose?.unit))) return [];
     // Conjunction and the following scheduled administration remain chart
     // daughters; they are not the beginning of a detached prose fragment.
     if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction") {
@@ -1454,19 +1467,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const noDoseAlternative = guard?.otherwise && firstBodyToken &&
       guard.otherwise.start <= firstBodyToken.sourceStart && firstBodyToken.sourceEnd <= guard.otherwise.end
       ? guard.otherwise : undefined;
-    let noDoseAlternativeEnd = noDoseAlternative?.end;
-    if (noDoseAlternative) {
-      const frames = getProceduralFrames(context);
-      // The recognized withholding head can own an authored continuation in
-      // its complete selected frame. Its head, not that whole frame, is inside
-      // the lexical no-dose phrase.
-      const first = frames.findIndex(frame => frame.span.start >= noDoseAlternative.start &&
-        frame.span.start < noDoseAlternative.end);
-      if (first >= 0) for (const frame of proceduralInstructionProgram(context, first, frames)) {
-        if (!isProceduralInstructionFrame(context, frame)) break;
-        noDoseAlternativeEnd = frame.span.end;
-      }
-    }
+    const noDoseAlternativeEnd = noDoseAlternative?.end;
     // A selected bare-dose alternative leaves no free instruction at its
     // marker. Its condition and dose are already separate typed daughters.
     if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
@@ -1658,6 +1659,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
+    // The opaque candidate is an intrinsic lexical extent. Its selected
+    // prefix can expose a qualifier slot, but cannot stand as a complete row
+    // until an actual event daughter closes that same extent.
+    const opaque = instructions.length === 1 && !hasStructuredInstruction
+      ? getProceduralActionProgram(context).opaqueSpans?.find(candidate =>
+          candidate.start === range.start && range.end < candidate.end) : undefined;
+    const opaqueInstruction = opaque ? { sourceRange: opaque, instruction: instructions[0] } : undefined;
     return [
       lexicalSign({
         type: "instruction-sign",
@@ -1666,7 +1674,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: [...consumed, ...bodyTokens],
         synsem: {
           head: {},
-          valence: { instructions },
+          valence: { instructions, opaqueInstruction },
           cont: { clauseKind: "administration" }
         },
         score: 8 + instructions.length

@@ -539,9 +539,10 @@ function localTimingArguments(context: HpsgClauseContext, selection: HpsgEventSe
   return selection.daughters.map(daughter => ({
     ...(daughter.nominal.argument?.role === AdviceArgumentRole.Time ? daughter.nominal.argument : {}),
     role: AdviceArgumentRole.Time, text: source(context, daughter.nominal.start, daughter.nominal.end),
-    normalized: daughter.timing
+    normalized: (daughter.nominal.argument?.role === AdviceArgumentRole.Time
+      ? daughter.nominal.argument.normalized : undefined) ?? (daughter.timing
       ? eventTimingNominalFacts(daughter.timing).nominalEvent ?? daughter.timing
-      : daughter.nominal.event!.timing,
+      : daughter.nominal.event!.timing),
     relation: daughter.relation as AdviceRelation | undefined ?? daughter.argumentRelation ?? daughter.nominal.argument?.relation,
     span: sourceRange(context, daughter.nominal.start, daughter.nominal.end)
   }));
@@ -623,10 +624,11 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   if (syntax.kind === "phrase" && syntax.selection.kind === "coordination" &&
       syntax.selection.coordination === "disjunction" &&
       syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity)) return undefined;
-  // Existing measured Activity lexical daughters own their quantity; the
-  // unmeasured main-chart nominal does not reinterpret that complete daughter.
+  // Executable scalar Activity offsets have their own measured lexical
+  // daughter. An unresolved range still closes over the complete registered
+  // nominal here and retains the authored phrase without inventing a time.
   if (syntax.kind === "phrase" && syntax.selection.daughters.some(daughter =>
-      daughter.nominal.temporalActivity && daughter.quantity)) return undefined;
+      daughter.nominal.temporalActivity && daughter.quantity?.minutes !== undefined)) return undefined;
   if (syntax.kind === "phrase" && syntax.selection.coordination === "conjunction") {
     const daughters = syntax.selection.daughters, first = daughters[0].quantity;
     // Different overt timing measures require the existing regimen conjunction

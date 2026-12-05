@@ -1,4 +1,6 @@
 import { preserveSelectedActionOrigin } from "../action-binding";
+import { actionMatchAt } from "../../instruction-action-parser";
+import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
@@ -17,13 +19,13 @@ import {
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { closedInstructionPredicate, selectedGuardInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
+import { instructionConditionDaughter, selectedGuardInstructionPredicate, guardHasMeasurement, parseMedicationGuard, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -51,6 +53,8 @@ import {
 } from "../rule-context";
 import {
   HpsgClinicalAdjunctFeature,
+  HpsgInstructionConditionDaughter,
+  HpsgInstructionWithholdingDaughter,
   HpsgConditionFeature,
   HpsgLexicalRule,
   HpsgSign,
@@ -756,77 +760,13 @@ function withholdingDoseTarget(
 /** One typed effect shared by prefix/postfix IF constructions and the
  * medication adjunct sign. The condition owner and nominal target survive
  * until the related regimen daughters have been composed. */
-function withholdingAdjunct(
-  context: HpsgClauseContext,
-  scope: HpsgConditionFeature,
-  markerEnd: number,
-  selectedGuard?: ParsedMedicationGuard
-): HpsgClinicalAdjunctFeature | undefined {
-  if (relationHasSemanticClass(scope.relation, "concessive")) return undefined;
-  const range = { start: scope.sourceStart, end: scope.sourceEnd };
-  let applicable: ParsedMedicationGuard | undefined;
-  let guardSelected = false;
-  const targets: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
-  const selectedFrames: AdviceFrame[] = [];
-  let selectedReferences: Map<AdviceFrame, AdviceFrame> | undefined;
-  for (const candidate of scope.frames) {
-    const frame = selectMedicationWithholdingFrame(context, candidate);
-    if (!frame) continue;
-    if (!guardSelected) {
-      const cached = selectedGuard ?? medicationGuardForContext(context);
-      applicable = cached?.start === range.start ? cached : undefined;
-      guardSelected = true;
-    }
-    // An explicit ELSE branch does not invert the earlier permission guard.
-    if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
-    targets.push(withholdingDoseTarget(context, frame));
-    selectedFrames.push(frame);
-    if (frame !== candidate) (selectedReferences ??= new Map()).set(candidate, frame);
-  }
-  if (!targets.length) return undefined;
-  // All selected targets share this already closed conditional daughter.
-  const guard = applicable && (range.end >= applicable.end ||
-      !context.state.input.slice(range.end, applicable.end).trim()) ? applicable
-    : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
-      { relation: scope.relation, start: range.start, markerEnd, end: range.end });
-  if (!guard) return undefined;
-  if (selectedReferences) scope.frames = scope.frames.map(frame => selectedReferences!.get(frame) ?? frame);
-  for (const frame of selectedFrames)
-    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-  if (selectedFrames.length > 1) scope.targetRanges = selectedFrames.map(frame => frame.span);
-  const condition = guard.condition.kind === "not" ? guard.condition.condition
-    : { kind: "not" as const, condition: guard.condition };
-  const dayInvariant = guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition;
-  const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> =
-    targets.length === 1 ? targets[0] : { members: targets };
-  const localRanges = [range];
-  if (guard.alternative) {
-    const alternative = guard.alternative;
-    const fallback = getProceduralFrames(context).find(frame => frame.span.start >= alternative.end);
-    const marker = context.tokens.findIndex(token =>
-      guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd);
-    // A selected positive fallback owns its own guard alongside the
-    // withheld sibling's target predicate. A procedural ELSE does not.
-    if (guard.alternativeDoseStart !== undefined ||
-        fallback && marker >= 0 && targetHasClinicalCondition(context, marker, fallback, guard)) {
-      target.condition = condition;
-      // The selected positive fallback also owns its alternative marker;
-      // the intervening procedure and the dose retain their own ranges.
-      localRanges.push(alternative);
-    }
-  }
-  return {
-    condition,
-    withholding: { antecedent: guard.condition, frames: selectedFrames },
-    ...(dayInvariant ? { calendarDayCondition: condition } : {}),
-    conditionTarget: target,
-    localRanges,
-    evidence: [{
-      rule: "hpsg.cx.medication-withholding-conditional",
-      kind: "condition",
-      ranges: localRanges
-    }]
-  };
+/** The registered head and its own complete nominal provide a target candidate.
+ * The condition mother decides whether that selected candidate withholds a dose. */
+export function selectedWithholdingDaughter(
+  context: HpsgClauseContext, frame: AdviceFrame
+): HpsgInstructionWithholdingDaughter | undefined {
+  const selected = selectMedicationWithholdingFrame(context, frame);
+  return selected ? { frame: selected, target: withholdingDoseTarget(context, selected) } : undefined;
 }
 
 /** Consume only the exact discontinuous ranges owned by the clinical sign. */
@@ -844,41 +784,6 @@ function clinicalRangeTokens(
 /** A positive alternative has its own marker daughter in the main chart.
  * Its earlier antecedent cannot reserve those distant tokens before the
  * selected withholding action and marker have actually composed. */
-function guardAntecedentTokens(
-  context: HpsgClauseContext,
-  ranges: NonNullable<HpsgClinicalAdjunctFeature["localRanges"]>,
-  guard: ParsedMedicationGuard | undefined
-) {
-  const alternative = guard?.alternativeDoseStart !== undefined ? guard.alternative : undefined;
-  return clinicalRangeTokens(context, ranges).filter(token => !alternative ||
-    token.sourceEnd <= alternative.start || token.sourceStart >= alternative.end);
-}
-
-
-/** Preserve the selected guard derivation and its independently typed scope. */
-function medicationGuardSign(
-  context: HpsgClauseContext,
-  guard: ParsedMedicationGuard,
-  withheld?: HpsgClinicalAdjunctFeature,
-  scopedCondition?: HpsgConditionFeature
-): HpsgSign | undefined {
-  const tokens = overlappingAvailableTokens(context, guard.start, guard.end);
-  if (!tokens.length) return undefined;
-  const localRanges = withheld?.localRanges ?? [{ start: guard.start, end: guard.end }];
-  const consumedTokens = guardAntecedentTokens(context, localRanges, guard);
-  const scope = clinicalAdjunctSign("hpsg.lex.clinical.condition", context, tokens, {
-    condition: withheld?.condition ?? guard.condition,
-    ...(withheld ? { conditionTarget: withheld.conditionTarget } : {}),
-    localRanges,
-    evidence: [{
-      rule: "hpsg.lex.clinical.condition",
-      kind: "condition",
-      ranges: localRanges.map((range) => ({ ...range }))
-    }]
-  }, consumedTokens, scopedCondition);
-  return scopeMedicationGuardSign(guard, scope);
-}
-
 export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.condition", (context, start) => {
     const lead = context.tokens[start];
@@ -898,18 +803,8 @@ export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
       })];
     }
     if (!startsMedicationGuard(context, start)) return [];
-    // Discovery selects the consequent once. Clinical targets keep their head;
-    // procedural targets still use the ordinary conditional scope construction.
-    const discovery = conditionDiscovery(context);
-    const clinical = discovery.signs.find(sign => sign.synsem.cont.scopedAdministrations?.some(
-      scoped => scoped.condition.sourceStart === guard.start));
-    if (clinical) return [clinical];
-    const scoped = discovery.features.find(feature => feature.sourceStart === guard.start);
-    const withheld = scoped && withholdingAdjunct(context, scoped, guard.markerEnd, guard);
-    // The selected ordinary advice scope owns this predicate. A generic guard
-    // must not reinterpret it as a condition on the standing medication.
-    if (scoped && !withheld) return [];
-    const sign = medicationGuardSign(context, guard, withheld, withheld ? scoped : undefined);
+    const relation = guard.sign.synsem.cont.guard?.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If;
+    const sign = intrinsicConditionSign(context, start, guard.markerEnd, guard.end, relation, guard);
     return sign ? [sign] : [];
   });
 }
@@ -1183,77 +1078,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   });
 }
 
-function isSafetyTarget(
-  context: HpsgClauseContext, frame: ReturnType<typeof getProceduralFrames>[number],
-  selected: ReturnType<typeof frameActionDefinition>
-): boolean {
-  if (frame.polarity === AdvicePolarity.Negate) return true;
-  // Selected identity owns code collisions; unresolved lexical frames can
-  // still carry a surface rather than a saved predicate code.
-  const definition = selected ?? resolveMedicationInstructionAction(frame.predicate.lemma, context.options);
-  return definition?.safetyScopeTarget === true;
-}
-
-function isScopeTarget(context: HpsgClauseContext, frame: ReturnType<typeof getProceduralFrames>[number]): boolean {
-  const definition = frameActionDefinition(frame, context.options);
-  return Boolean(
-    definition?.procedural || isConditionalAdviceFrame(context, frame) ||
-    isSafetyTarget(context, frame, definition)
-  );
-}
-
-/** A selected positive dose keeps an already licensed clinical condition.
- * Unknown predicates and procedural/negative targets retain their scope owner. */
-function targetHasClinicalCondition(
-  context: HpsgClauseContext, start: number, frame: AdviceFrame, guard: ParsedMedicationGuard | undefined
-): boolean {
-  // A workflow head can be excluded from procedural lexical admission while
-  // its complements still belong to a procedure rather than an administration.
-  if (isProceduralInstructionFrame(context, frame)) return false;
-  const lead = context.tokens[start];
-  if (guard && guard.start <= lead.sourceStart && lead.sourceStart < guard.markerEnd) return true;
-  return prnAt(context, start).some(sign => {
-    const requests = sign.synsem.valence.prn?.lookupRequests;
-    return Boolean(requests?.length && requests.every(request => request.canonical));
-  });
-}
-
-/** The clinical consequent already selected by the conditional owner retains
- * source scope without becoming a procedure or losing its medication head. */
-function selectedClinicalGuardSign(
-  context: HpsgClauseContext, start: number, relation: AdviceRelation,
-  frame: AdviceFrame, guard: ParsedMedicationGuard | undefined, frames: readonly AdviceFrame[]
-): HpsgSign | undefined {
-  const lead = context.tokens[start];
-  if (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd) return undefined;
-  // Only an activity wholly owned by this antecedent needs graph exclusion.
-  // The default cached guard already has its ordinary clinical lexical path.
-  // A locally selected guard uses that same construction without extra scope data.
-  if (!frames.some(candidate => candidate.span.start >= guard.start && candidate.span.end <= guard.end)) {
-    return guard === medicationGuardForContext(context) ? undefined : medicationGuardSign(context, guard);
-  }
-  const condition: HpsgConditionFeature = {
-    relation, text: guard.text,
-    fullText: context.state.input.slice(Math.min(guard.start, frame.span.start), Math.max(guard.end, frame.span.end)).trim(),
-    sourceStart: guard.start, sourceEnd: guard.end,
-    targetStart: frame.span.start, targetEnd: frame.span.end,
-    safety: false, frames: [frame]
-  };
-  return medicationGuardSign(context, guard, undefined, condition);
-}
-
-function hasStrongBoundary(text: string): boolean {
-  return /[.!?;]/u.test(text);
-}
-
-/** A complete cadence can continue a registered dotted dose unit. The period
- * still separates independent directions when the intervening text has no
- * single cadence daughter. */
-function dottedDoseCadenceBeforeGuard(context: HpsgClauseContext, doseEnd: number, guardIndex: number): boolean {
-  const dotIndex = context.tokens.findIndex(token => token.sourceStart === doseEnd);
-  if (dotIndex < 1 || dotIndex + 1 >= guardIndex || !dottedDoseUnitAt(context.tokens, dotIndex - 1)) return false;
-  return recurrenceFillsSpan(context, dotIndex + 1, guardIndex);
-}
+function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text); }
 
 function conditionTokens(
   context: HpsgClauseContext,
@@ -1267,61 +1092,6 @@ function conditionTokens(
 
 /** The selected guard already owns its complete Boolean predicate and any
  * independent-limit boundary; the condition consumer retains that extent. */
-function postfixConditionEnd(
-  context: HpsgClauseContext, start: number, guard: ParsedMedicationGuard | undefined
-): number {
-  const first = context.tokens[start];
-  if (!first) return 0;
-  const predicateEnd = guard?.start === first.sourceStart ? guard.end : first.sourceStart;
-  let end = guard && guard.start <= first.sourceStart && first.sourceStart < guard.markerEnd
-    ? guard.alternative?.start ?? context.state.input.length : context.state.input.length;
-  for (const cycle of cycleSchedulesForContext(context)) {
-    if (cycle.start >= end) break;
-    if (cycle.start > predicateEnd && cycle.maxTreatmentDays !== undefined) {
-      end = cycle.start;
-      break;
-    }
-  }
-  // A postfix predicate ends before the next coordinated action clause.
-  // The selected action and existing connector tokens own this boundary;
-  // an activity inside an already admitted predicate remains inside it.
-  for (const frame of getProceduralFrames(context)) {
-    if (frame.span.start < first.sourceEnd ||
-        guard && guard.start === first.sourceStart && frame.span.start < guard.end) continue;
-    let boundary = context.tokens.findIndex(token => token.sourceStart >= frame.span.start);
-    const actionStart = boundary;
-    while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
-        coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
-    if (boundary < actionStart) {
-      end = Math.min(end, context.tokens[boundary].sourceStart);
-      break;
-    }
-  }
-  for (let index = start + 1; index < context.limit; index += 1) {
-    const current = context.tokens[index];
-    if (!current || current.sourceStart >= end) break;
-    if (/^[.;!?]$/u.test(current.original.trim()) ||
-        isIndependentAdviceConditionLead(context, index, predicateEnd)) {
-      end = current.sourceStart;
-      break;
-    }
-    if (current.sourceStart < predicateEnd) continue;
-    const maximumHead = maximumCountLeadAt(context, index);
-    if (!maximumHead) continue;
-    const maximum = maximumDosePerPeriodAt(context, index, maximumHead) ??
-      maximumOccurrenceAt(context, index, maximumHead);
-    if (maximum) {
-      // A complete lexical PRN predicate has no comparative complement;
-      // an opaque observation history can still own the following count.
-      if (!isIndependentMaximum(context, index, maximum,
-          index === start + 2 && hasPrnMeaning(context.tokens[start + 1]) ? "prn" : "unresolved")) continue;
-    } else if (maximumHead.headStart !== index) continue;
-    end = current.sourceStart;
-    break;
-  }
-  return end;
-}
-
 /** The registered no-dose alternative owns an actual marker daughter and
  * selects the authored withholding head. The earlier permission guard cannot
  * reserve that branch's tokens or replace its action with opaque text. */
@@ -1363,6 +1133,63 @@ function otherwiseWithholdingConditionAt(
   });
 }
 
+/** Keep a predicate's actual typed derivation; target valence remains open. */
+function intrinsicConditionSign(
+  context: HpsgClauseContext, start: number, markerEnd: number, end: number,
+  relation: AdviceRelation, guard?: ParsedMedicationGuard
+): HpsgSign | undefined {
+  const first = context.tokens[start];
+  const tokens = conditionTokens(context, first.sourceStart, end);
+  while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
+  if (!tokens.length || tokens[tokens.length - 1].sourceEnd <= markerEnd) return undefined;
+  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const selected = guard ? {
+    sign: guard.sign, predicate: selectedGuardInstructionPredicate(context.state.input, guard),
+    clinicalCondition: guard.condition, clinicalGuard: true as const
+  } : instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd, lexicon, context.options);
+  if (!selected.sign || !selected.predicate) return undefined;
+  const daughter: HpsgInstructionConditionDaughter = {
+    relation, text: context.state.input.slice(first.sourceStart, sourceEnd),
+    sourceStart: first.sourceStart, sourceEnd,
+    predicate: selected.predicate,
+    ...("predicateTiming" in selected && selected.predicateTiming ? { predicateTiming: selected.predicateTiming } : {}),
+    ...(selected.clinicalCondition ? { clinicalCondition: selected.clinicalCondition } : {}),
+    ...(guard || selected.clinicalGuard || relation === AdviceRelation.Unless ||
+      medicationGuardLeadLexeme(context.state.input.slice(first.sourceStart, markerEnd), true, lexicon)?.marker === "only-if"
+      ? { clinicalGuard: true as const } : {}),
+    ...(guard?.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition
+      ? { calendarDayCondition: guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition } : {})
+  };
+  const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
+  const base = lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.condition.predicate",
+    tokens, synsem, score: 34 + tokens.length });
+  if (guard) {
+    const left = guard.sign.fs.features.LEFT_DTR, right = guard.sign.fs.features.RIGHT_DTR;
+    const fs = left?.kind === "node" && right?.kind === "node"
+      ? combineSignFeatureStructures(left, right, guard.sign.type, guard.sign.construction?.headSide, synsem)
+      : undefined;
+    return fs ? { ...base, type: guard.sign.type, fs, construction: guard.sign.construction,
+      evidence: guard.sign.evidence } : undefined;
+  }
+  const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
+  if (!markerTokens.length) return undefined;
+  const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: markerTokens,
+    synsem: { head: {}, valence: {}, cont: { guard: { marker: relation === AdviceRelation.Unless ? "unless" : "if" } } } });
+  const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
+  return fs ? { ...base, type: "medication-guard-phrase", fs,
+    construction: { kind: "head-complement", operation: "unify", headSide: "left",
+      leftType: marker.type, rightType: selected.sign.type },
+    evidence: [...marker.evidence, ...selected.sign.evidence] } : undefined;
+}
+
+function hasTypedInstructionPredicate(predicate: HpsgInstructionConditionDaughter["predicate"]): boolean {
+  if (!predicate) return false;
+  if ("operator" in predicate) return predicate.operands.every(hasTypedInstructionPredicate);
+  return Boolean(predicate.coding?.code || predicate.codings?.length || predicate.measurement ||
+    predicate.conceptId || predicate.aspect);
+}
+
 export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const lead = context.tokens[start];
@@ -1371,181 +1198,40 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (alternative) return [alternative];
     const calendarWithholding = targetedWithholdingCalendarAt(context, start);
     if (calendarWithholding) return [calendarWithholding];
-    if (actionEventRelationAt(context, start)) return [];
     const lexicon = medicationConditionLexicalFeatures(context.options?.locale);
     const lower = normalizeTokenLower(lead);
-    const lexicalConditional = (lexicon.circumstantialCue?.test(lower) || lexicon.tokenCue.test(lower))
-      ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon) : undefined;
-    const relation = lexicalConditional?.start === 0 && lexicalConditional.circumstantial
-      ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
+    const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
+    const relation = lexical?.start === 0 && lexical.circumstantial ? AdviceRelation.If
+      : resolveActionRelationSurface(lower);
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
-    const selectedOwner = conditionalAdviceOwnerAt(context, start);
-    if (!selectedOwner && (hasSelectedProcedurePrn(context, start) ||
-        relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, start))) return [];
-
-    const frames = getProceduralFrames(context).slice().sort((a, b) =>
-      a.span.start - b.span.start || a.span.end - b.span.end
-    );
-
-    const concession = relationHasSemanticClass(relation, "concessive");
-    let guard = concession ? undefined : medicationGuardForContext(context);
-    const markerEnd = lexicalConditional?.start === 0
-      ? lead.sourceStart + lexicalConditional.end : lead.sourceEnd;
-    if (!concession && (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd)) {
-      // The registered conditional lead uses the same predicate/consequent
-      // composition as other clinical guards, with or without an activity.
-      guard = parseMedicationGuard(context.state.input, context.tokens, undefined, context.options,
-        { relation, start: lead.sourceStart, markerEnd });
-    }
-    const countedAntecedent = selectedOwner ? countedAdviceAntecedentAt(context, start) : undefined;
-    if (countedAntecedent !== undefined) guard = undefined;
-    const postfixOwner = selectedOwner && selectedOwner.span.end <= lead.sourceStart ? selectedOwner : undefined;
-    let nextIndex = -1;
-    for (let index = 0; !postfixOwner && index < frames.length; index++) {
-      const frame = frames[index];
-      if (guard?.alternative && frame.span.start >= guard.alternative.start) break;
-      if (frame.span.start < lead.sourceEnd || selectedOwner && frame.span.start < selectedOwner.span.start) continue;
-      // An activity inside the admitted predicate is not its consequent.
-      if (guard && guard.start <= frame.span.start && frame.span.start < guard.end) continue;
-      // A completed directive ends this conditional's target search.
-      if (hasConditionalAdviceBoundary(context, lead.sourceEnd, frame.span.start, countedAntecedent ?? guard?.end ?? lead.sourceEnd, start)) break;
-      // Select the positive dose before procedural eligibility can skip it.
-      // Its clinical condition cannot transfer to later counseling.
-      if (!concession && targetHasClinicalCondition(context, start, frame, guard)) {
-        const sign = selectedClinicalGuardSign(context, start, relation, frame, guard, frames);
-        return sign ? [sign] : [];
+    const markerEnd = lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd;
+    const guard = medicationGuardForContext(context);
+    if (guard && guard.start <= lead.sourceStart && lead.sourceStart < guard.markerEnd) return [];
+    const ends = new Map<number, boolean>();
+    const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
+    if (counted) ends.set(markerEnd + counted.end, true);
+    for (let cursor = start + 1; cursor < context.limit; cursor++) {
+      const token = context.tokens[cursor];
+      if (token.sourceStart < markerEnd) continue;
+      const surface = normalizeTokenLower(token);
+      if (/^[.;!?]$/u.test(token.original)) { ends.set(token.sourceStart, true); break; }
+      if (token.original === "," || token.original === ":") ends.set(token.sourceStart, true);
+      const action = actionMatchAt(context.tokens, cursor, context.options);
+      if (action && token.sourceStart > markerEnd) {
+        let boundary = cursor;
+        while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
+          coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
+        ends.set(context.tokens[boundary].sourceStart, false);
       }
-      if (isScopeTarget(context, frame)) {
-        nextIndex = index;
-        break;
-      }
+      if (cursor === context.limit - 1) ends.set(token.sourceEnd, true);
     }
-    if (nextIndex >= 0) {
-      const program = countedAntecedent !== undefined ? conditionalAdviceProgramAt(context, start)!
-        : prefixProgram(context, nextIndex, frames, guard?.alternative?.start);
-      const targetStart = program[0].span.start;
-      const targetEnd = program[program.length - 1].span.end;
-      const tokens = conditionTokens(context, lead.sourceStart, targetStart);
-      if (!tokens.length) return [];
-      const conditionEnd = Math.max(...tokens.map((token) => token.sourceEnd));
-      const text = context.state.input.slice(lead.sourceStart, conditionEnd).trim();
-      const fullText = context.state.input.slice(lead.sourceStart, targetEnd).trim();
-      const safety = program.some((frame) => frame.polarity === AdvicePolarity.Negate ||
-        isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
-      const condition: HpsgConditionFeature = {
-        relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd: conditionEnd,
-        targetStart, targetEnd, safety, frames: program,
-        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, conditionEnd,
-          medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
-      };
-      const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
-      return [lexicalSign({
-        type: "conditional-sign",
-        rule: "hpsg.lex.condition",
-        tokens,
-        consumedTokenIndices: withheld?.localRanges
-          ? guardAntecedentTokens(context, withheld.localRanges, guard).map(token => token.index) : undefined,
-        synsem: {
-          head: {},
-          valence: {},
-          cont: {
-            clauseKind: "administration",
-            condition,
-            ...(withheld ? { clinicalAdjunct: withheld } : {})
-          }
-        },
-        score: 34 + tokens.length + program.length * 3
-      })];
+    const signs: HpsgSign[] = [];
+    for (const [end, delimited] of ends) {
+      const sign = intrinsicConditionSign(context, start, markerEnd, end, relation);
+      const condition = sign?.synsem.valence.instructionCondition;
+      if (sign && condition && (delimited || hasTypedInstructionPredicate(condition.predicate) || condition.clinicalGuard))
+        signs.push(sign);
     }
-
-    const previous = postfixOwner ?? frames
-      .filter((frame) => frame.span.end <= lead.sourceStart &&
-        ((!concession && targetHasClinicalCondition(context, start, frame, guard)) || isScopeTarget(context, frame)))
-      .sort((a, b) => b.span.end - a.span.end)[0];
-    if (!previous) return [];
-    const gap = context.state.input.slice(previous.span.end, lead.sourceStart);
-    if (hasStrongBoundary(gap) && (!guard || !dottedDoseCadenceBeforeGuard(context, previous.span.end, start))) return [];
-    if (!concession && targetHasClinicalCondition(context, start, previous, guard)) {
-      const sign = selectedClinicalGuardSign(context, start, relation, previous, guard, frames);
-      return sign ? [sign] : [];
-    }
-    // The shared postfix owner already proved an empty gap or complete cadence.
-    if (gap.trim() && !postfixOwner && !explicitlySequences(context, previous.span.end, lead.sourceStart)) return [];
-    const conditionEnd = postfixConditionEnd(context, start, guard);
-    const tokens = conditionTokens(context, lead.sourceStart, conditionEnd);
-    if (!tokens.length) return [];
-    const sourceEnd = Math.max(...tokens.map((token) => token.sourceEnd));
-    const text = context.state.input.slice(lead.sourceStart, sourceEnd).trim();
-    const program = postfixOwner ? conditionalAdviceProgramAt(context, start)! : [previous];
-    const targetStart = program[0].span.start;
-    // The selected postfix owner admits only a complete cadence in this gap.
-    // Include that daughter in the target constituent, leaving later caps outside.
-    const targetEnd = postfixOwner && gap.trim() ? context.tokens[start - 1].sourceEnd : previous.span.end;
-    const fullText = context.state.input.slice(targetStart, sourceEnd).trim();
-    const safety = program.some(frame => frame.polarity === AdvicePolarity.Negate ||
-      isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
-    const condition: HpsgConditionFeature = {
-      relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
-      targetStart, targetEnd, safety, frames: program,
-      ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, sourceEnd,
-          medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
-    };
-    const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
-    return [lexicalSign({
-      type: "conditional-sign",
-      rule: "hpsg.lex.condition",
-      tokens,
-      consumedTokenIndices: withheld?.localRanges
-        ? guardAntecedentTokens(context, withheld.localRanges, guard).map(token => token.index) : undefined,
-      synsem: {
-        head: {},
-        valence: {},
-        cont: {
-          clauseKind: "administration",
-          condition,
-          ...(withheld ? { clinicalAdjunct: withheld } : {})
-        }
-      },
-      score: 34 + tokens.length
-    })];
+    return signs;
   });
-}
-
-
-const CONDITION_FEATURE_CACHE = new WeakMap<HpsgClauseContext, {
-  signs: HpsgSign[]; features: HpsgConditionFeature[];
-}>();
-
-function conditionDiscovery(context: HpsgClauseContext) {
-  const cached = CONDITION_FEATURE_CACHE.get(context);
-  if (cached) return cached;
-  const result = { signs: [] as HpsgSign[], features: [] as HpsgConditionFeature[] };
-  const rule = conditionLexicalRule();
-  const { frontedConditionSpans: opaqueSpans } = getProceduralActionProgram(context);
-  let opaqueIndex = 0;
-  for (let index = 0; index < context.limit; index += 1) {
-    if (opaqueSpans) {
-      const token = context.tokens[index];
-      let span = opaqueSpans[opaqueIndex];
-      while (span && span.end <= token.sourceStart) span = opaqueSpans[++opaqueIndex];
-      if (span && span.start <= token.sourceStart && token.sourceEnd <= span.end) continue;
-    }
-    for (const sign of rule.match(context, index)) {
-      result.signs.push(sign);
-      const condition = sign.synsem.cont.condition;
-      // Source-order discovery sees the complete antecedent before its
-      // repeated-marker suffixes. That constituent owns one scope obligation
-      // for its exact target; a contained suffix cannot close independently.
-      if (condition && !result.features.some((candidate) =>
-        candidate.targetStart === condition.targetStart && candidate.targetEnd === condition.targetEnd &&
-        candidate.sourceStart <= condition.sourceStart && condition.sourceEnd <= candidate.sourceEnd
-      )) result.features.push(condition);
-    }
-  }
-  CONDITION_FEATURE_CACHE.set(context, result);
-  return result;
-}
-
-export function getConditionFeatures(context: HpsgClauseContext): HpsgConditionFeature[] {
-  return conditionDiscovery(context).features;
 }

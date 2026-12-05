@@ -3,7 +3,7 @@ import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig as p
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
-import { doseRangeNumberAt } from "../src/hpsg/lexical-classes";
+import { doseRangeNumberAt, parseClockAt } from "../src/hpsg/lexical-classes";
 import { annotateLexTokens, ConnectorRole, resolveDayMeaning, TokenWordClass } from "../src/lexer/meaning";
 import { scanSurfaceTokens } from "../src/lexer/surface";
 import { LexKind, SurfaceTokenKind } from "../src/lexer/token-types";
@@ -1281,5 +1281,48 @@ describe("compact range after a clock with a slash-bearing unit", () => {
     expect(tokens.some(token => token.sourceText === "/" && token.sourceStart === source.indexOf("/1-2"))).toBe(false);
     expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+});
+
+
+describe("FULL6202827684 registered clock operands", () => {
+  it("requires a complete registered suffix for an otherwise bare whole hour", () => {
+    const tokens = lexInput("8 นาฬิกา");
+    expect(parseClockAt(tokens, 0)).toMatchObject({ value: "08:00:00", tokens });
+    expect(parseClockAt(tokens, 0, 1)).toBeUndefined();
+    expect(parseClockAt(tokens, 0, tokens.length, new Set([tokens[1].index]))).toBeUndefined();
+    expect(parseClockAt(lexInput("8"), 0)).toBeUndefined();
+    expect(parseClockAt(lexInput("24 นาฬิกา"), 0)).toBeUndefined();
+  });
+
+  it("keeps the provider clock before the complete registered compound dose", () => {
+    const source = "Take 1 mg/kg at 8am/2mg/kg at 8pm";
+    const parsed = parseClockRegressionSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "mg/kg" }, { value: 2, unit: "mg/kg" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(calculateTotalUnits({ dosage: input, patientWeightKg: 70, durationValue: 1, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 210, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.filter(token => token.original === "mg/kg")).toHaveLength(2);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the existing provider two-clock list with one compound dose", () => {
+    const parsed = parseClockRegressionSig("Take 1 mg/kg at 8am/8pm");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
   });
 });
