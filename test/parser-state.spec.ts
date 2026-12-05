@@ -434,7 +434,9 @@ describe("FHIR parser-state import", () => {
       code: "418363000",
       display: "Itching of skin"
     });
+    expect(state.primaryClause.prn?.reason?.text).toBe("itch");
     expect(state.primaryClause.prn?.reason?.i18n).toEqual({
+      en: "itching",
       th: "คัน"
     });
     expect(state.additionalInstructions[0]?.coding).toEqual({

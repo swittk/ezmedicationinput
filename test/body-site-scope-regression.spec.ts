@@ -189,8 +189,20 @@ describe("provider-owned complete site restriction wording", () => {
       expect(site.features.qualifier?.i18n?.en).toBe("the area is tender");
       expect(site.restrictions?.[0].predicate.text).toBe("the area is tender");
       expect(site.restrictions?.[0].sourceText).toBe("where the area is tender");
-      expect(resolveBodySitePhrase("skin where itchy")!.features.qualifier?.i18n?.en).toBe("itchy");
+      const itchy = resolveBodySitePhrase("skin where itchy")!;
+      expect(itchy.displayText).toBe("skin on tender areas");
+      expect(itchy.features.qualifier).toMatchObject({
+        text: "itchy", canonical: "itching",
+        coding: { system: snomed, code: "418363000" },
+        i18n: { en: "itching", th: "คัน" }
+      });
+      expect(itchy.restrictions).toHaveLength(1);
+      expect(itchy.restrictions?.[0]).toMatchObject({
+        relation: "where", sourceText: "where itchy",
+        predicate: { text: "itchy", lemma: "itching" }
+      });
     } finally { registerInstructionActionLocaleAdapter(original); }
+    expect(resolveBodySitePhrase("skin where itchy")!.displayText).toBe("skin where itchy");
   });
 });
 
