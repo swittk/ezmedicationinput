@@ -8844,10 +8844,10 @@ describe("complete coordinated no-dose advice alternatives", () => {
   it.each([
     ...["มิฉะนั้น งดยา และพบแพทย์", "มิฉะนั้น: งดยา และพบแพทย์", "มิฉะนั้น, งดยา และพบแพทย์"].map(tail =>
       ({ source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน เฉพาะเมื่อชีพจร < 60 " + tail,
-        name: "ชีพจร", advice: "พบแพทย์" })),
+        name: "ชีพจร", advice: { en: "consult a doctor", th: "ปรึกษาแพทย์" } })),
     ...["otherwise, hold and call clinic", "otherwise: hold and call clinic"].map(tail =>
       ({ source: "Take 1 tablet at 08:00 daily for 2 days if pulse < 60 " + tail,
-        name: "pulse", advice: "call clinic" }))
+        name: "pulse", advice: { en: "call clinic", th: "โทรติดต่อคลินิก" } }))
   ])("retains the complete coordinated advice after withholding: $source", fixture => {
     const guard = parseMedicationGuard(fixture.source);
     expect(guard?.otherwiseHold).toBe(true);
@@ -8858,8 +8858,15 @@ describe("complete coordinated no-dose advice alternatives", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].predicate).toMatchObject({ kind: "measurement", name: fixture.name, operation: "lt", value: 60 });
-      for (const locale of ["en", "th"])
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice);
+      expect(course.instruction).toBe(fixture.source);
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({
+        kind: "unless", condition: expect.objectContaining({
+          measurement: expect.objectContaining({ name: fixture.name, operation: "lt", value: 60 })
+        })
+      })]));
+      for (const locale of ["en", "th"] as const)
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice[locale]);
       for (const value of [50, 80]) {
         const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>

@@ -169,7 +169,7 @@ import {
   scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
 } from "./regimen/regimen";
 import {
-  administrationTargetProjections,
+  administrationTargetProjections, selectedAdministrationTargetIndex,
   cloneSiteRestrictions,
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
@@ -783,12 +783,13 @@ interface CanonicalMemberProjection {
 function projectCanonicalMembers(
   state: ParserState,
   choice?: CanonicalAdministration["choice"],
-  sourceMember = 0
+  sourceMember = 0, sourceAdministration = sourceMember
 ): CanonicalMemberProjection[] {
   const targets = administrationTargetProjections(state.clauses);
   const selected = state.eventAlternativeProjection;
   const schedule = state.primaryClause.schedule;
-  const alternatives = !selected && schedule ? eventAlternativeScheduleProjections(schedule) : undefined;
+  const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
+    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause)) : undefined;
   const projections: CanonicalMemberProjection[] = [];
   for (let index = 0; index < (alternatives?.length || 1); index++) {
     const alternative = alternatives?.[index];
@@ -801,14 +802,14 @@ function projectCanonicalMembers(
     } : undefined;
     const membership = choice && eventChoice
       ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
+    const clauses = alternative ? state.clauses.map(clause => clause.schedule?.eventAlternatives
+      ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule,
+        count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
+      : clause) : state.clauses;
     for (const target of targets) {
-      const clauses = projectAdministrationTargetClauses(state.clauses, target);
-      projections.push({
-        clauses: alternative ? clauses.map(clause => clause.schedule?.eventAlternatives
-          ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule } }
-          : clause) : clauses,
-        choice: membership
-      });
+      // Apply anatomical identity after timing projection so each independently
+      // authored site keeps its own allowance while its timing daughters share it.
+      projections.push({ clauses: projectAdministrationTargetClauses(clauses, target), choice: membership });
     }
   }
   return projections;
@@ -832,7 +833,7 @@ function projectCanonicalBatchMembers(
       if (prior === undefined) sourceChoices.set(sourceChoice, index);
       else sourceMember = prior;
     }
-    return projectCanonicalMembers(state, choices?.[index], sourceMember);
+    return projectCanonicalMembers(state, choices?.[index], sourceMember, index);
   });
 }
 

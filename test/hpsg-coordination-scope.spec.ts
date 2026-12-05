@@ -694,8 +694,17 @@ describe('HPSG coordination cadence scope', () => {
     }
     for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const normalized = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
-      expect(normalized).toContain("Otherwise hold then call clinic.");
+      expect(normalized).toContain("Otherwise, hold, then call clinic.");
       expect(normalized.match(/call clinic/giu)).toHaveLength(1);
+      const graph = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations)[0].syntax?.instructionGraph;
+      const hold = graph?.actions.findIndex(action => action.predicate.lemma === "hold");
+      const call = graph?.actions.findIndex(action => action.predicate.lemma === "call");
+      expect(graph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "unless", text: "otherwise", toActionIndex: hold,
+          condition: expect.objectContaining({ measurement: expect.objectContaining({ name: "sbp", operation: "gt", value: 160 }) }) }),
+        expect.objectContaining({ kind: "unless", text: "otherwise", toActionIndex: call }),
+        expect.objectContaining({ kind: "then", fromActionIndex: hold, toActionIndex: call, text: "then" })
+      ]));
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
   });

@@ -1,7 +1,8 @@
+import { selectedInstructionActions } from "../src/hpsg/instruction-relations";
 import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
-import { parseSig, formatSig, importCanonicalCourse } from "../src/index";
+import { parseSig, formatSig, importCanonicalCourse, parseInstructionActions } from "../src/index";
 import { parseClauseSign } from "../src/parser";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
@@ -60,9 +61,12 @@ describe("selected action compilation", () => {
 
   it("retains the selected shared negation when downstream evidence starts inside its daughter", () => {
     const source = "Do not crush or chew";
-    const program = parseInstructionActionProgram(source);
+    const candidates = parseInstructionActionProgram(source);
+    expect(candidates.frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+    const sign = parseClauseSign(source)!;
+    const program = { frames: selectedInstructionActions(sign.synsem) };
     const graph = buildInstructionGraph(source, sourceClause(source, source.indexOf("chew")),
-      undefined, undefined, program, {})!;
+      undefined, undefined, program, { relations: sign.synsem.cont.instructionRelations })!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew"]);
     expect(graph.actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
     expect(graph.actions[1].polaritySource).toBe("shared");
@@ -281,5 +285,38 @@ describe("selected complement mother ownership", () => {
     expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
     const primary = parseClauseSign("Rub gently")!;
     expect(primary.synsem.valence.instructions).toContainEqual(expect.objectContaining({ text: "Rub gently" }));
+  });
+});
+
+
+describe("selected directive and nested action API", () => {
+  it("shares only the selected directive and keeps a preposed modifier local", () => {
+    const source = "Do not chew or immediately swallow the tablet";
+    const candidates = parseInstructionActionProgram(source).frames;
+    expect(candidates.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, undefined]);
+    const sign = parseClauseSign(source)!;
+    const actions = selectedInstructionActions(sign.synsem);
+    expect(actions.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
+    expect(actions[0].args.some(argument => argument.conceptId === "immediacy")).toBe(false);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "immediacy" }));
+    expect(sign.synsem.valence.instructionCoordinations).toHaveLength(1);
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const publicActions = parseInstructionActions(source, 23);
+    expect(publicActions.map(frame => frame.polarity)).toEqual(actions.map(frame => frame.polarity));
+    expect(publicActions.map(frame => frame.span)).toEqual(actions.map(frame => ({ start: frame.span.start + 23, end: frame.span.end + 23 })));
+  });
+
+  it("retains an actual nested action without executing its head or amount in the outer clause", () => {
+    const source = "Rinse mouth 15 mL twice daily for 30 seconds after inhaling 2 puffs";
+    const sign = parseClauseSign(source)!;
+    const event = sign.synsem.cont.eventSelections!.find(selection => selection.daughters.some(daughter => daughter.nominal.action));
+    const nested = event!.daughters[0].nominal.action!;
+    expect(nested.predicate.lemma).toBe("inhale");
+    expect(nested.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 2, unit: "puff" } }));
+    expect(sign.synsem.valence.instructionActions!.map(frame => frame.predicate.lemma)).toEqual(["rinse_mouth"]);
+    expect(sign.synsem.head.dose).toMatchObject({ value: 15, unit: "mL" });
+    expect(parseInstructionActions(source).map(frame => frame.predicate.lemma)).toEqual(["rinse_mouth", "inhale"]);
+    expect(sign.synsem.cont.instructionRelations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.After }));
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
   });
 });

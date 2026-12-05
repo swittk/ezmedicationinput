@@ -7,7 +7,7 @@ import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeat
 import { inferMedicationLocale } from "../../locale-detection";
 import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
 import { medicationGuardLeadLexeme } from "../../medication-condition";
-import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
+import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
@@ -25,12 +25,11 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames } from "../procedural-context";
-import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
+import { actionArgumentSpan } from "../procedural-context";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
+import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -44,8 +43,6 @@ import {
   tokensAvailable,
   rangeFromTokens,
   medicationGuardForContext,
-  maximumDosePerPeriodAt,
-  maximumCountLeadAt,
   normalizeTokenLower,
   parseClockToken,
   startsMedicationGuard,

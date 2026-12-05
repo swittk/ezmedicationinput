@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateTotalUnits, evaluateMedicationCondition, EventTiming, FhirPeriodUnit, formatSig,
-  importCanonicalCourse, nextDueDoses, parseSig
+  importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 import { countFrequencyNominalAt } from "../src/hpsg/rules/timing-rules";
 import { lexInput } from "../src/lexer/lex";
@@ -415,5 +415,36 @@ describe("counted registered event phrases", () => {
         end: meal, schedule: { frequency: 1, period: 2, periodUnit: "d", when: [EventTiming.Morning] }
       });
     }
+  });
+});
+
+describe("FULL6203456970 daily event after a dotted dose", () => {
+  it("binds the temperature guard to the complete every-breakfast recurrence", () => {
+    const source = "Give 5 mL. every breakfast if temperature is over 38 C";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    const options = { ...query, eventClock: { [EventTiming.Breakfast]: "08:00" } };
+    const at = (value: number) => (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+      evaluateMedicationCondition(condition, { temperature: value });
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        period: 1, periodUnit: "d", anchors: [EventTiming.Breakfast]
+      });
+      expect(members[0].predicate).toMatchObject({
+        kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C"
+      });
+      expect(nextDueDoses(input, { ...options, limit: 2, evaluateCondition: at(38) })).toEqual([]);
+      expect(nextDueDoses(input, { ...options, limit: 2, evaluateCondition: at(39) }))
+        .toEqual(["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
+        evaluateCondition: at(39) })).toMatchObject({ totalUnits: 10, unit: "mL" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

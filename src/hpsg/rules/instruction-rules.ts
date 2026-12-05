@@ -346,7 +346,9 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     }
     const selectedFrames = program.frames;
     const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
-    const durationRange = durationOwner && localProcedureDurationSpan(durationOwner.frame, durationOwner.definition);
+    const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
+      durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
+        argument.span?.start === startToken.sourceStart)?.span);
     if (durationRange?.start === startToken.sourceStart) {
       const members = context.tokens.filter(token => durationRange.start <= token.sourceStart &&
         token.sourceEnd <= durationRange.end);
@@ -1261,13 +1263,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         DOSE_COMPLEMENT_RULE.match(context, cursor + 1).some(sign => Boolean(sign.synsem.head.dose?.unit))) return [];
     // Conjunction and the following scheduled administration remain chart
     // daughters; they are not the beginning of a detached prose fragment.
-    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction") {
+    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) !== "unknown") {
       if (startsScheduledAdministration(context, cursor + 1)) return [];
-      // The selected procedural daughter owns its conjunction. Admitting the
-      // connector alone as free advice duplicates a complete conditional program.
-      const following = context.tokens[cursor + 1];
-      if (following && proceduralFrames(context).some(frame =>
-          frame.span.start === following.sourceStart)) return [];
+      // A declared coordinator and lexical action head remain separate daughters.
+      // Generic advice cannot turn that typed coordinator into opaque wording.
+      if (actionMatchAt(context.tokens, cursor + 1, context.options)) return [];
     }
     if (
       consumed.length > 0 &&
@@ -1544,10 +1544,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
-      // A detached opaque nominal owns its complete FOR-duration daughter.
-      // Keep the authored boundary together without turning that local quantity
-      // into the preceding medication's course length.
+      // A licensed detached directive or complete nominal owns its local
+      // FOR-duration. An arbitrary unknown modifier beside the administration
+      // does not establish that ownership and leaves the typed course intact.
       if (unresolvedSeparatedBody && bodyTokens.length && scheduleLead &&
+          (FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower) || implicitBodyNominal?.end === cursor) &&
           resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
         const duration = durationNominalAt(context.tokens, cursor, context.limit);
         if (duration) opaqueDurationEnd = cursor + duration.tokens.length;

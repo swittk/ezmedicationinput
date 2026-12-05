@@ -55,8 +55,9 @@ export interface HpsgEventNominal {
   adjuncts?: readonly HpsgEventComplement[];
   /** A selected procedural location remains inside this activity nominal. */
   locations?: readonly { site: HpsgSiteFeature; source: TextRange }[];
-  /** A complete selected action is an event daughter, not an outer administration. */
+  /** A complete selected action retains its actual constituent under the event. */
   action?: AdviceFrame;
+  actionSynsem?: HpsgSynsem;
 }
 export interface HpsgEventHead {
   start: number;
@@ -752,7 +753,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         const text = source(context, right.span.start, right.span.end);
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
-          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action, specificity: 1 };
+          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action,
+          actionSynsem: right.synsem, specificity: 1 };
         return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });

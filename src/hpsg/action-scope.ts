@@ -421,7 +421,10 @@ export function selectEventDaughters(
     const representation = conditional || preparedActivity || scope.attachmentClass === "procedure"
       ? "instruction" : "schedule";
     const owner = scope.owner;
-    if (event.representation === representation && (!conditional || event.condition === selectedCondition) &&
+    const administrationSelected = representation === "schedule" && owner
+      ? Boolean(event.administration && sameRange(event.administration.head, selectedActionOrigin(owner).span)) : !event.administration;
+    if (event.representation === representation && administrationSelected &&
+        (!conditional || event.condition === selectedCondition) &&
         (!owner && !event.owner || owner && event.owner &&
           selectedActionOrigin(owner) === selectedActionOrigin(event.owner))) return event;
     changed = true;
@@ -544,7 +547,7 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return false;
   const dose = target.head.dose, binding = dose?.actionBinding;
   const method = target.head.method, schedule = target.head.schedule;
-  if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.some(frame =>
+  if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame))
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
       frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
@@ -577,7 +580,11 @@ export function selectedInstructionCondition(
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
   if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&
-      first.sourceStart < token.sourceStart && token.sourceEnd < last.sourceEnd)) return undefined;
+      first.sourceStart < token.sourceStart && token.sourceEnd < last.sourceEnd &&
+      !targetSign.synsem.valence.temporal?.clocks?.some(clock =>
+        clock.sourceRange.start <= token.sourceStart && token.sourceEnd <= clock.sourceRange.end) &&
+      !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
+        range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   if (!actions.length && !targetSign.synsem.head.dose) return undefined;
   const frames: AdviceFrame[] = [];
@@ -605,14 +612,27 @@ export function selectedInstructionCondition(
   if (binding && !frames.some(frame => selectedActionOrigin(frame) ===
       selectedActionOrigin(binding.administration ?? binding.frame)) && !targetSign.synsem.valence.instructionReferences?.length)
     return undefined;
+  // One selected amount has one administration owner. A separately composed
+  // procedure cannot make that amount part of its own postfix condition.
+  if (binding && frames.some(frame => selectedActionOrigin(frame) !==
+      selectedActionOrigin(binding.administration ?? binding.frame) &&
+      !targetSign.synsem.valence.instructionReferences?.some(reference =>
+        selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
   const administration = conditionTargetIsAdministration(targetSign.synsem, frames);
-  if (administration && !daughter.clinicalGuard) return undefined;
+  if (administration && !daughter.clinicalGuard && !daughter.prnReading) return undefined;
+  const delimiter = daughter.sourceEnd <= first.sourceStart
+    ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => /^[,:]$/u.test(token.original) &&
+      daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
+      .reduce((end, token) => Math.max(end, token.sourceEnd), daughter.sourceEnd)
+    : daughter.sourceEnd;
+  const text = delimiter > daughter.sourceEnd
+    ? sourceText?.(daughter.sourceStart, delimiter) ?? daughter.text : daughter.text;
   const safety = frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
     frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution);
-  return { relation: daughter.relation, text: daughter.text,
+  return { relation: daughter.relation, text,
     fullText: sourceText?.(Math.min(first.sourceStart, daughter.sourceStart), Math.max(last.sourceEnd, daughter.sourceEnd)) ??
       daughter.text + " " + frames.map(frame => frame.sourceText).join(" "),
-    sourceStart: daughter.sourceStart, sourceEnd: daughter.sourceEnd,
+    sourceStart: daughter.sourceStart, sourceEnd: delimiter,
     targetStart: first.sourceStart, targetEnd: last.sourceEnd, frames, safety,
     ...(daughter.predicate ? { predicate: daughter.predicate } : {}),
     ...(daughter.predicateTiming ? { predicateTiming: daughter.predicateTiming } : {}) };

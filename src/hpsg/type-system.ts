@@ -483,7 +483,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     OWNER: { valueType: "selected-action-feature" }, ADMINISTRATION: { valueType: "selected-action-feature" },
     ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" },
-    EXPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" },
+    EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" },
+    IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" },
     COORDINATE: { valueType: "selected-action-feature" }, COORDINATION: { valueType: "string" }
   } },
   { name: "instruction-site-ellipsis-feature", parents: ["top"], features: {
@@ -547,7 +548,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
-    ACTION: { valueType: "selected-action-feature" },
+    ACTION: { valueType: "selected-action-feature" }, ACTION_SYNSEM: { valueType: "synsem" },
     ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
   } },
   { name: "event-quantity-feature", parents: ["top"], features: {
@@ -590,7 +591,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     RELATION: { valueType: "string", required: true },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PREDICATE: { valueType: "json" }, TIMING: { valueType: "action-argument-feature" },
-    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" },
+    CLINICAL: { valueType: "json" }, CLINICAL_GUARD: { valueType: "boolean" }, PRN_READING: { valueType: "json" },
     ALTERNATIVE: { valueType: "boolean" }, ANTECEDENT: { valueType: "instruction-condition-daughter-feature" },
     TARGET_START: { valueType: "number" }, TARGET_END: { valueType: "number" }, ACTIONS: { valueType: "action-valence-feature" }
   } },

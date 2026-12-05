@@ -4813,15 +4813,23 @@ describe("round49 primary administration condition placement", () => {
   const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const generated = (locale: "en" | "th", mode: "normalized" | "roundtrip", value = 160) =>
     locale === "en"
-      ? "Take 1 tablet orally twice daily only if BP > " + value + ". Otherwise hold."
+      ? "Take 1 tablet orally twice daily only if BP > " + value + ". Otherwise, hold."
       : (mode === "normalized" ? "รับประทานครั้งละ" : "รับประทาน") +
-        " 1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ BP > " + value + ". otherwise hold.";
+        " 1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ BP > " + value + ". เว้นแต่BP > " + value + " ให้งดการให้ยา.";
 
   it.each([
     ["en", "normalized"], ["en", "roundtrip"], ["th", "normalized"], ["th", "roundtrip"],
   ] as const)("binds the typed condition to its primary before independent advice (%s, %s)", (locale, realizationMode) => {
     const parsed = parseSig(source), options = { locale, realizationMode };
     const native = importCanonicalCourse(parsed.fhirNext);
+    const primary = native.stages.flatMap(stage => stage.administrations)[0];
+    expect(primary.predicate).toMatchObject({ kind: "measurement", name: "bp", operation: "gt", value: 160 });
+    expect(primary.syntax?.instructionGraph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "unless", text: "otherwise", condition: expect.objectContaining({
+        measurement: expect.objectContaining({ name: "bp", operation: "gt", value: 160 })
+      })
+    })]));
+    expect(native.instruction).toBe(source);
     const short = locale === "en" ? "1 tab PO BID only if BP > 160."
       : "1 เม็ด PO วันละ 2 ครั้ง เฉพาะเมื่อ BP > 160.";
     expect(formatCanonicalCourse(native, "long", options)).toBe(generated(locale, realizationMode));
@@ -4839,17 +4847,26 @@ describe("round49 primary administration condition placement", () => {
     }
   });
 
-  it.each(["en", "th"] as const)("keeps the current condition value on the primary after a cold R5 edit (%s)", locale => {
-    const rows = copy(toFhirR5Dosages(parseSig(source).fhirNext));
-    setDosageCondition(rows[0], { kind: "measurement", name: "bp", operation: "gt", value: 180,
-      text: "BP >160" });
-    const original = copy(rows);
-    for (const input of [rows, toDosageDetails(rows)]) {
+  it.each(["en", "th"] as const)("keeps a freshly authored condition value on the primary through native R5 and R6 (%s)", locale => {
+    const authored = source.replace(">160", ">180"), parsed = parseSig(authored), original = copy(parsed);
+    const native = importCanonicalCourse(parsed.fhirNext);
+    for (const input of [native, copy(parsed.fhir), copy(parsed.fhirNext)]) {
+      const before = copy(input), course = importCanonicalCourse(input);
+      const primary = course.stages.flatMap(stage => stage.administrations)[0];
+      expect(primary.predicate).toMatchObject({ kind: "measurement", name: "bp", operation: "gt", value: 180 });
+      const graph = primary.syntax?.instructionGraph;
+      expect(graph?.relations).toEqual(expect.arrayContaining([expect.objectContaining({
+        kind: "unless", text: "otherwise", condition: expect.objectContaining({
+          measurement: expect.objectContaining({ name: "bp", operation: "gt", value: 180 })
+        })
+      })]));
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text).toBe(generated(locale, "normalized", 180));
       expect(text).not.toContain("160");
+      expect(course.instruction).toBe(authored);
+      expect(input).toEqual(before);
     }
-    expect(rows).toEqual(original);
+    expect(parsed).toEqual(original);
   });
 
   it.each([
@@ -4875,7 +4892,7 @@ describe("round49 primary administration condition placement", () => {
     expect(text.split(guard)).toHaveLength(mode === "literal" ? 1 : 2);
     // Custom wording is authoritative; the complete default keeps the condition
     // on the dose before the independent hold.
-    if (mode !== "literal") expect(text).toMatch(/Otherwise hold/iu);
+    if (mode !== "literal") expect(text).toContain(locale === "en" ? "Otherwise, hold." : "เว้นแต่BP > 160 ให้งดการให้ยา.");
     expect(text).toBe(expected);
     expect(defaults).toEqual([defaultText]);
     expect(formatCanonicalCourse(native, "short", options)).toBe(

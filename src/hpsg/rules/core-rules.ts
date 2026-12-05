@@ -17,6 +17,7 @@ import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
+import { dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
@@ -908,7 +909,8 @@ function unitAfter(context: HpsgClauseContext, start: number): UnitMatch | undef
   }
   const direct = normalizeUnit(lower, context.options);
   if (direct) {
-    return { unit: direct, tokens: [token] };
+    const dot = tokensAvailable(context, start + 1, 1)?.[0];
+    return { unit: direct, tokens: dot && dottedDoseUnitAt(context.tokens, start) ? [token, dot] : [token] };
   }
   return undefined;
 }
@@ -1276,7 +1278,7 @@ export function selectedDoseArgumentBinding(
       dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
   const action = selectedActionValenceAt(context, sourceStart, sourceEnd);
   const complement = action?.complements.find(candidate =>
-    candidate.attachmentClass === "administration" && candidate.argument.role === AdviceArgumentRole.Amount &&
+    candidate.argument.role === AdviceArgumentRole.Amount &&
     candidate.argument.quantity && candidate.span?.start === sourceStart && candidate.span.end === sourceEnd);
   if (!action) return dose;
   const binding = action.dose?.actionBinding;
@@ -1403,7 +1405,9 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const amount = medicationAmountAt(context, start);
     if (amount?.range && amount.unit) {
-      const rangeTokens = context.tokens.slice(start, amount.end);
+      const terminalDot = tokensAvailable(context, amount.end, 1)?.[0];
+      const rangeEnd = terminalDot && dottedDoseUnitAt(context.tokens, amount.end - 1) ? amount.end + 1 : amount.end;
+      const rangeTokens = context.tokens.slice(start, rangeEnd);
       const signs = [lexicalSign({
         type: "dose-sign", rule: "hpsg.lex.dose.completeRange",
         tokens: rangeTokens,
@@ -1807,7 +1811,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
     const synsem = emptySynsem();
     if (coordination !== "unknown") synsem.cont.coordinationMarker = { coordination,
-      sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd } };
+      sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
+      ...(token.original === "," && followingCoordination === "unknown" ? { implicit: true as const } : {}) };
     if (relation) synsem.cont.instructionRelationMarkers = [{ kind: relation,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
       ...(punctuation && !sequence ? { implicit: true as const } : {}) }];

@@ -134,6 +134,12 @@ function withLexicalArguments(
             evidence: sign.evidence.map(value => ({ ...value,
               tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) };
         }
+        if (valence.instructionWithholding?.some(value => value.targetSource)) {
+          valence.instructionWithholding = valence.instructionWithholding.map(value => value.targetSource
+            ? { ...value, targetComplete: value.targetSource.every(range => sign.tokens.some(token =>
+                token.sourceStart === range.start && token.sourceEnd === range.end)) ? true as const : undefined }
+            : value);
+        }
         if (valence.site && !valence.site.actionOwner) {
           const candidate = selectedActionValenceAt(context, sourceStart, sourceEnd);
           const recipient = candidate?.complements.find(complement =>

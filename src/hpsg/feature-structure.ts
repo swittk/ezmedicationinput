@@ -86,11 +86,13 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     KIND: featureAtom("directive-head", "string"), OWNER: selectedActionFeature(directive.frame),
     SOURCE_START: featureAtom(directive.head.start, "number"), SOURCE_END: featureAtom(directive.head.end, "number"),
     ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
+    ...(directive.dependent ? { DEPENDENT: featureAtom(true, "boolean") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
   }));
   for (const coordination of synsem.valence.instructionCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {
     KIND: featureAtom("action-coordination", "string"), OWNER: selectedActionFeature(coordination.left),
     COORDINATE: selectedActionFeature(coordination.right), COORDINATION: featureAtom(coordination.coordination, "string"),
+    ...(coordination.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
     SOURCE_START: featureAtom(coordination.sourceRange.start, "number"),
     SOURCE_END: featureAtom(coordination.sourceRange.end, "number")
   }));
@@ -147,6 +149,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
     ...(nominal.temporalActivity ? { ACTIVITY: featureAtom(nominal.temporalActivity, "json") } : {}),
     ...(nominal.action ? { ACTION: selectedActionFeature(nominal.action) } : {}),
+    ...(nominal.actionSynsem ? { ACTION_SYNSEM: synsemFeatureStructure(nominal.actionSynsem) } : {}),
     ...(nominal.adjuncts?.length ? { ADJUNCTS: eventHeadsFeature(nominal.adjuncts) } : {}),
     ...(nominal.locations?.length ? { LOCATIONS: featureAtom(nominal.locations.map(location => ({
       source: location.source, text: location.site.text, coding: location.site.coding,
@@ -402,6 +405,7 @@ function instructionConditionFeature(value: NonNullable<HpsgSynsem["valence"]["i
     ...(value.predicateTiming ? { TIMING: selectedActionArgumentFeature(value.predicateTiming) } : {}),
     ...(value.clinicalCondition ? { CLINICAL: featureAtom(value.clinicalCondition, "json") } : {}),
     ...(value.clinicalGuard ? { CLINICAL_GUARD: featureAtom(true, "boolean") } : {}),
+    ...(value.prnReading ? { PRN_READING: featureAtom(value.prnReading, "json") } : {}),
     ...(value.alternative ? { ALTERNATIVE: featureAtom(true, "boolean") } : {}),
     ...(value.antecedent ? { ANTECEDENT: instructionConditionFeature(value.antecedent) } : {}),
     ...("targetStart" in value ? { TARGET_START: featureAtom(value.targetStart, "number"),

@@ -514,6 +514,7 @@ class EvidenceContext {
       // Conditions are typed action/clinical-adjunct relations, never
       // inferred from HPSG lexical production names.
       conditionStarts: [
+        ...(state.selectedInstructionConditions ?? []).map(condition => condition.sourceStart + start),
         ...(c.instructionGraph?.relations ?? []).filter(relation =>
           (relation.kind === 'if' || relation.kind === 'unless') &&
           relation.span !== undefined
@@ -1163,8 +1164,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   };
   const hasFrontedCondition = (full: ProbeSummary, comma: number): boolean => {
     const clinical = full.clause.clinicalAdjuncts;
-    return Boolean(clinical?.condition && !clinical.conditionTarget &&
-      clinical.localRanges?.some(range => full.start + range.end <= comma));
+    return full.conditionStarts.some(offset => full.start <= offset && offset < comma) ||
+      Boolean(clinical?.condition && !clinical.conditionTarget &&
+        clinical.localRanges?.some(range => full.start + range.end <= comma));
   };
   // A fronted onset and its selected dose/adjustment are one right daughter.
   // Reuse this bounded chart proof for explicit sequence and punctuation seams.
@@ -1178,8 +1180,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
     if (prefix.hasHead || prefix.hasDose) return end;
-    const guardLead = allowEventTimingEllipsis && !prefix.prn && !prefix.hasSchedule &&
-      hasFrontedGuardLead(rightStart, end);
+    const guardLead = !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(rightStart, end);
     if (!(prefix.prn || prefix.hasSchedule || guardLead ||
         prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
     // Only a selected relative onset governs a following adjustment. A complete
@@ -1705,6 +1706,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           } else {
             const prefix = evidence.probe(start, site.start);
             const fronted = !prefix.hasHead && (prefix.prn || prefix.hasSchedule ||
+              hasFrontedGuardLead(start, site.start) ||
               prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference);
             // A fronted adjunct belongs to its complete administration, even
             // when a later phase makes the broad one-clause probe incomplete.

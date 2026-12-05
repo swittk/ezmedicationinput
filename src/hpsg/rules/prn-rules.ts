@@ -7,7 +7,10 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } from "../../medication-condition";
+import { conditionNegationPrefixLength, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
+import { inferMedicationLocale } from "../../locale-detection";
+import { instructionConditionDaughter } from "../constructions";
+import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
   resolveSymptomDefinition,
@@ -72,7 +75,7 @@ import {
   isMedicationGuardMarker,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
 import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { routeLexicalRule } from "./core-rules";
@@ -800,7 +803,7 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
       score: 48 + match.tokens.length
     });
     (context.clinicalCache.prnLookahead ??= new Map()).set(start, [sign]);
-    return [sign];
+    return [conditionalPrnDaughter(context, sign)];
   });
 }
 
@@ -1063,6 +1066,45 @@ export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   return signs;
 }
 
+const CONDITIONAL_PRN_DAUGHTERS = new WeakMap<HpsgSign, HpsgSign>();
+
+/** Preserve the existing intrinsic PRN lookup as one reading of this typed
+ * predicate. Only its actual administration mother may make it executable. */
+function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
+  const cached = CONDITIONAL_PRN_DAUGHTERS.get(sign);
+  if (cached) return cached;
+  const prn = sign.synsem.valence.prn, range = prn?.sourceRange;
+  if (!prn?.conditional || !range || !sign.tokens.length) return sign;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const text = context.state.input.slice(range.start, range.end);
+  const lead = medicationGuardLeadLexeme(text, true, lexicon);
+  const relation = lead?.marker === "unless" ? AdviceRelation.Unless
+    : resolveActionRelationSurface(normalizeTokenLower(sign.tokens[0]));
+  if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return sign;
+  const markerEnd = lead?.start === 0 ? range.start + lead.end : sign.tokens[0].sourceEnd;
+  const selected = instructionConditionDaughter(context.state.input, context.tokens,
+    markerEnd, range.end, lexicon, context.options);
+  if (!selected.sign || !selected.predicate || !selected.clinicalCondition) return sign;
+  const tokens = sign.tokens.filter(token => token.sourceStart < markerEnd);
+  if (!tokens.length) return sign;
+  const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.prn.condition-marker", tokens,
+    synsem: { head: {}, valence: {}, cont: { guard: { marker: relation === AdviceRelation.Unless ? "unless" : "if" } } } });
+  const daughter: HpsgInstructionConditionDaughter = {
+    relation, text, sourceStart: range.start, sourceEnd: range.end,
+    predicate: selected.predicate, predicateTiming: selected.predicateTiming,
+    clinicalCondition: selected.clinicalCondition, clinicalGuard: selected.clinicalGuard, prnReading: prn
+  };
+  const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
+  const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
+  if (!fs) return sign;
+  const result: HpsgSign = { ...sign, type: "medication-guard-phrase", synsem, fs,
+    construction: { kind: "head-complement", operation: "unify", headSide: "left",
+      leftType: marker.type, rightType: selected.sign.type },
+    evidence: [...marker.evidence, ...selected.sign.evidence, ...sign.evidence] };
+  CONDITIONAL_PRN_DAUGHTERS.set(sign, result);
+  return result;
+}
+
 export function prnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.prn", prnAt);
+  return lexicalRule("hpsg.lex.prn", (context, start) => prnAt(context, start).map(sign => conditionalPrnDaughter(context, sign)));
 }

@@ -294,6 +294,8 @@ export interface HpsgInstructionDirective {
   frame: AdviceFrame;
   head: TextRange;
   explicit?: true;
+  /** This lexical prefix requires an already established coordinated directive. */
+  dependent?: true;
   requiredPolarity?: import("../types").AdvicePolarity;
 }
 
@@ -303,11 +305,13 @@ export interface HpsgInstructionCoordination {
   right: AdviceFrame;
   coordination: "conjunction" | "disjunction";
   sourceRange: TextRange;
+  implicit?: true;
 }
 
 export interface HpsgCoordinationMarkerFeature {
   coordination: Exclude<AdministrationTargetCoordinationKind, "mixed">;
   sourceRange?: TextRange;
+  implicit?: true;
 }
 
 export interface HpsgSiteRelativeMarkerFeature {
@@ -369,6 +373,8 @@ export interface HpsgInstructionConditionDaughter {
   clinicalCondition?: MedicationCondition;
   calendarDayCondition?: MedicationCondition;
   clinicalGuard?: true;
+  /** Intrinsic PRN lookup reading; the actual target mother licenses execution. */
+  prnReading?: HpsgPrnFeature;
   /** An authored alternative marker awaits one already closed antecedent daughter. */
   alternative?: true;
   antecedent?: HpsgClosedInstructionCondition;

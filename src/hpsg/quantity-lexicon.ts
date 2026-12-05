@@ -1,4 +1,5 @@
-import { LexKind } from "../lexer/token-types";
+import { LexKind, type LexToken } from "../lexer/token-types";
+import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
@@ -10,6 +11,20 @@ import {
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
+
+const DOTTED_DOSE_UNIT_ABBREVIATIONS: Readonly<Record<string, string>> =
+  lexicalVocabulary.dottedDoseUnitAbbreviations;
+
+/** Lexical unit punctuation only; the calling constituent licenses continuation. */
+export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): string | undefined {
+  const token = tokens[index], dot = tokens[index + 1], quantity = tokens[index - 1];
+  if (!token || dot?.lower !== "." || token.sourceEnd !== dot.sourceStart || !quantity) return undefined;
+  const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.dottedCanonical ?? token.lower];
+  if (!canonical) return undefined;
+  if (quantity.kind === LexKind.Number || quantity.kind === LexKind.NumberRange) return canonical;
+  const qualified = doseComparatorNumberAt(tokens, index - 1, index, quantity.canonical ?? quantity.lower);
+  return qualified?.numericIndex === index - 1 && !qualified.rawUnit ? canonical : undefined;
+}
 
 /** Complete amount morphology is available before grammar construction. The
  * optional admitted signs preserve the richer HPSG lookahead's ownership. */

@@ -9,6 +9,7 @@ interface BoundAction {
   origin: AdviceFrame;
   events: readonly HpsgEventSelection[];
   dischargedArguments?: readonly AdviceArgument[];
+  selectedArguments?: readonly AdviceArgument[];
   sourceText?: (start: number, end: number) => string;
 }
 const bindings = new WeakMap<AdviceFrame, BoundAction>();
@@ -99,8 +100,36 @@ function selectActionArguments(frame: AdviceFrame, discharged: readonly AdviceAr
   if (args.length === frame.args.length) return frame;
   const prior = bindings.get(frame), next = { ...frame, args };
   bindings.set(next, { origin: prior?.origin ?? frame, events: prior?.events ?? [],
-    sourceText: prior?.sourceText,
+    sourceText: prior?.sourceText, selectedArguments: prior?.selectedArguments,
     dischargedArguments: [...(prior?.dischargedArguments ?? []), ...discharged] });
+  return next;
+}
+
+
+/** A selected complement reading belongs to its exact role/source occurrence.
+ * Retaining that daughter allows other readings of the same authored head to
+ * compose without restoring a provisional lexical relation. */
+function selectActionArgument(frame: AdviceFrame, selected: AdviceArgument): AdviceFrame {
+  if (!selected.span) return frame;
+  const matches = (argument: AdviceArgument) => argument.role === selected.role && argument.span &&
+    argument.span.start === selected.span!.start && argument.span.end === selected.span!.end;
+  const index = frame.args.findIndex(matches);
+  if (index < 0) return frame;
+  const prior = bindings.get(frame);
+  const argument = frame.args[index];
+  const args = frame.args.slice();
+  args[index] = selected;
+  // A bare selected Time does not inherit a summary already expressed by the
+  // other, governed Time daughter. All per-argument and source annotations stay.
+  const relation = selected.role === AdviceArgumentRole.Time && !selected.relation &&
+    frame.relation && args.some((value, position) => position !== index &&
+      value.role === AdviceArgumentRole.Time && value.relation === frame.relation)
+    ? undefined : frame.relation;
+  if (argument === selected && relation === frame.relation) return frame;
+  const next = { ...frame, args, relation };
+  bindings.set(next, { origin: prior?.origin ?? frame, events: prior?.events ?? [],
+    sourceText: prior?.sourceText, dischargedArguments: prior?.dischargedArguments,
+    selectedArguments: [...(prior?.selectedArguments ?? []).filter(value => !matches(value)), selected] });
   return next;
 }
 
@@ -291,23 +320,41 @@ type PreparedUseEventAnchor = NonNullable<NonNullable<HpsgSynsem["valence"]["tem
  * The schedule is subsequently projected from those selected anchors. */
 export function selectPreparedUseTimeDaughters(
   dose: HpsgDoseFeature | undefined, anchors: PreparedUseEventAnchor[] | undefined,
+  actions: AdviceFrame[] | undefined,
   asNeeded: boolean, left?: HpsgScheduleFeature, right?: HpsgScheduleFeature
-): PreparedUseEventAnchor[] | undefined {
+): { anchors: PreparedUseEventAnchor[] | undefined; actions: AdviceFrame[] | undefined } | undefined {
   const binding = dose?.actionBinding, use = binding?.administration;
   if (!binding?.preparation || !use || !anchors?.length ||
-      !asNeeded && !hasPreparedUseTrigger(left) && !hasPreparedUseTrigger(right)) return anchors;
+      !asNeeded && !hasPreparedUseTrigger(left) && !hasPreparedUseTrigger(right)) return undefined;
   const origin = selectedActionOrigin(use);
   let changed = false;
+  let selectedActions = actions;
   const selected = anchors.map(anchor => {
-    if (anchor.event !== EventTiming.Immediate || anchor.selectedScope === "procedure" ||
-        !anchor.owner || selectedActionOrigin(anchor.owner) !== origin ||
-        !anchor.owner.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-          (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate) && argument.span?.start === anchor.sourceRange.start &&
-          argument.span.end === anchor.sourceRange.end)) return anchor;
+    if (anchor.event !== EventTiming.Immediate || !anchor.owner ||
+        selectedActionOrigin(anchor.owner) !== origin) return anchor;
+    const argument = anchor.owner.args.find(value => value.role === AdviceArgumentRole.Time &&
+      (value.conceptId === "immediacy" || argumentEventTiming(value) === EventTiming.Immediate) &&
+      value.span?.start === anchor.sourceRange.start && value.span.end === anchor.sourceRange.end);
+    if (!argument) return anchor;
+    let owner = anchor.owner;
+    // The actual direct event daughter is bare even when a lexical frame's
+    // provisional relation had spread from its preceding governed meal.
+    if (anchor.bare && !anchor.relation && argument.relation && selectedActions) {
+      const index = selectedActions.findIndex(action => selectedActionOrigin(action) === origin);
+      if (index >= 0) {
+        owner = selectActionArgument(selectedActions[index], { ...argument, relation: undefined });
+        if (owner !== selectedActions[index]) {
+          selectedActions = selectedActions.slice();
+          selectedActions[index] = owner;
+        }
+      }
+    }
+    if (anchor.selectedScope === "procedure" && owner === anchor.owner) return anchor;
     changed = true;
-    return { ...anchor, selectedScope: "procedure" as const };
+    return { ...anchor, owner, selectedScope: "procedure" as const };
   });
-  return changed ? selected : anchors;
+  return changed || selectedActions !== actions
+    ? { anchors: changed ? selected : anchors, actions: selectedActions } : undefined;
 }
 
 /** A dose daughter can discharge only the head named by its selected valence.
@@ -403,13 +450,21 @@ export function eventHeadDaughters(
   const adjunct = headSide === "left" ? rightSynsem : leftSynsem;
   const adjunctSign = headSide === "left" ? right : left;
   const events = adjunct.cont.eventSelections;
-  if (!events?.some(event => !event.owner) || adjunct.head.method || adjunct.head.dose ||
-      adjunct.valence.instructionActions?.length || adjunct.cont.condition || adjunct.cont.scopeClosed ||
-      adjunctSign.consumedTokenIndices.length !== adjunctSign.span.end - adjunctSign.span.start)
-    return undefined;
   const actions = head.valence.instructionActions;
   if (actions?.length !== 1) return undefined;
-  const owner = actions[0], binding = head.head.dose?.actionBinding;
+  const owner = actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
+  const adjunctBinding = adjunct.head.dose?.actionBinding;
+  if (!events?.some(event => !event.owner) ||
+      adjunct.head.method && !selectedActionOwnsMethod(owner, adjunct.head.method) ||
+      adjunct.head.dose && (!adjunctBinding || selectedActionOrigin(adjunctBinding.administration ?? adjunctBinding.frame) !== origin) ||
+      adjunct.valence.instructionActions?.some(action => selectedActionOrigin(action) !== origin) ||
+      adjunct.cont.condition || adjunct.cont.scopeClosed ||
+      adjunctSign.consumedTokenIndices.length !== adjunctSign.span.end - adjunctSign.span.start)
+    return undefined;
+  // A following head can select its own preposed complement. It cannot
+  // acquire an earlier standing schedule outside that authored head's valence.
+  if (headSide === "right" && events.some(event => !event.owner &&
+      (event.source.start < origin.span.start || origin.span.end < event.source.end))) return undefined;
   if (!head.valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === selectedActionOrigin(owner)) &&
       !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
       (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
@@ -529,7 +584,7 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   };
   bindings.set(next, { origin: prior?.origin ?? frame,
     events: [...(prior?.events ?? []).filter(value => value !== previous), event],
-    sourceText: provenance, dischargedArguments: prior?.dischargedArguments });
+    sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   let cache = eventBindings.get(frame);
   if (!cache) eventBindings.set(frame, cache = new WeakMap());
   cache.set(event, next);
@@ -553,6 +608,7 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
     result = preserveSelectedActionOrigin(result, { ...result, args });
   }
   for (const event of bindings.get(right)?.events ?? []) result = bindEvent(result, event, bindings.get(right)?.sourceText);
+  for (const argument of bindings.get(right)?.selectedArguments ?? []) result = selectActionArgument(result, argument);
   return selectActionArguments(result, bindings.get(right)?.dischargedArguments ?? []);
 }
 
@@ -608,6 +664,12 @@ export function selectedActionEventsCompatible(
           argument.role === "time" && argument.quantity)) continue;
       if (overlaps(argument.span, event.source) &&
           !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
+      // A complete selected material is closed by its actual action daughter.
+      // Nominal coordination cannot extend that argument through a later head.
+      if ((argument.role === "material" || argument.role === "substance") &&
+          event.arguments?.some(selected => (selected.role === "material" || selected.role === "substance") &&
+            selected.span && selected.span.start <= argument.span!.start &&
+            argument.span!.end <= selected.span.end && selected.span.end > selectedActionOrigin(action).span.end)) return false;
       // An opaque whole Object cannot replace a complete typed material
       // daughter merely because its source envelope contains that daughter.
       if ((argument.role === "material" || argument.role === "substance") &&
