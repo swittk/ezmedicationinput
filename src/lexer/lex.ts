@@ -604,16 +604,13 @@ function slashOperandDoseEvidence(
   return mixed && hasSlashDoseRange(tokens, surfaces, index, input, locale, options) ? true : adjacent;
 }
 
-/** Expose the fraction, dash and endpoint within one compact mixed-number
- * range. The shared range construction owns those daughters once lexed. */
-function compactMixedRangeParts(
-  surface: SurfaceToken, numerator: string, tail: string, preceding: readonly LexToken[],
+/** Expose the fraction, dash and endpoint within a compact measured range.
+ * The shared numeric construction also combines a preceding whole number. */
+function compactFractionRangeParts(
+  surface: SurfaceToken, numerator: string, tail: string,
   surfaces: SurfaceToken[], index: number, input: string, locale: string, options?: ParseOptions
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
-  const whole = preceding[preceding.length - 1];
-  if (!whole || !/^\d+$/u.test(numerator) || !numeralsSeparatedBySpace(whole, surface.start, input)) return undefined;
-  const wholeValue = doseNumberValue(whole);
-  if (wholeValue === undefined || !Number.isInteger(wholeValue) || wholeValue <= 0) return undefined;
+  if (!/^\d+$/u.test(numerator)) return undefined;
   const match = /^(\d+)([-–—])(.+)$/u.exec(tail);
   if (!match) return undefined;
   const value = Number(numerator) / Number(match[1]);
@@ -875,7 +872,7 @@ function continuedSlashDose(
   if (slash < 1) return undefined;
   const tail = following.original.slice(slash + 1);
   if (/[-–—]/u.test(tail)) {
-    const range = compactMixedRangeParts(following, following.original.slice(0, slash), tail, [whole],
+    const range = compactFractionRangeParts(following, following.original.slice(0, slash), tail,
       surfaces, index, input, locale, options);
     if (range) return { tokens: [whole, ...range.tokens], nextIndex: range.nextIndex };
   }
@@ -918,7 +915,7 @@ function tryNumericSlashToken(
       }
     }
     if (parts.length === 2 && parts[1] && /[-–—]/u.test(parts[1])) {
-      const range = compactMixedRangeParts(left, parts[0], parts[1], preceding, surfaces, index, input, locale, options);
+      const range = compactFractionRangeParts(left, parts[0], parts[1], surfaces, index, input, locale, options);
       if (range) return range;
     }
     const tokens: LexToken[] = [];

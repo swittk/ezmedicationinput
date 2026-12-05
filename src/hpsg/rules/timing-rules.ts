@@ -936,6 +936,7 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
   if (interval) {
+    if ("unresolved" in interval) return undefined;
     // Keep the interval's period while completing its registered event daughter.
     const event = interval.schedule.when?.length === 1 && quantityTokenAvailable(context, interval.end)
       ? eventComplementAt(context, interval.end - 1) : undefined;
@@ -1090,7 +1091,9 @@ const ALTERNATE_EVENT_CADENCE_FIRST_TOKENS = new Set(
   ALTERNATE_EVENT_CADENCES.map((definition) => definition.parts[0]).filter(Boolean)
 );
 
-function alternateEventCadenceAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
+function alternateEventCadenceAt(
+  context: QuantityLexicalContext, start: number
+): CadenceNominal | { end: number; unresolved: true } | undefined {
   const first = context.tokens[start];
   if (!first || !ALTERNATE_EVENT_CADENCE_FIRST_TOKENS.has(normalizeTokenLower(first))) return undefined;
   for (const definition of ALTERNATE_EVENT_CADENCES) {
@@ -1104,6 +1107,10 @@ function alternateEventCadenceAt(context: QuantityLexicalContext, start: number)
     // Other registered templates retain their exact lexical admission.
     const event = selectsEvent ? eventComplementAt(context, start + eventOffset) : undefined;
     if (selectsEvent && (!event || event.when === EventTiming.Immediate)) continue;
+    // An unspecified meal can occur several times per day. Alternating its
+    // occurrences does not license the day interval of a named daily event.
+    if (event && (event.when === EventTiming.Meal || event.when === EventTiming["Before Meal"] ||
+        event.when === EventTiming["After Meal"])) return { end: event.end, unresolved: true };
     const periodUnit = mapIntervalUnit(definition.periodUnit);
     if (!periodUnit) continue;
     return {
@@ -1116,8 +1123,12 @@ function alternateEventCadenceAt(context: QuantityLexicalContext, start: number)
 }
 
 export function alternateEventCadenceRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.alternateEventCadence", (context, start) =>
-    cadenceSigns(context.tokens, start, alternateEventCadenceAt(context, start)));
+  return lexicalRule("hpsg.lex.schedule.alternateEventCadence", (context, start) => {
+    const cadence = alternateEventCadenceAt(context, start);
+    if (cadence && "unresolved" in cadence) return [authoredEventOffset(
+      context, context.tokens.slice(start, cadence.end), "hpsg.lex.instruction.alternateEventCadence", true)];
+    return cadenceSigns(context.tokens, start, cadence);
+  });
 }
 
 function shiftCalendarIsoDate(value: string, days: number): string | undefined {
@@ -1578,7 +1589,7 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
               context.tokens, start, context.options, context.state.input);
             return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
           };
-          const left = relatedEventSpanAt(context, followingIndex + 1, relation, true, 1, undefined, qualifiedEndAt);
+          const left = relatedEventSpanAt(context, followingIndex + 1, relation, relation !== "with", 1, undefined, qualifiedEndAt);
           const right = followingRelation === "before" || followingRelation === "after"
             ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true, 1, undefined, qualifiedEndAt)
             : undefined;
@@ -2144,12 +2155,17 @@ export function eventOffsetQuantityAt(
 /** Preserve an understood event constituent whose quantified bound has no
  * exact execution interpretation. The original wording remains one adjunct. */
 function authoredEventOffset(context: HpsgClauseContext, tokens: Token[],
-  rule = "hpsg.lex.instruction.eventOffsetRange"): HpsgSign {
+  rule = "hpsg.lex.instruction.eventOffsetRange", unresolved = false): HpsgSign {
   const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
+  const range = unresolved ? rangeFromTokens(tokens) : undefined;
   return lexicalSign({
     type: "instruction-sign", rule,
     tokens, synsem: {
-      head: {}, valence: { instructions: [{ text }] }, cont: { clauseKind: "administration" }
+      head: {}, valence: { instructions: [{ text }] }, cont: {
+        clauseKind: "administration",
+        ...(range ? { clinicalAdjunct: { unresolved: true, localRanges: [range],
+          evidence: [{ rule, kind: "unresolved" as const, ranges: [range] }] } } : {})
+      }
     }, score: 52 + tokens.length
   });
 }
@@ -2337,6 +2353,19 @@ function eventOffsetSchedule(quantity: EventOffsetQuantity, when: EventTiming[])
     : bound === "maximum" ? { when, offsetMax: minutes } : { when, offset: minutes };
 }
 
+function eventOffsetAlternativeSign(
+  context: HpsgClauseContext, start: number, end: number,
+  eventAlternatives: NonNullable<HpsgScheduleFeature["eventAlternatives"]>
+): HpsgSign {
+  const tokens = context.tokens.slice(start, end);
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
+    tokens, synsem: { head: { schedule: { eventAlternatives,
+      sourceRanges: [{ start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }] } },
+      valence: {}, cont: { clauseKind: "administration" } }, score: 52 + tokens.length
+  });
+}
+
 function measuredEventOffsetSign(
   context: HpsgClauseContext, start: number, quantity: EventOffsetQuantity
 ): HpsgSign | undefined {
@@ -2348,17 +2377,12 @@ function measuredEventOffsetSign(
   const qualified = qualifiedEventAdviceAt(context, relationIndex);
   if (qualified?.alternative && qualified.start < relationIndex) return undefined;
   if (qualified?.start === relationIndex) {
-    const tokens = context.tokens.slice(start, qualified.end);
     const alternative = qualified.measuredAlternative;
     const left = alternative && eventOffsetSchedule(quantity, alternative.left);
     const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
-    if (left && right) return lexicalSign({
-      type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
-      tokens, synsem: { head: { schedule: { eventAlternatives: [left, right],
-        sourceRanges: [{ start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }] } },
-        valence: {}, cont: { clauseKind: "administration" } }, score: 52 + tokens.length
-    });
-    return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+    if (left && right) return eventOffsetAlternativeSign(context, start, qualified.end, [left, right]);
+    return authoredEventOffset(context, context.tokens.slice(start, qualified.end),
+      "hpsg.lex.instruction.eventOffset.qualifiedNominal");
   }
 
   const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
@@ -2466,11 +2490,20 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = tokensAvailable(context, start, 1)?.[0];
-    if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input) ||
-        qualifiedEventAdviceAt(context, start)) {
+    if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input)) {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    const qualified = qualifiedEventAdviceAt(context, start);
+    if (qualified) {
+      // WITH contributes its unmeasured meal branch; the selected alternative
+      // contributes the measured branch over that same complete event list.
+      const alternative = qualified.start === start && mealRelationFromToken(firstLower) === "with"
+        ? qualified.measuredAlternative : undefined;
+      const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
+      return alternative && right ? [eventOffsetAlternativeSign(context, start, qualified.end,
+        [{ when: alternative.left }, right])] : [];
+    }
     const offsetRelation = mealRelationFromToken(firstLower);
     // An opaque ranged offset still owns its complete event constituent.
     // Its bare anchor cannot compete as an independently executable schedule.

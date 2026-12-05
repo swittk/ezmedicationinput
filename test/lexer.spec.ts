@@ -1,5 +1,5 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
+import { formatSig, calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -1349,5 +1349,39 @@ describe("FULL6203456970 registered suffix in a slash clock list", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("ordinary compact fractional lower dose ranges", () => {
+  it("uses the existing measured range owner without requiring a preceding whole number", () => {
+    const source = "Take 1/2-1 tablet at 20:00";
+    const tokens = lexInput(source);
+    const lower = tokens.findIndex(token => token.sourceText === "1/2");
+    expect(lower).toBeGreaterThanOrEqual(0);
+    expect(doseRangeNumberAt(tokens, lower, tokens.length)).toMatchObject({ range: { low: 0.5, high: 1 } });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].range).toMatchObject({
+        low: { value: 0.5, unit: "tab" }, high: { value: 1, unit: "tab" }
+      });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      const due = nextDueDoses(input, {
+        from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 1
+      });
+      expect(due).toEqual(["2027-01-04T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, from: "2027-01-04T00:00:00Z",
+        orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 14, unit: "tab", quantityKind: "maximum" });
+      expect(course.instruction).toBe(source);
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("0.5");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

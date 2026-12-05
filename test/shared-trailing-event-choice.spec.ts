@@ -281,3 +281,39 @@ describe("a selected meal hold within a shared event list", () => {
     expect(JSON.stringify(input)).toBe(saved);
   });
 });
+
+describe("FULL6203855486 shared unmeasured and measured meal alternatives", () => {
+  it.each(["native", "r5", "r6"] as const)("keeps breakfast and dinner together in each branch in %s", view => {
+    const source = "Take 1 tablet with or 30 minutes before breakfast and dinner";
+    const parsed = parseSig(source);
+    const input = view === "native" ? parsed.meta.canonical.course!
+      : view === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(member => member.amounts[0].quantity)).toEqual([
+      expect.objectContaining({ value: 1, unit: "tab" }), expect.objectContaining({ value: 1, unit: "tab" })
+    ]);
+    expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["CM", "CV"], ["ACM", "ACV"]]);
+    expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([undefined, 30]);
+    expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
+    expect(() => nextDueDosesDetailed(input, { ...query, eventClock: { CM: "08:00", CV: "18:00" } })).toThrow();
+    for (const [index, times] of [["08:00", "18:00"], ["07:30", "17:30"]].entries()) {
+      const choice = members[index].choice!;
+      const options = { ...query, eventClock: { CM: "08:00", CV: "18:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
+        .toEqual(times.map(time => "2027-01-01T" + time + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    for (const locale of ["en", "th"]) {
+      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(text).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
+      expect(text).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
+      expect(text).toContain("30");
+    }
+    expect(course.instruction).toBe(source);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});

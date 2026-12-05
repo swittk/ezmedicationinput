@@ -448,3 +448,58 @@ describe("FULL6203456970 daily event after a dotted dose", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("FULL6203855486 alternate-event cadence and dotted weekday", () => {
+  it("keeps the exact dotted weekday dose and temperature guard", () => {
+    const source = "Give 5 mL. every Monday if temperature is over 38 C";
+    const parsed = parseSig(source);
+    const inputs = [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)];
+    const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "wk", dayOfWeek: ["mon"] });
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" });
+      const at = (temperature: number) => (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { temperature });
+      expect(nextDueDoses(input, { ...options, evaluateCondition: at(38) })).toEqual([]);
+      expect(nextDueDoses(input, { ...options, evaluateCondition: at(39) })).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...options, evaluateCondition: at(39), durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 10, unit: "mL" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("38 C");
+        expect(text).toContain(locale === "en" ? "Monday" : "จันทร์");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("preserves the complete alternate-meal instruction without inventing a day interval", () => {
+    const source = "Take 1 tablet every other meal";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.period).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", eventClock: { C: "12:00" }, limit: 4 };
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toThrow(/no executable frequency or dosing time/);
+      expect(course.instruction).toBe(source);
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
+          .toContain("every other meal");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
