@@ -1274,15 +1274,30 @@ function instructionConditionValue(expression: HpsgGuardExpression,
     : { ...selection, condition: leaf };
 }
 
+/** Keep source evidence on the selected predicate, including compound joins. */
+function instructionConditionFromSign(
+  source: string, sign: HpsgSign, start: number, end: number
+): CanonicalInstructionCondition | undefined {
+  const expression = sign.synsem.cont.guard?.expression;
+  const predicate = expression && instructionConditionValue(expression, { source, cursor: start, end })?.condition;
+  if (predicate && "operator" in predicate) {
+    let first = 0, last = sign.tokens.length - 1;
+    while (first <= last && sign.tokens[first].sourceStart < start) first++;
+    while (last >= first && sign.tokens[last].sourceEnd > end) last--;
+    if (first <= last) {
+      predicate.span = { start: sign.tokens[first].sourceStart, end: sign.tokens[last].sourceEnd };
+      predicate.text = source.slice(predicate.span.start, predicate.span.end);
+    }
+  }
+  return predicate;
+}
+
 /** Project the already selected guard predicate into an instruction scope.
  * Alternative branches share this daughter; they do not parse its source again. */
 export function selectedGuardInstructionPredicate(
   source: string, guard: ParsedMedicationGuard
 ): CanonicalInstructionCondition | undefined {
-  const expression = guard.sign.synsem.cont.guard?.expression;
-  return expression && instructionConditionValue(expression, {
-    source, cursor: guard.markerEnd, end: guard.end
-  })?.condition;
+  return instructionConditionFromSign(source, guard.sign, guard.markerEnd, guard.end);
 }
 
 /** The same predicate constituent is also the daughter of a procedural
@@ -1317,7 +1332,7 @@ export function instructionConditionDaughter(
   const expression = sign?.synsem.cont.guard?.expression;
   const clinicalCondition = expression && guardPredicateValue(expression, context);
   return expression && clinicalCondition ? { sign,
-    predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
+    predicate: instructionConditionFromSign(source, sign!, start, predicateEnd),
     clinicalCondition,
     ...(guardExpressionHasDayDomain(expression) ? { calendarDayCondition: clinicalCondition } : {}),
     ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(clinicalCondition)

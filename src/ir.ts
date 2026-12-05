@@ -262,9 +262,10 @@ export function shiftCanonicalSigClauses(
   };
   const shiftInstructionConditionSpans = (condition: CanonicalInstructionCondition | undefined): void => {
     if (!condition) return;
+    shiftSpan(condition.span);
     if ("operator" in condition) {
       for (const operand of condition.operands) shiftInstructionConditionSpans(operand);
-    } else shiftSpan(condition.span);
+    }
   };
   const shiftEvidenceSpans = (evidence: CanonicalEvidence[] | undefined): void => {
     for (const entry of evidence ?? []) for (const span of entry.spans) shiftSpan(span);

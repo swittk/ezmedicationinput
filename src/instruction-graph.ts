@@ -2228,9 +2228,19 @@ export function instructionGraphPrimaryConditionBody(
   return selected && realizeCodedCondition(selected, locale, words);
 }
 
-/** A compound occurrence owns its complete selected tree, not the full
- * source phrase repeated against each individual leaf. Keep scalar and
- * partial-coverage behavior in the existing source-occurrence check. */
+/** The selected mother retains the source it actually owns. Imported partial
+ * predicates without that evidence cannot subsume independent relation wording. */
+function selectedConditionCoversRelationSource(relation: CanonicalInstructionRelation): boolean {
+  const selected = relation.condition;
+  if (!selected?.text || !selected.span) return false;
+  if (relation.span && (selected.span.start < relation.span.start || selected.span.end > relation.span.end))
+    return false;
+  const body = conditionRelationBody(relation.text ?? "", relation.kind);
+  return Boolean(body && normalizedInstructionSurface(body) === normalizedInstructionSurface(selected.text));
+}
+
+/** Equal selected trees prove the shared predicate, not coverage of an
+ * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
   condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
 ): boolean {
@@ -2238,7 +2248,8 @@ function primaryConditionOwnsRelation(
   // Timing and symptom aspect remain owned by the richer instruction relation;
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
-  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative)) return true;
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
+    return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
 }
@@ -2378,6 +2389,9 @@ function localizeConditionRelationText(
   // label for the requested locale still belongs to the selected condition.
   if (text && !timedPredicate && sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
+  // Only the complete selected source licenses dropping independent wording.
+  if (text && !timing && relation.condition && "operator" in relation.condition &&
+      !selectedConditionCoversRelationSource(relation)) return text;
   const predicate = timing && !sourceOwnsTiming ? timedPredicate
     : relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
