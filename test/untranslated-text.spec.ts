@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceRelation, combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, parseSig,
+  AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
   toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -38,6 +38,48 @@ describe("hasUntranslatedText", () => {
   ])("uses existing semantics and terminology for %s", text => {
     for (const input of inputs(text))
       for (const locale of ["en", "th", "th-TH"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+  });
+
+  describe("smart meal expansion", () => {
+    it.each([false, true])("keeps ordinary bilingual BID localizable with expansion=%s", smartMealExpansion => {
+      const parsed = {
+        en: parseSig("1 tab po bid", { locale: "en", smartMealExpansion }),
+        th: parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th", smartMealExpansion })
+      };
+      const expectedAnchors = smartMealExpansion ? ["CM", "CV"] : undefined;
+      const check = (input: MultilingualDosageInput) => {
+        const schedule = importCanonicalCourse(input).stages[0].administrations[0].schedule;
+        expect(schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(schedule?.recurrence?.anchors).toEqual(expectedAnchors);
+        expect(schedule?.code?.coding?.[0]?.system).toBe(smartMealExpansion
+          ? "urn:ezmedicationinput:CodeSystem:timing-shorthand"
+          : "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation");
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+      };
+      for (const source of Object.values(parsed))
+        for (const input of [source, fresh(toFhirR5Dosages(source.fhirNext)), fresh(source.fhirNext)])
+          check(input);
+      expect(compareDosages(parsed.en, parsed.th)).toMatchObject({ status: "equivalent", differences: [] });
+      const combined = combineMultilingualDosages(parsed);
+      expect(combined.ok).toBe(true);
+      if (!combined.ok) throw new Error("Expected equivalent bilingual BID instructions");
+      check(combined.fhir);
+      check(combined.fhirNext);
+    });
+
+    it("retains genuine authored wording beside an expanded BID schedule", () => {
+      const source = fresh(parseSig("1 tab po bid", { smartMealExpansion: true }).fhirNext);
+      const instruction = { text: "Use the blue bottle" };
+      source.step![0].component[0].additionalInstruction = [instruction];
+      const views = () => [fromFhir(source), fresh(toFhirR5Dosages(source)), fresh(source)];
+      for (const input of views()) {
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors)
+          .toEqual(["CM", "CV"]);
+      }
+      Object.assign(instruction, { _text: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") });
+      for (const input of views()) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
   });
 
   it("keeps a code's incomplete authored instruction visible", () => {
