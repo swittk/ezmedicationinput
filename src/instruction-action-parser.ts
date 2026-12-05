@@ -4231,7 +4231,9 @@ function actionTailIsRegimenModifier(
   // argument is not an additional global administration timing modifier.
   if (definition?.argumentParserConfig?.medicationConditionEffect &&
       (DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[token]) ||
-       DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token))) return false;
+       DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
+       (EVENT_TIMING_TOKENS[token] &&
+        isMedicationDoseSlotNominal(parts.slice(argumentStart, index + 1).map(key), options)))) return false;
   // A quantified ocular target belongs to its withholding nominal only
   // beside an already explicit ocular dose and independent cadence. Retain
   // the complete source for the Site grammar; standalone OD stays ambiguous.

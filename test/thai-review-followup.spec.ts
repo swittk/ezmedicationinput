@@ -5,7 +5,7 @@ import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { getPrimitiveTranslation, buildTranslationPrimitiveElement } from "../src/fhir-translations";
 import { type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
-import { formatSig, nextDueDosesDetailed, calculateTotalUnits } from "../src/index";
+import { formatSig, nextDueDosesDetailed, calculateTotalUnits, evaluateMedicationCondition } from "../src/index";
 import { getPrimitiveTranslations } from "../src/fhir-translations";
 import { parseSig } from "./helpers/r5-parser";
 import { FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirDosage } from "../src/types";
@@ -1859,4 +1859,155 @@ describe("Distal Site with selected postposed Immediate", () => {
         expect(course.instruction).toBe(source);
       }
     });
+});
+
+describe("Complete Thai bedtime dose target under persistent conditions", () => {
+  const fixtures = [
+  {
+    "id": "en-rash-first",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If rash persists or swelling persists, hold the bedtime dose and call the clinic.",
+    "keys": [
+      "rash persists",
+      "swelling persists"
+    ]
+  },
+  {
+    "id": "en-swelling-first",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If swelling persists or rash persists, hold the bedtime dose and call the clinic.",
+    "keys": [
+      "swelling persists",
+      "rash persists"
+    ]
+  },
+  {
+    "id": "th-rash-first",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-tha-control",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้ายังมีผื่นหรือยังมีอาการบวม ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-dose-object-control",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยามื้อก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-dose-object-no-call",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยามื้อก่อนนอน",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-dose-object-spaced-call",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยามื้อก่อนนอน และติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-dose-object-explicit-medication",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีผื่นหรือยังมีอาการบวม ให้งดยาเฉพาะมื้อก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "th-swelling-first",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน หากยังมีอาการบวมหรือยังมีผื่น ให้งดยาก่อนนอนและติดต่อคลินิก",
+    "keys": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
+    ]
+  }
+];
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const start = "2026-01-05T00:00:00Z";
+
+  it.each(fixtures)("withholds only the complete bedtime target: $id", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    const parsedBefore = JSON.stringify(parsed);
+    const inputs = [
+      parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      fresh(parsed.fhirNext)
+    ];
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect(members.map(member => {
+        const length = member.schedule?.recurrence?.courseLength;
+        return [length?.value, length?.code ?? length?.unit];
+      })).toEqual([[2, "d"], [2, "d"]]);
+      expect(members.map(member => member.route?.coding?.[0]?.code)).toEqual(["26643006", "26643006"]);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[1].predicate).toEqual({
+        kind: "not",
+        condition: {
+          kind: "any",
+          conditions: fixture.keys.map(name => ({ kind: "state", name, text: name, expected: true }))
+        }
+      });
+      const graph = members[1].syntax!.instructionGraph!;
+      expect(graph.actions.findIndex(action => ["hold", "withhold-administration"].includes(action.predicate.lemma))).toBe(0);
+      if (fixture.id.includes("dose-object")) {
+        expect(graph.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Object))
+          .toMatchObject({
+            text: fixture.id === "th-dose-object-explicit-medication" ? "เฉพาะมื้อก่อนนอน" : "มื้อก่อนนอน"
+          });
+      }
+      const guards = graph.relations.filter(relation => relation.kind === "if");
+      expect(guards.map(relation => relation.toActionIndex))
+        .toEqual(fixture.id === "th-dose-object-no-call" ? [0] : [0, 1]);
+      for (const guard of guards) {
+        expect(guard.condition).toMatchObject({
+          operator: "any",
+          operands: fixture.keys.map(text => ({ text, aspect: "persists" }))
+        });
+      }
+      for (const [first, second, expectedUnits] of [[false, false, 6], [true, false, 2], [false, true, 2]] as const) {
+        const measurements = { [fixture.keys[0]]: first, [fixture.keys[1]]: second };
+        const options = {
+          from: start, orderedAt: start, timeZone: "UTC", limit: 12,
+          eventClock: { MORN: "08:00", HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, measurements)
+        };
+        const expected = ["2026-01-05", "2026-01-06"].flatMap(date => [
+          [date + "T08:00:00", 1, "26643006"],
+          ...(!first && !second ? [[date + "T22:00:00", 2, "26643006"]] : [])
+        ]);
+        expect(nextDueDosesDetailed(input, options)
+          .filter(event => event.time < "2026-01-08")
+          .map(event => [
+            event.time.slice(0, 19), event.administration.amounts[0]?.quantity?.value,
+            event.administration.route?.coding?.[0]?.code
+          ])).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: expectedUnits, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
 });
