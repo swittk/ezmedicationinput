@@ -1610,8 +1610,9 @@ export function unifySynsem(
   eventSelections = bound.events ? [...bound.events] : eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
   const rightRouteSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
-  const route = mergeRoute(scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite, instructionActions, dose),
-    scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite, instructionActions, dose), context);
+  const leftRoute = scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite, instructionActions, dose);
+  const rightRoute = scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite, instructionActions, dose);
+  const route = mergeRoute(leftRoute, rightRoute, context);
   if (route === undefined && left.head.route && right.head.route) {
     return undefined;
   }
@@ -1801,8 +1802,8 @@ export function unifySynsem(
       schedule = combined;
     }
   }
-  const leftSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
-  const rightSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
+  const leftSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method, leftRoute);
+  const rightSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method, rightRoute);
   const distinctSiteHeads = leftSite?.actionOwner && rightSite?.actionOwner &&
     selectedActionOrigin(leftSite.actionOwner) !== selectedActionOrigin(rightSite.actionOwner);
   const ownsMethod = (site: HpsgSiteFeature | undefined): boolean => Boolean(

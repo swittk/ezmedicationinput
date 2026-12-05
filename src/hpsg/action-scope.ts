@@ -279,9 +279,19 @@ export function scopeClockSchedule(
 /** A recipient remains local until its actual selected administration head owns it. */
 export function scopeSelectedSite(
   site: HpsgSiteFeature | undefined, actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
+  route?: HpsgRouteFeature
 ): HpsgSiteFeature | undefined {
-  if (!site?.actionOwner) return site;
+  if (!site) return site;
+  if (!site.actionOwner) {
+    // Route and site from the same lexical daughter share its selected scope.
+    // An already admitted site needs no redundant administration record.
+    const attachmentClass = route?.attachmentClass;
+    if (!attachmentClass || attachmentClass === site.attachmentClass ||
+        attachmentClass === "administration" && site.attachmentClass !== "procedure" ||
+        !site.range || !route?.sourceRange || !sameRange(site.range, route.sourceRange)) return site;
+    return { ...site, attachmentClass };
+  }
   const sourceRange = site.range ?? site.actionOwner.args.find(argument =>
     argument.role === AdviceArgumentRole.Site)?.span ?? site.actionOwner.span;
   const scope = selectedActionScope(sourceRange, actions, dose, method, site.administrationOwner ?? site.actionOwner);

@@ -101,6 +101,9 @@ describe("Thai complete counted anatomical target", () => {
     { head: "ตา", dose: 2, code: "81745001" },
     { head: "ตา", dose: 1, code: "81745001" },
     { head: "ตา 1 ข้าง ข้างละ", dose: 1, code: "81745001" },
+    { head: "ตา1ข้าง ข้างละ", dose: 1, code: "81745001" },
+    { head: "ตา ๑ ข้าง ข้างละ", dose: 1, code: "81745001" },
+    { head: "ตาหนึ่งข้าง ข้างละ", dose: 1, code: "81745001" },
     { head: "ตาซ้าย", dose: 1, code: "1290031003" },
     { head: "ตาขวา", dose: 1, code: "1290032005" }
   ])("keeps the explicit amount and side separate: $head $dose", ({ head, dose, code }) => {

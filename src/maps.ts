@@ -284,7 +284,8 @@ function buildLateralizedDigitBodySiteEntries(): BodySiteSnomedSourceEntry[] {
 
 export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
-      names: ["eye", "eyes", "ตา"],
+      names: ["eye", "eyes", "one eye", "ตา", "ตาข้างเดียว", "ตา 1 ข้าง", "ตา1ข้าง",
+        "ตา หนึ่ง ข้าง", "ตา ๑ ข้าง", "ตา๑ข้าง", "ตาหนึ่งข้าง"],
       definition: {
         coding: { code: "81745001", display: "Eye" },
         text: "eye",
