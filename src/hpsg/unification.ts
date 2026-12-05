@@ -7,7 +7,7 @@ import { resolveEventTimingExpression } from "../event-timing-expression";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -1349,37 +1349,60 @@ function refinedDefaultCadenceSynsem(
   };
 }
 
-/** Bedtime qualifies an adjacent night event within one administration.
+/** A more specific registered event qualifies one broad daypart occurrence.
  * Coordinated anchors and separately quantified heads retain their occurrences. */
-function bedtimeDaypartAdjunctSynsem(
-  nightSign: HpsgSign, bedtimeSign: HpsgSign, context: HpsgUnificationContext
+function daypartEventAdjunctSynsem(
+  daypartSign: HpsgSign, eventSign: HpsgSign, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
-  const night = nightSign.synsem.head.schedule, bedtime = bedtimeSign.synsem.head.schedule;
-  if (night?.when?.length !== 1 || night.when[0] !== EventTiming.Night ||
-      bedtime?.when?.length !== 1 || bedtime.when[0] !== EventTiming["Before Sleep"] ||
-      !context.sourceText || night.offset !== undefined ||
-      night.offsetMin !== undefined || night.offsetMax !== undefined ||
-      (nightSign.synsem.head.dose && bedtimeSign.synsem.head.dose)) return undefined;
+  const daypart = daypartSign.synsem.head.schedule, event = eventSign.synsem.head.schedule;
+  if (daypart?.when?.length !== 1 || event?.when?.length !== 1 ||
+      !context.sourceText || daypart.offset !== undefined ||
+      daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
+      (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
+  const broad = daypart.when[0], specific = event.when[0];
+  if (broad === specific ||
+      !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
   const eventRange = (sign: HpsgSign) => {
     const indices = new Set<number>();
     for (const evidence of sign.evidence)
       if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0)
         for (const index of evidence.tokenIndices) indices.add(index);
-    let start = Infinity, end = -Infinity;
+    let start = Infinity, end = -Infinity, coordinated = false;
     for (const token of sign.tokens) {
       if (!indices.has(token.index)) continue;
       start = Math.min(start, token.sourceStart);
       end = Math.max(end, token.sourceEnd);
+      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
     }
-    return { start, end };
+    return { start, end, coordinated };
   };
-  const nightRange = eventRange(nightSign), bedtimeRange = eventRange(bedtimeSign);
-  if (nightRange.start === Infinity || bedtimeRange.start === Infinity) return undefined;
-  const start = nightRange.end <= bedtimeRange.start ? nightRange.end : bedtimeRange.end;
-  const end = nightRange.end <= bedtimeRange.start ? bedtimeRange.start : nightRange.start;
-  if (start > end || !/^\s*$/u.test(context.sourceText(start, end))) return undefined;
-  return { ...nightSign.synsem, head: { ...nightSign.synsem.head,
-    schedule: { ...night, when: undefined } } };
+  const daypartRange = eventRange(daypartSign), specificRange = eventRange(eventSign);
+  if (daypartRange.start === Infinity || specificRange.start === Infinity ||
+      daypartRange.coordinated || specificRange.coordinated) return undefined;
+  const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;
+  const end = daypartRange.end <= specificRange.start ? specificRange.start : daypartRange.start;
+  if (start > end) return undefined;
+  if (!/^\s*$/u.test(context.sourceText(start, end))) {
+    // A selected meal-state instruction can intervene within the same dose.
+    // Its existing frame owns the words; grammar particles do not add an event.
+    const mealStateSpans: AdviceFrame["span"][] = [];
+    for (const sign of [daypartSign, eventSign])
+      for (const instruction of sign.synsem.valence.instructions ?? [])
+        for (const frame of instruction.frames ?? [])
+          if (frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
+            mealStateSpans.push(frame.span);
+    const bridge = [...daypartSign.tokens, ...eventSign.tokens].filter(token =>
+      token.sourceStart >= start && token.sourceEnd <= end);
+    if (!mealStateSpans.length || !bridge.length || bridge.some(token => {
+      const lower = token.canonical ?? token.lower;
+      return coordinationConnectorKind(lower) !== "unknown" ||
+        !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
+        !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end);
+    })) return undefined;
+  }
+  return { ...daypartSign.synsem, head: { ...daypartSign.synsem.head,
+    schedule: { ...daypart, when: undefined } } };
 }
 
 /** A meal relation or matching daypart qualifies the same fixed-clock administrations.
@@ -1587,9 +1610,9 @@ function scheduleRefinementSynsems(
   const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
   if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
     qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
-  const refinedLeft = bedtimeDaypartAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
+  const refinedLeft = daypartEventAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
   if (refinedLeft) return { left: refinedLeft, right: right.synsem, refined: true };
-  const refinedRight = bedtimeDaypartAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
+  const refinedRight = daypartEventAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
   if (refinedRight) return { left: left.synsem, right: refinedRight, refined: true };
   return { left: left.synsem, right: right.synsem, refined: false };
 }

@@ -6901,3 +6901,79 @@ describe("EC review branch-local timing ownership", () => {
     }
   });
 });
+
+
+describe("uncoordinated daypart and specific event occurrence ownership", () => {
+  it.each([
+  {
+    "source": "Take 1 tablet every morning on an empty stomach 30 minutes before breakfast.",
+    "locale": "en",
+    "coordinated": false,
+    "offset": 30,
+    "mealState": true
+  },
+  {
+    "source": "กินยา 1 เม็ด ทุกเช้าขณะท้องว่าง ก่อนอาหารเช้า 30 นาที",
+    "locale": "th",
+    "coordinated": false,
+    "offset": 30,
+    "mealState": true
+  },
+  {
+    "source": "กินยา 1 เม็ด ก่อนอาหารเช้า 30 นาที",
+    "locale": "th",
+    "coordinated": false,
+    "offset": 30,
+    "mealState": false
+  },
+  {
+    "source": "Take 1 tablet every morning and before breakfast.",
+    "locale": "en",
+    "coordinated": true,
+    "offset": null,
+    "mealState": false
+  },
+  {
+    "source": "กินยา 1 เม็ด ทุกเช้าและก่อนอาหารเช้า",
+    "locale": "th",
+    "coordinated": true,
+    "offset": null,
+    "mealState": false
+  }
+])("retains the authored occurrence count: $source", fixture => {
+    const parsed = parseSig(fixture.source, { locale: fixture.locale });
+    const saved = JSON.stringify(parsed);
+    const timing = { from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+      timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", ACM: "07:30" } };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
+      const recurrence = members[0].schedule?.recurrence;
+      expect([...(recurrence?.anchors ?? [])].sort()).toEqual(fixture.coordinated ? ["ACM", "MORN"] : ["ACM"]);
+      expect(recurrence?.offset).toBe(fixture.offset ?? undefined);
+      expect(nextDueDoses(input, { ...timing, limit: fixture.coordinated ? 4 : 2 })).toEqual(fixture.coordinated
+        ? ["2026-12-07T07:30:00+07:00", "2026-12-07T08:00:00+07:00",
+          "2026-12-08T07:30:00+07:00", "2026-12-08T08:00:00+07:00"]
+        : ["2026-12-07T07:00:00+07:00", "2026-12-08T07:00:00+07:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.coordinated ? 4 : 2, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (fixture.mealState)
+          expect(text.match(locale === "en" ? /empty stomach/gu : /ท้องว่าง/gu)).toHaveLength(1);
+        if (!fixture.coordinated) {
+          expect(text).toContain(locale === "en" ? "30 minutes before breakfast" : "ก่อนอาหารเช้า 30 นาที");
+          expect(text).not.toContain(locale === "en" ? "scheduled morning time" : "หลังเวลาเช้า");
+        }
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
