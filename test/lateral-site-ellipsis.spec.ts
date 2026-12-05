@@ -13,25 +13,32 @@ describe("coordinated lateral-site ellipsis", () => {
     ["English explicit", "Spray 2 puffs into the right nostril in the morning for 3 days; spray 1 puff into the left nostril at bedtime for 3 days."],
     ["English elliptic", "Spray 2 puffs into the right nostril in the morning and 1 puff into the left at bedtime for 3 days."],
     ["Thai explicit bounds", "พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน และข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน"],
-    ["English explicit bounds", "Spray 2 puffs into the right nostril in the morning for 3 days and 1 puff into the left at bedtime for 3 days."]
+    ["English explicit bounds", "Spray 2 puffs into the right nostril in the morning for 3 days and 1 puff into the left at bedtime for 3 days."],
+    ["English reversed elliptic", "Spray 1 puff into the left nostril at bedtime and 2 puffs into the right in the morning for 3 days."],
+    ["Thai reversed elliptic", "พ่นจมูกข้างซ้าย 1 พัฟ ก่อนนอน และข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน"]
   ])("keeps the %s side-specific doses and shared course", (_name, source) => {
     const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
-    if (_name === "elliptic" || _name === "English elliptic" || _name.endsWith("explicit bounds")) {
+    const reversed = _name.endsWith("reversed elliptic");
+    if (_name === "elliptic" || _name === "English elliptic" || _name.endsWith("explicit bounds") || reversed) {
       const clauses = parsed.meta.canonical.clauses, site = clauses[clauses.length - 1].site!;
       expect(site.range).toBeDefined();
-      expect(source.slice(site.range!.start, site.range!.end)).toBe(_name.startsWith("English") ? "left" : "ข้างซ้าย");
+      expect(source.slice(site.range!.start, site.range!.end)).toBe(_name.startsWith("English")
+        ? reversed ? "right" : "left"
+        : reversed ? "ข้างขวา" : "ข้างซ้าย");
     }
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect.soft(members).toHaveLength(2);
-      expect.soft(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
-        { value: 2, unit: "puff" }, { value: 1, unit: "puff" }
-      ]);
-      expect.soft(members.map(member => member.target?.coding?.[0].code)).toEqual(["723609004", "723608007"]);
+      expect.soft(members.map(member => member.amounts?.[0].quantity)).toMatchObject(
+        (reversed ? [1, 2] : [2, 1]).map(value => ({ value, unit: "puff" }))
+      );
+      expect.soft(members.map(member => member.target?.coding?.[0].code)).toEqual(reversed
+        ? ["723608007", "723609004"] : ["723609004", "723608007"]);
       expect.soft(members.map(member => member.route?.coding?.[0].code))
         .toEqual([RouteCode["Nasal route"], RouteCode["Nasal route"]]);
-      expect.soft(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect.soft(members.map(member => member.schedule?.recurrence?.anchors)).toEqual(reversed
+        ? [["HS"], ["MORN"]] : [["MORN"], ["HS"]]);
       expect.soft(members.map(member => member.schedule?.recurrence?.courseLength?.value)).toEqual([3, 3]);
       expect.soft(nextDueDoses(input, { ...query, limit: 20 })).toEqual([5, 6, 7].flatMap(day => [
         "2026-01-0" + day + "T08:00:00+00:00", "2026-01-0" + day + "T22:00:00+00:00"
@@ -46,6 +53,10 @@ describe("coordinated lateral-site ellipsis", () => {
         expect.soft(en).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(th).toMatch(/รูจมูกขวา/u);
         expect.soft(th).toMatch(/รูจมูกซ้าย/u);
+        expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
+          .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));
+        expect.soft(th.indexOf(reversed ? "รูจมูกซ้าย" : "รูจมูกขวา"))
+          .toBeLessThan(th.indexOf(reversed ? "รูจมูกขวา" : "รูจมูกซ้าย"));
       }
       expect.soft(course.instruction).toBe(source);
       expect.soft(JSON.stringify(input)).toBe(before);
