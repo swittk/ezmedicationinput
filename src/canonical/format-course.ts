@@ -21,7 +21,7 @@ import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingC
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
 import { AdviceForce } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
-import { instructionGraphAdviceAssociation } from "../instruction-graph";
+import { instructionGraphAdviceAssociation, instructionGraphPrimaryConditionBody } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
@@ -1123,8 +1123,10 @@ function formatCanonicalBaseNative(
   // Earlier source-only returns do not claim that the selected graph was shown.
   if (sharedInstructions && !sharedInstructions.alreadyRendered)
     sharedInstructions.rendered = true;
+  const conditionBody = a.predicate && (authoredQualifiers || style !== "long")
+    ? instructionGraphPrimaryConditionBody(clause, a.predicate, env.locale ?? "en", words) : undefined;
   if (authoredQualifiers) {
-    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause);
+    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause, conditionBody);
     // The elapsed delay qualifies this administration, before independent
     // advice is joined. Its wording remains owned by the native locale.
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
@@ -1134,7 +1136,7 @@ function formatCanonicalBaseNative(
       ? directions + " " + rendered : directions;
   }
   if (style !== "long" && !authoredQualifiers)
-    rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause);
+    rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause, conditionBody);
   // The clause's calendar view needs a complete civil date. Partial FHIR
   // dateTimes (for example YYYY-MM) remain useful authored information; show
   // their original values instead of inventing a missing month/day or hiding

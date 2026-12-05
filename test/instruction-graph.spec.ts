@@ -17,12 +17,12 @@ import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
 import { buildInstructionGraph, refreshInstructionGraphDerivedState, instructionGraphAdministrationTechnique, realizeInstructionAction, instructionGraphRichPrimaryAction,
-  instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose
+  instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose, instructionGraphPrimaryConditionBody
 } from "../src/instruction-graph";
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
-import { resolveSigLocalization } from "../src/i18n";
+import { resolveSigLocalization, resolveCourseLanguage } from "../src/i18n";
 import { buildMedicationInstructionActionCodeSystem, buildMedicationInstructionConceptCodeSystem, formatSig, fromFhirDosage, getMedicationInstructionAction, getMedicationInstructionConcept, listMedicationInstructionActions, listMedicationInstructionConcepts, resolveMedicationInstructionAction as resolvePublicAction, resolveMedicationInstructionSequenceAction, resolveMedicationInstructionConcept as resolvePublicConcept, parseInstructionActions, realizeInstructionGraph, getDosageCondition, toDosageDetails, toFhirR5Dosages } from "../src/index";
 import { medicationInstructionActionCodings, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod, resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
@@ -16357,6 +16357,185 @@ describe("preparation ownership across sentence boundaries", () => {
   });
 });
 
+
+describe("selected primary condition label wording", () => {
+  it.each([
+  {
+    "id": "english-persists",
+    "source": "1 tab PO every morning; hold if rash persists or swelling persists",
+    "keys": [
+      "rash persists",
+      "swelling persists"
+    ],
+    "aspect": "persists",
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "thai-persists",
+    "source": "กินยา 1 เม็ด ทุกเช้า หากยังมีผื่นหรือยังมีอาการบวม ให้งดยา",
+    "keys": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ],
+    "aspect": "persists",
+    "en": [
+      "rash persists",
+      "edema persists"
+    ],
+    "th": [
+      "ยังมีผื่น",
+      "ยังมีอาการบวม"
+    ]
+  },
+  {
+    "id": "english-worsens",
+    "source": "1 tab PO every morning; hold if rash worsens or swelling worsens",
+    "keys": [
+      "rash worsens",
+      "swelling worsens"
+    ],
+    "aspect": "worsens",
+    "en": [
+      "rash worsens",
+      "edema worsens"
+    ],
+    "th": [
+      "ผื่นมากขึ้น",
+      "บวมมากขึ้น"
+    ]
+  },
+  {
+    "id": "thai-worsens",
+    "source": "กินยา 1 เม็ด ทุกเช้า หากผื่นมากขึ้นหรืออาการบวมมากขึ้น ให้งดยา",
+    "keys": [
+      "ผื่นมากขึ้น",
+      "อาการบวมมากขึ้น"
+    ],
+    "aspect": "worsens",
+    "en": [
+      "rash worsens",
+      "edema worsens"
+    ],
+    "th": [
+      "ผื่นมากขึ้น",
+      "บวมมากขึ้น"
+    ]
+  },
+  {
+    "id": "english-persists-reversed",
+    "source": "1 tab PO every morning; hold if swelling persists or rash persists",
+    "keys": [
+      "swelling persists",
+      "rash persists"
+    ],
+    "aspect": "persists",
+    "en": [
+      "edema persists",
+      "rash persists"
+    ],
+    "th": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
+    ]
+  },
+  {
+    "id": "thai-persists-reversed",
+    "source": "กินยา 1 เม็ด ทุกเช้า หากยังมีอาการบวมหรือยังมีผื่น ให้งดยา",
+    "keys": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
+    ],
+    "aspect": "persists",
+    "en": [
+      "edema persists",
+      "rash persists"
+    ],
+    "th": [
+      "ยังมีอาการบวม",
+      "ยังมีผื่น"
+    ]
+  }
+])("localizes the selected state without renaming observation keys: $id", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual(["MORN"]);
+      expect.soft(member.predicate).toMatchObject({ kind: "not", condition: {
+        kind: "any", conditions: fixture.keys.map(name => ({ kind: "state", name, expected: true }))
+      } });
+      const relation = member.syntax?.instructionGraph?.relations?.find(value => value.kind === AdviceRelation.If);
+      expect.soft(relation?.condition).toMatchObject({ operator: "any",
+        operands: fixture.keys.map(() => ({ aspect: fixture.aspect })) });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        for (const word of fixture.en) expect.soft(en.toLowerCase()).toContain(word);
+        for (const word of fixture.th) expect.soft(th).toContain(word);
+        expect.soft(en.toLowerCase().indexOf(fixture.en[0])).toBeLessThan(en.toLowerCase().indexOf(fixture.en[1]));
+        expect.soft(th.indexOf(fixture.th[0])).toBeLessThan(th.indexOf(fixture.th[1]));
+        expect.soft(en).not.toMatch(/[\u0E00-\u0E7F]/u);
+        expect.soft(th).not.toMatch(/rash|swelling|edema|persists|worsens/iu);
+      }
+      for (const [first, second, expected] of [[false, false, 1], [true, false, 0], [false, true, 0]] as const) {
+        const observed = { [fixture.keys[0]]: first, [fixture.keys[1]]: second };
+        expect.soft(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
+          orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", eventClock: { MORN: "08:00" },
+          durationValue: 1, durationUnit: "d",
+          evaluateCondition: condition => evaluateMedicationCondition(condition, observed)
+        }).totalUnits).toBe(expected);
+      }
+      expect.soft(course.instruction).toBe(fixture.source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("requires agreement with an explicit caller finding before selecting richer wording", () => {
+    const parsed = parsePublicSig("1 tab PO every morning; hold if rash persists");
+    const clause = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!;
+    const before = JSON.stringify(clause), words = resolveCourseLanguage("en");
+    const condition = (code: string): MedicationCondition => ({ kind: "not", condition: {
+      kind: "state", name: "observed-finding", text: "rash persists", expected: true,
+      finding: { system: "http://snomed.info/sct", code }
+    } });
+    expect(instructionGraphPrimaryConditionBody(clause, condition("271807003"), "en", words)).toBe("rash persists");
+    expect(instructionGraphPrimaryConditionBody(clause, condition("267038008"), "en", words)).toBeUndefined();
+    expect(JSON.stringify(clause)).toBe(before);
+  });
+
+  it("keeps standalone caller state keys when no selected condition graph owns their wording", () => {
+    const row: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    setDosageCondition(row, { kind: "not", condition: { kind: "any", conditions: [
+      { kind: "state", name: "rash persists", text: "rash persists", expected: true },
+      { kind: "state", name: "swelling persists", text: "swelling persists", expected: true }
+    ] } });
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect.soft(text).toContain("rash persists");
+        expect.soft(text).toContain("swelling persists");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
 
 describe("typed condition qualifier coverage", () => {
   it.each([

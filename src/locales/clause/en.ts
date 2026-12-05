@@ -22,7 +22,7 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localiz
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { instructionGraphPrimaryConditionBody, instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -1235,6 +1235,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
   const condition = clause.clinicalAdjuncts?.condition;
+  const conditionBody = condition && instructionGraphPrimaryConditionBody(clause, condition, adviceLocale, words);
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
@@ -1455,7 +1456,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       .filter((value): value is string => Boolean(value));
     if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
       const primary = composeNativePrimaryDirections(
-        authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause);
+        authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, conditionBody);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
@@ -1470,7 +1471,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     trailingInstructionText, primaryConditions, preparationSuppliesDose
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) return condition
-    ? appendClinicalConditionText(trailingInstructionText as string, condition, words)
+    ? appendClinicalConditionText(trailingInstructionText as string, condition, words, conditionBody)
     : trailingInstructionText as string;
   const primarySourceSentence = primaryGraphAction && !needsCurrentPrimary
     ? formatPatientInstructionSentence(primaryGraphAction.sourceText)
@@ -1490,7 +1491,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const sequenceSurface = localizeAdviceRelation(sequenceRelation, locale) ?? sequenceRelation;
   const compose = (base: string): string => {
     let effectiveBase = richGraphAdministrationSentence ?? primarySourceSentence ?? base;
-    effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause);
+    effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause, conditionBody);
     // Independent graph conditions remain attached to this administration
     // alongside its current structured clinical guard.
     if (primaryConditions?.length)
@@ -1523,7 +1524,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   };
   if (!body) {
     if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !primaryConditions?.length)
-      return condition ? appendClinicalConditionText(`${verb}.`, condition, words) : `${verb}.`;
+      return condition ? appendClinicalConditionText(`${verb}.`, condition, words, conditionBody) : `${verb}.`;
     return hasExplicitMethod ? compose(`${verb}.`) : compose("");
   }
   return compose(`${verb} ${body}.`);

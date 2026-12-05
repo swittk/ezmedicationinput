@@ -23,7 +23,7 @@ import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
+import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter,
@@ -2793,10 +2793,12 @@ function conditionRelationBody(text: string, kind: AdviceRelation): string | und
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
 function canonicalWithholdingOccurrence(
-  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause,
+  conditionForWording?: MedicationCondition
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
-  if (!clinical || !clinical.condition && !clinical.excludedWeekdays?.length) return undefined;
+  const currentCondition = conditionForWording ?? clinical?.condition;
+  if (!clinical || !currentCondition && !clinical.excludedWeekdays?.length) return undefined;
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
   const definition = instructionActionDefinitionForRealization(frame);
@@ -2819,10 +2821,13 @@ function canonicalWithholdingOccurrence(
   const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
-  if ((!frame.args.length || selectedMedicationTarget) && clinical.condition && incoming.length && incoming.every(relation => {
+  if ((!frame.args.length || selectedMedicationTarget) && currentCondition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
-    return primaryConditionOwnsRelation(clinical.condition!, relation, relation.kind !== AdviceRelation.Unless);
+    return conditionForWording
+      ? Boolean(relation.condition && !relation.conditionTiming &&
+          samePrimaryConditionOccurrence(currentCondition, relation.condition, relation.kind !== AdviceRelation.Unless, true))
+      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2834,6 +2839,28 @@ function canonicalWithholdingOccurrence(
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
       days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
   return undefined;
+}
+
+/** A unique selected withholding occurrence can supply richer display wording
+ * without renaming its executable observation keys or borrowing an independent time. */
+export function instructionGraphPrimaryConditionBody(
+  clause: CanonicalSigClause, condition: MedicationCondition, locale: string, words: CourseLanguage
+): string | undefined {
+  const graph = clause.instructionGraph;
+  if (!graph?.relations?.length) return undefined;
+  const body = condition.kind === "not" ? condition.condition : condition;
+  let selected: CanonicalInstructionCondition | undefined;
+  for (const relation of graph.relations) {
+    if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
+        relation.conditionTiming || !relation.condition || !instructionConditionHasAspect(relation.condition) ||
+        !samePrimaryConditionOccurrence(body, relation.condition, false, true)) continue;
+    const occurrence = canonicalWithholdingOccurrence(graph, relation.toActionIndex, clause, condition);
+    if (occurrence?.length !== 1 || occurrence[0] !== relation) continue;
+    // Multiple candidate owners do not license choosing one set of labels.
+    if (selected) return undefined;
+    selected = relation.condition;
+  }
+  return selected && realizeCodedCondition(selected, locale, words);
 }
 
 /** A compound occurrence owns its complete selected tree, not the full
@@ -2860,7 +2887,8 @@ function instructionConditionHasAspect(condition: CanonicalInstructionCondition)
 /** Compare the two already-selected representations in one paired walk.
  * Neither Boolean topology nor the polarity of a daughter is flattened. */
 function samePrimaryConditionOccurrence(
-  condition: MedicationCondition, selected: CanonicalInstructionCondition, negative: boolean
+  condition: MedicationCondition, selected: CanonicalInstructionCondition, negative: boolean,
+  requireFindingAgreement = false
 ): boolean {
   let conditionNegative = false;
   while (condition.kind === "not") {
@@ -2877,12 +2905,14 @@ function samePrimaryConditionOccurrence(
         condition.kind !== selected.operator || (conditionNegative !== selectedNegative) !== negative ||
         !condition.conditions.length || condition.conditions.length !== selected.operands.length) return false;
     for (let index = 0; index < condition.conditions.length; index++) {
-      if (!samePrimaryConditionOccurrence(condition.conditions[index], selected.operands[index], false)) return false;
+      if (!samePrimaryConditionOccurrence(condition.conditions[index], selected.operands[index], false, requireFindingAgreement)) return false;
     }
     return true;
   }
   const negativeLeaf = conditionNegative !== (condition.kind === "state" && !condition.expected);
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
+  if (requireFindingAgreement && condition.kind === "state" && condition.finding &&
+      !codingEquivalent(condition.finding, selected.coding)) return false;
   if (condition.kind === "measurement") {
     const measurement = selected.measurement;
     if (!measurement || condition.name !== measurement.name || condition.operation !== measurement.operation ||
@@ -2919,17 +2949,19 @@ function sameCountedInstructionConditionScope(
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
 }
 
-function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string): string | undefined {
+function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
-    if (!adapter.joinConditionOperands) return undefined;
+    if (!words && !adapter.joinConditionOperands) return undefined;
     const parts: string[] = [];
     for (const operand of condition.operands) {
-      const text = realizeCodedCondition(operand, locale);
+      const text = realizeCodedCondition(operand, locale, words);
       if (!text) return undefined;
       parts.push("operator" in operand && operand.operator !== condition.operator ? "(" + text + ")" : text);
     }
-    return adapter.joinConditionOperands(condition.operator, parts);
+    if (words) return condition.operator === "not" ? words.notPrefix + "(" + parts[0] + ")"
+      : parts.join(condition.operator === "all" ? words.allSeparator : words.anySeparator);
+    return adapter.joinConditionOperands!(condition.operator, parts);
   }
   if (condition.measurement) return localizedValue(condition.i18n, locale) ??
     adapter.renderConditionMeasurement?.(condition.measurement);

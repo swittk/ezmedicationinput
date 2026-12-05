@@ -76,6 +76,7 @@ import {
   realizeInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
+  instructionGraphPrimaryConditionBody,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
 import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
@@ -144,9 +145,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
   }
 }
 /** Compose the existing typed guard with its selected administration text. */
-export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage): string {
+export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, selectedBody?: string): string {
   const negated = condition.kind === "not";
-  const body = medicationConditionBody(negated ? condition.condition : condition, words);
+  const body = selectedBody ?? medicationConditionBody(negated ? condition.condition : condition, words);
   const trimmed = text.trim().replace(/[.!?]+$/u, "");
   return (trimmed ? trimmed + " " : "") + (negated ? words.unless : words.onlyIf) + " " + body + ".";
 }
@@ -2285,6 +2286,8 @@ function formatLongThai(
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
+  const conditionBody = clause.clinicalAdjuncts?.condition &&
+    instructionGraphPrimaryConditionBody(clause, clause.clinicalAdjuncts.condition, adviceLocale, words);
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
@@ -2548,7 +2551,7 @@ function formatLongThai(
     if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
         clause.clinicalAdjuncts?.excludedWeekdays?.length) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
-        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause);
+        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
@@ -2562,13 +2565,13 @@ function formatLongThai(
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
     return clause.clinicalAdjuncts?.condition
-      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words) : text;
+      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, conditionBody) : text;
   }
 
   let administrationText = richGraphAdministrationText ??
     joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix));
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
-    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause);
+    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
   // Current amount fragments retain punctuation supplied by their qualifiers.
   if (!deferredDirections?.current) administrationText = administrationText.replace(/[.!?]+$/u, "");
   // Independent graph conditions remain alongside the structured guard.

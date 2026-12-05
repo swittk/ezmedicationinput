@@ -643,9 +643,9 @@ export function appendClinicalCalendarText(
 
 function qualifyNativePrimaryDirections(
   text: string, condition: MedicationCondition | undefined, words: CourseLanguage,
-  calendar?: CanonicalSigClause["clinicalAdjuncts"]
+  calendar?: CanonicalSigClause["clinicalAdjuncts"], selectedConditionBody?: string
 ): string {
-  if (condition) text = appendClinicalConditionText(text, condition, words);
+  if (condition) text = appendClinicalConditionText(text, condition, words, selectedConditionBody);
   return appendClinicalCalendarText(text, calendar?.excludedDates, calendar?.excludedWeekdays, words);
 }
 
@@ -655,7 +655,7 @@ export function composeNativePrimaryDirections(
   rendered: string, authored: string | undefined,
   condition: MedicationCondition | undefined, words: CourseLanguage,
   deferredDirections?: { text?: string; current?: string },
-  clause?: CanonicalSigClause
+  clause?: CanonicalSigClause, selectedConditionBody?: string
 ): string {
   const calendar = clause?.clinicalAdjuncts;
   const qualified = condition || calendar?.excludedDates?.length || calendar?.excludedWeekdays?.length;
@@ -665,19 +665,19 @@ export function composeNativePrimaryDirections(
     const primary = rendered.trim().replace(/[.!?]+$/u, "");
     const current = (primary ? primary + "; " : "") + deferredDirections.current;
     if (authored) deferredDirections.text = qualified
-      ? qualifyNativePrimaryDirections(authored, condition, words, calendar) : authored;
-    return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar) : current;
+      ? qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody) : authored;
+    return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar, selectedConditionBody) : current;
   }
-  if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar) : rendered;
+  if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar, selectedConditionBody) : rendered;
   const current = rendered.trim().replace(/[.!?]+$/u, "");
   const source = authored.trim().replace(/[.!?]+$/u, "");
-  if (!current) return qualified ? qualifyNativePrimaryDirections(authored, condition, words, calendar)
+  if (!current) return qualified ? qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody)
     : /[.!?]$/u.test(authored.trim()) ? authored.trim() : authored.trim() + ".";
   if (qualified) {
     // The typed caller selected the authored primary. Qualify that dose
     // before suppressing duplicate wording or composing independent advice.
-    const directions = qualifyNativePrimaryDirections(authored, condition, words, calendar);
-    const qualifiedCurrent = qualifyNativePrimaryDirections(rendered, condition, words, calendar);
+    const directions = qualifyNativePrimaryDirections(authored, condition, words, calendar, selectedConditionBody);
+    const qualifiedCurrent = qualifyNativePrimaryDirections(rendered, condition, words, calendar, selectedConditionBody);
     if (qualifiedCurrent.trim().replace(/[.!?]+$/u, "") === directions.trim().replace(/[.!?]+$/u, ""))
       return directions;
     // A current administration carries the same live qualifier as its authored
