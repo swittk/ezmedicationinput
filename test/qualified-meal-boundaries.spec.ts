@@ -330,8 +330,10 @@ describe("qualified meal event alternatives", () => {
 });
 
 describe("measured disjunctive event ownership", () => {
-  it("requires selection of a measured meal branch before scheduling", () => {
-    const source = "1 tab po tid; take 1 hour before or 2 hours after meals";
+  it.each([
+    "1 tab po tid; take 1 hour before or 2 hours after meals",
+    "Take 1 tablet three times daily; take 1 hour before or 2 hours after meals"
+  ])("requires selection of a measured meal branch before scheduling: %s", (source) => {
     const parsed = parseSig(source), snapshot = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
@@ -369,6 +371,8 @@ describe("measured disjunctive event ownership", () => {
       expect(en).toContain("before meals");
       expect(en).toContain("after meals");
       expect(en).not.toContain("1 hour 1 tablet");
+      expect(en).toBe("choose one: take 1 tablet orally three times daily 1 hour before meals or take 1 tablet orally three times daily 2 hours after meals.");
+      expect(th).toBe("เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง ก่อนอาหาร 1 ชั่วโมง หรือ รับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง หลังอาหาร 2 ชั่วโมง.");
       expect(th).toContain("ก่อนอาหาร");
       expect(th).toContain("หลังอาหาร");
       expect(course.instruction).toBe(source);

@@ -3528,8 +3528,10 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
       const relationToken = context.tokens[index + 2];
       const relation = relationToken ? mealRelationFromToken(normalizeTokenLower(relationToken)) : undefined;
       if (relation === "before" || relation === "after") {
-        const expression = eventExpressionPartsAt(context, index + 3);
-        if (resolveEventTimingExpression(expression.parts)) return true;
+        // Use the same complete measured-event constituent as chart selection,
+        // including a shared event governed by alternative measured relations.
+        const quantity = eventOffsetQuantityAt(context, index);
+        if (quantity && measuredEventOffsetSign(context, index, quantity)?.synsem.head.schedule) return true;
       }
     }
   }
