@@ -860,6 +860,18 @@ describe("procedural instruction graph", () => {
     expect(realizeInstructionGraph(restored!, "en")).toBe("Twirl bottle before use");
   });
 
+  it("keeps a coordinated action's particle outside the preceding separable head", () => {
+    const source = "แกะแคปซูลและเทยาออก";
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["open", "pour"]);
+    expect(actions[0].sourceText).toBe("แกะแคปซูล");
+    expect(actions[1].sourceText).toBe("เทยาออก");
+    const configured = parseInstructionActions(source, 0, { instructionActionMap: {
+      open: { code: "custom-open", semanticClass: "open", display: "Open", aliases: ["แกะ"], procedural: true }
+    } });
+    expect(configured.map(action => action.predicate.lemma)).toEqual(["custom-open", "pour"]);
+  });
+
   it("models Thai separable patch replacement as a scoped procedural program rather than PRN", () => {
     const parsed = parseSig(
       "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอนแล้วแปะแผ่นใหม่ตอนเช้า",

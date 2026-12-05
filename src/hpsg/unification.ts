@@ -990,8 +990,14 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
     return undefined;
   }
+  // A complete postfix cadence can bridge the procedure to its condition.
+  // Its selected administration ownership remains outside that procedure's scope.
+  const schedule = target.head.schedule;
+  const administrationCadence = schedule?.attachmentClass === "administration" &&
+    condition.targetEnd <= condition.sourceStart && condition.frames.length > 0 &&
+    condition.frames.every(frame => frame.span.end < condition.targetEnd);
   return {
-    head: {},
+    head: administrationCadence ? { schedule } : {},
     valence: {
       instructions: scopedInstruction(condition, target),
       patientInstruction: condition.safety ? target.valence.patientInstruction : { text: condition.fullText }

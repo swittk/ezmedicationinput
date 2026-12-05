@@ -1776,7 +1776,11 @@ export function buildInstructionGraph(
   const procedureGap = actions.length > 1 && primaryAdministrationSpan && (clause.schedule?.evidence?.length || clause.prn?.enabled)
     ? procedureGapAfterPrimary(actions, primaryAdministrationSpan, input.length, options,
         clause.prn?.enabled ? program : undefined) : undefined;
-  const scheduleSpans = opaqueSpans.length || procedureGap ? selectedScheduleSpans(input, clause.schedule) : undefined;
+  const postfixPatientScopes = clause.patientInstruction ? clause.instructionScopes?.filter(scope =>
+    scope.target.end <= scope.span.start && actions.some(action =>
+      scope.target.start <= action.span.start && action.span.end < scope.target.end)) : undefined;
+  const scheduleSpans = opaqueSpans.length || procedureGap || postfixPatientScopes?.length
+    ? selectedScheduleSpans(input, clause.schedule) : undefined;
   let betweenProcedureActions = procedureGap && scheduleSpans?.filter(span =>
     procedureGap.start <= span.start && span.end <= procedureGap.end);
   let procedureReference: EmbeddedProcedureReference | undefined;
@@ -1868,6 +1872,20 @@ export function buildInstructionGraph(
         .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
       : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;
+  }
+  if (postfixPatientScopes?.length && scheduleSpans?.length && clause.patientInstruction) {
+    const patientScope = postfixPatientScopes.find(scope =>
+      input.slice(scope.target.start, scope.span.end).trim() === clause.patientInstruction);
+    const patientRange = patientScope && { start: patientScope.target.start, end: patientScope.span.end };
+    const cadences = patientRange && scheduleSpans.filter(span =>
+      patientRange.start <= span.start && span.end <= patientRange.end &&
+      postfixPatientScopes.some(scope => scope.target.start <= span.start && span.end <= scope.target.end));
+    if (patientRange && cadences?.length) {
+      // Reuse exact source-fragment projection: the main cadence is already
+      // represented, while action, condition and any unknown wording remain.
+      clause.patientInstruction = uncoveredSourceRanges(patientRange, cadences)
+        .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ");
+    }
   }
   graph.primaryOwnership = inferPrimaryOwnership(graph, clause, options);
   return graph;

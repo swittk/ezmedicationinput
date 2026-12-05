@@ -1222,7 +1222,7 @@ describe("Thai selected action directive ownership", () => {
     const parsed = parsePublicSig(source);
     const original = JSON.stringify(parsed);
     const inputs = [parsed.meta.canonical.course!,
-      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))];
     for (const input of inputs) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -1300,6 +1300,24 @@ describe("Thai selected action directive ownership", () => {
           expect(th).toBe("อมครั้งละ 1 เม็ด ใต้ลิ้น ใช้เมื่อเจ็บหน้าอก.");
         } else {
           expect(member.schedule?.recurrence).toMatchObject({ countMax: 3, period: 5, periodUnit: "min" });
+          if (id === "sublingual-en-control") {
+            expect(member.asNeeded).toBe(true);
+            expect(clause?.prn?.reason).toMatchObject({ coding: { code: "29857009" } });
+            expect(clause?.prn?.reasons).toHaveLength(1);
+            const repeatIndex = actions.findIndex(action => action.predicate.lemma === "repeat");
+            expect(repeatIndex).toBeGreaterThanOrEqual(0);
+            expect(graph?.relations ?? []).toContainEqual(expect.objectContaining({
+              kind: "if", toActionIndex: repeatIndex, text: "if needed",
+              condition: expect.objectContaining({ conceptId: "needed" })
+            }));
+            expect(en).toContain("as needed for chest pain");
+            expect(en).toMatch(/(?:repeat.*if needed|if needed.*repeat)/i);
+            expect(en).not.toContain("as needed for needed");
+            expect(en.match(/every 5 minutes/g)).toHaveLength(1);
+            expect(th).toContain("เจ็บหน้าอก");
+            expect(th).toContain("ทำซ้ำถ้าจำเป็น");
+            expect(th).not.toContain("every 5 minutes");
+          }
           if (id === "sublingual-repeat") {
             expect(clause?.prn?.reason?.coding?.code).toBe("29857009");
             expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", condition: expect.objectContaining({ aspect: "persists" }) }));

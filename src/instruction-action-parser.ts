@@ -290,6 +290,10 @@ function separableActionMatchAt(
   for (let particleIndex = index + 1; particleIndex < Math.min(parts.length, index + 9); particleIndex += 1) {
     const particle = parts[particleIndex];
     if (!particle || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
+    // A selected coordinated action owns its following particle. Probe its
+    // ordinary head without recursively searching for another separable tail.
+    if (ACTION_COORDINATION_CONNECTORS.has(key(particle)) &&
+        actionMatchAt(parts, particleIndex + 1, options, false, undefined, false, false)) break;
     const definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
     if (definition) return { definition, length: 1, separableParticleIndex: particleIndex };
   }
@@ -302,7 +306,8 @@ export function actionMatchAt(
   options?: ParseOptions,
   includeGovernedProcedure = false,
   directivePrefixEnd?: number,
-  productComplement = false
+  productComplement = false,
+  includeSeparable = true
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -391,7 +396,7 @@ export function actionMatchAt(
               // establish that complete event boundary.
               const repeated = resolvedSiteEnd === end &&
                 relationHasGrammarFeature(governingRelation, "activityFallback") &&
-                actionMatchAt(parts, end, options)?.definition.code === definition.code;
+                actionMatchAt(parts, end, options, false, undefined, false, includeSeparable)?.definition.code === definition.code;
               explicitAdministration = !repeated;
             }
           }
@@ -415,14 +420,14 @@ export function actionMatchAt(
         }
         // A selected particle completes a separable action before its bare head
         // can select a different action (open the patch versus take it off).
-        const separable = headLength === 1 && (!options?.instructionActionMap ||
+        const separable = includeSeparable && headLength === 1 && (!options?.instructionActionMap ||
           getMedicationInstructionAction(definition.code) === definition)
           ? separableActionMatchAt(parts, index, options) : undefined;
         return separable ?? { definition, length: headLength };
       }
     }
   }
-  return separableActionMatchAt(parts, index, options);
+  return includeSeparable ? separableActionMatchAt(parts, index, options) : undefined;
 }
 function sourceFor(parts: Lexeme[], start: number, endExclusive: number, input: string): string {
   const first = parts.slice(start, start + 1)[0];

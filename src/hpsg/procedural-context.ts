@@ -404,6 +404,20 @@ function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.quantity !== undefined && isFirstAdministrationReference(argument));
 }
 
+/** One complete cadence may sit between an action and its postfix condition.
+ * Independent source material and punctuation do not complete this daughter. */
+function completeCadenceBeforeCondition(
+  context: HpsgClauseContext, actionEnd: number, markerIndex: number
+): boolean {
+  const { tokens } = context;
+  let cadenceStart = markerIndex;
+  while (cadenceStart > 0 && tokens[cadenceStart - 1].sourceStart >= actionEnd) cadenceStart--;
+  if (cadenceStart === markerIndex) return true;
+  if (cadenceStart + 1 === markerIndex &&
+      FREQUENCY_SIMPLE_WORDS_DATA[normalizeTokenLower(tokens[cadenceStart])] !== undefined) return true;
+  return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
+}
+
 /** A guard joined to the preceding quantified dose can close before an
  * independently sequenced, non-executing follow-up instruction. */
 function measuredFollowUpAfterPostfixGuard(
@@ -427,12 +441,7 @@ function measuredFollowUpAfterPostfixGuard(
   // cadence still joins this marker to that dose. Punctuation and independent
   // source material leave the existing fronted analysis in control.
   while (markerIndex > 0 && tokens[markerIndex - 1].sourceStart >= markerStart) markerIndex--;
-  let cadenceStart = markerIndex;
-  while (cadenceStart > 0 && tokens[cadenceStart - 1].sourceStart >= previous.span.end) cadenceStart--;
-  if (cadenceStart === markerIndex) return true;
-  if (cadenceStart + 1 === markerIndex &&
-      FREQUENCY_SIMPLE_WORDS_DATA[normalizeTokenLower(tokens[cadenceStart])] !== undefined) return true;
-  return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
+  return completeCadenceBeforeCondition(context, previous.span.end, markerIndex);
 }
 
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] | "procedure-prn">>();
@@ -518,14 +527,15 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     for (const candidate of frames) {
       if (candidate.span.end > token.sourceStart) continue;
       const measuredFollowUp = hasMeasuredFirstAdministrationReference(candidate);
-      const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
-      if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) : gap.trim()) continue;
       const definition = frameActionDefinition(candidate, context.options);
       if (candidate.polarity !== AdvicePolarity.Negate &&
           !definition?.adviceClauseHead &&
           !(definition?.procedural && !definition.primaryAdministrationHead) &&
           !measuredFollowUp &&
           !undosedProcedureAfterMedication(context, frames, candidate, token.sourceStart)) continue;
+      const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
+      if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) :
+          gap.trim() && !completeCadenceBeforeCondition(context, candidate.span.end, index)) continue;
       if (!frame || candidate.span.end > frame.span.end) {
         frame = candidate;
         postfix = true;

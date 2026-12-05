@@ -1330,7 +1330,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const sign = selectedClinicalGuardSign(context, start, relation, previous, guard, frames);
       return sign ? [sign] : [];
     }
-    if (gap.trim() && !explicitlySequences(context, previous.span.end, lead.sourceStart)) return [];
+    // The shared postfix owner already proved an empty gap or complete cadence.
+    if (gap.trim() && !postfixOwner && !explicitlySequences(context, previous.span.end, lead.sourceStart)) return [];
     const conditionEnd = postfixConditionEnd(context, start, guard);
     const tokens = conditionTokens(context, lead.sourceStart, conditionEnd);
     if (!tokens.length) return [];
@@ -1338,12 +1339,15 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const text = context.state.input.slice(lead.sourceStart, sourceEnd).trim();
     const program = postfixOwner ? conditionalAdviceProgramAt(context, start)! : [previous];
     const targetStart = program[0].span.start;
+    // The selected postfix owner admits only a complete cadence in this gap.
+    // Include that daughter in the target constituent, leaving later caps outside.
+    const targetEnd = postfixOwner && gap.trim() ? context.tokens[start - 1].sourceEnd : previous.span.end;
     const fullText = context.state.input.slice(targetStart, sourceEnd).trim();
     const safety = program.some(frame => frame.polarity === AdvicePolarity.Negate ||
       isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
     const condition: HpsgConditionFeature = {
       relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
-      targetStart, targetEnd: previous.span.end, safety, frames: program,
+      targetStart, targetEnd, safety, frames: program,
       ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, sourceEnd,
           medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
     };
