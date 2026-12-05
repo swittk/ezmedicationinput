@@ -16,11 +16,11 @@ import {
   selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
-  getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, doseAllocationForTargets
+  bodySiteCodingTargetCount, getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, doseAllocationForTargets
 } from "./body-site-target";
 import {
   selectPreferredSiteCoding,
@@ -1603,20 +1603,10 @@ export function serializeCanonicalContext(
       (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
-    const siteTargetCount =
-      clause.site?.administrationTargetCount ??
-      getBodySiteAdministrationTargetCount(clause.site);
-    const inferredSiteTargetCount = getBodySiteAdministrationTargetCount({
-      text: clause.site?.text,
-      coding: siteCoding
-        ? {
-          code: siteCoding.code,
-          display: siteCoding.display,
-          system: siteCoding.system,
-          i18n: siteCoding.i18n
-        }
-        : undefined
-    });
+    const siteTargetCount = clause.site?.administrationTargetCount;
+    // A selected coding can make its intrinsic count redundant on the wire.
+    // Other selected counts travel explicitly, independent of display text.
+    const inferredSiteTargetCount = bodySiteCodingTargetCount(siteCoding);
     if (doseAllocationForTargets(clause.dose?.unitIdentity ?? clause.dose?.unit,
       siteTargetCount, clause.dose?.allocation) === "per-target") {
       dosage.modifierExtension = [...(dosage.modifierExtension ?? []), {
@@ -1753,9 +1743,11 @@ export function serializeCanonicalContext(
         if (reason.text) {
           concept.text = reason.text;
         }
-        const reasonTextElement = options?.includeTranslationExtensions
-          ? buildTranslationPrimitiveElement(reason.i18n ?? getPrnReasonTextFallbackI18n(reason))
-          : undefined;
+        // Complete selected indication wording is data, including caller/provider
+        // translations. Only optional recovery from a coding label needs the
+        // projection flag; a fresh wire must retain the selected reason text.
+        const reasonTextElement = buildTranslationPrimitiveElement(reason.i18n ??
+          (options?.includeTranslationExtensions ? getPrnReasonTextFallbackI18n(reason) : undefined));
         if (reasonTextElement) {
           concept._text = reasonTextElement;
         }
@@ -2101,7 +2093,7 @@ export function independentGraphWarningAdvice(
     if (represented.has(index)) continue;
     const locale = graph.sourceLocale ?? "en";
     const text = getAdviceLocaleAdapter(locale).finalize(
-      realizeInstructionAction({ ...action, sourceText: "" }, locale));
+      realizeSelectedInstructionAction({ ...action, sourceText: "" }, locale));
     if (text) (projected ??= []).push({
       text,
       // This label is generated entirely from its selected action. Carry the

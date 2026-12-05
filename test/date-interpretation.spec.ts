@@ -147,7 +147,8 @@ describe("calendar date interpretation", () => {
       when: ["PCM"]
     });
     expect(recurringSchedule?.evidence).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "hpsg.lex.schedule.eventPhrase.mealRelation" }),
+      expect.objectContaining({ rule: "hpsg.cx.event.phrase", scheduleFields: ["when"],
+        spans: [{ start: 35, end: 50, text: "after breakfast" }] }),
       expect.objectContaining({ rule: "hpsg.lex.schedule.calendarDateList" }),
       expect.objectContaining({
         rule: "regimen.sequence.whole-predecessor-phase",
@@ -2012,7 +2013,17 @@ describe("quantity windows and infusion minute aliases", () => {
         denominator: { value: 24, code: "h" }
       });
       expect(rows[0].asNeeded).toBe(true);
-      expect(rows[0].asNeededFor).toEqual([{ text: "pain", coding: [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain" }] }]);
+      expect(rows[0].asNeededFor).toEqual([{
+        text: "pain",
+        _text: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/translation",
+          extension: [
+            { url: "lang", valueCode: "th" },
+            { url: "content", valueString: "ปวด" }
+          ]
+        }] },
+        coding: [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain" }]
+      }]);
     }
   });
 

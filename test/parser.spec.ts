@@ -440,6 +440,13 @@ describe("parseSig core scenarios", () => {
     expect(result.fhir.asNeededFor).toEqual([
       {
         text: "vaginal itch",
+        _text: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/translation",
+          extension: [
+            { url: "lang", valueCode: "th" },
+            { url: "content", valueString: "คันช่องคลอด" }
+          ]
+        }] },
         coding: [
           {
             system: "http://snomed.info/sct",
@@ -1434,6 +1441,7 @@ describe("parseSig core scenarios", () => {
           sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" } }
       ],
       span: { start: 16, end: 37 }, sourceText: "use caution in storms", sequenceIndex: 0,
+      authoredOccurrenceId: "16:37:use",
       sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" }
     }]);
     expect(instructionGraph?.relations).toBeUndefined();
@@ -1767,6 +1775,13 @@ describe("parseSig core scenarios", () => {
     expect(result.fhir.asNeededFor).toEqual([
       {
         text: "mania",
+        _text: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/translation",
+          extension: [
+            { url: "lang", valueCode: "th" },
+            { url: "content", valueString: "แมเนีย" }
+          ]
+        }] },
         coding: [
           {
             system: "http://snomed.info/sct",

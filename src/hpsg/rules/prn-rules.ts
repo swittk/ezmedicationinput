@@ -13,6 +13,7 @@ import {
   buildCombinedPrnReasonCanonical
 } from "../../symptom-terminology";
 import { LexKind } from "../../lexer/token-types";
+import { isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames, conditionalAdviceOwnerAt } from "../procedural-context";
@@ -260,11 +261,18 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 }
 
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
-function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
+function endsPrnReasonAt(
+  context: HpsgClauseContext, cursor: number, hasReason: boolean, requireConditionalOwner = true
+): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
   // An independently selected conditional advice keeps its own antecedent.
-  if (hasReason && conditionalAdviceOwnerAt(context, cursor)) return true;
+  if (requireConditionalOwner && hasReason && conditionalAdviceOwnerAt(context, cursor)) return true;
+  // A repeated PRN or onset head introduces its own indication daughter.
+  // Its phase cannot be absorbed into the preceding reason noun phrase.
+  if (hasReason && PRN_REASON_COORDINATORS.has(lower) && (
+      isExplicitPrnClauseLead(context.tokens, cursor + 1, context.state.consumed) ||
+      hasSymptomOnsetPrnAt(context, cursor + 1))) return true;
   if (hasReason && (ACTION_SEQUENCE_MARKERS.has(lower) ||
       PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
     const next = context.tokens[cursor + 1];
@@ -284,7 +292,7 @@ function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: 
  * available administration-site complement. A selected symptom head alone
  * does not choose its attachment. */
 function selectedPrnReasonEnd(
-  context: HpsgClauseContext, reasonTokens: Token[], start: number
+  context: HpsgClauseContext, reasonTokens: Token[], start: number, requireConditionalOwner: boolean
 ): number | undefined {
   const options = context.options;
   const selections = options?.prnReasonSelections;
@@ -294,7 +302,8 @@ function selectedPrnReasonEnd(
   const parts = reasonTokens.slice();
   for (let cursor = start; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
-    if (!token || context.state.consumed.has(token.index) || endsPrnReasonAt(context, cursor, true)) break;
+    if (!token || context.state.consumed.has(token.index) ||
+        endsPrnReasonAt(context, cursor, true, requireConditionalOwner)) break;
     parts.push(token);
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
@@ -800,7 +809,8 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
     const atoms = parsePrnReasonAtoms(context, match.reasonTokens, { predicative: true });
     const primary = atoms[0];
     if (!primary) return [];
-    return [lexicalSign({
+    const request: PrnReasonLookupRequest = { ...primary.request, triggerPhase: "onset" };
+    const sign = lexicalSign({
       type: "prn-sign",
       rule: "hpsg.lex.prn.symptomOnset",
       tokens: match.tokens,
@@ -811,20 +821,33 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
             enabled: true,
             reasonText: primary.text || match.reasonText,
             triggerPhase: "onset",
-            lookupRequest: primary.request,
+            lookupRequest: request,
             reasons: [{
               text: primary.text || match.reasonText,
-              triggerPhase: "onset",
-              lookupRequest: primary.request
+              triggerPhase: request.triggerPhase,
+              lookupRequest: request
             }],
-            lookupRequests: [primary.request]
+            lookupRequests: [request]
           }
         },
         cont: { clauseKind: "administration" }
       },
       score: 48 + match.tokens.length
-    })];
+    });
+    (context.clinicalCache.prnLookahead ??= new Map()).set(start, [sign]);
+    return [sign];
   });
+}
+
+/** A selected indication owns its interior before generic opaque advice. */
+export function prnNominalOwnsUnresolvedToken(context: HpsgClauseContext, index: number): boolean {
+  if (!context.clinicalCache.prnLookahead) return false;
+  let owns = false;
+  context.clinicalCache.prnLookahead.forEach(signs => {
+    if (!owns) owns = signs.some(sign => sign.span.start <= index && index < sign.span.end &&
+      Boolean(sign.synsem.valence.prn?.lookupRequests?.length));
+  });
+  return owns;
 }
 
 function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<HpsgClauseContext> {
@@ -947,14 +970,14 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
+      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, requireConditionalOwner)) break;
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
         startsDosageSiteComplement(context, cursor) &&
         cursor >= selectedReasonEnd
       ) {
-        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor) ?? -1;
+        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, requireConditionalOwner) ?? -1;
         if (selectedReasonEnd <= cursor) break;
       }
       tokens.push(candidate);

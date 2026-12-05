@@ -16,7 +16,6 @@ import {
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
 import {
-  CanonicalPrnReasonExpr,
   FhirCoding,
   ParseOptions,
   PrnReasonDefinition,
@@ -27,8 +26,6 @@ import {
 } from "./types";
 import { arrayIncludes } from "./utils/array";
 import { objectEntries } from "./utils/object";
-import { lexInput } from "./lexer/lex";
-import { ACTION_COORDINATION_CONNECTORS } from "./hpsg/lexical-classes";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -250,27 +247,6 @@ function applyPrnReasonDefinition(
   }
 }
 
-function createPrnReasonLookupRequestFromText(
-  internal: ParserState,
-  text: string
-): PrnReasonLookupRequest {
-  const normalized = text.toLowerCase();
-  const canonical = normalizePrnReasonKey(text);
-  return {
-    originalText: text,
-    text,
-    normalized,
-    canonical: canonical ?? "",
-    headCanonical: undefined,
-    locativeSiteCanonical: undefined,
-    locativeSiteCoding: undefined,
-    isProbe: false,
-    inputText: internal.input,
-    sourceText: text,
-    range: undefined
-  };
-}
-
 function resolvePrnReasonDefinitionSyncForRequest(
   internal: ParserState,
   request: PrnReasonLookupRequest,
@@ -370,98 +346,6 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   );
 }
 
-function splitCoordinatedPrnReasonText(text: string): string[] | undefined {
-  const trimmed = text.replace(/\s+/g, " ").trim();
-  if (!trimmed) return undefined;
-  const tokens = lexInput(trimmed);
-  const boundaries = tokens.filter((token) =>
-    ACTION_COORDINATION_CONNECTORS.has(token.canonical ?? token.lower)
-  );
-  if (boundaries.length) {
-    const parts: string[] = [];
-    let cursor = 0;
-    for (const boundary of boundaries) {
-      const part = trimmed.slice(cursor, boundary.sourceStart).trim();
-      if (part) parts.push(part);
-      cursor = boundary.sourceEnd;
-    }
-    const tail = trimmed.slice(cursor).trim();
-    if (tail) parts.push(tail);
-    if (parts.length > 1) return parts;
-  }
-  for (const pattern of [/\s*\/\s*/, /\s*,\s*/]) {
-    const parts = trimmed.split(pattern).map((part) => part.trim()).filter(Boolean);
-    if (parts.length > 1) return parts;
-  }
-  return undefined;
-}
-
-function maybeApplyCoordinatedPrnReasonsSync(
-  internal: ParserState,
-  options?: ParseOptions
-): void {
-  const text = internal.asNeededReason;
-  if (!text || internal.asNeededReasonCoding) {
-    return;
-  }
-  const parts = splitCoordinatedPrnReasonText(text);
-  if (!parts || parts.length < 2) {
-    return;
-  }
-  const reasons = [];
-  for (const part of parts) {
-    const request = createPrnReasonLookupRequestFromText(internal, part);
-    const definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
-    reasons.push({
-      text: part,
-      i18n: definition?.i18n,
-      coding: codingFromPrnDefinition(definition)
-    });
-  }
-  internal.asNeededReasons = reasons;
-}
-
-async function maybeApplyCoordinatedPrnReasonsAsync(
-  internal: ParserState,
-  options?: ParseOptions
-): Promise<void> {
-  const text = internal.asNeededReason;
-  if (!text || internal.asNeededReasonCoding) {
-    return;
-  }
-  const parts = splitCoordinatedPrnReasonText(text);
-  if (!parts || parts.length < 2) {
-    return;
-  }
-  const reasons = [];
-  for (const part of parts) {
-    const request = createPrnReasonLookupRequestFromText(internal, part);
-    const definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
-    reasons.push({
-      text: part,
-      i18n: definition?.i18n,
-      coding: codingFromPrnDefinition(definition)
-    });
-  }
-  internal.asNeededReasons = reasons;
-}
-
-function uniquePrnReasonRequests(
-  requests: PrnReasonLookupRequest[] | undefined
-): PrnReasonLookupRequest[] {
-  const result: PrnReasonLookupRequest[] = [];
-  const seen = new Set<string>();
-  for (const request of requests ?? []) {
-    const key = `${request.range?.start ?? ""}:${request.range?.end ?? ""}:${request.text}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(request);
-  }
-  return result;
-}
-
 function codingFromPrnDefinition(
   definition: PrnReasonDefinition | undefined
 ): (FhirCoding & { i18n?: Record<string, string> }) | undefined {
@@ -551,23 +435,6 @@ async function collectSuggestionsForRequestAsync(
   }
 }
 
-function normalizeReasonIdentity(value: string | undefined): string {
-  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-function matchingExistingReason(
-  reasons: CanonicalPrnReasonExpr[],
-  request: PrnReasonLookupRequest
-): CanonicalPrnReasonExpr | undefined {
-  const identities = [request.text, request.originalText, request.canonical]
-    .map(normalizeReasonIdentity)
-    .filter(Boolean);
-  return reasons.find((reason) => {
-    const identity = normalizeReasonIdentity(reason.text);
-    return Boolean(identity && identities.indexOf(identity) >= 0);
-  });
-}
-
 function runMultiplePrnReasonResolutionSync(
   internal: ParserState,
   requests: PrnReasonLookupRequest[],
@@ -575,17 +442,14 @@ function runMultiplePrnReasonResolutionSync(
 ): void {
   internal.prnReasonLookups = [];
   internal.asNeeded = true;
-  const existingReasons = internal.asNeededReasons?.slice() ?? [];
-  const primaryTrigger = internal.asNeededReasonTriggerPhase;
   const reasons = [];
   for (const request of requests) {
     const definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
-    const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
       i18n: definition?.i18n,
       spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
-      triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
+      triggerPhase: request.triggerPhase,
       coding: codingFromPrnDefinition(definition)
     });
     collectSuggestionsForRequestSync(internal, request, definition, options);
@@ -609,17 +473,14 @@ async function runMultiplePrnReasonResolutionAsync(
 ): Promise<void> {
   internal.prnReasonLookups = [];
   internal.asNeeded = true;
-  const existingReasons = internal.asNeededReasons?.slice() ?? [];
-  const primaryTrigger = internal.asNeededReasonTriggerPhase;
   const reasons = [];
   for (const request of requests) {
     const definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
-    const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
       i18n: definition?.i18n,
       spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
-      triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
+      triggerPhase: request.triggerPhase,
       coding: codingFromPrnDefinition(definition)
     });
     await collectSuggestionsForRequestAsync(internal, request, definition, options);
@@ -739,8 +600,8 @@ function runPrnReasonResolutionSync(
   internal: ParserState,
   options?: ParseOptions
 ): void {
-  const requests = uniquePrnReasonRequests(internal.prnReasonLookupRequests);
-  if (requests.length) {
+  const requests = internal.prnReasonLookupRequests;
+  if (requests?.length) {
     runMultiplePrnReasonResolutionSync(internal, requests, options);
     return;
   }
@@ -750,6 +611,8 @@ function runPrnReasonResolutionSync(
   if (!request) {
     return;
   }
+
+  internal.asNeededReasonTriggerPhase = request.triggerPhase;
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
@@ -808,7 +671,6 @@ function runPrnReasonResolutionSync(
   } else {
     internal.asNeededReasonCoding = undefined;
   }
-  maybeApplyCoordinatedPrnReasonsSync(internal, options);
 
   const needsSuggestions = request.isProbe || !resolution;
   if (!needsSuggestions) {
@@ -852,8 +714,8 @@ async function runPrnReasonResolutionAsync(
   internal: ParserState,
   options?: ParseOptions
 ): Promise<void> {
-  const requests = uniquePrnReasonRequests(internal.prnReasonLookupRequests);
-  if (requests.length) {
+  const requests = internal.prnReasonLookupRequests;
+  if (requests?.length) {
     await runMultiplePrnReasonResolutionAsync(internal, requests, options);
     return;
   }
@@ -863,6 +725,8 @@ async function runPrnReasonResolutionAsync(
   if (!request) {
     return;
   }
+
+  internal.asNeededReasonTriggerPhase = request.triggerPhase;
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
@@ -916,7 +780,6 @@ async function runPrnReasonResolutionAsync(
   } else {
     internal.asNeededReasonCoding = undefined;
   }
-  await maybeApplyCoordinatedPrnReasonsAsync(internal, options);
 
   const needsSuggestions = request.isProbe || !resolution;
   if (!needsSuggestions) {

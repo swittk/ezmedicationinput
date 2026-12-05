@@ -547,16 +547,12 @@ describe("FHIR parser-state import", () => {
     expect(state.primaryClause.prn?.reason?.triggerPhase).toBeUndefined();
   });
 
-  it("preserves PRN trigger phases by reason identity rather than request order", () => {
+  it("preserves each selected PRN trigger phase when request order changes", () => {
     const state = new ParserState("", []);
     state.asNeeded = true;
-    state.asNeededReasons = [
-      { text: "migraine", triggerPhase: "onset" },
-      { text: "headache" }
-    ];
     state.prnReasonLookupRequests = [
       { originalText: "headache", text: "headache", normalized: "headache", canonical: "headache", isProbe: false, inputText: "" },
-      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", isProbe: false, inputText: "" }
+      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", triggerPhase: "onset", isProbe: false, inputText: "" }
     ];
     applyPrnReasonCoding(state);
     expect(state.asNeededReasons?.map((reason) => [reason.text, reason.triggerPhase])).toEqual([
@@ -565,13 +561,12 @@ describe("FHIR parser-state import", () => {
     ]);
   });
 
-  it("applies an aggregate PRN trigger phase across multiple lookup requests", () => {
+  it("retains onset on each indication selected under a shared onset constituent", () => {
     const state = new ParserState("", []);
     state.asNeeded = true;
-    state.asNeededReasonTriggerPhase = "onset";
     state.prnReasonLookupRequests = [
-      { originalText: "headache", text: "headache", normalized: "headache", canonical: "headache", isProbe: false, inputText: "" },
-      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", isProbe: false, inputText: "" }
+      { originalText: "headache", text: "headache", normalized: "headache", canonical: "headache", triggerPhase: "onset", isProbe: false, inputText: "" },
+      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", triggerPhase: "onset", isProbe: false, inputText: "" }
     ];
     applyPrnReasonCoding(state);
     expect(state.asNeededReasons?.map((reason) => reason.triggerPhase)).toEqual(["onset", "onset"]);

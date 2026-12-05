@@ -16,7 +16,7 @@ import type {
 } from "./course";
 import { hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
-import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount, doseAllocationForTargets } from "../body-site-target";
+import { resolveBodySiteTargetText, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
   routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
@@ -232,7 +232,7 @@ export function administrationFromClause(
     recurrence!.courseLengthRange = undefined;
   }
   const timingCoding = timingCodingFromSig(s?.timingCode, s);
-  const targetCount = clause.site?.administrationTargetCount ?? getBodySiteAdministrationTargetCount(clause.site);
+  const targetCount = clause.site?.administrationTargetCount;
   const target = clause.site
     ? {
         text: clause.site.text,

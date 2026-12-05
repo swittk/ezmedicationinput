@@ -206,7 +206,9 @@ export function sameTypedWarning(left: AdviceFrame, right: AdviceFrame): boolean
 /** The selected occurrence may gain presentation/coding facts during graph
  * composition. Absent facts permit enrichment; supplied conflicting facts do not. */
 export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: AdviceFrame): boolean {
-  const sameOccurrence = selected.span.start === actual.span.start && selected.span.end === actual.span.end;
+  const sameOccurrence = selected.authoredOccurrenceId !== undefined &&
+      selected.authoredOccurrenceId === actual.authoredOccurrenceId ||
+    selected.span.start === actual.span.start && selected.span.end === actual.span.end;
   const timeExtension = !sameOccurrence && sourceBackedTimeExtension(selected, actual);
   if (!sameOccurrence && !timeExtension) return false;
   let samePredicate = selected.predicate.lemma === actual.predicate.lemma;
@@ -441,7 +443,7 @@ export function primaryNominalCoveredBySelectedSource(
     return true;
   };
   for (const evidence of clause.evidence) {
-    const siteOwner = clause.site && evidence.rule.startsWith("hpsg.lex.site");
+    const siteOwner = clause.site && evidence.lexicalCategory === "site";
     if (!siteOwner && evidence.lexicalCategory !== "connector") continue;
     for (const span of evidence.spans) {
       if (add(span) && siteOwner && span.start < start && start < span.end) siteOwnsGovernor = true;

@@ -925,7 +925,11 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         return clinicalAdjunctSign("hpsg.cx.medication-withholding-activity-day", context, members, {
           condition, calendarDayCondition: condition, conditionTarget: withholdingDoseTarget(context, frame), localRanges: [range],
           evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", kind: "condition", ranges: [range] }]
-        });
+        }, members, undefined, [{
+          text: frame.sourceText!, frames: [frame], attachment: "independent",
+          evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", lexicalCategory: "instruction",
+            spans: [{ ...range, text: frame.sourceText! }] }]
+        }]);
       }
     }
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
@@ -1006,7 +1010,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       conditionTarget: { ...target, excludedWeekdays: excluded }, localRanges: [range],
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges: [range] }]
     }, members, undefined, calendarSpan ? [{
-      text: selectedFrame.sourceText!, frames: [selectedFrame],
+      text: selectedFrame.sourceText!, frames: [selectedFrame], attachment: "independent",
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", lexicalCategory: "instruction",
         spans: [{ ...range, text: selectedFrame.sourceText! }] }]
     }] : undefined);

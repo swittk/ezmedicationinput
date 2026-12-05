@@ -1,4 +1,5 @@
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { hasEventScheduleAnchor } from "../hpsg/schedule-recurrence";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type CanonicalSigClause } from "../types";
@@ -176,7 +177,7 @@ function typedNextPoint(f: BoundaryFacts): boolean {
     !schedule.clockWindow && !schedule.eventWindow && !schedule.activityTiming?.length &&
     !schedule.repeatCycle && !schedule.cycleDayConstraint && !schedule.dayOfMonth?.length &&
     schedule.weekdayOrdinal === undefined &&
-    schedule.evidence?.some(item => isNextDayScheduleRule(item.rule)));
+    (f.right.temporalValence?.singleDayOnset || f.right.temporalValence?.continuingOnset));
 }
 
 /** An explicit later number may omit the repeated dose unit after THEN.
@@ -559,10 +560,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     // Event, activity and clock choices retain their selected anchors. A
     // lexical frequency range remains one bounded schedule.
     constraint('daughters.event-anchors', f => Boolean(
-      (f.left.clause.schedule?.when?.length || f.left.clause.schedule?.timeOfDay?.length ||
-        f.left.clause.schedule?.activityTiming?.length) &&
-      (f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length ||
-        f.right.clause.schedule?.activityTiming?.length)
+      (hasEventScheduleAnchor(f.left.clause.schedule) || f.left.clause.schedule?.activityTiming?.length) &&
+      (hasEventScheduleAnchor(f.right.clause.schedule) || f.right.clause.schedule?.activityTiming?.length)
     )),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
     constraint('right.not-procedural', f => !f.rightHasProcedure)

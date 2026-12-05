@@ -1,6 +1,5 @@
-import { negativeEventComplementAt } from "../negative-event-constituents";
-import { authoredEventConstituentAt } from "../event-constituents";
-import { relatedEventTimingExpression, mealTimingForRelation, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
+import { eventComplementCandidatesAt } from "../event-constituents";
+import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetBoundLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
@@ -10,7 +9,7 @@ import { resolveRegisteredAdditionalInstruction } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
-import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph";
 import { courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
@@ -31,6 +30,7 @@ import {
   eventTimingExpressionAt,
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
   resolveEventTimingExpression,
+  eventTimingNominalFacts,
   type EventTimingExpression
 } from "../../event-timing-expression";
 import {
@@ -100,6 +100,7 @@ import {
   INSTRUCTION_LEADING_SEPARATORS,
   OCCURRENCE_COUNT_MODIFIERS,
   PAIRED_REPEATED_DURATION_RULE,
+  INFUSION_DURATION_LEADS,
   RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS,
   SCHEDULE_UNIT_SEPARATOR_TOKENS,
@@ -1051,7 +1052,9 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   if (count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
-  return (EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start))?.end;
+  const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
+  const alternate = alternateEventCadenceAt(context, start);
+  return alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
 }
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1283,7 +1286,10 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 when: descriptor.when ? descriptor.when.slice() : undefined
               }
             },
-            valence: {},
+            valence: { ...(descriptor.when?.length ? { temporal: {
+              eventAnchors: descriptor.when.map(event => ({ event, ...eventTimingNominalFacts(event),
+                sourceRange: { start: token.sourceStart, end: token.sourceEnd } }))
+            } } : {}) },
             cont: { clauseKind: "administration" }
           },
           warnings: descriptor.discouraged
@@ -1345,8 +1351,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
       if (isEndBoundDaypartAt(context.tokens, start) ||
-          negativeEventComplementAt(context, start) ||
-          authoredEventConstituentAt(context, start)) return [];
+          false) return [];
       // The same immediate lexeme cannot simultaneously schedule the whole
       // medication STAT and modify an explicit relative event. A typed
       // before/after + event daughter owns that atom compositionally.
@@ -1368,7 +1373,8 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           tokens: [token],
           synsem: {
             head: { schedule: { when: [when] } },
-            valence: {},
+            valence: { temporal: { eventAnchors: [{ event: when, ...eventTimingNominalFacts(when),
+              sourceRange: { start: token.sourceStart, end: token.sourceEnd } }] } },
             cont: { clauseKind: "administration" }
           },
           score: 6
@@ -1396,144 +1402,6 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 }
 
 
-
-
-const BASE_MEAL_EVENTS = new Set<EventTiming>([
-  EventTiming.Breakfast,
-  EventTiming.Lunch,
-  EventTiming.Dinner
-]);
-const MEAL_ANCHOR_BY_DAYPART = new Map<EventTiming, EventTiming>();
-for (const [daypart, members] of DOSE_TARGET_EVENT_MEMBERS) {
-  const meal = members.find((member) => BASE_MEAL_EVENTS.has(member));
-  if (!meal) continue;
-  for (const member of members) {
-    if (member === daypart || member.startsWith(`${daypart}.`)) {
-      MEAL_ANCHOR_BY_DAYPART.set(member, meal);
-    }
-  }
-}
-
-function mealAnchorForDaypart(timing: EventTiming): EventTiming | undefined {
-  return MEAL_ANCHOR_BY_DAYPART.get(timing);
-}
-
-/**
- * Thai commonly places a shared meal relation after its daypart daughters:
- * `เช้า เย็น หลังอาหาร`. The dayparts select breakfast/dinner and the shared
- * relation scopes over both, so they are two related meal events rather than
- * three independent administrations (MORN + EVE + PC).
- */
-function daypartMealRelationSign(
-  context: HpsgClauseContext,
-  start: number
-): HpsgSign | undefined {
-  const previous = context.tokens[start - 1];
-  const beforePrevious = context.tokens[start - 2];
-  const previousEvent = previous && !context.state.consumed.has(previous.index)
-    ? EVENT_TIMING_TOKENS[normalizeTokenLower(previous)]
-    : undefined;
-  const previousConnectorKind = previous
-    ? coordinationConnectorKind(normalizeTokenLower(previous))
-    : "unknown";
-  const beforePreviousEvent = beforePrevious && !context.state.consumed.has(beforePrevious.index)
-    ? EVENT_TIMING_TOKENS[normalizeTokenLower(beforePrevious)]
-    : undefined;
-  if (
-    (previousEvent && mealAnchorForDaypart(previousEvent)) ||
-    (
-      previous &&
-      (
-        LIST_SEPARATORS.has(normalizeTokenLower(previous)) ||
-        isCompactDaypartListSeparator(previous, beforePrevious, context.tokens[start]) ||
-        previousConnectorKind !== "unknown"
-      ) &&
-      beforePreviousEvent && mealAnchorForDaypart(beforePreviousEvent)
-    )
-  ) return undefined;
-
-  const tokens: Token[] = [];
-  const mealAnchors: EventTiming[] = [];
-  let cursor = start;
-
-  while (cursor < context.limit) {
-    const token = context.tokens[cursor];
-    if (!token || context.state.consumed.has(token.index)) break;
-    const event = EVENT_TIMING_TOKENS[normalizeTokenLower(token)];
-    const mealAnchor = event ? mealAnchorForDaypart(event) : undefined;
-    if (!mealAnchor || mealAnchors.indexOf(mealAnchor) !== -1) break;
-    tokens.push(token);
-    mealAnchors.push(mealAnchor);
-    cursor += 1;
-
-    const separator = context.tokens[cursor];
-    const next = context.tokens[cursor + 1];
-    const nextEvent = next && !context.state.consumed.has(next.index)
-      ? EVENT_TIMING_TOKENS[normalizeTokenLower(next)]
-      : undefined;
-    const separatorKind = separator
-      ? coordinationConnectorKind(normalizeTokenLower(separator))
-      : "unknown";
-    const joinsDayparts = Boolean(separator && (
-      LIST_SEPARATORS.has(normalizeTokenLower(separator)) ||
-      isCompactDaypartListSeparator(separator, token, next) ||
-      separatorKind === "conjunction"
-    ));
-    if (
-      separatorKind === "disjunction" && nextEvent && mealAnchorForDaypart(nextEvent)
-    ) return undefined;
-    if (
-      separator && !context.state.consumed.has(separator.index) &&
-      joinsDayparts &&
-      nextEvent && mealAnchorForDaypart(nextEvent)
-    ) {
-      tokens.push(separator);
-      cursor += 1;
-    }
-  }
-  if (!mealAnchors.length) return undefined;
-
-  const relationToken = context.tokens[cursor];
-  if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
-  const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
-  if (!relation) return undefined;
-  const relatedExpression = eventExpressionPartsAt(context, cursor + 1);
-  const relatedEvent = resolveEventTimingExpression(relatedExpression.parts);
-  if (!relatedEvent || relatedEvent.timing !== EventTiming.Meal) return undefined;
-
-  const when: EventTiming[] = [];
-  for (const meal of mealAnchors) {
-    const timing = mealTimingForRelation(relation, meal);
-    if (!timing) return undefined;
-    when.push(timing);
-  }
-  const frequency = when.length;
-  const matched = [
-    ...tokens,
-    relationToken,
-    ...relatedExpression.members.slice(0, relatedEvent.length)
-  ];
-  return lexicalSign({
-    type: "schedule-sign",
-    rule: "hpsg.lex.schedule.eventPhrase.daypartMealRelation",
-    tokens: matched,
-    synsem: {
-      head: {
-        schedule: {
-          frequency,
-          period: 1,
-          periodUnit: FhirPeriodUnit.Day,
-          timingCode: timingCodeForDailyFrequency(frequency),
-          when
-        }
-      },
-      valence: {},
-      cont: { clauseKind: "administration" }
-    },
-    // Prefer the maximal scoped construction over independent bare dayparts.
-    score: 34 + matched.length
-  });
-}
 
 
 interface RelatedEventSpan {
@@ -1641,32 +1509,6 @@ export function measuredActionEventEnd(
   }
   return start + event.length;
 }
-
-function coordinatedRelatedEventSign(
-  context: HpsgClauseContext,
-  start: number,
-  relation: "before" | "after" | "with"
-): HpsgSign | undefined {
-  const relationToken = context.tokens[start];
-  if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
-  const list = relatedEventSpanAt(context, start + 1, relation, false, 2);
-  if (!list) return undefined;
-  const members = [relationToken, ...list.members];
-  return lexicalSign({
-    type: "schedule-sign",
-    rule: "hpsg.lex.schedule.eventPhrase.coordinatedHeadEllipsis",
-    tokens: members,
-    synsem: {
-      head: { schedule: { when: list.timings } },
-      valence: {},
-      cont: { clauseKind: "administration" }
-    },
-    // Coordinated head ellipsis is a single, more specific construction than
-    // independently attaching the first meal phrase and a bare daypart.
-    score: 28 + members.length
-  });
-}
-
 
 /** Preserve an understood event constituent whose quantified bound has no
  * exact execution interpretation. The original wording remains one adjunct. */
@@ -1790,220 +1632,14 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
   });
 }
 
-/**
- * Quantity-first event offsets are the ordinary English inverse of
- * relation-first forms: `30 min before breakfast`, `half an hour after food`.
- * They project to the same canonical event-offset feature as `before meals
- * 30 minutes`, so ordering is grammar rather than a separate semantic model.
- */
-/** Immediate modifies a RELATIVE event when it governs before/after + event.
- * It is zero distance from that event, not an additional stat administration.
- */
-function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
-  const immediate = context.tokens[start];
-  const relationToken = context.tokens[start + 1];
-  if (!immediate || !relationToken || context.state.consumed.has(immediate.index) ||
-      context.state.consumed.has(relationToken.index) ||
-      EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] !== EventTiming.Immediate ||
-      sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) === "procedure") {
-    return undefined;
-  }
-  const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
-  if (relation !== "before" && relation !== "after") return undefined;
-  const expression = eventExpressionPartsAt(context, start + 2);
-  const event = relatedEventTimingExpression(expression.parts, relation);
-  const timing = event?.timing;
-  if (!event || !timing) return undefined;
-  const tokens = [immediate, relationToken, ...expression.members.slice(0, event.length)];
-  const events: EventTiming[] = [timing];
-  let cursor = start + 2 + event.length;
-  while (cursor + 1 < context.limit) {
-    const connective = context.tokens[cursor];
-    if (!connective || context.state.consumed.has(connective.index)) break;
-    const connector = normalizeTokenLower(connective);
-    if (!LIST_SEPARATORS.has(connector) ||
-        coordinationConnectorKind(connector) === "disjunction") break;
-    // Homogeneous coordinated event daughters inherit the leading exact
-    // zero offset. Their event anchors remain individually typed; OR remains
-    // a choice and is NOT flattened into multiple simultaneous events.
-    let tailStart = cursor + 1;
-    const firstTail = context.tokens[tailStart];
-    if (!firstTail || context.state.consumed.has(firstTail.index)) break;
-    const firstKey = normalizeTokenLower(firstTail);
-    const explicitImmediacy = EVENT_TIMING_TOKENS[firstKey] === EventTiming.Immediate;
-    if (explicitImmediacy) {
-      const secondTail = context.tokens[tailStart + 1];
-      if (!secondTail || context.state.consumed.has(secondTail.index) ||
-          mealRelationFromToken(normalizeTokenLower(secondTail)) !== relation) break;
-      tailStart += 2;
-    } else if (mealRelationFromToken(firstKey) === relation) {
-      tailStart += 1;
-    }
-    const tailExpression = eventExpressionPartsAt(context, tailStart);
-    const tailEvent = relatedEventTimingExpression(tailExpression.parts, relation);
-    const tailTiming = tailEvent?.timing;
-    if (!tailEvent || !tailTiming) break;
-    const prefixes = context.tokens.slice(cursor + 1, tailStart);
-    if (prefixes.some(token => context.state.consumed.has(token.index))) break;
-    tokens.push(connective, ...prefixes, ...tailExpression.members.slice(0, tailEvent.length));
-    events.push(tailTiming);
-    cursor = tailStart + tailEvent.length;
-  }
-  return lexicalSign({
-    type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
-    tokens, synsem: { head: { schedule: { when: events, offset: 0 } },
-      valence: {}, cont: { clauseKind: "administration" } },
-    score: 42 + tokens.length
-  });
-}
-
-function eventOffsetSchedule(quantity: EventOffsetQuantity, when: EventTiming[]) {
-  const { minutes, bound } = quantity;
-  if (minutes === undefined) return undefined;
-  return bound === "minimum" ? { when, offsetMin: minutes }
-    : bound === "maximum" ? { when, offsetMax: minutes } : { when, offset: minutes };
-}
-
-function measuredEventOffsetSign(
-  context: HpsgClauseContext, start: number, quantity: EventOffsetQuantity
-): HpsgSign | undefined {
-  const relationIndex = quantity.next;
-  const relationToken = context.tokens[relationIndex];
-  if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
-  const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
-  if (relation !== "before" && relation !== "after") return undefined;
-  const qualified = authoredEventConstituentAt(context, relationIndex);
-  if (qualified?.alternative && qualified.start < relationIndex) return undefined;
-  if (qualified?.start === relationIndex) {
-    const tokens = context.tokens.slice(start, qualified.end);
-    const alternative = qualified.measuredAlternative;
-    const left = alternative && eventOffsetSchedule(quantity, [alternative.left]);
-    const right = alternative && eventOffsetSchedule(alternative.quantity, [alternative.right]);
-    if (left && right) return lexicalSign({
-      type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
-      tokens, synsem: { head: { schedule: { eventAlternatives: [left, right],
-        sourceRanges: [{ start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }] } },
-        valence: {}, cont: { clauseKind: "administration" } }, score: 52 + tokens.length
-    });
-    return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.qualifiedNominal");
-  }
-
-  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
-  if (!events) return undefined;
-  const { timings, members: eventTokens } = events;
-
-  const tokens = [
-    ...context.tokens.slice(start, quantity.next),
-    relationToken,
-    ...eventTokens
-  ];
-  if (quantity.minutes === undefined) return authoredEventOffset(context, tokens,
-    quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
-  const schedule = eventOffsetSchedule(quantity, timings)!;
-
-  return lexicalSign({
-    type: "schedule-sign",
-    rule: "hpsg.lex.schedule.eventOffset.quantityFirst",
-    tokens,
-    synsem: {
-      head: { schedule },
-      valence: {},
-      cont: { clauseKind: "administration" }
-    },
-    // This maximal offset+event-list constituent must outrank the otherwise
-    // compatible bare-duration plus relation-list analysis.
-    score: 52 + tokens.length
-  });
-}
-
-export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.eventOffset.quantityFirst", (context, start) => {
-    const zero = zeroEventOffsetSign(context, start);
-    if (zero) return [zero];
-    const quantity = eventOffsetQuantityAt(context, start);
-    const sign = quantity && measuredEventOffsetSign(context, start, quantity);
-    return sign ? [sign] : [];
-  });
-}
-
-/**
- * Relative event offsets are timing semantics, not treatment duration.
- * `ก่อนอาหารอย่างน้อยครึ่งชั่วโมง` becomes Before Meal + offsetMin 30 min.
- */
-export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.eventOffset", (context, start) => {
-    if (!quantityTokenAvailable(context, start)) return [];
-    const relationToken = context.tokens[start];
-    const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
-    if (relation !== "before" && relation !== "after") return [];
-
-    const events = relatedEventSpanAt(context, start + 1, relation, true);
-    if (!events) return [];
-    const { timings, members: eventTokens, next: offsetStart } = events;
-    const immediate = context.tokens[offsetStart];
-    if (immediate && !context.state.consumed.has(immediate.index) &&
-        EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
-        sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
-      const tokens = [relationToken, ...eventTokens, immediate];
-      return [lexicalSign({
-        type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
-        tokens, synsem: { head: { schedule: { when: timings, offset: 0 } },
-          valence: {}, cont: { clauseKind: "administration" } },
-        score: 42 + tokens.length
-      })];
-    }
-    const quantity = eventOffsetQuantityAt(context, offsetStart);
-    if (!quantity) return [];
-    const { value, unit, bound } = quantity;
-    // A whole-day constituent following a recurring meal anchor is an
-    // ordinary course adjunct, not a displacement from every meal.
-    // Fractional-day and quantity-first offsets retain day-scale support.
-    if (!bound && unit === FhirPeriodUnit.Day && Number.isInteger(value) && value >= 1) return [];
-
-    const tokens = [
-      relationToken,
-      ...eventTokens,
-      ...context.tokens.slice(offsetStart, quantity.next)
-    ];
-    if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
-      quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
-    const { minutes } = quantity;
-    const schedule = bound === "minimum"
-      ? { when: timings, offsetMin: minutes }
-      : bound === "maximum"
-        ? { when: timings, offsetMax: minutes }
-        : { when: timings, offset: minutes };
-
-    return [lexicalSign({
-      type: "schedule-sign",
-      rule: "hpsg.lex.schedule.eventOffset",
-      tokens,
-      synsem: {
-        head: { schedule },
-        valence: {},
-        cont: { clauseKind: "administration" }
-      },
-      // Prefer one exact event-offset constituent over an invented treatment
-      // duration composed beside a relation-scoped event list.
-      score: 52 + tokens.length
-    })];
-  });
-}
-
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = tokensAvailable(context, start, 1)?.[0];
-    if (!first || negativeEventComplementAt(context, start) ||
-        authoredEventConstituentAt(context, start)) {
+    if (!first) {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    const offsetRelation = mealRelationFromToken(firstLower);
-    // An opaque ranged offset still owns its complete event constituent.
-    // Its bare anchor cannot compete as an independently executable schedule.
-    if ((offsetRelation === "before" || offsetRelation === "after") &&
-        eventOffsetRule().match(context, start).some(sign => sign.type === "instruction-sign")) return [];
-    const signs: HpsgSign[] = [];
+    const signs: HpsgSign[] = eventComplementCandidatesAt(context, start);
 
     const second = context.tokens[start + 1];
     const secondLower = second && !context.state.consumed.has(second.index)
@@ -2020,18 +1656,17 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
           tokens: eventExpression.members.slice(0, fixedPhrase.length),
           synsem: {
             head: { schedule: { when: [fixedPhrase.timing] } },
-            valence: {},
+            valence: { temporal: { eventAnchors: [{ event: fixedPhrase.timing,
+              ...eventTimingNominalFacts(fixedPhrase.timing),
+              ...(fixedPhrase.nominalEllipsis ? { nominalEllipsis: fixedPhrase.nominalEllipsis } : {}),
+              sourceRange: { start: eventExpression.members[0].sourceStart,
+                end: eventExpression.members[fixedPhrase.length - 1].sourceEnd } }] } },
             cont: { clauseKind: "administration" }
           },
           score: 13 + fixedPhrase.length
         })
       );
     }
-    if (fixedPhrase && mealAnchorForDaypart(fixedPhrase.timing)) {
-      const daypartMealRelation = daypartMealRelationSign(context, start);
-      if (daypartMealRelation) signs.push(daypartMealRelation);
-    }
-
     if ((EVENT_PREPOSITIONS.has(firstLower) || EVERY_INTERVAL_TOKENS.has(firstLower)) && secondLower) {
       const third = context.tokens[start + 2];
       const thirdLower = third && !context.state.consumed.has(third.index)
@@ -2062,57 +1697,6 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
           })
         );
       }
-    }
-
-    const relation = mealRelationFromToken(firstLower);
-    if (relation) {
-      const coordinated = coordinatedRelatedEventSign(context, start, relation);
-      if (coordinated) signs.push(coordinated);
-    }
-    let combinedMealTiming: EventTiming | undefined;
-    if (relation && secondLower) {
-      const relatedExpression = eventExpressionPartsAt(context, start + 1);
-      const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
-      combinedMealTiming = resolvedEvent?.timing;
-      if (combinedMealTiming && resolvedEvent) {
-        signs.push(
-          lexicalSign({
-            type: "schedule-sign",
-            rule: combinedMealTiming === EventTiming["Before Sleep"] ? "hpsg.lex.schedule.eventPhrase.beforeSleep"
-              : combinedMealTiming === EventTiming.Wake ? "hpsg.lex.schedule.eventPhrase.afterWake"
-              : "hpsg.lex.schedule.eventPhrase.mealRelation",
-            tokens: [first, ...relatedExpression.members.slice(0, resolvedEvent.length)],
-            synsem: {
-              head: { schedule: { when: [combinedMealTiming] } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 15 + resolvedEvent.length
-          })
-        );
-      }
-
-    }
-
-    if (!combinedMealTiming && relation && secondLower && FOOD_EVENT_ALIASES.has(secondLower)) {
-      const combined = relation === MEAL_RELATION_BY_TOKEN.get("before")
-        ? EventTiming["Before Meal"]
-        : relation === MEAL_RELATION_BY_TOKEN.get("after")
-          ? EventTiming["After Meal"]
-          : EventTiming.Meal;
-      signs.push(
-        lexicalSign({
-          type: "schedule-sign",
-          rule: "hpsg.lex.schedule.eventPhrase.foodRelation",
-          tokens: [first, second],
-          synsem: {
-            head: { schedule: { when: [combined] } },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: 16
-        })
-      );
     }
 
     return signs.filter((sign) => {
@@ -2517,7 +2101,13 @@ function relativeAdministrationIntervalSign(
     tokens,
     synsem: {
       head: { schedule },
-      valence: {},
+      valence: { temporal: { durations: [{
+        kind: "relative-interval",
+        sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd },
+        introducer: relationLower,
+        relation,
+        ...(treatmentOrigin ? { treatmentOrigin: true } : {})
+      }] } },
       cont: { clauseKind: "administration" }
     },
     score: 32 + tokens.length
@@ -2620,7 +2210,11 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
     synsem: { head: { schedule: {
       treatmentStartOffsetDays: 1, phaseStartReference: "treatment-day-start",
       ...(event ? { when: [event] } : {})
-    } }, valence: {}, cont: { clauseKind: "administration" } },
+    } }, valence: { temporal: {
+      ...(onset.explicitStart ? { continuingOnset: true } : { singleDayOnset: true }),
+      dayOnset: { ...(event ? { event } : {}),
+        sourceRange: { start: members[0].sourceStart, end: members[members.length - 1].sourceEnd } }
+    } }, cont: { clauseKind: "administration" } },
     score: 60 + members.length
   });
 }
@@ -2661,12 +2255,13 @@ export function durationNominalAt(
   const marked = COUNT_MARKER_TOKENS.has(lower);
   const make = (
     end: number, value: number | undefined, unit: FhirPeriodUnit | undefined,
-    rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit }
+    rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit },
+    pairedRange?: true
   ): HpsgSign | undefined => {
     if (end > limit) return undefined;
     const schedule = buildDurationScheduleFeature(value, unit, maximum);
     if (!schedule) return undefined;
-    if (upper && (upper.unit !== unit || rule === PAIRED_REPEATED_DURATION_RULE)) {
+    if (upper && (upper.unit !== unit || pairedRange)) {
       schedule.durationMax = upper.value;
       if (upper.unit !== unit) schedule.durationMaxUnit = upper.unit;
     }
@@ -2679,7 +2274,13 @@ export function durationNominalAt(
         ...(headed || marked ? {
           sourceRanges: [{ start: first.sourceStart, end: tokens[end - 1].sourceEnd }]
         } : {})
-      } }, valence: {}, cont: { clauseKind: "administration" } },
+      } }, valence: { temporal: { durations: [{
+        kind: "duration",
+        sourceRange: { start: first.sourceStart, end: tokens[end - 1].sourceEnd },
+        ...(headed || marked ? { introducer: lower,
+          relation: resolveActionRelationSurface(lower, ["temporal"]) } : {}),
+        ...(pairedRange ? { pairedRange } : {})
+      }] } }, cont: { clauseKind: "administration" } },
       score
     });
   };
@@ -2748,7 +2349,7 @@ export function durationNominalAt(
     const firstDuration = clinicalDurationAt(context, cursor + 1, false, courseDurationUnit);
     const complete = firstDuration && clinicalDurationRangeAfter(context, firstDuration, courseDurationUnit, pairedConnector);
     return complete && make(complete.end, complete.value, complete.unit,
-      PAIRED_REPEATED_DURATION_RULE, 8 + complete.end - cursor, complete.maximum, complete.range.high);
+      PAIRED_REPEATED_DURATION_RULE, 8 + complete.end - cursor, complete.maximum, complete.range.high, true);
   }
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
@@ -2856,8 +2457,29 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // decided here for an administration and by the cycle construction for a
     // rest interval; neither consumer maintains its own duration interpreter.
     if (precedingLeadingRelativeAdministrationInterval(context, start)) return signs;
-    const duration = courseDuration ?? (context.clinicalCache.ownedScheduleDaughterStarts?.has(start)
-      ? undefined : durationNominalAt(context.tokens, start, context.limit));
+    // An elapsed head can select its complete duration daughter before an
+    // omitted administration method is supplied by the regimen construction.
+    // Its relation is retained here, never recovered from earlier tokens later.
+    const elapsedNominal = INFUSION_DURATION_LEADS.get(lower)?.unheaded
+      ? durationNominalAt(context.tokens, start + 1, context.limit) : undefined;
+    const elapsedComplement = elapsedNominal && lexicalSign({
+      type: "schedule-sign", rule: "hpsg.cx.schedule.elapsed-duration-complement",
+      tokens: [token, ...elapsedNominal.tokens],
+      synsem: { head: { schedule: {
+        ...elapsedNominal.synsem.head.schedule,
+        sourceRanges: [{ start: token.sourceStart,
+          end: elapsedNominal.tokens[elapsedNominal.tokens.length - 1].sourceEnd }]
+      } }, valence: { temporal: { durations: [{
+        ...elapsedNominal.synsem.valence.temporal!.durations![0],
+        introducer: lower, relation: durationRelation,
+        sourceRange: { start: token.sourceStart,
+          end: elapsedNominal.tokens[elapsedNominal.tokens.length - 1].sourceEnd }
+      }] } }, cont: { clauseKind: "administration" } },
+      score: elapsedNominal.score + 4
+    });
+    const duration = courseDuration ?? elapsedComplement ??
+      (context.clinicalCache.ownedScheduleDaughterStarts?.has(start)
+        ? undefined : durationNominalAt(context.tokens, start, context.limit));
     if (duration) {
       const previous = context.tokens[start - 1];
       const bare = token.kind === LexKind.Number;
@@ -2865,7 +2487,6 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
       const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
-        authoredEventConstituentAt(context, duration.span.end) ||
         opaqueEventOffsetTokens(context, start, duration.span.end));
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.
@@ -3152,14 +2773,15 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     return false;
   }
   const lower = normalizeTokenLower(token);
-  if (EVENT_TIMING_TOKENS[lower]) return !negativeEventComplementAt(context, index) &&
-    !authoredEventConstituentAt(context, index);
+  if (EVENT_TIMING_TOKENS[lower]) return true;
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // Keep a complete bounded event constituent with timing after punctuation;
   // its governor alone must not become an independent advice fragment.
   if (isEventOffsetBoundLead(context, index, lower)) {
     const quantity = eventOffsetQuantityAt(context, index);
-    if ((quantity && measuredEventOffsetSign(context, index, quantity)) ||
+    const relationToken = quantity && context.tokens[quantity.next];
+    const relation = relationToken && mealRelationFromToken(normalizeTokenLower(relationToken));
+    if (quantity && (relation === "before" || relation === "after") ||
         measuredActivityOffsetSign(context, index, quantity)) return true;
   }
   // A licensed leading relative interval locates the administration.
@@ -3182,10 +2804,9 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
       const relationToken = context.tokens[index + 2];
       const relation = relationToken ? mealRelationFromToken(normalizeTokenLower(relationToken)) : undefined;
       if (relation === "before" || relation === "after") {
-        // Use the same complete measured-event constituent as chart selection,
-        // including a shared event governed by alternative measured relations.
-        const quantity = eventOffsetQuantityAt(context, index);
-        if (quantity && measuredEventOffsetSign(context, index, quantity)?.synsem.head.schedule) return true;
+        // This is a lexical lead, not a completed event or an ownership claim.
+        // The main chart discharges the measured head's nominal valence.
+        if (eventOffsetQuantityAt(context, index)) return true;
       }
     }
   }
@@ -3405,10 +3026,20 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   if (!tokens) return undefined;
   const end = tokens[tokens.length - 1].sourceEnd;
   const sourceText = context.state.input.slice(lead.sourceStart, end);
-  if (!definition) return event
-    ? eventCourseBoundarySign(context, start, endIndex, "End",
-      event.hasEventPhase || clock || trailingClock ? undefined : event.activity)
-    : unresolvedRelativeCourseEndSign(context, start, endIndex);
+  if (!definition) {
+    if (!event) return unresolvedRelativeCourseEndSign(context, start, endIndex);
+    const activity = event.hasEventPhase ? undefined : event.activity;
+    // A clock qualifies the complete event text, not its selected concept.
+    // Head labels stay with the coding; they cannot replace the full nominal.
+    const qualifiedActivity = activity && (clock || trailingClock) ? {
+      ...activity, display: context.state.input.slice(lead.sourceEnd, end).trim(), i18n: undefined,
+      coding: activity.coding ? {
+        ...activity.coding, display: activity.coding.display ?? activity.display,
+        i18n: activity.coding.i18n ?? activity.i18n
+      } : undefined
+    } : activity;
+    return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
+  }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
   const i18n: Record<string, string> = {};

@@ -1,3 +1,4 @@
+import { hasOpenActionDose } from "./action-binding";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { Token } from "../parser-state";
 import {
@@ -31,6 +32,13 @@ function ownedScheduleSourceLength(sign: HpsgSign): number {
   for (const range of sign.synsem.head.schedule?.sourceRanges ?? []) {
     length += Math.max(0, range.end - range.start);
   }
+  for (const event of sign.synsem.cont.eventSelections ?? []) {
+    // A completed event valence owns its entire nominal/coordination, including
+    // authored alternatives that intentionally supply no executable clock.
+    const sourceLength = Math.max(0, event.source.end - event.source.start);
+    if (!sign.synsem.head.schedule?.sourceRanges?.some(range =>
+        range.start <= event.source.start && event.source.end <= range.end)) length += sourceLength;
+  }
   return length;
 }
 
@@ -47,6 +55,7 @@ function countSynsemFeatures(sign: HpsgSign): number {
   if (valence.site) count += valence.site.coordination ? 3 : 1;
   if (valence.prn) count += 1;
   if (valence.instructions?.length) count += valence.instructions.length;
+  if (valence.instructionActions?.length) count += valence.instructionActions.length;
   if (valence.patientInstruction) count += 1;
   if (cont.clinicalAdjunct) count += 1;
   if (cont.clauseKind) count += 1;
@@ -57,6 +66,11 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (!best) {
     return true;
   }
+  const candidateOpenEvent = candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
+  const bestOpenEvent = best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
+  if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
+  const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
+  if (candidateOpenDose !== bestOpenDose) return !candidateOpenDose;
   const candidateScopes = candidate.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   const bestScopes = best.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   if (candidateScopes !== bestScopes) return candidateScopes < bestScopes;
@@ -75,11 +89,30 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
   }
+  const widestEvent = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((length, event) =>
+    Math.max(length, event.source.end - event.source.start), 0);
+  const candidateWidestEvent = widestEvent(candidate), bestWidestEvent = widestEvent(best);
+  if (candidateWidestEvent !== bestWidestEvent) return candidateWidestEvent > bestWidestEvent;
+  const eventSpecificity = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((total, event) =>
+    total + event.daughters.reduce((value, daughter) => value + daughter.nominal.specificity, 0), 0);
+  const candidateEventSpecificity = eventSpecificity(candidate), bestEventSpecificity = eventSpecificity(best);
+  if (candidateEventSpecificity !== bestEventSpecificity) return candidateEventSpecificity > bestEventSpecificity;
+  // The selected registered compound head is more specific than a
+  // decomposition into its internal lexical words. The source producer binds
+  // this extent once; ordinary one-word methods add no specificity preference.
+  const candidateHeadLength = candidate.synsem.head.method?.lexicalHeadLength ?? 0;
+  const bestHeadLength = best.synsem.head.method?.lexicalHeadLength ?? 0;
+  if (candidateHeadLength !== bestHeadLength) return candidateHeadLength > bestHeadLength;
   const candidateFeatures = countSynsemFeatures(candidate);
   const bestFeatures = countSynsemFeatures(best);
   if (candidateFeatures !== bestFeatures) {
     return candidateFeatures > bestFeatures;
   }
+  // Among equally complete and informative analyses, the explicitly selected
+  // action/argument dose is more specific than an unbound numeric fragment.
+  const candidateBoundDose = Boolean(candidate.synsem.head.dose?.actionBinding);
+  const bestBoundDose = Boolean(best.synsem.head.dose?.actionBinding);
+  if (candidateBoundDose !== bestBoundDose) return candidateBoundDose;
   if (candidate.score !== best.score) {
     return candidate.score > best.score;
   }
@@ -95,6 +128,8 @@ function canCombine(rule: HpsgPhraseRule<HpsgChartContext>, left: HpsgSign, righ
 }
 
 function isBetterDerivation(candidate: HpsgSign, existing: HpsgSign): boolean {
+  const candidateOpenDose = hasOpenActionDose(candidate.synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
+  if (candidateOpenDose !== existingOpenDose) return !candidateOpenDose;
   const candidateScopes = candidate.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   if (candidateScopes !== existingScopes) return candidateScopes < existingScopes;

@@ -1,11 +1,12 @@
-import { negativeEventListSeparatorAt } from "../negative-event-constituents";
-import { authoredEventConstituentAt } from "../event-constituents";
+import { preserveSelectedActionOrigin } from "../action-binding";
+import { selectedActionValenceAt } from "../procedural-context";
+import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
-import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
+import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { selectAdditionalInstructionFromFrames, resolveAdviceStyleAt, resolveAdviceNominalArgument, isAdviceNegativeNominalLead, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -21,7 +22,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationBinding, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -84,9 +85,10 @@ import {
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { productLexicalRule, routeLexicalRule } from "./core-rules";
+import { methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
+const MODAL_METHOD_HEAD_RULE = methodLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
@@ -96,7 +98,6 @@ const CADENCE_COMPLEMENT_RULES = [
   separatedIntervalRule(), compactIntervalRule()
 ];
 
-const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 function startsEventTimingPhrase(context: HpsgClauseContext, index: number): boolean {
   const lead = context.tokens[index];
   if (!lead || !EVENT_PREPOSITIONS.has(normalizeTokenLower(lead))) return false;
@@ -196,23 +197,82 @@ function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
 function frameDose(
   context: HpsgClauseContext,
   frame: AdviceFrame
-): AdviceArgument["quantity"] {
+): import("../signature").HpsgDoseFeature | undefined {
   // A prohibited amount selects the negative action's target; it is not a
   // positive administration head competing with coordinated prohibitions.
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
   if (isSupplementalHydrationInstruction(frame, true) &&
       sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure") return undefined;
+  const preparation = !definition?.definesDose
+    ? selectedPreparationBinding(context, frame, getProceduralActionProgram(context)) : undefined;
   const amount = definition?.definesDose
     ? frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity)
-    : selectedPreparationAmount(context, frame, getProceduralActionProgram(context));
+    : preparation?.argument;
   if (!amount?.quantity) return undefined;
   return {
+    actionBinding: { frame, argument: amount, ...(preparation ? { administration: preparation.administration } : {}) },
     value: amount.quantity.value,
     range: amount.quantity.range ? { ...amount.quantity.range } : undefined,
     unit: amount.quantity.unit,
     ...(amount.quantity.comparator ? { comparator: amount.quantity.comparator } : {})
   };
+}
+
+/** Elliptical advice is a lexical nominal construction. It neither reparses an
+ * action program nor manufactures an independent administration head. */
+export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.cx.advice-nominal", (context, start) => {
+    const first = context.tokens[start];
+    if (!first || context.state.consumed.has(first.index)) return [];
+    const negative = isAdviceNegativeNominalLead(normalizeTokenLower(first));
+    const nominalStart = start + (negative ? 1 : 0);
+    const nominalToken = context.tokens[nominalStart];
+    if (!nominalToken) return [];
+    const style = negative ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
+    const compound = negative ? resolveCompoundAdviceNominalAt(context.tokens, nominalStart) : undefined;
+    const nominal = negative ? compound?.argument ?? resolveAdviceNominalArgument(normalizeTokenLower(nominalToken)) : style?.argument;
+    if (!nominal || negative && nominal.role !== AdviceArgumentRole.Substance) return [];
+    const end = negative ? compound?.end ?? nominalStart + 1 : style!.end;
+    const tokens = tokensAvailable(context, start, end - start);
+    if (!tokens) return [];
+    const range = rangeFromTokens(tokens)!;
+    const argumentSpan = { start: nominalToken.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+    const owner = negative ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
+    // A complete object such as "water slowly" owns its internal style word.
+    if (owner?.complements.some(complement => complement.span &&
+        complement.span.start <= argumentSpan.start && argumentSpan.end <= complement.span.end &&
+        (complement.span.start !== argumentSpan.start || complement.span.end !== argumentSpan.end))) return [];
+    const selectedArgument = owner?.complements.find(complement =>
+      complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
+      (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument;
+    const argument: AdviceArgument = selectedArgument ?? {
+      ...nominal, text: context.state.input.slice(argumentSpan.start, argumentSpan.end), span: argumentSpan };
+    const frame: AdviceFrame = {
+      ...(owner ? owner.frame : {}),
+      force: negative ? AdviceForce.Warning : owner?.frame.force ?? AdviceForce.Instruction,
+      polarity: negative ? AdvicePolarity.Negate : owner?.frame.polarity ?? AdvicePolarity.Affirm,
+      predicate: negative ? { lemma: "drink", semanticClass: "ingest" }
+        : owner?.frame.predicate ?? { lemma: "take", semanticClass: "administration" },
+      args: [argument], span: range, sourceText: context.state.input.slice(range.start, range.end),
+      sequenceIndex: 0, origin: "grammar"
+    };
+    if (owner) preserveSelectedActionOrigin(owner.frame, frame);
+    const row = { ...selectAdditionalInstructionFromFrames(frame.sourceText, [frame]),
+      attachment: negative ? "independent" as const : "administration" as const };
+    const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
+      synsem: { head: {}, valence: { instructions: [row] }, cont: { clauseKind: "administration" } },
+      score: 18 + tokens.length });
+    if (!negative) return [sign];
+    const head = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.advice-negative-head", tokens: [first],
+      synsem: { head: {}, valence: {}, cont: {} } });
+    const daughter = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.advice-substance", tokens: tokens.slice(1),
+      synsem: { head: {}, valence: {}, cont: {} } });
+    const fs = combineSignFeatureStructures(head.fs, daughter.fs, "head-complement-phrase", "left", sign.synsem);
+    return fs ? [{ ...sign, type: "head-complement-phrase", fs,
+      construction: { kind: "head-complement", operation: "unify", headSide: "left",
+        leftType: head.type, rightType: daughter.type }, evidence: [...head.evidence, ...daughter.evidence] }] : [];
+  });
 }
 
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -227,7 +287,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     }
     const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
-    const signs = [];
+    const signs: HpsgSign[] = [];
     const program = getProceduralActionProgram(context);
     const opaque = program.opaqueSpans?.find(span => span.start === startToken.sourceStart);
     if (opaque) {
@@ -254,7 +314,48 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const selectedFrames = program.frames;
     for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
       const frame = selectedFrames[frameIndex];
-      if (frame.span.start !== startToken.sourceStart || !isProceduralInstructionFrame(context, frame)) continue;
+      if (frame.span.start !== startToken.sourceStart) continue;
+      if (!isProceduralInstructionFrame(context, frame)) {
+        if (frame.modality && frame.polarity !== AdvicePolarity.Negate) {
+          // The typed modal prefix composes with the ordinary registered
+          // method daughter. Dose and timing remain separate chart daughters.
+          for (let headStart = frameStart + 1; headStart < context.limit &&
+              context.tokens[headStart].sourceStart < frame.span.end; headStart++) {
+            const method = MODAL_METHOD_HEAD_RULE.match(context, headStart).find(candidate =>
+              (candidate.synsem.valence.instructionActions?.indexOf(frame) ?? -1) >= 0);
+            if (!method) continue;
+            const prefix = lexicalSign({
+              type: "instruction-sign", rule: "hpsg.lex.action.modalPrefix",
+              tokens: context.tokens.slice(frameStart, headStart),
+              synsem: { head: {}, valence: {}, cont: {} }, score: headStart - frameStart
+            });
+            const fs = combineSignFeatureStructures(prefix.fs, method.fs,
+              "head-complement-phrase", "right", method.synsem);
+            if (fs) signs.push({
+              ...method, type: "head-complement-phrase", fs,
+              tokens: [...prefix.tokens, ...method.tokens],
+              span: { start: prefix.span.start, end: method.span.end },
+              consumedTokenIndices: [...prefix.consumedTokenIndices, ...method.consumedTokenIndices],
+              evidence: [...prefix.evidence, ...method.evidence],
+              construction: { kind: "head-complement", operation: "unify", headSide: "right",
+                leftType: prefix.type, rightType: method.type },
+              score: prefix.score + method.score
+            });
+            break;
+          }
+        }
+        const head = actionMatchAt(context.tokens, frameStart, context.options);
+        // A procedural head may accompany an independently selected medication
+        // method/site. This explicit alternative competes with the method sign;
+        // it does not force two different verbs into one administration method.
+        if (head?.definition.procedural) signs.push(lexicalSign({
+          type: "instruction-sign", rule: "hpsg.cx.action-head",
+          tokens: context.tokens.slice(frameStart, frameStart + head.length),
+          synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
+          score: 8 + head.length
+        }));
+        continue;
+      }
       // Shared polarity joins adjacent selected actions. Keep the complete
       // action order here: filtering out an intervening administration would
       // incorrectly join its Without complement to an earlier prohibition.
@@ -326,9 +427,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
-      const directiveInstructions = frame.polarity === AdvicePolarity.Negate
-        ? parseInstructionCandidates(text, directiveRange)
-        : frame.modality ? [{ text, frames: directiveFrames }] : [];
+      const directiveInstructions = frame.polarity === AdvicePolarity.Negate || frame.modality
+        ? selectInstructionRows(text, directiveRange, context) : [];
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.
@@ -356,14 +456,14 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           if (sourceI18n) {
             instruction.text = text;
             instruction.i18n = { ...sourceI18n, ...instruction.i18n };
-          } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeInstructionAction(frame, "en")
+          } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeSelectedInstructionAction(frame, "en")
             : initial.toLowerCase() === text.charAt(0).toLowerCase()
               ? initial + text.slice(1) : text;
         }
       }
       if (hasPartialCodedDirective) for (const sibling of directiveFrames) {
         if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
-        directiveInstructions.push({ text: realizeInstructionAction(sibling, "en"), frames: [sibling] });
+        directiveInstructions.push({ text: realizeSelectedInstructionAction(sibling, "en"), frames: [sibling] });
       }
       // This constituent selected the complete directive group, including
       // shared polarity and arguments. Single actions keep their existing carrier.
@@ -378,9 +478,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         tokens,
         synsem: {
           head: { dose: frameDose(context, frame) },
-          valence: frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
-            ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
-            : { patientInstruction: { text } },
+          valence: {
+            instructionActions: directiveFrames,
+            ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
+              ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
+              : { patientInstruction: { text } })
+          },
           cont: { clauseKind: "administration" }
         },
         score: 18 + tokens.length + frame.args.length * 2
@@ -408,6 +511,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         };
       }
       signs.push(sign);
+      if (sign.synsem.head.dose && frameActionDefinition(frame, context.options)?.procedural) {
+        // A procedure's amount remains on its selected action when an
+        // independent administration head owns the canonical dose slot.
+        signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.action-local-amount",
+          tokens, synsem: { ...sign.synsem, head: {} }, score: sign.score - 1 }));
+      }
     }
     return signs;
   });
@@ -455,32 +564,25 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       sourceRangeAttachmentClass(context, first.sourceStart, first.sourceEnd) === "administration"
     );
     if (structurallyHeadedProcedure) return [];
-    const qualifiedChoice = authoredEventConstituentAt(context, cursor);
-    if (qualifiedChoice?.alternative && qualifiedChoice.start !== cursor) return [];
-    if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedChoice?.alternative) {
+    if (!WORKFLOW_START_WORDS.has(firstLower)) {
       return [];
     }
     const second = context.tokens[cursor + 1];
     const secondLower = second ? normalizeTokenLower(second) : "";
-    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") && !qualifiedChoice?.alternative &&
+    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") &&
         !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
       return [];
     }
-    if (isScheduleLead(context, cursor) && !qualifiedChoice?.alternative) {
+    if (isScheduleLead(context, cursor)) {
       return [];
     }
 
-    const bodyStart = cursor;
-    const bodyLimit = qualifiedChoice?.alternative ? qualifiedChoice.end : context.limit;
     const bodyTokens: Token[] = [];
-    for (; cursor < bodyLimit; cursor += 1) {
+    for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
-      // The selected unresolved alternative is one complete authored adjunct.
-      // Its internal OR/event cannot terminate the nominal as a new schedule.
-      if (qualifiedChoice?.alternative) { bodyTokens.push(token); continue; }
       const lower = normalizeTokenLower(token);
       const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
       const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
@@ -535,10 +637,6 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
-    const qualified = authoredEventConstituentAt(context, cursor - 1);
-    const qualifiedNominal = qualified?.start === bodyStart;
-    const selectedNominal = qualifiedNominal && qualified.frame &&
-      qualified.frame.span.start < context.tokens[bodyStart].sourceStart ? qualified.frame : undefined;
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).trim()
@@ -546,26 +644,18 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!text) {
       return [];
     }
-    const providerNominal = qualifiedNominal && range && context.options?.instructionConceptMap
-      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
     const sign = lexicalSign({
       type: "instruction-sign",
-      rule: qualifiedNominal ? "hpsg.lex.instruction.qualifiedNominal" : "hpsg.lex.patientInstruction.workflow",
-      lexicalCategory: qualifiedNominal ? "instruction" : "workflow",
+      rule: "hpsg.lex.patientInstruction.workflow",
+      lexicalCategory: "workflow",
       tokens: [...consumed, ...bodyTokens],
       synsem: {
         head: {},
-        // Retain the selected primary occurrence, including its exact nominal,
-        // instead of reconstructing an independent default Take instruction.
-        valence: qualifiedChoice?.alternative
-          ? { instructions: [qualifiedChoice.registeredInstruction ?? { text }] } : selectedNominal ? { instructions: [{
-          text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
-          frames: [selectedNominal],
-          evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
-            spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
-        }] } : qualifiedNominal && range
-          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range) }
-          : { patientInstruction: { text } },
+        valence: {
+          instructionActions: frames.filter(frame =>
+            bodyTokens.some(token => token.sourceStart === frame.span.start)),
+          patientInstruction: { text }
+        },
         cont: { clauseKind: "administration" }
       },
       score: 12 + bodyTokens.length
@@ -583,14 +673,14 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
-  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
-    !negativeEventListSeparatorAt(context, index));
+  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
 }
 
 /** A still-unowned lexical body after a medication amount remains source,
  * rather than donating a recognized suffix or a later bare numeral. Actual
  * clinical nominal, route and schedule owners retain first refusal. */
 function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: number): boolean {
+  if (prnNominalOwnsUnresolvedToken(context, start)) return false;
   const token = context.tokens[start], previous = context.tokens[start - 1];
   if (token && context.clinicalCache.scheduleTokenIndices?.has(token.index)) return false;
   if (!token || token.kind !== LexKind.Word || token.canonical || token.annotations || !previous ||
@@ -728,20 +818,10 @@ function parseTypedConceptInstruction(
   text: string,
   range: { start: number; end: number },
   predicate: string,
-  context: HpsgClauseContext,
-  qualifiedNominalStart?: number
+  context: HpsgClauseContext
 ): CanonicalAdditionalInstructionExpr | undefined {
-  const nominalToken = qualifiedNominalStart !== undefined ? context.tokens[qualifiedNominalStart] : undefined;
-  const nominalText = nominalToken ? context.state.input.slice(nominalToken.sourceStart, range.end) : text;
-  let concept = resolveMedicationInstructionConcept(nominalText, context.options);
-  if (!concept && nominalToken && INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(nominalToken))) {
-    const next = context.tokens[qualifiedNominalStart! + 1];
-    if (next) concept = resolveMedicationInstructionConcept(context.state.input.slice(next.sourceStart, range.end), context.options);
-  }
-  if (!concept || (nominalToken ? concept.role !== AdviceArgumentRole.MealState :
-      concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner)) return undefined;
-  const relation = nominalToken ? resolveAdviceRelationSurface(
-    normalizeTokenLower(context.tokens[qualifiedNominalStart! - 1])) : undefined;
+  const concept = resolveMedicationInstructionConcept(text, context.options);
+  if (!concept || concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner) return undefined;
   const codings = medicationInstructionConceptCodings(concept);
   const action = resolveMedicationInstructionAction(predicate, context.options);
   const display = action?.display ?? predicate;
@@ -754,21 +834,20 @@ function parseTypedConceptInstruction(
     predicate: { lemma: predicate, semanticClass: "administration" },
     args: [{
       role: concept.role,
-      text: nominalText,
+      text,
       normalized: concept.display,
       conceptId: concept.code,
-      ...(nominalToken ? { span: { start: nominalToken.sourceStart, end: range.end } } : {}),
+      span: { ...range },
       ...(concept.components?.length ? { components: concept.components } : {}),
       coding: codings[0],
       codings,
       i18n: { en: concept.display, ...(concept.i18n ?? {}) }
     }],
-    ...(relation ? { relation } : {}),
     span: { ...range },
     sourceText: text,
     sequenceIndex: 0
   };
-  return nominalToken ? { text: realizeInstructionAction(frame, "en") || text, frames: [frame] } : {
+  return {
     text: `${display} ${concept.display}`,
     i18n,
     coding: codings[0],
@@ -776,35 +855,37 @@ function parseTypedConceptInstruction(
   };
 }
 
-function parseInstructionCandidates(
-  text: string,
-  range: { start: number; end: number }
+function selectInstructionRows(
+  text: string, range: { start: number; end: number }, context: HpsgClauseContext
 ): CanonicalAdditionalInstructionExpr[] {
-  let best: CanonicalAdditionalInstructionExpr[] = [];
-  let bestScore = -1;
-  for (const predicate of INSTRUCTION_PREDICATES) {
-    const parsed = parseAdditionalInstructions(text, range, {
-      defaultPredicate: predicate,
-      defaultForce: AdviceForce.Instruction,
-      allowFreeTextFallback: true
-    });
-    // Keep typed advice here; locale realization uses its current lexical
-    // facets instead of caching a partially translated phrase in the grammar.
-    const instructions = parsed.map((instruction) => ({
-      text: instruction.text,
-      coding: instruction.coding,
-      frames: instruction.frames
-    }));
-    const score = instructions.reduce((sum, instruction) =>
-      sum + (instruction.coding?.code ? 4 : 0) + (instruction.frames?.length ? 2 : 0) + (instruction.text ? 1 : 0),
-      0
-    );
-    if (score > bestScore) {
-      best = instructions;
-      bestScore = score;
-    }
+  let frames = getProceduralFrames(context).filter(frame =>
+    range.start <= frame.span.start && frame.span.end <= range.end);
+  if (frames.length && context.tokens.some(token => range.start <= token.sourceStart &&
+      token.sourceEnd <= frames[0].span.start &&
+      !INSTRUCTION_LEADING_SEPARATORS.has(normalizeTokenLower(token)) &&
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token)) &&
+      coordinationConnectorKind(normalizeTokenLower(token)) === "unknown")) {
+    // A later command cannot license swallowing an earlier typed product,
+    // recipient, or unknown nominal as part of its complete instruction.
+    frames = [];
   }
-  return best;
+  const selected = selectAdditionalInstructionFromFrames(text, frames);
+  if (!selected.coding?.code && frames.length === 1)
+    selected.text = realizeSelectedInstructionAction(frames[0], "en") || text;
+  if (!frames.length && selected.coding?.code) {
+    const owner = selectedActionValenceAt(context, range.start, range.end);
+    const manner = owner?.complements.find(complement =>
+      complement.argument.role === AdviceArgumentRole.Manner &&
+      complement.span?.start === range.start && complement.span.end === range.end);
+    if (owner && manner) selected.frames = [preserveSelectedActionOrigin(owner.frame, {
+      ...owner.frame, relation: manner.argument.relation,
+      args: [manner.argument], span: { ...range }, sourceText: text
+    })];
+  }
+  // These are authored lexical candidates wholly contained in this constituent.
+  // A modal or connector before their head does not turn them into an adjunct.
+  selected.attachment = frames.length ? "independent" : "administration";
+  return selected.text || selected.coding || selected.frames.length ? [selected] : [];
 }
 
 /** A complete registered style owns its nominal before coarse Object fallback. */
@@ -858,7 +939,7 @@ function styleInstructionEndsBeforeSite(
   if (!SITE_ANCHORS.has(lower) && !(
     resolvedSite?.coding || resolvedSite?.definition || resolvedSite?.spatialRelation
   )) return false;
-  return typedStyle || parseInstructionCandidates(text, range).some((instruction) =>
+  return typedStyle || selectInstructionRows(text, range, context).some((instruction) =>
     Boolean(instruction.coding?.code || instruction.frames?.length)
   );
 }
@@ -1196,6 +1277,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
+    // A licensed PRN daughter retains indication and phase before the generic
+    // prose fallback can turn a repeated head into detached advice.
+    if (isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed) &&
+        prnAt(context, cursor).length) return [];
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
       !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
@@ -1287,7 +1372,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: [...consumed, ...tokens],
         synsem: {
           head: {}, valence: { instructions: [{
-            text: attachedMaterial ? selected.sourceText : realizeInstructionAction(selected, "en") || selected.sourceText,
+            text: attachedMaterial ? selected.sourceText : realizeSelectedInstructionAction(selected, "en") || selected.sourceText,
             frames: [selected],
             evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
               spans: [{ ...selected.span, text: selected.sourceText }] }]
@@ -1326,10 +1411,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const tokens = frameTokens(context, frame);
       if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
       const instruction = registeredAdvice ?? {
-        text: realizeInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
+        text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
       };
-      instruction.attachment = firstBodyAction && instruction.frames?.some(candidate =>
-        candidate.predicate.lemma === firstBodyAction.code) ? "independent" : "administration";
+      instruction.attachment = "independent";
       return [lexicalSign({
         type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
         tokens: [...consumed, ...tokens],
@@ -1358,6 +1442,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const bodyStart = cursor;
+    const selectedComplementEnd = firstBodyToken &&
+      selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
+        .find(complement => complement.span && complement.span.start <= firstBodyToken.sourceStart &&
+          firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
     const implicitBodyNominal = !bodyRelation ? implicitInstructionNominalAt(context, bodyStart) : undefined;
     // A rejected course valence is still a complete detached instruction.
     // Keep its temporal words with that source body rather than exposing an
@@ -1400,7 +1488,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
-      if (!token || context.state.consumed.has(token.index)) {
+      if (!token || context.state.consumed.has(token.index) ||
+          selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;
       }
       // The selected action already owns a complete argument boundary.
@@ -1498,8 +1587,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           resolveActionRelationSurface(normalizeTokenLower(token)), "accompanimentComplement")) {
         const prefixRange = rangeFromTokens(bodyTokens);
         if (prefixRange) {
-          const candidates = parseInstructionCandidates(
-            context.state.input.slice(prefixRange.start, prefixRange.end), prefixRange);
+          const candidates = selectInstructionRows(
+            context.state.input.slice(prefixRange.start, prefixRange.end), prefixRange, context);
           if (candidates.some(instruction => instruction.coding?.code)) {
             completeInstructions = candidates;
             break;
@@ -1547,12 +1636,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) &&
             sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration"));
     const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
-      ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
+      ? { text: realizeSelectedInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
             spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
-    const qualifiedNominal = context.options?.instructionConceptMap && authoredEventConstituentAt(context, bodyStart);
-    const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
-      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
     const relativeActivity = !selectedInstruction &&
       (bodyRelation === AdviceRelation.Before || bodyRelation === AdviceRelation.After) &&
       activityEventNominalAt(context, bodyStart + 1)?.end === cursor;
@@ -1560,15 +1646,15 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A complete schedule was admitted above; this remaining fragment keeps
     // its source so the following procedural action can own it.
     const adviceInstructions = boundedTemporalNominal || relativeActivity ? [{ text }] : completeInstructions ?? (selectedInstruction
-      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
+      ? [selectedInstruction] : selectInstructionRows(text, range, context));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
     const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
     for (const instruction of instructions) {
-      instruction.attachment = firstBodyAction && instruction.frames?.some(frame =>
-        frame.predicate.lemma === firstBodyAction.code) ? "independent" : "administration";
+      instruction.attachment ??= instruction.frames?.some(frame =>
+        getProceduralFrames(context).indexOf(frame) >= 0) ? "independent" : "administration";
     }
     if (!instructions.length) {
       return [];

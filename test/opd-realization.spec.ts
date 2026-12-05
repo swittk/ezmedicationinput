@@ -1263,20 +1263,29 @@ describe("round36 selected Time output evidence", () => {
     }
     expect(JSON.stringify(frame)).toBe(durationOnly);
 
-    frame.args.push({ role: AdviceArgumentRole.Time, text: "the morning", normalized: EventTiming.Morning,
-      i18n: { en: "the morning", th: "ตอนเช้า" } });
-    const before = JSON.stringify(frame);
+    const supplied: AdviceFrame = {
+      force: AdviceForce.Instruction, predicate: { lemma: "remove" }, relation: AdviceRelation.After,
+      sourceText: "", span: { start: 0, end: 0 },
+      args: [
+        { role: AdviceArgumentRole.Object, text: "patch", normalized: "patch", conceptId: "patch" },
+        { role: AdviceArgumentRole.Duration, text: "8 hours", relation: AdviceRelation.After,
+          quantity: { value: 8, unit: FhirPeriodUnit.Hour } },
+        { role: AdviceArgumentRole.Time, text: "the morning", normalized: EventTiming.Morning,
+          relation: AdviceRelation.After, i18n: { en: "the morning", th: "ตอนเช้า" } }
+      ]
+    };
+    const before = JSON.stringify(supplied);
     for (const locale of ["en", "th"]) {
       const coverage = { singleScheduledEvent: false };
-      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
+      const text = realizeRichPrimaryWithCanonicalDose(supplied, clause, locale, undefined, coverage);
       expect(text).toContain(locale === "en" ? "8 hours" : "8 ชั่วโมง");
-      // The original frame's After relation also governs this supplied Time.
-      // It is emitted once, but After morning does not cover the Morning event.
+      // Each supplied daughter carries its selected relation. After morning
+      // is emitted once and does not cover the separate Morning event.
       expect(text).toContain(locale === "en" ? "after the morning" : "หลังตอนเช้า");
       expect(text.match(locale === "en" ? /morning/gu : /เช้า/gu)).toHaveLength(1);
       expect(coverage.singleScheduledEvent).toBe(false);
     }
-    expect(JSON.stringify(frame)).toBe(before);
+    expect(JSON.stringify(supplied)).toBe(before);
   });
 
   it("reports an independent event adjunct appended after a material realizer", () => {

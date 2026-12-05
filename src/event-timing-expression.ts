@@ -15,7 +15,46 @@ import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, r
 export interface EventTimingExpression {
   timing: EventTiming;
   length: number;
+  /** Registered shared nominal heads license only these selected tail ellipses. */
+  nominalEllipsis?: Readonly<Partial<Record<EventTiming, EventTiming>>>;
 }
+
+const EVENT_RELATION_NOMINALS = new Map<EventTiming, {
+  relation: "before" | "after"; nominalEvent: EventTiming
+}>();
+for (const relation of ["before", "after"] as const)
+  for (const [nominalEvent, event] of MEAL_TIMING_BY_RELATION.get(relation) ?? [])
+    EVENT_RELATION_NOMINALS.set(event, { relation, nominalEvent });
+
+/** Decompose a selected coded lexical entry through its declared meal table. */
+export function eventTimingNominalFacts(event: EventTiming): {
+  bare?: true; relation?: "before" | "after"; nominalEvent: EventTiming
+} {
+  return EVENT_RELATION_NOMINALS.get(event) ?? { bare: true, nominalEvent: event };
+}
+
+/** The fixed-event registry explicitly licenses a shared head followed by
+ * alternative tails (meal morning / meal evening). Compile that license once;
+ * a generic meal or an atomic breakfast entry does not invent a daypart meal. */
+const FIXED_EVENT_NOMINAL_ELLIPSIS = (() => {
+  const groups = new Map<string, Partial<Record<EventTiming, EventTiming>>>();
+  const phrases = new Map<string, string>();
+  const meals = MEAL_TIMING_BY_RELATION.get("with");
+  for (const [phrase, nominalEvent] of FIXED_EVENT_PHRASES) {
+    const parts = phrase.split(/\s+/u), tail = EVENT_TIMING_TOKENS[parts[parts.length - 1]];
+    if (parts.length < 2 || !tail || !meals?.has(nominalEvent)) continue;
+    const head = parts.slice(0, -1).join(" ");
+    const mapping = groups.get(head) ?? {};
+    mapping[tail] = nominalEvent;
+    groups.set(head, mapping); phrases.set(phrase, head);
+  }
+  const result = new Map<string, Readonly<Partial<Record<EventTiming, EventTiming>>>>();
+  for (const [phrase, head] of phrases) {
+    const mapping = groups.get(head)!;
+    if (Object.keys(mapping).length > 1) result.set(phrase, mapping);
+  }
+  return result;
+})();
 
 export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
   1,
@@ -34,8 +73,11 @@ export function resolveEventTimingExpression(
   if (!available) return undefined;
   const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
   for (let length = longest; length >= 2; length -= 1) {
-    const timing = FIXED_EVENT_PHRASES.get(parts.slice(nominalStart, nominalStart + length).join(" "));
-    if (timing) return { timing, length: length + articleLength };
+    const phrase = parts.slice(nominalStart, nominalStart + length).join(" ");
+    const timing = FIXED_EVENT_PHRASES.get(phrase);
+    if (timing) return { timing, length: length + articleLength,
+      ...(FIXED_EVENT_NOMINAL_ELLIPSIS.has(phrase)
+        ? { nominalEllipsis: FIXED_EVENT_NOMINAL_ELLIPSIS.get(phrase) } : {}) };
   }
   const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
   return direct ? { timing: direct, length: 1 + articleLength } : undefined;

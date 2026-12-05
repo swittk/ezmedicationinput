@@ -1,3 +1,6 @@
+import type { AdviceFrame } from "../types";
+import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents";
+import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgSynsem, HpsgType } from "./signature";
 import {
   HPSG_TYPE_SYSTEM,
@@ -15,6 +18,146 @@ import {
 const SYNSEM_CACHE = new Map<string, HpsgFeatureNode>();
 const SIGN_CACHE = new Map<string, HpsgFeatureNode>();
 const COMBINE_CACHE = new WeakMap<HpsgFeatureNode, WeakMap<HpsgFeatureNode, Map<string, HpsgFeatureNode | null>>>();
+// Source-specific semantic graphs use weak caches; the finite shape cache above
+// must never retain one entry per parsed medication instruction.
+const ACTION_CACHE = new WeakMap<AdviceFrame, HpsgFeatureNode>();
+const ACTION_SYNSEM_CACHE = new WeakMap<HpsgSynsem, HpsgFeatureNode>();
+const ACTION_SIGN_CACHE = new WeakMap<HpsgSynsem, Map<HpsgType, HpsgFeatureNode>>();
+
+function selectedActionFeature(frame: AdviceFrame): HpsgFeatureNode {
+  const cached = ACTION_CACHE.get(frame);
+  if (cached) return cached;
+  let args = featureNode("action-argument-list-end");
+  for (let index = frame.args.length - 1; index >= 0; index--) {
+    const argument = frame.args[index];
+    const values: Record<string, ReturnType<typeof featureAtom>> = {
+      ROLE: featureAtom(argument.role, "string"), VALUE: featureAtom(argument.normalized ?? argument.text, "string")
+    };
+    if (argument.relation) values.RELATION = featureAtom(argument.relation, "string");
+    if (argument.conceptId) values.CONCEPT = featureAtom(argument.conceptId, "string");
+    if (argument.quantity) values.QUANTITY = featureAtom({
+      value: argument.quantity.value, range: argument.quantity.range,
+      unit: argument.quantity.unit, comparator: argument.quantity.comparator
+    }, "json");
+    if (argument.coding) values.CODING = featureAtom({
+      system: argument.coding.system, code: argument.coding.code, version: argument.coding.version
+    }, "json");
+    args = featureNode("action-argument-list-cell", {
+      FIRST: featureNode("action-argument-feature", values), REST: args
+    });
+  }
+  const values: Record<string, HpsgFeatureNode | ReturnType<typeof featureAtom>> = {
+    PREDICATE: featureAtom(frame.predicate.lemma, "string"), FORCE: featureAtom(frame.force, "string"),
+    SOURCE_START: featureAtom(frame.span.start, "number"), SOURCE_END: featureAtom(frame.span.end, "number"),
+    ARGUMENTS: args
+  };
+  if (frame.polarity) values.POLARITY = featureAtom(frame.polarity, "string");
+  if (frame.modality) values.MODALITY = featureAtom(frame.modality, "string");
+  if (frame.relation) values.RELATION = featureAtom(frame.relation, "string");
+  const selected = featureNode("selected-action-feature", values);
+  const issues = validateFeatureStructure(selected, HPSG_TYPE_SYSTEM);
+  if (issues.length) throw new Error(issues.map(issue => issue.path + ": " + issue.message).join("; "));
+  ACTION_CACHE.set(frame, selected);
+  return selected;
+}
+
+function selectedActionValenceFeature(frames: readonly AdviceFrame[]): HpsgFeatureNode {
+  let members = featureNode("action-list-end");
+  for (let index = frames.length - 1; index >= 0; index--)
+    members = featureNode("action-list-cell", { FIRST: selectedActionFeature(frames[index]), REST: members });
+  return featureNode("action-valence-feature", { MEMBERS: members });
+}
+
+
+const EVENT_NODE_CACHE = new WeakMap<object, HpsgFeatureNode>();
+
+function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
+  const cached = EVENT_NODE_CACHE.get(nominal);
+  if (cached) return cached;
+  const argument = nominal.argument;
+  const node = featureNode("event-nominal-feature", {
+    KIND: featureAtom(nominal.kind), START: featureAtom(nominal.start, "number"),
+    END: featureAtom(nominal.end, "number"),
+    ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
+    ...(argument ? { ROLE: featureAtom(argument.role), VALUE: featureAtom(argument.normalized ?? argument.text),
+      ...(argument.conceptId ? { CONCEPT: featureAtom(argument.conceptId) } : {}) } : {})
+  });
+  EVENT_NODE_CACHE.set(nominal, node); return node;
+}
+function eventQuantityFeature(quantity: EventOffsetQuantity): HpsgFeatureNode {
+  const cached = EVENT_NODE_CACHE.get(quantity);
+  if (cached) return cached;
+  const node = featureNode("event-quantity-feature", {
+    VALUE: featureAtom(quantity.value, "number"), UNIT: featureAtom(quantity.unit),
+    ...(quantity.bound ? { BOUND: featureAtom(quantity.bound) } : {}),
+    ...(quantity.comparator ? { COMPARATOR: featureAtom(quantity.comparator) } : {}),
+    ...(quantity.minutes !== undefined ? { MINUTES: featureAtom(quantity.minutes, "number") } : {}),
+    ...(quantity.ranged ? { RANGED: featureAtom(true, "boolean") } : {})
+  });
+  EVENT_NODE_CACHE.set(quantity, node); return node;
+}
+function eventHeadsFeature(heads: readonly HpsgEventHead[]): HpsgFeatureNode {
+  let members = featureNode("event-head-list-end");
+  for (let index = heads.length - 1; index >= 0; index--) {
+    const head = heads[index] as HpsgEventComplement;
+    const node = featureNode("event-head-feature", {
+      START: featureAtom(head.start, "number"), END: featureAtom(head.end, "number"),
+      ...(head.relation ? { RELATION: featureAtom(head.relation) } : {}),
+      ...(head.recurring ? { RECURRING: featureAtom(true, "boolean") } : {}),
+      ...(head.unresolved ? { UNRESOLVED: featureAtom(true, "boolean") } : {}),
+      ...(head.nominalRelation ? { NOMINAL_RELATION: featureAtom(head.nominalRelation) } : {}),
+      ...(head.quantity ? { QUANTITY: eventQuantityFeature(head.quantity) } : {}),
+      ...(head.nominal ? { NOMINAL: eventNominalFeature(head.nominal) } : {}),
+      ...(head.timing ? { EVENT: featureAtom(head.timing) } : {}),
+      ...(head.connector ? { CONNECTOR: featureAtom(head.connector) } : {})
+    });
+    members = featureNode("event-head-list-cell", { FIRST: node, REST: members });
+  }
+  return members;
+}
+function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
+  const cached = EVENT_NODE_CACHE.get(selection);
+  if (cached) return cached;
+  const node = featureNode("event-selection-feature", {
+    KIND: featureAtom(selection.kind), SOURCE_START: featureAtom(selection.source.start, "number"),
+    SOURCE_END: featureAtom(selection.source.end, "number"), DAUGHTERS: eventHeadsFeature(selection.daughters),
+    ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {})
+  });
+  EVENT_NODE_CACHE.set(selection, node); return node;
+}
+function eventSyntaxFeature(syntax: HpsgEventSyntax): HpsgFeatureNode {
+  const cached = EVENT_NODE_CACHE.get(syntax);
+  if (cached) return cached;
+  const values: Record<string, HpsgFeatureNode | ReturnType<typeof featureAtom>> = { KIND: featureAtom(syntax.kind) };
+  if (syntax.kind === "nominal") values.NOMINAL = eventNominalFeature(syntax.nominal);
+  if (syntax.kind === "modifier") {
+    values.MODIFIER = featureAtom(syntax.text); values.ARTICLE = featureAtom(syntax.article, "boolean");
+    values.REQUIRES = featureAtom("nominal");
+  }
+  if (syntax.kind === "head") {
+    values.HEADS = eventHeadsFeature(syntax.heads); values.REQUIRES = featureAtom("nominal");
+    if (syntax.coordination) values.COORDINATION = featureAtom(syntax.coordination);
+  }
+  if (syntax.kind === "measure") {
+    values.QUANTITY = eventQuantityFeature(syntax.quantity); values.REQUIRES = featureAtom("event");
+  }
+  if (syntax.kind === "connector" || syntax.kind === "tail") {
+    values.CONNECTOR = featureAtom(syntax.connector); values.COORDINATION = featureAtom(syntax.coordination);
+    values.REQUIRES = featureAtom(syntax.kind === "connector" ? "right-conjunct" : "left-conjunct");
+    if (syntax.kind === "tail") values.DAUGHTER = eventSyntaxFeature(syntax.daughter);
+  }
+  if (syntax.kind === "phrase") values.SELECTION = eventSelectionFeature(syntax.selection);
+  const node = featureNode("event-syntax-feature", values);
+  EVENT_NODE_CACHE.set(syntax, node); return node;
+}
+function eventSelectionsFeature(selections: readonly HpsgEventSelection[]): HpsgFeatureNode {
+  let members = featureNode("event-selection-list-end");
+  for (let index = selections.length - 1; index >= 0; index--)
+    members = featureNode("event-selection-list-cell", {
+      FIRST: eventSelectionFeature(selections[index]), REST: members
+    });
+  return members;
+}
 
 function synsemShapeKey(synsem: HpsgSynsem): string {
   return [
@@ -24,6 +167,7 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.head.schedule ? "T" : "",
     synsem.valence.site ? "S" : "",
     synsem.valence.prn ? "P" : "",
+    synsem.valence.temporal ? "E" : "",
     synsem.valence.instructions?.length ? "I" : "",
     synsem.valence.patientInstruction ? "U" : "",
     synsem.cont.condition ? "C" : "",
@@ -48,6 +192,32 @@ function optionalFeature(present: boolean, type: string): HpsgFeatureNode | unde
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
+  if (synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length) {
+    const cached = ACTION_SYNSEM_CACHE.get(synsem);
+    if (cached) return cached;
+    const base = synsemFeatureStructure({ ...synsem, valence: { ...synsem.valence, instructionActions: undefined,
+      site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
+      cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined } });
+    const valence = base.features.VALENCE as HpsgFeatureNode;
+    const content = base.features.CONT as HpsgFeatureNode;
+    const selected = featureNode("synsem", { ...base.features,
+      VALENCE: synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner ? featureNode("valence", {
+        ...valence.features,
+        ...(synsem.valence.instructionActions?.length
+          ? { ACTIONS: selectedActionValenceFeature(synsem.valence.instructionActions) } : {}),
+        ...(synsem.valence.site?.actionOwner ? { SITE: featureNode("site-feature", {
+          ...(valence.features.SITE as HpsgFeatureNode).features,
+          OWNER: selectedActionFeature(synsem.valence.site.actionOwner)
+        }) } : {})
+      }) : valence,
+      CONT: featureNode("content", { ...content.features,
+        ...(synsem.cont.eventSyntax ? { EVENT_SYNTAX: eventSyntaxFeature(synsem.cont.eventSyntax) } : {}),
+        ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {})
+      })
+    });
+    ACTION_SYNSEM_CACHE.set(synsem, selected);
+    return selected;
+  }
   const cacheKey = synsemShapeKey(synsem);
   const cached = SYNSEM_CACHE.get(cacheKey);
   if (cached) return cached;
@@ -68,6 +238,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   const patientInstruction = optionalFeature(Boolean(synsem.valence.patientInstruction), "patient-instruction-feature");
   if (site) valenceFeatures.SITE = site;
   if (prn) valenceFeatures.PRN = prn;
+  if (synsem.valence.temporal) valenceFeatures.TEMPORAL = featureNode("temporal-valence-feature");
   if (instructions) valenceFeatures.INSTRUCTIONS = instructions;
   if (patientInstruction) valenceFeatures.PATIENT_INSTRUCTION = patientInstruction;
 
@@ -116,6 +287,16 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 }
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
+  if (synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length) {
+    const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
+    if (cached) return cached;
+    const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
+    const issues = validateFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM);
+    if (issues.length) throw new Error(issues.map(issue => issue.path + ": " + issue.message).join("; "));
+    const byType = ACTION_SIGN_CACHE.get(synsem) ?? new Map<HpsgType, HpsgFeatureNode>();
+    byType.set(type, sign); ACTION_SIGN_CACHE.set(synsem, byType);
+    return sign;
+  }
   const cacheKey = `${type}|${synsemShapeKey(synsem)}`;
   const cached = SIGN_CACHE.get(cacheKey);
   if (cached) return cached;
@@ -146,7 +327,9 @@ export function combineSignFeatureStructures(
     byRight.set(right, byType);
   }
   const cacheType = `${motherType}|${headSide ?? "none"}|${synsemOverride ? synsemShapeKey(synsemOverride) : "unify"}`;
-  if (byType.has(cacheType)) return byType.get(cacheType) ?? undefined;
+  const valueBearingOverride = Boolean(synsemOverride && (synsemOverride.valence.instructionActions?.length ||
+    synsemOverride.valence.site?.actionOwner || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length));
+  if (!valueBearingOverride && byType.has(cacheType)) return byType.get(cacheType) ?? undefined;
   const leftSynsem = left.features.SYNSEM;
   const rightSynsem = right.features.SYNSEM;
   if (!leftSynsem || !rightSynsem) {
@@ -178,6 +361,6 @@ export function combineSignFeatureStructures(
     byType.set(cacheType, null);
     return undefined;
   }
-  byType.set(cacheType, mother);
+  if (!valueBearingOverride) byType.set(cacheType, mother);
   return mother;
 }

@@ -1,3 +1,4 @@
+import { selectedActionValenceAt } from "../procedural-context";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
@@ -9,7 +10,7 @@ import {
   ROUTE_TEXT
 } from "../../maps";
 import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
-import { parseAdditionalInstructions } from "../../advice";
+import { selectAdditionalInstructionFromFrames } from "../../advice";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
@@ -17,10 +18,11 @@ import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type Par
 import { normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { isInstructionConditionActivity } from "../../instruction-action-parser";
-import { isFirstAdministrationReference, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
+import { buildTranslationPrimitiveElement } from "../../fhir-translations";
+import { isFirstAdministrationReference, isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
-import { getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, localAdministrationDurationSpan } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationBinding, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, localAdministrationDurationSpan } from "../procedural-context";
 import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
@@ -103,7 +105,7 @@ import {
   rangeFromTokens,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgSign, emptySynsem, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } from "../signature";
 import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
@@ -330,15 +332,21 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (methodTokenBelongsToScopedInstruction(context, first)) return [];
     const following = context.tokens[start + 1];
     const joined = resolveCompoundMedicationMethod(first, following, context.options);
-    const tokens = joined ? tokensAvailable(context, start, 2) : single;
+    // The registered lexical head owns its complete source. A custom multiword
+    // method must not be reconstructed from a route prefix and a stock suffix.
+    const actionHead = actionMatchAt(context.tokens, start, context.options, false, undefined, false, false, context.limit);
+    const completeHead = actionHead?.definition.administrationMethod?.code ? actionHead : undefined;
+    const tokens = completeHead ? tokensAvailable(context, start, completeHead.length)
+      : joined ? tokensAvailable(context, start, 2) : single;
     if (!tokens) return [];
-    const token = joined ? tokens[1] : first;
-    const verb = normalizeTokenLower(token);
-    if (!joined && (looksLikeLocaleMethodAuxiliary(context, start, verb) ||
+    const token = tokens[tokens.length - 1];
+    const verb = completeHead && completeHead.length > 1 && !joined
+      ? tokens.map(normalizeTokenLower).join(" ") : normalizeTokenLower(token);
+    if (!joined && (completeHead?.length ?? 1) === 1 && (looksLikeLocaleMethodAuxiliary(context, start, verb) ||
         looksLikeCoordinatedNoun(context, start, verb))) {
       return [];
     }
-    const methodDefinition = joined ?? resolveMedicationAdministrationMethod(verb, context.options);
+    const methodDefinition = completeHead?.definition ?? joined ?? resolveMedicationAdministrationMethod(verb, context.options);
     if (!methodDefinition || isInstructionConditionActivity(context.tokens, start, methodDefinition, verb)) return [];
     // A complete available product nominal owns its internal method-like word.
     // Punctuation or an already consumed daughter cannot establish that nominal.
@@ -346,6 +354,20 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
     if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
     const headClass = sourceRangeAttachmentClass(context, first.sourceStart, token.sourceEnd);
+    const actionValence = selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
+    const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
+      ? actionValence.frame : undefined;
+    const referenceArgument = selectedAction && !selectedAction.args.some(argument =>
+      argument.quantity || argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount)
+      ? selectedAction.args.find(argument => !argument.relation &&
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+            isMedicationDosageFormConcept(argument.conceptId))) : undefined;
+    const referenceUnit = referenceArgument && isMedicationDosageFormConcept(referenceArgument.conceptId)
+      ? normalizeUnit(referenceArgument.normalized ?? referenceArgument.text, context.options) : undefined;
+    const doseReference = selectedAction && referenceArgument &&
+      (!isMedicationDosageFormConcept(referenceArgument.conceptId) || referenceUnit)
+      ? { frame: selectedAction, argument: referenceArgument, unit: referenceUnit } : undefined;
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;
     const route = routeOverride
@@ -364,12 +386,24 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           method: {
             verb,
             headClass,
+            doseReference,
+            lexicalHeadLength: completeHead && completeHead.length > 1 ? completeHead.length : undefined,
+            text: methodDefinition.display,
+            textElement: methodDefinition.i18n ? buildTranslationPrimitiveElement(methodDefinition.i18n) : undefined,
+            defaultRoute: methodDefinition.administrationMethod?.code === "738991002" ? RouteCode["Topical route"] : undefined,
+            usesSiteRoute: ["785900008", "782155003"].indexOf(methodDefinition.administrationMethod?.code ?? "") >= 0 ? true : undefined,
+            ...(methodDefinition.administrationDurationIntroducers?.length ? {
+              durationValence: {
+                administrationDurationIntroducers: methodDefinition.administrationDurationIntroducers,
+                administrationDurationUnitsByIntroducer: methodDefinition.administrationDurationUnitsByIntroducer
+              }
+            } : {}),
             supportVerb: methodDefinition.supportVerb ? true : undefined,
             coding: cloneMethodCoding(methodDefinition.administrationMethod)
           },
           route: route ? { code: route.code, text: route.text } : undefined
         },
-        valence: {},
+        valence: selectedAction ? { instructionActions: [selectedAction] } : {},
         cont: { clauseKind: "administration" }
       },
       score: 10
@@ -705,6 +739,9 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
         ? resolveMedicationAdministrationMethod(previousVerb, context.options) : undefined;
       const method = methodDefinition && previousVerb
         ? productMethodRealization(previousVerb, productPhrase) : undefined;
+      const support = method ? selectedActionValenceAt(context, previous.sourceStart, previous.sourceEnd) : undefined;
+      const selectedAction = support?.frame.span.start === previous?.sourceStart &&
+        support?.definition?.code === methodDefinition?.code ? support?.frame : undefined;
       signs.push(
         lexicalSign({
           type: "phrase-sign",
@@ -719,7 +756,10 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
               method: method && previousVerb
                 ? {
                   verb: previousVerb,
+                  sourceRange: { start: previous.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
                   headClass: "administration",
+                  productFormKey: productPhrase,
+                  lexicalHeadLength: tokens.length + 1,
                   text: method.text,
                   textElement: method.textElement,
                   coding: cloneMethodCoding(methodDefinition?.administrationMethod)
@@ -729,9 +769,11 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
             // A source-device/product PP is not merely a route hint. Keep
             // its source-backed qualifier in the existing patient direction
             // feature so strict FHIR and human realization cannot erase it.
-            valence: previous && PRODUCT_SOURCE_PREPOSITIONS.has(normalizeTokenLower(previous))
-              ? { patientInstruction: { text: joinTokenText([previous, ...tokens]) } }
-              : {},
+            valence: {
+              ...(selectedAction ? { instructionActions: [selectedAction] } : {}),
+              ...(previous && PRODUCT_SOURCE_PREPOSITIONS.has(normalizeTokenLower(previous))
+                ? { patientInstruction: { text: joinTokenText([previous, ...tokens]) } } : {})
+            },
             cont: { clauseKind: "administration" }
           },
           score: 9 + span + (method ? 14 : 0)
@@ -1254,6 +1296,24 @@ function comparativeDoseAt(
   });
 }
 
+/** Bind an admitted nominal daughter to the exact selected action argument.
+ * Quantitative constructions with their own partition/rate semantics retain
+ * their existing representation instead of being replaced by a scalar. */
+export function selectedDoseArgumentBinding(
+  context: HpsgClauseContext, dose: HpsgDoseFeature | undefined, sourceStart: number, sourceEnd: number
+): HpsgDoseFeature | undefined {
+  if (!dose || dose.actionBinding || dose.attachmentClass === "procedure" ||
+      dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
+  const action = selectedActionValenceAt(context, sourceStart, sourceEnd);
+  const complement = action?.complements.find(candidate =>
+    candidate.attachmentClass === "administration" && candidate.argument.role === AdviceArgumentRole.Amount &&
+    candidate.argument.quantity && candidate.span?.start === sourceStart && candidate.span.end === sourceEnd);
+  if (!action || !complement) return dose;
+  const preparation = selectedPreparationBinding(context, action.frame, getProceduralActionProgram(context));
+  return { ...dose, actionBinding: { frame: action.frame, argument: complement.argument,
+    ...(preparation?.argument === complement.argument ? { administration: preparation.administration } : {}) } };
+}
+
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1307,11 +1367,12 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Preserve that SNOMED-coded meaning rather than demoting it to
       // uncoded free text. Unrecognized shapes remain editable directions:
       // a thin ribbon is NOT an invented one-centimetre ribbon.
-      const coded = source
-        ? parseAdditionalInstructions(phrase, source, {
-            defaultPredicate: "apply", allowFreeTextFallback: false
-          }).find((instruction) => Boolean(instruction.coding?.code))
-        : undefined;
+      const selected = source && selectedActionValenceAt(context, source.start, source.end);
+      const argument = selected?.complements.find(complement =>
+        complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
+      const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
+        ? [{ ...selected.frame, args: [argument], sourceText: phrase, span: source! }] : []);
+      const coded = matched.coding?.code ? { ...matched, attachment: "administration" as const } : undefined;
       return [lexicalSign({
         type: "instruction-sign",
         rule: "hpsg.lex.dose.qualitativePresentation",

@@ -1233,6 +1233,8 @@ export interface InstructionActionSemanticComponent {
 export interface AdviceArgument {
   role: AdviceArgumentRole;
   text: string;
+  /** The selected complete source phrase already contains its governor. */
+  authoredPhrase?: true;
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */
   relation?: AdviceRelation;
@@ -1364,6 +1366,8 @@ export interface SiteCodeSuggestionsResult {
  * carries modifiers such as "below ear" that refine the locative site.
  */
 export interface PrnReasonLookupRequest {
+  /** Phase selected for this indication by its governing PRN constituent. */
+  triggerPhase?: "onset";
   originalText: string;
   text: string;
   normalized: string;
@@ -2322,7 +2326,7 @@ export interface CanonicalSourceSpan extends TextRange {
 
 /** Lexical grammatical role carried from the originating typed sign.
  * Production names remain diagnostic labels, never semantic dispatch keys. */
-export type CanonicalLexicalCategory = "dose" | "method" | "prn" | "connector" | "instruction" | "workflow";
+export type CanonicalLexicalCategory = "dose" | "method" | "route" | "site" | "prn" | "connector" | "instruction" | "workflow";
 
 export interface CanonicalEvidence {
   rule: string;

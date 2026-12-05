@@ -1,3 +1,4 @@
+import { ParserState } from "../src/parser-state";
 import { lexInput } from "../src/lexer/lex";
 import { getDoseQuantityUnit } from "../src/maps";
 import { parseMedicationGuard } from "../src/medication-condition";
@@ -946,16 +947,17 @@ it("represents the original compact 24-hour weight-total case without inventing 
 it.each([
   ["Infuse 25 mL over 60 min", undefined, undefined],
   ["Infuse 25 mL over 60 min daily for 3 days", 3, "d"]
-])("requires actual course-duration evidence when projecting %s", (input, courseDuration, courseUnit) => {
+])("projects selected duration semantics without diagnostic evidence in %s", (input, courseDuration, courseUnit) => {
   const sign = parseClauseSign(input);
   if (!sign) throw new Error("Expected a typed infusion sign");
-  const state = parseClauseState(input);
-  // Model the overlapping timing daughter that projection must distinguish
-  // from a separately owned course duration. Missing optional evidence does
-  // not establish ownership of this elapsed-time artifact.
-  state.duration = 60;
-  state.durationUnit = "min";
-  projectHpsgSignToState(sign, state, state.tokens, {
+  // The typed grammar resolves both duration owners before projection.
+  // A fresh target receives those meanings even without diagnostic evidence;
+  // it does not need a later repair of competing, prepopulated timing values.
+  expect(sign.synsem.head.schedule?.administrationDuration).toBe(60);
+  expect(sign.synsem.head.schedule?.duration).toBe(courseDuration);
+  expect(sign.synsem.head.schedule?.durationUnit).toBe(courseUnit);
+  const state = new ParserState(input, parseClauseState(input).tokens);
+  projectHpsgSignToState({ ...sign, evidence: [] }, state, state.tokens, {
     addDayOfWeekList: () => {},
     addWhen: () => {},
     markToken: () => {},
@@ -9520,7 +9522,9 @@ describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
         expect(administration.amounts![0].quantity).toMatchObject({ value: 1, unit: "FTU" });
         expect(administration.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "6064005" })]));
         expect(administration.target?.text).toBe("both hands");
-        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004" })]));
+        expect(administration.targetCount).toBe(2);
+        expect(administration.doseAllocation).toBe("per-target");
+        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004:272741003=51440002" })]));
       }
       expect(first.asNeeded).not.toBe(true);
       expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
@@ -9534,6 +9538,11 @@ describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
         timeZone: "Asia/Bangkok", limit: 40, eventClock: { MORN: "08:00", EVE: "18:00" }
       });
       expect(due).toHaveLength(14);
+      expect(calculateTotalUnits({ dosage: input,
+        from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", EVE: "18:00" },
+        durationValue: 7, durationUnit: "d"
+      })).toMatchObject({ totalUnits: 28, unit: "FTU" });
       expect(due.every(item => item.administration.amounts?.[0].quantity?.value === 1 &&
         item.administration.amounts?.[0].quantity?.unit === "FTU" && item.condition === "none")).toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });

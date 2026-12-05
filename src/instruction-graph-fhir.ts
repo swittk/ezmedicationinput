@@ -172,6 +172,7 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   add(nested, valueCode("role", argument.role));
   const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
   add(nested, valueString("text", argument.text || undefined));
+  add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
   add(nested, valueString("normalized", argument.normalized));
   add(nested, valueString("conceptId", argument.conceptId));
   add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
@@ -548,7 +549,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
-    quantity:FhirExtension|undefined;
+    quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined;
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
@@ -560,6 +561,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     case "text":
       if(!text)text=entry;
       if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+      break;
+    case "authoredPhrase":
+      if(!authoredPhrase)authoredPhrase=entry;
+      if(entry.valueBoolean!==true||hasFieldMetadata(entry,"valueBoolean"))(sourceExtensions??=[]).push(entry);
       break;
     case "relation":
       if(!relation)relation=entry;
@@ -652,6 +657,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relation:firstRelation(relationCoding?.valueCoding,relation?.valueCode),
     normalized:normalized?.valueString,conceptId:concept?.valueString,
     coding:readCoding(coding?.valueCoding),codings};
+  if(authoredPhrase?.valueBoolean===true)result.authoredPhrase=true;
   if(administrationTargetCount?.valueInteger!==undefined)
     result.administrationTargetCount=administrationTargetCount.valueInteger;
   if(extension.id!==undefined)result.sourceId=extension.id;

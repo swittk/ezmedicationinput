@@ -119,7 +119,7 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
   }
   if (sign.synsem.head.method) {
     traits.add("administration-head");
-    if (sign.synsem.head.method.text) traits.add("method-specialization");
+    if (sign.synsem.head.method.productFormKey) traits.add("method-specialization");
     if (sign.synsem.head.method.headClass === "procedure") traits.add("procedure");
   }
   if (sign.synsem.head.route || sign.synsem.head.dose || sign.synsem.valence.site) traits.add("complement");
@@ -394,6 +394,10 @@ function schemaTraitHeadSide(
 }
 
 export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
+  // Event heads and nominal daughters discharge their valence in dedicated
+  // main-chart phrase rules; generic adjacency cannot execute a partial event.
+  if (left.synsem.cont.eventSyntax && left.synsem.cont.eventSyntax.kind !== "phrase" ||
+      right.synsem.cont.eventSyntax && right.synsem.cont.eventSyntax.kind !== "phrase") return undefined;
   const leftTraits = signTraits(left);
   const rightTraits = signTraits(right);
   let ambiguousHeadedMatch = false;

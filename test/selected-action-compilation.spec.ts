@@ -23,6 +23,17 @@ describe("selected action compilation", () => {
     expect(graph.sourceText).toBe(source);
   });
 
+  it("keeps a selected complete route nominal from donating an embedded action head", () => {
+    const parsed = parseSig("for ophthalmic use");
+    expect(parsed.meta.canonical.clauses[0].route?.code).toBe("54485002");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph?.actions ?? []).toEqual([]);
+    expect(parsed.longText).not.toMatch(/\bUse\./u);
+    expect(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
+      lexicalCategory: "route",
+      spans: [expect.objectContaining({ text: "for ophthalmic use" })]
+    }));
+  });
+
   it("retains the selected shared negation when downstream evidence starts inside its daughter", () => {
     const source = "Do not crush or chew";
     const program = parseInstructionActionProgram(source);

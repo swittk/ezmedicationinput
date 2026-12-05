@@ -1,4 +1,4 @@
-import { isNegatedEventComplement, isNegatedEventListSeparator } from "../src/hpsg/negative-event-constituents";
+import { eventChart, isNegatedEventComplement, isNegatedEventListSeparator } from "./helpers/event-chart";
 import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
@@ -726,6 +726,32 @@ describe("selected advice evidence and supporting occurrences", () => {
         .toHaveLength(1);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+
+  it("binds repeated registered medication references to the same explicit material", () => {
+    const source = "Swallow the capsule whole. Do not chew it. Do not crush it.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["swallow", "chew", "crush"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "medication-capsule" }));
+      for (const action of actions.slice(1)) {
+        expect(action.polarity).toBe(AdvicePolarity.Negate);
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Object, text: "it", i18n: { en: "it", th: "ยานี้" }
+        }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swallow capsule whole. Do not chew it. Do not crush it.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลืนยาแคปซูลทั้งแคปซูล. ห้ามเคี้ยวยานี้. ห้ามบดยานี้.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("selects the first complete shared-material witness when two valid pairs exist", () => {
@@ -2672,7 +2698,11 @@ describe("negated meal compound ownership boundaries", () => {
     const tokens = lexInput(source);
     const last = tokens.findIndex(token => token.original === "meal");
     expect(isNegatedEventComplement(tokens, last)).toBe(true);
-    expect(isNegatedEventComplement(tokens, last, undefined, override, source)).toBe(false);
+    // The caller's Substance daughter remains a negative accompaniment, while
+    // the chart retains its selected role instead of the stock MealState.
+    expect(isNegatedEventComplement(tokens, last, undefined, override, source)).toBe(true);
+    expect(eventChart(tokens, undefined, override, source).best?.synsem.cont.eventSelections?.[0].daughters[0].nominal.argument)
+      .toMatchObject({ role: AdviceArgumentRole.Substance, conceptId: "clinic-light-meal" });
   });
 
   it.each(["light", "meal", "breakfast"])("does not inherit through consumed %s", consumed => {

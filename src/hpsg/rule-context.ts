@@ -1,5 +1,4 @@
-import type { HpsgNegativeEventConstituent } from "./negative-event-constituents";
-import type { HpsgEventConstituent } from "./event-constituents";
+import { selectedActionValenceAt } from "./procedural-context";
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
   doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
@@ -66,7 +65,8 @@ import {
   NEXT_DAY_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   WORKFLOW_NOUNS,
-  WORKFLOW_EVENT_PHASE_VERBS
+  WORKFLOW_EVENT_PHASE_VERBS,
+  WORKFLOW_EVENT_PHASE_CONNECTORS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import { HpsgLexicalRule, HpsgSign } from "./signature";
@@ -87,10 +87,10 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
-    /** Selected complete event constituents indexed by their owned daughter tokens. */
-    eventConstituents?: Map<number, HpsgEventConstituent>;
-    /** Negative event daughters and list separators share one typed scope. */
-    negativeEventConstituents?: Map<number, HpsgNegativeEventConstituent>;
+    /** Lexical inventory gates; neither flag selects a source constituent. */
+    eventLexiconEnabled?: boolean;
+    accompanimentEventLexemes?: boolean;
+    boundedEventLexemes?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
     /** PRN daughters after final conditional-owner admission. */
@@ -195,20 +195,10 @@ export function infusionDurationAt(context: HpsgClauseContext, start: number, al
   return { ...duration, unit: duration.unit };
 }
 
-/** The nearest selected action or clause boundary owns a following complement. */
+/** The selected action valence owns its following temporal complement. */
 export function precedingMedicationInstructionAction(context: HpsgClauseContext, start: number) {
-  // A complete elapsed onset may intervene regardless of its number of surface tokens.
-  for (let index = start - 1; index >= 0; index -= 1) {
-    const candidate = context.tokens[index];
-    if (!candidate) break;
-    const lower = normalizeTokenLower(candidate);
-    // A comma can separate complements of the same action; hard punctuation
-    // and an explicit phase sequence still close that action's ownership.
-    if (lower !== "," && isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
-    const definition = resolveMedicationInstructionAction(lower, context.options);
-    if (definition) return definition;
-  }
-  return undefined;
+  const token = context.tokens[start];
+  return token ? selectedActionValenceAt(context, token.sourceStart)?.definition : undefined;
 }
 
 /** The selected method contributes the exact elapsed daughter it licenses. */
@@ -386,15 +376,29 @@ export function activityConceptAt(
  * Shared with opaque-source admission so a declared event does not lose its owner. */
 export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
-  const activity = activityConceptAt(context, start);
-  let end = start + (activity?.length ?? 0);
+  let activity = activityConceptAt(context, start);
+  let nounStart = start, hasEventPhase = false;
+  // A complete registered activity keeps lexical precedence. Otherwise a
+  // prefixed phase owns the existing registered or declared workflow nominal.
+  if (!activity && quantityTokenAvailable(context, start + 1) &&
+      WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(context.tokens[start])) &&
+      WORKFLOW_EVENT_PHASE_CONNECTORS.has(normalizeTokenLower(context.tokens[start + 1]))) {
+    nounStart = start + 2;
+    if (quantityTokenAvailable(context, nounStart) &&
+        EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[nounStart]))) nounStart++;
+    activity = activityConceptAt(context, nounStart);
+    hasEventPhase = true;
+  }
+  let end = nounStart + (activity?.length ?? 0);
   if (!activity) {
     while (quantityTokenAvailable(context, end) && WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[end]))) end++;
-    if (end === start) return undefined;
+    if (end === nounStart) return undefined;
   }
   const phase = quantityTokenAvailable(context, end) ? context.tokens[end] : undefined;
-  const hasEventPhase = Boolean(phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase)));
-  if (hasEventPhase) end++;
+  if (phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
+    hasEventPhase = true;
+    end++;
+  }
   return { start, activity, hasEventPhase, end };
 }
 

@@ -1,0 +1,149 @@
+import { AdviceRelation, FhirPeriodUnit } from "../types";
+import { licensesAdministrationDuration } from "../instruction-action-terminology";
+import { elapsedDurationInUnit } from "./rule-context";
+import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
+import { synsemFeatureStructure } from "./feature-structure";
+import type {
+  HpsgAdministrationDurationValence, HpsgDurationComplement, HpsgScheduleFeature,
+  HpsgSign, HpsgTemporalValence
+} from "./signature";
+
+interface DurationHeadSelection {
+  valence?: HpsgAdministrationDurationValence;
+  end: number;
+  inherited?: true;
+  completeClause?: true;
+  hasDose: boolean;
+  asNeeded: boolean;
+  interval?: HpsgScheduleFeature["relativeAdministrationInterval"];
+}
+
+function singleComplement(
+  temporal: HpsgTemporalValence, kind: HpsgDurationComplement["kind"]
+): HpsgDurationComplement | undefined {
+  const values = temporal.durations?.filter(value => value.kind === kind);
+  return values?.length === 1 ? values[0] : undefined;
+}
+
+/** Bind the already selected temporal daughter to its local or inherited head.
+ * Quantities stay on the selected schedule; lexical text and provenance rule
+ * names play no part in this construction.
+ */
+export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
+  schedule: T | undefined, temporal: HpsgTemporalValence | undefined, head: DurationHeadSelection
+): T | undefined {
+  if (!schedule || !temporal || !head.valence?.administrationDurationIntroducers?.length ||
+      schedule.administrationDuration !== undefined || schedule.administrationDurationUnit !== undefined)
+    return schedule;
+  const duration = singleComplement(temporal, "duration");
+  // The adjacent recurrence may be the other daughter of this construction.
+  // Its selected temporal fact, rather than this duration-only schedule record,
+  // determines whether FOR closes a course after an independent recurrence.
+  const courseBound = duration?.relation === AdviceRelation.For &&
+    temporal.recurrenceRanges?.some(range => range.end <= duration.sourceRange.start);
+  const ownedDuration = duration && duration.sourceRange.start > head.end &&
+    duration.introducer && schedule.duration !== undefined && schedule.durationUnit &&
+    licensesAdministrationDuration(head.valence, duration.introducer, schedule.durationUnit) && !courseBound;
+  const interval = singleComplement(temporal, "relative-interval");
+  const intervalUnit = head.interval?.unit;
+  const civilDelay = intervalUnit === FhirPeriodUnit.Day || intervalUnit === FhirPeriodUnit.Week ||
+    intervalUnit === FhirPeriodUnit.Month || intervalUnit === FhirPeriodUnit.Year;
+  const doseEnd = temporal.doseRanges?.reduce((end, range) => Math.max(end, range.end), -1) ?? -1;
+  const inheritedInterval = head.inherited && !ownedDuration && interval && !interval.treatmentOrigin &&
+    !civilDelay && schedule.administrationOffsetMinutes !== undefined && doseEnd >= 0 &&
+    interval.sourceRange.start >= Math.max(head.end, doseEnd) && interval.introducer &&
+    licensesAdministrationDuration(head.valence, interval.introducer, intervalUnit);
+  if (!ownedDuration && !inheritedInterval) return schedule;
+
+  const result = { ...schedule };
+  if (inheritedInterval) {
+    result.administrationDuration = schedule.administrationOffsetMinutes;
+    result.administrationDurationUnit = FhirPeriodUnit.Minute;
+    delete result.administrationOffsetMinutes;
+  } else {
+    result.administrationDuration = schedule.duration;
+    result.administrationDurationUnit = schedule.durationUnit;
+    result.administrationDurationComparator = schedule.durationComparator;
+    if ((schedule.durationMaxUnit || duration?.pairedRange) && schedule.durationMax !== undefined) {
+      const upperUnit = schedule.durationMaxUnit ?? schedule.durationUnit!;
+      result.administrationDurationRange = {
+        low: { value: schedule.duration!, unit: schedule.durationUnit! },
+        high: { value: schedule.durationMax, unit: upperUnit }
+      };
+      if (duration?.pairedRange) result.administrationDurationMax =
+        elapsedDurationInUnit(schedule.durationMax, upperUnit, schedule.durationUnit!);
+    } else result.administrationDurationMax = schedule.durationMax;
+    delete result.duration;
+    delete result.durationMax;
+    delete result.durationUnit;
+    delete result.durationMaxUnit;
+    delete result.durationComparator;
+  }
+  if (head.completeClause && (head.hasDose || ownedDuration && duration?.pairedRange) &&
+      !hasRecurringAdministrationSchedule(result) && !head.asNeeded && !temporal.continuingOnset &&
+      result.timingReference !== "previous" && result.count === undefined && result.countMax === undefined)
+    result.count = 1;
+  return result;
+}
+
+/** A selected administration quantity supplies its occurrence duration and
+ * cardinality. NEXT contributes a typed single-day or continuing onset;
+ * projection does not reinterpret rule names to supply these meanings.
+ */
+function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefined {
+  const dose = sign.synsem.head.dose;
+  const schedule = sign.synsem.head.schedule;
+  const temporal = sign.synsem.valence.temporal;
+  const clinical = dose?.attachmentClass !== "procedure" ? dose?.clinicalQuantity : undefined;
+  const dividedCount = clinical?.dividedDoseCount;
+  const clinicalDuration = clinical?.administrationDuration;
+  let result = schedule;
+  const writable = () => result = result === schedule ? { ...schedule } : result!;
+  if (temporal?.singleDayOnset && schedule?.phaseStartReference === "treatment-day-start" &&
+      schedule.count === undefined && schedule.countMax === undefined &&
+      schedule.frequency === undefined && schedule.frequencyMax === undefined &&
+      schedule.period === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
+      !schedule.timingCode && (!schedule.timingReference || schedule.timingReference === "previous") &&
+      !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length &&
+      !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
+      !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
+      schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
+      !schedule.boundsEnd && !sign.synsem.valence.prn) {
+    const target = writable();
+    if (schedule.timingReference === "previous") {
+      target.duration = 1;
+      target.durationUnit = FhirPeriodUnit.Day;
+    } else target.count = dividedCount ??
+      Math.max(1, (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+  }
+  if (clinicalDuration || schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
+    const target = writable();
+    if (clinicalDuration) {
+      target.administrationDuration = clinicalDuration.value;
+      target.administrationDurationUnit = clinicalDuration.unit;
+      target.administrationDurationComparator = clinicalDuration.comparator;
+    }
+    if (dividedCount !== undefined && target.frequency === 1 &&
+        target.period === 1 && target.periodUnit === FhirPeriodUnit.Day) {
+      target.frequency = dividedCount;
+      target.timingCode = undefined;
+    }
+    const selectedRuntime = temporal?.durations?.find(value => value.selectedScope === "administration");
+    const finiteOccurrence = dividedCount !== undefined || !selectedRuntime ||
+      Boolean(dose && dose.attachmentClass !== "procedure") || selectedRuntime.pairedRange;
+    if (finiteOccurrence && !hasRecurringAdministrationSchedule(target, dividedCount === undefined) &&
+        !sign.synsem.valence.prn && (dividedCount !== undefined || !temporal?.continuingOnset) &&
+        (dividedCount !== undefined || target.timingReference !== "previous") &&
+        target.count === undefined && target.countMax === undefined) target.count = dividedCount ?? 1;
+  }
+  return result;
+}
+
+/** The clause construction resolves occurrence and local duration valence before projection. */
+export function selectClauseDurationValence(sign: HpsgSign): HpsgSign {
+  const schedule = composeOccurrenceSchedule(sign);
+  if (schedule === sign.synsem.head.schedule) return sign;
+  const synsem = { ...sign.synsem, head: { ...sign.synsem.head, schedule } };
+  return { ...sign, synsem, fs: { ...sign.fs,
+    features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+}

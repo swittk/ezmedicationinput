@@ -1010,12 +1010,21 @@ function tryNumericSlashToken(
       }
       const adjacent = slashOperandDoseEvidence(amountTokens, surfaces, index + 1, input, locale, options);
       let quantity = adjacent === true ? amountTokens : undefined;
+      // A selected numeric daughter can continue into the existing measured
+      // range before an otherwise ambiguous decimal is admitted as a clock.
+      const numericContinuation = !quantity && amountTokens?.[0]?.kind === LexKind.Number
+        ? continuedSlashDose(amountTokens, 0, surfaces, index + 1, input, locale, options,
+          adjacent === true ? undefined : adjacent) : undefined;
+      if (numericContinuation) {
+        quantity = numericContinuation.tokens;
+        nextIndex = numericContinuation.nextIndex;
+      }
       const rawClock = quantity ? undefined : parseClockToken(token);
       const localized = quantity || rawClock ? undefined : boundedLocaleTokens(token, input, locale);
       const localizedDose = operand === parts.length - 1
         ? localizedSlashDose(localized, start, surfaces, index + 1, input, locale, options) : undefined;
       if (localizedDose) quantity = slashOperandSourceOffsets(localizedDose, start);
-      else if (operand === parts.length - 1) {
+      else if (!quantity && operand === parts.length - 1) {
         const continued = continuedSlashDose(localized, start, surfaces, index + 1, input, locale, options,
           adjacent === true ? undefined : adjacent);
         if (continued) {

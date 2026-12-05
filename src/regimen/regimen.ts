@@ -1,7 +1,7 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
-import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
-import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
+import { bindAdministrationDuration } from "../hpsg/duration-valence";
 import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
@@ -505,7 +505,8 @@ export function scopeSequentialPhaseSemantics(
     for (const member of next) {
       const clause = states[member]?.primaryClause;
       const schedule = clause?.schedule;
-      if (!clause || !schedule?.evidence?.some(item => isNextDayScheduleRule(item.rule))) continue;
+      const temporal = states[member]?.temporalValence;
+      if (!clause || !schedule || !(temporal?.singleDayOnset || temporal?.continuingOnset)) continue;
       if (contextualPredecessor === undefined) {
         const preceding = prior.length === 1 ? schedules[0] : undefined;
         // A sequential next-morning construction closes one explicitly
@@ -547,9 +548,7 @@ export function scopeSequentialPhaseSemantics(
             // selection leaves that date as a floor, not a known completion.
             (!firstSchedule?.boundsStart || hasCalendarSelection(value)) && hasIndependentRecurrence(value, false)));
       }
-      const authoredOffset = schedule.evidence.some(item => !isNextDayScheduleRule(item.rule) &&
-        (item.scheduleFields?.indexOf('treatmentStartOffsetDays') ?? -1) >= 0 &&
-        item.spans.some(span => span.start >= 0 && span.end <= clause.rawText.length));
+      const authoredOffset = temporal.independentPhaseOrigin;
       // A standalone NEXT starts at the next civil day. In a sequence this
       // provisional anchor is replaced by the predecessor's own boundary.
       if (!authoredOffset && schedule.phaseStartReference === "treatment-day-start")
@@ -763,7 +762,7 @@ export function scopeSequentialPhaseSemantics(
 
     for (const index of graph.phases[edge.to].members) {
       const clause = states[index]?.primaryClause;
-      const schedule = clause?.schedule;
+      let schedule = clause?.schedule;
       if (!clause) continue;
 
       const fields: string[] = [];
@@ -808,11 +807,20 @@ export function scopeSequentialPhaseSemantics(
       });
       if (sharedMethod && !clause.method && routeCompatible && (!recipientHasRate || priorHasRate)) {
         clause.method = cloneInheritedValue(sharedMethod, donorStart, recipientStart);
-        applyAdministrationDurationSemantics(states[index], options, true);
+        const recipient = states[index];
+        const durationValence = states[prior[0]]?.administrationDurationValence;
+        const previousSchedule = schedule;
+        schedule = bindAdministrationDuration(schedule, recipient.temporalValence, {
+          valence: durationValence, end: 0, inherited: true, completeClause: true,
+          hasDose: Boolean(clause.dose || clause.clinicalQuantity), asNeeded: Boolean(clause.prn?.enabled),
+          interval: recipient.relativeAdministrationInterval
+        });
+        clause.schedule = schedule;
+        recipient.administrationDurationValence = durationValence;
         // Only an end materialized from this provisional course duration can
         // disappear when the inherited head claims administration run time.
         // Independently authored or subsequently changed bounds stay intact.
-        const derivedEnd = schedule && derivedEnds?.get(schedule);
+        const derivedEnd = previousSchedule && derivedEnds?.get(previousSchedule);
         if (derivedEnd && schedule?.boundsEnd === derivedEnd && schedule.duration === undefined)
           delete schedule.boundsEnd;
         fields.push('method');

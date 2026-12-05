@@ -1,23 +1,19 @@
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
+import { getProceduralActionProgram } from "./hpsg/procedural-context";
 import type { InstructionActionProgram } from "./instruction-action-parser";
-import { quantityCoveredByDose } from "./instruction-graph-ownership";
 import { findMedicationDateListSpans } from "./date-interpretation";
-import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
-import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
+import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
 import type { LexToken } from "./lexer/token-types";
 import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
-  DEFAULT_BODY_SITE_SNOMED,
-  DEFAULT_ROUTE_SYNONYMS,
   ROUTE_TEXT,
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionSourceRange, realizeInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionSourceRange, realizeSelectedInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -39,8 +35,6 @@ import {
   RouteCode,
   TextRange
 } from "./types";
-
-const SNOMED_SYSTEM = "http://snomed.info/sct";
 
 const ROUTE_REFINEMENTS = new Map<RouteCode, ReadonlySet<RouteCode>>([
   [
@@ -400,7 +394,7 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
     // Preserve a complete authored occurrence. Generated or shorter rows need
     // the selected modality and inherited facts realized in their wording.
     const text = realizeSelected
-      ? realizeInstructionAction(warning, "en", graph)
+      ? realizeSelectedInstructionAction(warning, "en", graph)
       : sourceText.charAt(0).toUpperCase() + sourceText.slice(1);
     if (!text.trim()) continue;
     const selected: CanonicalAdditionalInstructionExpr = previous
@@ -413,7 +407,7 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
           spans: [{ ...warning.span, text: warning.sourceText }] }];
       let labels: Record<string, string> | undefined;
       for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
-        const translated = realizeInstructionAction(warning, locale, graph);
+        const translated = realizeSelectedInstructionAction(warning, locale, graph);
         if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
       }
       if (labels) selected.i18n = labels;
@@ -443,27 +437,15 @@ function finalizeClause(
     clause,
     options,
     semanticOwnershipRanges,
-    proceduralProgram
-  );
-  const graph = clause.instructionGraph;
-  if (graph && clause.dose && !graph.primaryOwnership?.dose) {
-    // Record the measured nominal selected by this native preparation/use construction.
-    // Saved graphs retain this existing binding without rediscovering old source.
-    const selected = proceduralProgram.frames.map(frame => ({
-      frame, amount: selectedPreparationAmount({ tokens: state.tokens, options }, frame, proceduralProgram)
-    })).filter(selection => selection.amount && quantityCoveredByDose(selection.amount, clause.dose));
-    const amount = selected.length === 1 ? selected[0].amount : undefined;
-    if (amount) {
-      const { frame } = selected[0];
-      const actionIndex = graph.actions.findIndex(action => action.span.start === frame.span.start &&
-        action.span.end === frame.span.end && action.predicate.lemma === frame.predicate.lemma);
-      const argumentIndex = actionIndex < 0 ? -1 : graph.actions[actionIndex].args.findIndex(argument =>
-        argument.role === amount.role && argument.span?.start === amount.span?.start &&
-        argument.span?.end === amount.span?.end && quantityCoveredByDose(argument, clause.dose));
-      if (argumentIndex >= 0)
-        graph.primaryOwnership = { ...graph.primaryOwnership, dose: { actionIndex, argumentIndex } };
+    { ...proceduralProgram, frames: state.selectedInstructionActions ?? [] },
+    {
+      primaryAdministrationSpan: state.selectedAdministrationHeadRange ??
+        state.selectedInstructionDoseBinding?.frame.span ??
+        (clause.dose && state.temporalValence?.doseRanges?.length === 1
+          ? state.temporalValence.doseRanges[0] : undefined),
+      dose: state.selectedInstructionDoseBinding
     }
-  }
+  );
   promoteGraphDirectivesToAdditionalInstructions(clause);
 }
 
@@ -502,37 +484,6 @@ export function findUnparsedTokenGroups(
   }
   flush();
   return groups;
-}
-
-function seedKnownRouteFromSurface(state: ParserState): void {
-  const phrase = state.input.trim().toLowerCase();
-  const route = DEFAULT_ROUTE_SYNONYMS[phrase];
-  if (!route || state.routeCode !== undefined) {
-    return;
-  }
-  setRoute(state, route.code, route.text);
-  for (const token of state.tokens) {
-    markToken(state, token);
-  }
-}
-
-function seedKnownSiteCoding(state: ParserState): void {
-  if (!state.siteText || state.siteCoding) {
-    return;
-  }
-  const definition = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(state.siteText)];
-  if (!definition?.coding?.code) {
-    return;
-  }
-  state.siteCoding = {
-    system: definition.coding.system ?? SNOMED_SYSTEM,
-    code: definition.coding.code,
-    display: definition.coding.display,
-    i18n: mergeI18nRecords(definition.i18n, definition.coding.i18n)
-  };
-  if (state.siteAdministrationTargetCount === undefined) {
-    state.siteAdministrationTargetCount = definition.administrationTargetCount;
-  }
 }
 
 function parseTypedClauseSign(
@@ -592,9 +543,6 @@ export function parseClauseState(
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
 
-  applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
-  seedKnownRouteFromSurface(state);
-  seedKnownSiteCoding(state);
   const schedule = sign?.synsem.head.schedule;
   finalizeClause(
     state,

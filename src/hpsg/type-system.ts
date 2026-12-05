@@ -297,6 +297,7 @@ export function canonicalFeatureStructure(value: HpsgFeatureValue): CanonicalFea
 
 
 const SIGN_TYPES = [
+  "event-nominal-sign", "event-modifier-sign", "event-head-sign", "event-measure-sign", "event-coordinator-sign",
   "method-sign", "route-sign", "site-sign", "dose-sign", "schedule-sign",
   "prn-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
   "guard-predicate-sign", "guard-operator-sign", "guard-marker-sign",
@@ -332,6 +333,11 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "head-complement-phrase", parents: ["headed-phrase"] },
   { name: "head-adjunct-phrase", parents: ["headed-phrase"] },
   { name: "head-marker-phrase", parents: ["headed-phrase"] },
+  { name: "event-nominal-phrase", parents: ["head-adjunct-phrase"] },
+  { name: "event-head-phrase", parents: ["head-complement-phrase"] },
+  { name: "event-complement-phrase", parents: ["head-complement-phrase"] },
+  { name: "event-coordination-tail", parents: ["head-complement-phrase"] },
+  { name: "event-coordination-phrase", parents: ["coordination-phrase"] },
   { name: "site-relative-clause", parents: ["head-marker-phrase"] },
   { name: "restricted-site-phrase", parents: ["head-adjunct-phrase"] },
   { name: "recurring-course-phrase", parents: ["head-adjunct-phrase"] },
@@ -372,6 +378,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     features: {
       SITE: { valueType: "site-feature" },
       PRN: { valueType: "prn-feature" },
+      TEMPORAL: { valueType: "temporal-valence-feature" },
+      ACTIONS: { valueType: "action-valence-feature" },
       INSTRUCTIONS: { valueType: "instruction-feature" },
       PATIENT_INSTRUCTION: { valueType: "patient-instruction-feature" }
     }
@@ -380,6 +388,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     name: "content",
     parents: ["top"],
     features: {
+      EVENT_SYNTAX: { valueType: "event-syntax-feature" },
+      EVENTS: { valueType: "event-selection-list" },
       CLAUSE_KIND: { valueType: "string" },
       REGIMEN_ADJUSTMENT: { valueType: "string" },
       CONDITION: { valueType: "condition-feature" },
@@ -397,8 +407,75 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "route-feature", parents: ["top"] },
   { name: "dose-feature", parents: ["top"] },
   { name: "schedule-feature", parents: ["top"] },
-  { name: "site-feature", parents: ["top"] },
+  { name: "site-feature", parents: ["top"], features: {
+    OWNER: { valueType: "selected-action-feature" }
+  } },
   { name: "prn-feature", parents: ["top"] },
+  { name: "temporal-valence-feature", parents: ["top"] },
+  { name: "action-valence-feature", parents: ["top"], features: { MEMBERS: { valueType: "action-list", required: true } } },
+  { name: "action-list", parents: ["top"] },
+  { name: "action-list-end", parents: ["action-list"] },
+  { name: "action-list-cell", parents: ["action-list"], features: {
+    FIRST: { valueType: "selected-action-feature", required: true }, REST: { valueType: "action-list", required: true }
+  } },
+  { name: "selected-action-feature", parents: ["top"], features: {
+    PREDICATE: { valueType: "string", required: true }, FORCE: { valueType: "string", required: true },
+    POLARITY: { valueType: "string" }, MODALITY: { valueType: "string" }, RELATION: { valueType: "string" },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    ARGUMENTS: { valueType: "action-argument-list", required: true }
+  } },
+  { name: "action-argument-list", parents: ["top"] },
+  { name: "action-argument-list-end", parents: ["action-argument-list"] },
+  { name: "action-argument-list-cell", parents: ["action-argument-list"], features: {
+    FIRST: { valueType: "action-argument-feature", required: true },
+    REST: { valueType: "action-argument-list", required: true }
+  } },
+  { name: "action-argument-feature", parents: ["top"], features: {
+    ROLE: { valueType: "string", required: true }, RELATION: { valueType: "string" },
+    CONCEPT: { valueType: "string" }, VALUE: { valueType: "string", required: true },
+    QUANTITY: { valueType: "json" }, CODING: { valueType: "json" }
+  } },
+  { name: "event-syntax-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true }, REQUIRES: { valueType: "string" },
+    NOMINAL: { valueType: "event-nominal-feature" }, HEADS: { valueType: "event-head-list" },
+    QUANTITY: { valueType: "event-quantity-feature" }, COORDINATION: { valueType: "string" },
+    MODIFIER: { valueType: "string" }, ARTICLE: { valueType: "boolean" },
+    CONNECTOR: { valueType: "string" }, DAUGHTER: { valueType: "event-syntax-feature" },
+    SELECTION: { valueType: "event-selection-feature" }
+  } },
+  { name: "event-nominal-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
+    END: { valueType: "number", required: true }, EVENT: { valueType: "string" },
+    ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
+  } },
+  { name: "event-quantity-feature", parents: ["top"], features: {
+    VALUE: { valueType: "number", required: true }, UNIT: { valueType: "string", required: true },
+    BOUND: { valueType: "string" }, COMPARATOR: { valueType: "string" },
+    MINUTES: { valueType: "number" }, RANGED: { valueType: "boolean" }
+  } },
+  { name: "event-head-feature", parents: ["top"], features: {
+    START: { valueType: "number", required: true }, END: { valueType: "number", required: true },
+    RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" },
+    RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
+    QUANTITY: { valueType: "event-quantity-feature" },
+    NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" }
+  } },
+  { name: "event-head-list", parents: ["top"] },
+  { name: "event-head-list-end", parents: ["event-head-list"] },
+  { name: "event-head-list-cell", parents: ["event-head-list"], features: {
+    FIRST: { valueType: "event-head-feature", required: true }, REST: { valueType: "event-head-list", required: true }
+  } },
+  { name: "event-selection-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
+    SOURCE_END: { valueType: "number", required: true }, DAUGHTERS: { valueType: "event-head-list", required: true },
+    COORDINATION: { valueType: "string" }
+  } },
+  { name: "event-selection-list", parents: ["top"] },
+  { name: "event-selection-list-end", parents: ["event-selection-list"] },
+  { name: "event-selection-list-cell", parents: ["event-selection-list"], features: {
+    FIRST: { valueType: "event-selection-feature", required: true },
+    REST: { valueType: "event-selection-list", required: true }
+  } },
   { name: "instruction-feature", parents: ["top"] },
   { name: "patient-instruction-feature", parents: ["top"] },
   { name: "condition-feature", parents: ["top"] },

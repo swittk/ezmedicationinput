@@ -1,4 +1,6 @@
 import type { HpsgSigSegment } from "./segmenter";
+import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
+import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
@@ -27,6 +29,7 @@ import {
   FhirPrimitiveElement,
   FhirQuantity,
   MedicationCondition,
+  MedicationInstructionActionDefinition,
   RouteCode,
   PrnReasonLookupRequest,
   SiteCodeLookupRequest,
@@ -39,6 +42,16 @@ import type { HpsgFeatureNode } from "./type-system";
 export type HpsgType =
   | "sign"
   | "word-sign"
+  | "event-nominal-sign"
+  | "event-modifier-sign"
+  | "event-nominal-phrase"
+  | "event-head-sign"
+  | "event-measure-sign"
+  | "event-coordinator-sign"
+  | "event-head-phrase"
+  | "event-complement-phrase"
+  | "event-coordination-phrase"
+  | "event-coordination-tail"
   | "phrase-sign"
   | "headed-phrase"
   | "head-complement-phrase"
@@ -116,8 +129,59 @@ export interface HpsgConstruction {
 }
 
 
+export type HpsgAdministrationDurationValence = Pick<MedicationInstructionActionDefinition,
+  "administrationDurationIntroducers" | "administrationDurationUnitsByIntroducer">;
+
+/** The selected temporal daughter retains grammatical attachment, never a second quantity. */
+export interface HpsgDurationComplement {
+  kind: "duration" | "relative-interval";
+  selectedScope?: "administration";
+  sourceRange: TextRange;
+  introducer?: string;
+  relation?: AdviceRelation;
+  pairedRange?: true;
+  treatmentOrigin?: true;
+}
+
+/** Selected source order for duration valence; these facts are consumed before canonical projection. */
+export interface HpsgTemporalValence {
+  weeklySelectorFrequency?: true;
+  independentFrequency?: true;
+  /** Exact event values selected by lexical or phrase daughters, with their source owner. */
+  eventAnchors?: Array<{
+    event: EventTiming;
+    sourceRange: TextRange;
+    phraseRange?: TextRange;
+    onset?: true;
+    /** Only an ungoverned selected lexical event can inherit a shared relation. */
+    bare?: true;
+    relation?: "before" | "after" | "with";
+    nominalEvent?: EventTiming;
+    nominalEllipsis?: Readonly<Partial<Record<EventTiming, EventTiming>>>;
+  }>;
+  /** Selected civil onset; later clock refinement never reparses its source. */
+  dayOnset?: { event?: EventTiming; sourceRange: TextRange };
+  durations?: HpsgDurationComplement[];
+  doseRanges?: TextRange[];
+  recurrenceRanges?: TextRange[];
+  continuingOnset?: true;
+  singleDayOnset?: true;
+  independentPhaseOrigin?: true;
+}
+
 export interface HpsgMethodFeature {
+  /** Selected lexical default licenses; context and explicit daughters take precedence. */
+  defaultRoute?: RouteCode;
+  usesSiteRoute?: true;
   verb: string;
+  /** The registered product specializes an otherwise generic support head. */
+  productFormKey?: string;
+  /** Token extent of a complete registered compound head, independent of display. */
+  lexicalHeadLength?: number;
+  sourceRange?: TextRange;
+  /** Selected medication nominal explicitly referring to an existing amount. */
+  doseReference?: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; unit?: string };
+  durationValence?: HpsgAdministrationDurationValence;
   /** An unqualified registered support head admits a more specific method. */
   supportVerb?: true;
   headClass?: "administration" | "procedure";
@@ -134,6 +198,8 @@ export interface HpsgRouteFeature {
 }
 
 export interface HpsgAdministrationTargetFeature {
+  /** Route compatibility selected with this anatomical lexical definition. */
+  routeHint?: RouteCode;
   attachmentClass?: "administration" | "procedure";
   text?: string;
   i18n?: Record<string, string>;
@@ -154,6 +220,8 @@ export interface HpsgSiteCoordinationFeature {
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
+  /** A selected recipient belongs to its authored action head. */
+  actionOwner?: AdviceFrame;
   coordination?: HpsgSiteCoordinationFeature;
 }
 
@@ -269,6 +337,16 @@ export interface HpsgScopedAdministrationFeature {
 }
 
 export interface HpsgDoseFeature {
+  /** Explicit clause-context default, retained by canonical projection. */
+  defaulted?: true;
+  defaultedUnit?: string;
+  /** The exact selected action argument supplying this dose, when present. */
+  actionBinding?: {
+    frame: AdviceFrame;
+    argument: AdviceFrame["args"][number];
+    /** Explicitly selected consuming head for a measured preparation. */
+    administration?: AdviceFrame;
+  };
   attachmentClass?: "administration" | "procedure";
   value?: number;
   range?: CanonicalDoseRange;
@@ -377,6 +455,7 @@ export interface HpsgScheduleFeature {
   durationMax?: number;
   durationUnit?: FhirPeriodUnit;
   durationMaxUnit?: FhirPeriodUnit;
+  durationComparator?: CanonicalScheduleExpr["durationComparator"];
   /** Runtime selected by an explicit local method, independent of course bounds. */
   administrationDuration?: number;
   administrationDurationMax?: number;
@@ -424,10 +503,17 @@ export interface HpsgSynsem {
   valence: {
     site?: HpsgSiteFeature;
     prn?: HpsgPrnFeature;
+    temporal?: HpsgTemporalValence;
+    /** Action constituents selected by this sign, distinct from their display/coding rows. */
+    instructionActions?: AdviceFrame[];
     instructions?: HpsgInstructionFeature[];
     patientInstruction?: HpsgPatientInstructionFeature;
   };
   cont: {
+    /** Event valence remains open until the main chart selects a complete phrase. */
+    eventSyntax?: HpsgEventSyntax;
+    /** Complete lexical daughters and their selected relation survive clause composition. */
+    eventSelections?: readonly HpsgEventSelection[];
     /** Source operation on the preceding regimen, resolved before projection. */
     regimenAdjustment?: "replace" | "add" | "replace-target";
     clauseKind?: "administration";
@@ -507,15 +593,65 @@ export function lexicalSign(args: {
   const tokenIndices: number[] = [];
   let start = Infinity;
   let last = -Infinity;
+  const scheduleContribution = args.synsem.head.schedule;
+  const independentRecurrence = scheduleContribution &&
+    !scheduleContribution.dayOfWeek?.length &&
+    hasRecurringSchedule(scheduleContribution, false);
+  const methodSource = args.type === "method-sign" && args.synsem.head.method;
+  const doseSource = args.type === "dose-sign";
+  const needsSource = methodSource || doseSource || independentRecurrence;
+  let sourceStart = Infinity, sourceEnd = -Infinity;
   for (const token of args.tokens) {
     const index = token.index;
     if (!Number.isFinite(index)) continue;
     tokenIndices.push(index);
     if (index < start) start = index;
     if (index > last) last = index;
+    if (needsSource) {
+      if (token.sourceStart < sourceStart) sourceStart = token.sourceStart;
+      if (token.sourceEnd > sourceEnd) sourceEnd = token.sourceEnd;
+    }
   }
   if (!tokenIndices.length) {
-    throw new Error(`Cannot build lexical sign for ${args.rule} without token indices.`);
+    throw new Error("Cannot build lexical sign for " + args.rule + " without token indices.");
+  }
+  if (needsSource) {
+    const sourceRange = { start: sourceStart, end: sourceEnd };
+    if (methodSource) methodSource.sourceRange = sourceRange;
+    // A weekday selector's local default cadence and a clock alone do not
+    // independently bound a course. Selected source order stays grammatical.
+    if (doseSource || independentRecurrence) {
+      args.synsem.valence.temporal = {
+        ...args.synsem.valence.temporal,
+        ...(doseSource ? { doseRanges: [sourceRange] } : {}),
+        ...(independentRecurrence ? { recurrenceRanges: [sourceRange] } : {})
+      };
+    }
+  }
+  // An independently selected instruction row declares its command carrier.
+  // Administration adjunct frames are deliberately excluded from this valence.
+  for (const instruction of args.synsem.valence.instructions ?? []) {
+    if (instruction.attachment !== "independent") continue;
+    for (const frame of instruction.frames ?? []) {
+      const actions = args.synsem.valence.instructionActions;
+      if (!actions) args.synsem.valence.instructionActions = [frame];
+      else if (actions.indexOf(frame) < 0) args.synsem.valence.instructionActions = [...actions, frame];
+    }
+  }
+  if (scheduleContribution?.treatmentStartOffsetDays !== undefined &&
+      !args.synsem.valence.temporal?.singleDayOnset && !args.synsem.valence.temporal?.continuingOnset)
+    args.synsem.valence.temporal = { ...args.synsem.valence.temporal, independentPhaseOrigin: true };
+  // Frequency provenance is a selected grammatical fact. The clause
+  // default never reads diagnostic evidence to count weekday occurrences.
+  const frequencyContribution = scheduleContribution?.frequency !== undefined &&
+    (!args.scheduleFields || args.scheduleFields.indexOf("frequency") >= 0);
+  if (frequencyContribution) {
+    const weekdayContribution = args.scheduleFields
+      ? args.scheduleFields.indexOf("dayOfWeek") >= 0 : scheduleContribution?.dayOfWeek !== undefined;
+    args.synsem.valence.temporal = {
+      ...args.synsem.valence.temporal,
+      ...(weekdayContribution ? { weeklySelectorFrequency: true as const } : { independentFrequency: true as const })
+    };
   }
   const evidence: HpsgEvidence = {
     rule: args.rule,
@@ -526,12 +662,25 @@ export function lexicalSign(args: {
   switch (args.type) {
     case "dose-sign": evidence.lexicalCategory = "dose"; break;
     case "method-sign": evidence.lexicalCategory = "method"; break;
+    case "route-sign": evidence.lexicalCategory = "route"; break;
+    case "site-sign": evidence.lexicalCategory = "site"; break;
     case "prn-sign": evidence.lexicalCategory = "prn"; break;
     case "connector-sign":
       evidence.lexicalCategory = "connector";
       if (args.synsem.cont.coordinationMarker)
         evidence.coordination = args.synsem.cont.coordinationMarker.coordination;
       break;
+  }
+  // The producer has already selected these event values. Bind their lexical
+  // source once so composed clock refinements can select the correct daughter.
+  if (args.synsem.head.schedule?.when?.length && !args.synsem.valence.temporal?.eventAnchors?.length &&
+      args.tokens.length) {
+    const sourceRange = { start: args.tokens[0].sourceStart, end: args.tokens[args.tokens.length - 1].sourceEnd };
+    const temporal = args.synsem.valence.temporal;
+    args.synsem.valence.temporal = { ...temporal,
+      eventAnchors: args.synsem.head.schedule.when.map(event => ({ event, sourceRange,
+        ...(temporal?.dayOnset ? { onset: true as const } : {}) }))
+    };
   }
   // Each lexical schedule sign declares the typed features it contributes.
   // Coordination must NEVER guess those features from the production name.
@@ -636,6 +785,7 @@ export interface ProbeSummary extends Range {
   }>;
   clause: CanonicalSigClause;
   relativeAdministrationInterval?: ParserState["relativeAdministrationInterval"];
+  temporalValence?: ParserState["temporalValence"];
 }
 export interface PlannerMetrics {
   lexicalPasses: number;

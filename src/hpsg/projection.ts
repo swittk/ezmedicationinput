@@ -1,10 +1,11 @@
+import { mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
+export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
-import { NEXT_DAY_SCHEDULE_RULE, NEXT_DAY_ONSET_RULE } from "./lexical-classes";
 import { ParserState, Token } from "../parser-state";
 import {
   EventTiming,
-  FhirPeriodUnit,
   FhirDayOfWeek,
   FhirDosage,
   RouteCode,
@@ -298,35 +299,6 @@ export function cloneSiteRestrictions(
   }));
 }
 
-export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, positionsRepeat = true): boolean {
-  return Boolean(schedule && (
-    schedule.frequency !== undefined ||
-    schedule.frequencyMax !== undefined ||
-    schedule.period !== undefined ||
-    schedule.periodMax !== undefined ||
-    schedule.dayOfWeek?.length ||
-    positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length) ||
-    schedule.dayOfMonth?.length ||
-    schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
-    schedule.weekdayOrdinal !== undefined ||
-    schedule.cycleDayConstraint !== undefined ||
-    schedule.repeatCycle !== undefined
-  ));
-}
-
-/** A single dated clock locates an elapsed administration, including its
- * authored start date; it does not supply a repeat cadence. Independent
- * cadence, course bounds and additional slots retain recurring ownership. */
-export function hasRecurringAdministrationSchedule(
-  schedule: HpsgScheduleFeature | undefined, positionsRepeat = true
-): boolean {
-  const datedPoint = (schedule?.boundsStart?.length === 10 || schedule?.calendarEvents?.length === 1) &&
-    !schedule.openEndedStart && schedule.timeOfDay?.length === 1 &&
-    !schedule.when?.length && !schedule.boundsEnd && schedule.duration === undefined &&
-    schedule.durationMax === undefined && schedule.durationUnit === undefined;
-  return hasRecurringSchedule(schedule, positionsRepeat && !datedPoint);
-}
-
 function appendRange(target: TextRange[], value: TextRange): void {
   if (!target.some((candidate) =>
     candidate.start === value.start && candidate.end === value.end
@@ -374,8 +346,7 @@ function applyClinicalAdjunct(
     schedule.occurrenceCap !== undefined ||
     schedule.frequency !== undefined ||
     schedule.period !== undefined ||
-    schedule.when?.length ||
-    schedule.timeOfDay?.length ||
+    hasEventScheduleAnchor(schedule) ||
     schedule.dayOfWeek?.length ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length
@@ -448,7 +419,10 @@ export function projectHpsgSignToState(
     state.primaryClause.regimenAdjustment = sign.synsem.cont.regimenAdjustment;
   }
   const method = sign.synsem.head.method;
+  state.temporalValence = sign.synsem.valence.temporal;
   if (method && method.headClass !== "procedure") {
+    state.selectedAdministrationHeadRange = method.sourceRange;
+    state.administrationDurationValence = method.durationValence;
     state.methodVerb = method.verb;
     if (method.text !== undefined) {
       state.methodText = method.text;
@@ -555,6 +529,15 @@ export function projectHpsgSignToState(
   const dose = sign.synsem.head.dose;
   const unresolvedDivision = dose && dose.attachmentClass !== "procedure" && dose.divisionCount !== undefined &&
     dose.clinicalQuantity?.dividedDoseCount !== dose.divisionCount ? dose.divisionInstruction : undefined;
+  if (sign.synsem.valence.instructionActions?.length) {
+    const selected = state.selectedInstructionActions ??= [];
+    for (const action of sign.synsem.valence.instructionActions) {
+      if (selected.indexOf(action) >= 0) continue;
+      const sameHead = selected.findIndex(prior => selectedActionOrigin(prior) === selectedActionOrigin(action));
+      if (sameHead >= 0) selected[sameHead] = mergeSelectedActionReadings(selected[sameHead], action)!;
+      else selected.push(action);
+    }
+  }
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
@@ -616,6 +599,7 @@ export function projectHpsgSignToState(
   }
 
   if (dose && dose.attachmentClass !== "procedure") {
+    state.selectedInstructionDoseBinding = dose.actionBinding;
     const clinical = dose.clinicalQuantity;
     if (clinical) {
       state.primaryClause.clinicalQuantity = cloneClinicalQuantity(clinical);
@@ -649,87 +633,16 @@ export function projectHpsgSignToState(
       if (dose.comparator !== undefined) {
         (state.primaryClause.dose ??= {}).comparator = dose.comparator;
       }
+      if (dose.defaulted) {
+        (state.primaryClause.dose ??= {}).defaulted = true;
+        state.primaryClause.dose.defaultedUnit = dose.defaultedUnit;
+      }
     }
   }
 
   const schedule = sign.synsem.head.schedule;
   if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
-  }
-
-  // HPSG composition already distinguishes clock qualifiers from independent events.
-  const positions = schedule?.when;
-
-  const dividedCount = dose?.attachmentClass !== "procedure"
-    ? dose?.clinicalQuantity?.dividedDoseCount : undefined;
-
-  // NEXT day/daypart locates the composed administration positions once.
-  // An independently stated cadence or course keeps its own recurrence; the onset supplies
-  // neither a daily repetition nor an invented event clock.
-  let nextDayCourseDuration = false;
-  if (schedule?.phaseStartReference === "treatment-day-start" &&
-      schedule.count === undefined && schedule.countMax === undefined &&
-      schedule.frequency === undefined && schedule.frequencyMax === undefined &&
-      schedule.period === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-      !schedule.timingCode && (!schedule.timingReference || schedule.timingReference === "previous") &&
-      !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length &&
-      !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
-      !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
-      schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
-      !schedule.boundsEnd && sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
-    // A PRN onset locates eligibility; it does not prescribe one lifetime use.
-    if (!state.asNeeded) {
-      if (schedule.timingReference === "previous") {
-        // The timing anaphor resolves its positions during regimen composition.
-        // NEXT owns one civil day without guessing a lifetime count beforehand.
-        state.duration = 1;
-        state.durationUnit = FhirPeriodUnit.Day;
-        nextDayCourseDuration = true;
-      } else {
-        state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
-      }
-    }
-  }
-
-  const clinicalDuration = dose?.attachmentClass !== "procedure"
-    ? dose?.clinicalQuantity?.administrationDuration
-    : undefined;
-  if (clinicalDuration || state.primaryClause.schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
-    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
-    if (clinicalDuration) {
-      target.administrationDuration = clinicalDuration.value;
-      target.administrationDurationUnit = clinicalDuration.unit;
-      target.administrationDurationComparator = clinicalDuration.comparator;
-      // Duration qualifies each infusion. It is never regimen boundsDuration;
-      // an occurrence count is only appropriate without a recurrence. Explicit
-      // divisions retain their finite cardinality; otherwise this is one infusion.
-      // Keep a separately owned course duration (for example, daily for three
-      // days). Only the overlapping timing artifact without typed schedule-field
-      // ownership belongs to the clinical quantity's elapsed-time daughter.
-      const hasCourseDurationEvidence = sign.evidence.some(item =>
-        item.scheduleFields?.some(field =>
-          field === "duration" || field === "durationMax" || field === "durationUnit"
-        )
-      );
-      if (!hasCourseDurationEvidence && !nextDayCourseDuration) {
-        delete target.duration;
-        delete target.durationMax;
-        delete target.durationMaxUnit;
-        delete target.durationUnit;
-      }
-    }
-    // The explicit daily schedule owns the total's divisions. The rate's
-    // elapsed duration never supplies a recurring period.
-    if (dividedCount !== undefined && target.frequency === 1 &&
-        target.period === 1 && target.periodUnit === "d") {
-      target.frequency = dividedCount;
-      target.timingCode = undefined;
-    }
-    if (!hasRecurringAdministrationSchedule(target, dividedCount === undefined) &&
-        !sign.synsem.valence.prn && !state.asNeeded &&
-        (dividedCount !== undefined || !sign.evidence.some(item => item.rule === NEXT_DAY_ONSET_RULE)) &&
-        (dividedCount !== undefined || target.timingReference !== "previous") &&
-        target.count === undefined && target.countMax === undefined) target.count = dividedCount ?? 1;
   }
 
   const rejectedClinicalRanges = sign.synsem.cont.clinicalAdjunct

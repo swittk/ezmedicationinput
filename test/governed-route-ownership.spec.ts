@@ -4,6 +4,8 @@ import {
   formatSig, importCanonicalCourse, nextDueDoses, parseSig, RouteCode
 } from "../src";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseClauseSign } from "../src/parser";
+import type { ParseOptions } from "../src/types";
 
 const sources = [
   ["Wash hands, pull lower eyelid down, instill one drop in right eye, close eye.", "54485002"],
@@ -96,7 +98,7 @@ describe("governed route source ownership", () => {
     const parsed = parseSig(source, options);
     const start = source.indexOf(row.route);
     expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route"))
-      .toEqual([{ rule: "hpsg.lex.route", spans: [{ start, end: start + row.route.length, text: row.route }] }]);
+      .toEqual([{ rule: "hpsg.lex.route", lexicalCategory: "route", spans: [{ start, end: start + row.route.length, text: row.route }] }]);
     const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC" };
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
@@ -173,5 +175,48 @@ describe("governed route source ownership", () => {
     expect(parsed.fhir[0]?.route).toBeUndefined();
     expect(parsed.longText).toMatch(/catheter/i);
     expect(parseInstructionActionProgram(source).frames[0]?.sourceText).toBe(source);
+  });
+});
+
+
+describe("standalone routes share the selected lexical owner", () => {
+  const fixtures: Array<{ source: string; route: RouteCode; options?: ParseOptions }> = [
+    { source: "P.O.", route: RouteCode["Oral route"] },
+    { source: "by mouth", route: RouteCode["Oral route"] },
+    { source: "intravenous route", route: RouteCode["Intravenous route"] },
+    { source: "ophthalmic route", route: RouteCode["Ophthalmic route"] },
+    { source: "ใต้ลิ้น", route: RouteCode["Sublingual route"] },
+    { source: "ทางทวารหนัก", route: RouteCode["Per rectum"] },
+    { source: "via peripheral line", route: RouteCode["Intravenous route"],
+      options: { routeMap: { "peripheral line": RouteCode["Intravenous route"] } } },
+    { source: "VIA PERIPHERAL LINE", route: RouteCode["Intravenous route"],
+      options: { routeMap: { "peripheral line": RouteCode["Intravenous route"] } } }
+  ];
+
+  it.each(fixtures)("selects the complete route before projection: $source", ({ source, route, options }) => {
+    const sign = parseClauseSign(source, options);
+    expect(sign?.synsem.head.route?.code).toBe(route);
+    expect(sign?.synsem.head.dose).toBeUndefined();
+    expect(sign?.synsem.head.schedule).toBeUndefined();
+    expect(sign?.evidence).toContainEqual(expect.objectContaining({ rule: "hpsg.lex.route" }));
+    expect(sign?.tokens[0].sourceStart).toBe(0);
+    expect(sign?.tokens.at(-1)?.sourceEnd).toBe(source.length);
+
+    const parsed = parseSig(source, options), native = parsed.meta.canonical.course!;
+    expect(parsed.meta.canonical.clauses[0].leftovers).toEqual([]);
+    for (const input of [native, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: route }));
+      expect(member.amounts ?? []).toEqual([]);
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      for (const locale of ["en", "th"] as const) {
+        const formatOptions = { locale, realizationMode: "normalized" as const };
+        expect(formatSig(input, "long", formatOptions)).toBe(formatSig(native, "long", formatOptions));
+      }
+    }
   });
 });

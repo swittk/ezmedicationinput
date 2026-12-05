@@ -5,7 +5,7 @@ import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
+import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   formBodySiteRestriction,
@@ -767,6 +767,8 @@ function argumentFromParts(
   if (coordinated) return coordinated;
   const adviceNominal = resolveAdviceNominalArgument(canonical, text);
   if (adviceNominal) return adviceNominal;
+  const style = resolveAdviceActionStyleArgument(canonical, text);
+  if (style) return style;
   if (preferredRole === AdviceArgumentRole.Result) {
     const result = knownResolutionResult(text, options);
     if (result) return result;
@@ -2266,7 +2268,7 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (tailStart < segmentEnd) {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
-      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options) : undefined;
+      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
     if (times) for (const time of times) pushArgument(args, time);
     else if (relation === AdviceRelation.Until) {
       const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
@@ -4000,38 +4002,37 @@ function actionCandidateBelongsToCurrentFrame(
   // a fresh "drink 10 mL" remains an independent action.
   if (nominal?.role === AdviceArgumentRole.Substance && !startsAmount &&
       (ACTION_COORDINATION_CONNECTORS.has(previous) || /^[,]$/u.test(previous))) {
-    let previousNominal: AdviceArgumentRole | undefined;
-    let relationOwnsComplement = current.semanticClass === "avoidance";
-    for (let cursor = index - 2; cursor >= Math.max(0, index - 7); cursor -= 1) {
-      const before = key(parts[cursor]);
-      if (/^[;.!?]$/u.test(before)) break;
-      const relation = resolveActionRelationSurface(before);
-      // A preparation's selected medium is complete before a coordinated
-      // administration head. Temporal/avoidance nominals still own their list.
+    let nominalStart = current.semanticClass === "avoidance" ? argumentStart : undefined;
+    for (let cursor = argumentStart; cursor < index; cursor++) {
+      const surface = key(parts[cursor]);
+      if (/^[;.!?]$/u.test(surface) || ACTION_SEQUENCE_MARKERS.has(surface)) {
+        nominalStart = undefined; break;
+      }
+      const relation = resolveActionRelationSurface(surface);
       const preparationMedium = current.semanticClass === "prepare" &&
-        (relationHasSemanticClass(relation, "locative") ||
-          relationHasSemanticClass(relation, "accompaniment"));
-      if (relation && !preparationMedium && (
-        relationHasGrammarFeature(relation, "timeComplement") ||
-        relationHasGrammarFeature(relation, "activityFallback") ||
-        relationHasGrammarFeature(relation, "accompanimentComplement")
-      )) relationOwnsComplement = true;
-      if (!previousNominal) {
-        const priorConcept = resolveMedicationInstructionConcept(before, options);
-        if (priorConcept?.role === AdviceArgumentRole.Substance) {
-          previousNominal = priorConcept.role;
-        }
+        (relationHasSemanticClass(relation, "locative") || relationHasSemanticClass(relation, "accompaniment"));
+      if (relation && !preparationMedium && (relationHasGrammarFeature(relation, "timeComplement") ||
+          relationHasGrammarFeature(relation, "activityFallback") ||
+          relationHasGrammarFeature(relation, "accompanimentComplement"))) nominalStart = cursor + 1;
+    }
+    // A complete lexical object daughter proves the independent action sense.
+    // Multiword registered nominals participate exactly like one-token nouns.
+    let followingObject = candidateDefinition?.acceptsAmount
+      ? resolveCompoundAdviceNominalAt(parts, index + 1)?.argument : undefined;
+    if (!followingObject && candidateDefinition?.acceptsAmount) {
+      const limit = medicationInstructionConceptSpanLimit(next, options);
+      for (let end = Math.min(parts.length, index + 1 + limit); end > index + 1; end--) {
+        followingObject = internalArgument(canonicalTokenRange(parts, index + 1, end),
+          sourceFor(parts, index + 1, end, input), options);
+        if (followingObject) break;
       }
     }
-    // A candidate selecting its own registered object is an action, not the
-    // bare noun member licensed above (e.g. a drink versus drink alcohol).
-    const followingObject = candidateDefinition?.acceptsAmount
-      ? resolveMedicationInstructionConcept(next, options) : undefined;
     const hasObject = followingObject && [
       AdviceArgumentRole.Object, AdviceArgumentRole.Substance, AdviceArgumentRole.Material,
       AdviceArgumentRole.Theme, AdviceArgumentRole.Site, AdviceArgumentRole.Container
     ].indexOf(followingObject.role) >= 0;
-    if (relationOwnsComplement && previousNominal === nominal.role && !hasObject) return true;
+    if (!hasObject && nominalStart !== undefined && coordinatedTypedArgumentFromParts(
+        parts, nominalStart, index + 1, input, options)?.role === nominal.role) return true;
   }
 
   for (const license of current.continuationLicenses ?? []) {
@@ -4155,11 +4156,24 @@ function actionTailStartsPhrase(parts: Lexeme[], index: number, phrases: Readonl
   return false;
 }
 
-function actionHasLocalRelationBefore(parts: Lexeme[], actionStart: number, index: number): boolean {
-  for (let cursor = actionStart + 1; cursor < index; cursor += 1) {
-    if (Boolean(actionArgumentRelation(key(parts[cursor])))) return true;
+function actionHasLocalRelationBefore(
+  parts: Lexeme[], actionStart: number, index: number, options?: ParseOptions
+): boolean {
+  return relationIndex(parts, actionStart + 1, index, options) >= 0;
+}
+
+/** The lexical relation owner excludes relations internal to quantities and
+ * nominal daughters. Boundary construction consumes those selected heads. */
+function localRelationDaughters(
+  parts: Lexeme[], start: number, end: number, options?: ParseOptions
+): Array<{ index: number; relation: AdviceRelation }> {
+  const daughters: Array<{ index: number; relation: AdviceRelation }> = [];
+  for (let cursor = relationIndex(parts, start, end, options); cursor >= 0;
+      cursor = relationIndex(parts, cursor + 1, end, options)) {
+    const relation = actionArgumentRelation(key(parts[cursor]));
+    if (relation) daughters.push({ index: cursor, relation });
   }
-  return false;
+  return daughters;
 }
 
 function actionHasResolvedSiteBefore(
@@ -4424,13 +4438,14 @@ function actionTailIsRegimenModifier(
     if (event) temporalEnd = index + 1 + event.length;
   }
   if (definition?.argumentParser === "object-time") return false;
-  if (!actionHasLocalRelationBefore(parts, actionStart, index)) return true;
+  const relations = localRelationDaughters(parts, actionStart + 1, index, options);
+  if (!relations.length) return true;
   // A completed typed WITH-material constituent cannot consume a following
   // regimen cadence. This is the same argument unifier used to build the
   // action; a mere preceding preposition without a typed complement does
   // not license this boundary.
-  for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
-    const relation = actionArgumentRelation(key(parts[cursor]));
+  for (let selected = relations.length - 1; selected >= 0; selected--) {
+    const { index: cursor, relation } = relations[selected];
     // A selected Time nominal owns its complete registered phrase, including
     // a head such as "each" that can independently start a regimen cadence.
     // Check the nearest relation before releasing an earlier material daughter.
@@ -4642,7 +4657,7 @@ function elapsedAfterCadence(
 ): (SelectedElapsedArguments & { cadence: InterleavedCadence; end: number }) | undefined {
   const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
   if (cadenceEnd === undefined || !DURATION_LEAD_TOKENS.has(key(parts[cadenceEnd])) ||
-      actionHasLocalRelationBefore(parts, actionStart, index)) return undefined;
+      actionHasLocalRelationBefore(parts, actionStart, index, options)) return undefined;
   const match = shortProcedureDurationAt(parts, cadenceEnd, input, offset);
   if (!match) return undefined;
   // A following relation can complete a different temporal nominal, such
@@ -5038,7 +5053,7 @@ export function parseInstructionActionProgram(
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
       if (admitsInterleavedElapsed && !interleaved && authoredBoundStart === undefined &&
-          DURATION_LEAD_TOKENS.has(currentKey) && !actionHasLocalRelationBefore(parts, actionStart, index)) {
+          DURATION_LEAD_TOKENS.has(currentKey) && !actionHasLocalRelationBefore(parts, actionStart, index, options)) {
         const match = shortProcedureDurationAt(parts, index, sourceText, baseOffset);
         const cadenceStart = match && (key(parts[match.end]) === "," ? match.end + 1 : match.end);
         const cadenceEnd = cadenceStart === undefined ? undefined : cadenceNominalEnd({ tokens: parts, options }, cadenceStart);
@@ -5070,7 +5085,7 @@ export function parseInstructionActionProgram(
       if (governedActivity && index > start &&
           MEAL_RELATION_BY_TOKEN.has(key(parts[start - 1])) &&
           relatedEventTimingExpression([currentKey], "with") &&
-          !actionHasLocalRelationBefore(parts, start, index)) {
+          !actionHasLocalRelationBefore(parts, start, index, options)) {
         end = index + 1;
         break;
       }

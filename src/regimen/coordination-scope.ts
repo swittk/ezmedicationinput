@@ -1,3 +1,4 @@
+import { hasEventScheduleAnchor } from "../hpsg/schedule-recurrence";
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
@@ -17,7 +18,6 @@ import { ParserState } from '../parser-state';
 import { hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
-import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
 import { cloneExtensions, cloneI18nRecord, clonePrimitiveElement } from '../fhir-translations';
@@ -51,80 +51,54 @@ import type { BoundaryPlan, BoundaryRelation, CoordinationScopeFacts } from '../
  * the left offset or BEFORE relation.
  */
 function inheritEllipticEventAnchor(
-  donor: CanonicalScheduleExpr | undefined,
-  recipient: CanonicalScheduleExpr | undefined,
-  donorTokens: ParserState["tokens"],
-  recipientTokens: ParserState["tokens"]
+  donorState: ParserState,
+  recipientState: ParserState
 ): ScheduleSemanticField[] {
+  const donor = donorState.primaryClause.schedule;
+  const recipient = recipientState.primaryClause.schedule;
   if (!donor || !recipient || donor.when?.length !== 1 || recipient.when?.length !== 1) {
     return [];
   }
-  // Direct eventTiming is the open-class noun daughter; eventPhrase, relative
-  // offset, and event preposition signs are explicitly bound and never inherit.
-  const directlyNamedEventRules = new Set([
-    'hpsg.lex.schedule.eventTiming',
-    'hpsg.lex.schedule.eventPhrase.fixed'
-  ]);
-  const bareEvent = recipient.evidence?.some(item =>
-    directlyNamedEventRules.has(item.rule) &&
-    item.scheduleFields?.indexOf('when') !== -1
-  ) && !recipient.evidence?.some(item =>
-    !directlyNamedEventRules.has(item.rule) &&
-    item.scheduleFields?.indexOf('when') !== -1
-  );
-  if (!bareEvent) return [];
-  const left = donor.when[0];
-  const bare = recipient.when[0];
-  for (const [relation, eventMap] of MEAL_TIMING_BY_RELATION) {
-    if (relation === 'with') continue;
-    let donorBase: typeof bare | undefined;
-    for (const [sourceEvent, targetEvent] of eventMap) {
-      if (targetEvent === left) {
-        donorBase = sourceEvent;
-        break;
-      }
-    }
-    if (donorBase === undefined) continue;
-    let mapped = eventMap.get(bare);
-    if (!mapped) {
-      // The right daughter may be a bare daypart in an omitted shared
-      // nominal head, e.g. Thai meal-[morning OR evening]. Reuse the exact
-      // open-class EVENT EXPRESSION lexicon already used by HPSG, not a
-      // language/surface-specific evening-to-dinner conversion.
-      const donorWords = donorTokens.map(token => token.canonical ?? token.lower);
-      for (let index = 0; index < donorWords.length; index += 1) {
-        const governingEvent = resolveEventTimingExpression(donorWords, index);
-        if (!governingEvent || governingEvent.length < 2 ||
-            governingEvent.timing !== donorBase) continue;
-        const sharedHead = donorWords.slice(index, index + governingEvent.length - 1);
-        for (const token of recipientTokens) {
-          const word = token.canonical ?? token.lower;
-          if (EVENT_TIMING_TOKENS[word] !== bare) continue;
-          const composite = resolveEventTimingExpression([...sharedHead, word]);
-          if (composite?.length !== sharedHead.length + 1) continue;
-          const candidate = eventMap.get(composite.timing);
-          if (!candidate) continue;
-          mapped = candidate;
-          break;
-        }
-        if (mapped) break;
-      }
-    }
-    if (!mapped || mapped === bare) continue;
-    recipient.when = [mapped];
-    const inherited: ScheduleSemanticField[] = ['when'];
-    if (recipient.offset === undefined &&
-        recipient.offsetMin === undefined && recipient.offsetMax === undefined) {
-      for (const field of ['offset', 'offsetMin', 'offsetMax'] as const) {
-        const value = donor[field];
-        if (value === undefined) continue;
-        recipient[field] = value;
-        inherited.push(field);
-      }
-    }
-    return inherited;
+  const left = donor.when[0], bare = recipient.when[0];
+  const recipientAnchors = recipientState.temporalValence?.eventAnchors;
+  const matchingRecipients = recipientAnchors?.filter(anchor => anchor.event === bare);
+  // The lexical producer licenses omission. An already governed event retains
+  // its own relation even when another selected daughter has the same value.
+  if (!matchingRecipients?.length || matchingRecipients.some(anchor => !anchor.bare)) return [];
+  const donorAnchor = donorState.temporalValence?.eventAnchors?.find(anchor =>
+    anchor.event === left && (anchor.relation === "before" || anchor.relation === "after"));
+  if (!donorAnchor?.relation) return [];
+  const eventMap = MEAL_TIMING_BY_RELATION.get(donorAnchor.relation);
+  if (!eventMap) return [];
+  const recipientAnchor = matchingRecipients[0];
+  let nominal = recipientAnchor.nominalEvent ?? bare;
+  let mapped = eventMap.get(nominal);
+  if (!mapped) {
+    // The selected registered nominal carries its own shared-head paradigm.
+    // A bare daypart never acquires a meal merely from a neighbouring time.
+    const inheritedNominal = donorAnchor.nominalEllipsis?.[nominal];
+    if (!inheritedNominal) return [];
+    nominal = inheritedNominal;
+    mapped = eventMap.get(nominal);
   }
-  return [];
+  if (!mapped || mapped === bare) return [];
+  recipient.when = [mapped];
+  recipientState.temporalValence = { ...recipientState.temporalValence,
+    eventAnchors: recipientAnchors!.map(anchor => anchor.event !== bare ? anchor : {
+      ...anchor, event: mapped!, nominalEvent: nominal, relation: donorAnchor.relation,
+      nominalEllipsis: donorAnchor.nominalEllipsis, bare: undefined
+    })
+  };
+  const inherited: ScheduleSemanticField[] = ['when'];
+  if (recipient.offset === undefined && recipient.offsetMin === undefined && recipient.offsetMax === undefined) {
+    for (const field of ['offset', 'offsetMin', 'offsetMax'] as const) {
+      const value = donor[field];
+      if (value === undefined) continue;
+      recipient[field] = value;
+      inherited.push(field);
+    }
+  }
+  return inherited;
 }
 
 export interface CoordinatedClauseState {
@@ -154,9 +128,7 @@ function hasCadence(schedule: CanonicalScheduleExpr | undefined): boolean {
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
-    schedule.when?.length ||
-    schedule.eventAlternatives?.length ||
-    schedule.timeOfDay?.length
+    hasEventScheduleAnchor(schedule)
   ));
 }
 
@@ -1492,8 +1464,13 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.siteLookups = cloneStructuredValue(state.siteLookups);
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
   selected.methodVerb = state.methodVerb;
+  selected.selectedInstructionActions = state.selectedInstructionActions?.slice();
+  selected.selectedAdministrationHeadRange = state.selectedAdministrationHeadRange;
+  selected.selectedInstructionDoseBinding = state.selectedInstructionDoseBinding;
   selected.productFormKey = state.productFormKey;
   selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
+  selected.temporalValence = state.temporalValence;
+  selected.administrationDurationValence = state.administrationDurationValence;
   selected.warnings = [...state.warnings];
   return selected;
 }
@@ -2287,7 +2264,7 @@ export function applyCoordinatedCadenceScopes(
         // A fronted predicate is independently scoped over the selected mother above.
         const scopedEventFields = eventEllipsis && !additive
           ? inheritEllipticEventAnchor(
-              donor.schedule, recipient.schedule, left.state.tokens, right.state.tokens
+              left.state, right.state
             )
           : [];
         const repeatedSchedule = recipient.schedule;

@@ -1,3 +1,4 @@
+import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
 import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
@@ -85,6 +86,7 @@ import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass } f
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
+  hasSymptomOnsetPrnAt,
   tokenBelongsToContextualPrnReasonLead
 } from "./prn-rules";
 
@@ -577,6 +579,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (predicate) return [predicate];
     if (
       tokenBelongsToContextualPrnReasonLead(context, start) ||
+      hasSymptomOnsetPrnAt(context, start) ||
       anchorTargetsTypedNonSiteConcept(context, start)
     ) {
       return signs;
@@ -623,7 +626,10 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                   : resolvedCandidate?.definition?.i18n,
                 source: "abbreviation",
                 coding: resolvedCandidate?.coding,
-                administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount,
+                routeHint: routeHintForSite(resolvedCandidate, context.options?.siteCodeMap) ?? siteCandidate.route,
+                administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount ??
+                  getBodySiteAdministrationTargetCount({ text: resolvedCandidate?.displayText ?? abbreviationText,
+                    coding: resolvedCandidate?.coding?.code ? { ...resolvedCandidate.coding, code: resolvedCandidate.coding.code } : undefined }),
                 range: rangeFromTokens(abbreviationTokens)
               }
             },
@@ -891,6 +897,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                 : inherited?.i18n ?? resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
               source: "text",
               coding: inherited?.coding ?? resolved?.coding,
+              routeHint,
               spatialRelation: resolved?.spatialRelation,
               lookupRequest: {
                 nominalModifiers: resolved?.nominalModifiers,
@@ -904,7 +911,13 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                 range,
                 spatialRelation: resolved?.spatialRelation
               },
-              administrationTargetCount: resolved?.definition?.administrationTargetCount,
+              administrationTargetCount: inherited?.administrationTargetCount ??
+                resolved?.definition?.administrationTargetCount ??
+                (inherited || resolved?.definition || resolved?.coding
+                  ? getBodySiteAdministrationTargetCount({ text: displayText, coding: inherited?.coding?.code
+                    ? { ...inherited.coding, code: inherited.coding.code } : resolved?.coding?.code
+                      ? { ...resolved.coding, code: resolved.coding.code } : undefined })
+                  : undefined),
               range
             }
           },
@@ -985,6 +998,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
             valence: { site: {
               text: definition.text, i18n: definition.i18n, coding: definition.coding,
+              routeHint: definition.routeHint, administrationTargetCount: definition.administrationTargetCount ??
+                getBodySiteAdministrationTargetCount(definition),
               source: "text", range,
               lookupRequest: {
                 originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
@@ -1100,6 +1115,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                   : resolved.siteI18n ?? resolved.definition?.i18n,
                 source: "text",
                 coding: resolved.coding,
+                routeHint,
                 spatialRelation: resolved.spatialRelation,
                 lookupRequest: {
                   nominalModifiers: resolved.nominalModifiers,
@@ -1113,7 +1129,9 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                   range: trimmedRange ?? rawRange,
                   spatialRelation: resolved.spatialRelation
                 },
-                administrationTargetCount: resolved.definition?.administrationTargetCount,
+                administrationTargetCount: resolved.definition?.administrationTargetCount ??
+                  getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code
+                    ? { ...resolved.coding, code: resolved.coding.code } : undefined }),
                 range: trimmedRange ?? rawRange
               }
             },

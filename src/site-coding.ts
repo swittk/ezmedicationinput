@@ -12,7 +12,7 @@ import {
 import { objectEntries } from "./utils/object";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
-import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
+import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -308,6 +308,13 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;
+  } else if (internal.siteAdministrationTargetCount === undefined) {
+    // Bind an omitted count from the selected provider definition once. Native
+    // compilation and emission consume this fact alongside the selected site;
+    // an explicit source or provider count remains authoritative.
+    internal.siteAdministrationTargetCount = getBodySiteAdministrationTargetCount({
+      text: internal.siteText, coding: internal.siteCoding?.code ? { ...internal.siteCoding, code: internal.siteCoding.code } : undefined
+    });
   }
   if (definition.spatialRelation) {
     internal.siteSpatialRelation = definition.spatialRelation;

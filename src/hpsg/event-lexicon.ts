@@ -5,13 +5,25 @@ import { resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type E
 import { quantityTokenAvailable, type QuantityLexicalContext } from "./quantity-lexicon";
 import { clinicalDurationAt } from "./rule-context";
 import { FREQUENCY_NUMBER_WORDS, mapIntervalUnit } from "./timing-lexicon";
-import { MEAL_TIMING_BY_RELATION, MEAL_RELATION_BY_TOKEN, SLEEP_EVENT_ALIASES, WAKE_EVENT_ALIASES,
+import { DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, MEAL_RELATION_BY_TOKEN, SLEEP_EVENT_ALIASES, WAKE_EVENT_ALIASES,
   normalizeTokenLower, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
   EVENT_OFFSET_FRACTIONS, EVENT_OFFSET_ARTICLES, DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS,
   doseComparatorNumberAt, doseComparatorPrefixAt, RANGE_HEAD_CONNECTORS } from "./lexical-classes";
 
 /** Bounded lexical event/measure daughters. Scope and coordination are selected
  * by event constructions; this module does not choose an administration owner. */
+
+const BASE_MEAL_EVENTS = new Set<EventTiming>([EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner]);
+const MEAL_ANCHOR_BY_DAYPART = new Map<EventTiming, EventTiming>();
+for (const [daypart, members] of DOSE_TARGET_EVENT_MEMBERS) {
+  const meal = members.find(member => BASE_MEAL_EVENTS.has(member));
+  if (!meal) continue;
+  for (const member of members)
+    if (member === daypart || member.startsWith(daypart + ".")) MEAL_ANCHOR_BY_DAYPART.set(member, meal);
+}
+export function mealAnchorForDaypart(timing: EventTiming): EventTiming | undefined {
+  return MEAL_ANCHOR_BY_DAYPART.get(timing);
+}
 
 export function mealTimingForRelation(
   relation: "before" | "after" | "with",

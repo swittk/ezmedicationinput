@@ -1,3 +1,4 @@
+import { hasEventScheduleAnchor } from "../hpsg/schedule-recurrence";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
@@ -31,7 +32,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
+import { AdviceArgumentRole, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -43,7 +44,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionAction, isM
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
 import { isFirstAdministrationReference } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
-import { parseAdditionalInstructions } from '../advice';
+import { selectAdditionalInstructionFromFrames } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
 import type { RejectedConstruction } from './grammar';
 
@@ -496,8 +497,8 @@ class EvidenceContext {
       productFormKey: state.productFormKey,
       hasSchedule: Boolean(s && (s.frequency !== undefined || s.frequencyMax !== undefined || s.period !== undefined ||
         s.periodMax !== undefined || s.duration !== undefined || s.durationMax !== undefined || s.boundsStart !== undefined ||
-        s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
-        s.timeOfDay?.length || s.calendarEvents?.length || s.activityTiming?.length || s.timingReference !== undefined ||
+        s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length ||
+        hasEventScheduleAnchor(s) || s.calendarEvents?.length || s.activityTiming?.length || s.timingReference !== undefined ||
         s.administrationOffsetMinutes !== undefined) || state.relativeAdministrationInterval),
       hasRecurringCadence: Boolean(s && (s.timingCode || s.frequency !== undefined || s.period !== undefined || s.dayOfWeek?.length)),
       hasDates: Boolean(s?.calendarEvents?.length), hasClocks: Boolean(s?.timeOfDay?.length),
@@ -522,6 +523,7 @@ class EvidenceContext {
       ]
     };
     if (state.relativeAdministrationInterval) summary.relativeAdministrationInterval = state.relativeAdministrationInterval;
+    if (state.temporalValence) summary.temporalValence = state.temporalValence;
     if (this.cacheEnabled) this.cache.set(key, summary);
     return summary;
   }
@@ -659,11 +661,10 @@ class EvidenceContext {
     // A complete medication amount owns this head before any advice-frame work.
     if (medicationAmountAt({ tokens: this.tokens, options: this.options }, index + 1)) return false;
     const start = first.sourceStart;
-    if (parseAdditionalInstructions(this.input.slice(start, end).replace(/\s+/g, ' ').trim(), { start, end }, {
-      defaultPredicate: lexeme(lead), defaultForce: AdviceForce.Instruction, allowFreeTextFallback: false
-    }).some(i => i.coding?.code || i.frames.length)) return true;
-    return this.actions(lead.sourceStart, end).some(frame => frame.span.start === lead.sourceStart &&
-      isMedicationAdministrationAdvice(frame, this.options));
+    const program = this.allActions ??= this.actionProgram(0, this.input.length);
+    const frames = program.frames.filter(frame => lead.sourceStart <= frame.span.start && frame.span.end <= end);
+    const selected = selectAdditionalInstructionFromFrames(this.input.slice(start, end), frames);
+    return Boolean(selected.coding?.code || selected.frames.length);
   }
 }
 
@@ -1358,7 +1359,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           const right = evidence.probe(rightStart, rightEnd);
           const rightAdjunct = hasAdministrationAdjunct(right.clause);
           if (right.complete && (right.hasHead || rightAdjunct) &&
-              (right.hasDose || selectedGuardedAdministration && right.method && right.hasSchedule && right.clause.clinicalAdjuncts?.condition) &&
+              (right.hasDose || selectedGuardedAdministration && right.method && right.hasSchedule &&
+                right.clause.clinicalAdjuncts?.condition) &&
               (right.hasSchedule || right.clause.clinicalAdjuncts?.condition || rightAdjunct || right.method)) {
             // Preparation is not a preceding medication administration:
             // "Shake bottle. Take 5 mL BID" remains one dosed instruction.
@@ -1373,7 +1375,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // fluid instruction with the preceding proved administration.
             const rightActions = right.clause.instructionGraph?.actions;
             const hydration = rightActions?.length === 1 ? rightActions[0] : undefined;
-            if (establishedLeft && !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
+            if (establishedLeft &&
+                !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
                 hydration.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
                   argument.conceptId === 'medication-administration' &&
                   relationHasGrammarFeature(argument.relation ?? hydration.relation, 'activityFallback')))) {

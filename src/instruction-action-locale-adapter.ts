@@ -170,7 +170,12 @@ export function localizedTemporalInstruction(
   const selectedWording = localizedValue(instruction.i18n, locale);
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
-  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) return selectedWording;
+  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
+    // An already governed head is complete wording only when the source has
+    // no further qualification; keep its governor without realizing it twice.
+    return instruction.text && isRegisteredTemporalInstructionText(selectedWording, concept) &&
+      !isRegisteredTemporalInstructionText(instruction.text, concept) ? instruction.text : selectedWording;
+  }
   if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept)) return instruction.text;
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
@@ -382,7 +387,7 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
 
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
-  if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
+  if (c.selectedTime && (c.selectedTime.authoredPhrase || isAuthoredMeasuredTime(c.selectedTime))) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     return c.selectedTime.text;
   }

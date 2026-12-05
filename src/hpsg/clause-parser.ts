@@ -1,7 +1,13 @@
+import { hasOpenActionDose } from "./action-binding";
+import { selectedDoseArgumentBinding } from "./rules/core-rules";
+import { selectHpsgClauseDefaults } from "./defaults";
+import { selectedActionValenceAt } from "./procedural-context";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
+import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
+import { selectClauseDurationValence } from "./duration-valence";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure } from "./feature-structure";
 import { combineSigns } from "./unification";
@@ -16,10 +22,8 @@ import {
   countFrequencyRule,
   dayRangeLexicalRule,
   monthlyDayOfMonthLexicalRule,
-  eventOffsetRule,
   alternateEventCadenceRule,
   quantityFirstActivityTimingRule,
-  quantityFirstEventOffsetRule,
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
   multiplicativeDoseFrequencyRule,
@@ -31,6 +35,7 @@ import {
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
   instructionLexicalRule,
+  adviceNominalLexicalRule,
   proceduralActionLexicalRule,
   workflowLexicalRule
 } from "./rules/instruction-rules";
@@ -42,7 +47,7 @@ import {
   getConditionFeatures,
   medicationGuardLexicalRule
 } from "./rules/condition-rules";
-import { resolveOpaquePrnNominals, sourceRangeAttachmentClass } from "./procedural-context";
+import { resolveOpaquePrnNominals, sourceRangeAttachmentClass, selectInstructionValences, admitActionScheduleTokens } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -106,6 +111,7 @@ function withScopeRequirements(
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
+          admitActionScheduleTokens(context, sign.tokens);
           if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
             (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
           }
@@ -114,10 +120,13 @@ function withScopeRequirements(
         // retain every field without per-property descriptor construction.
         const head = Object.assign({}, sign.synsem.head);
         head.route = head.route ? Object.assign({}, head.route, { attachmentClass }) : undefined;
-        head.dose = head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined;
+        head.dose = selectedDoseArgumentBinding(context,
+          head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined, sourceStart, sourceEnd);
         head.schedule = head.schedule ? Object.assign({}, head.schedule, { attachmentClass }) : undefined;
         const valence = Object.assign({}, sign.synsem.valence);
-        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass }) : undefined;
+        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass,
+          actionOwner: valence.site.actionOwner ??
+            selectedActionValenceAt(context, sourceStart, sourceEnd)?.frame }) : undefined;
         const synsem = Object.assign({}, sign.synsem, {
           head,
           valence,
@@ -169,8 +178,7 @@ const LEXICAL_RULES = [
   countFrequencyRule(),
   alternateEventCadenceRule(),
   quantityFirstActivityTimingRule(),
-  quantityFirstEventOffsetRule(),
-  eventOffsetRule(),
+  eventConstituentLexicalRule(),
   eventTimingPhraseRule(),
   monthlyDayOfMonthLexicalRule(),
   dayRangeLexicalRule(),
@@ -182,6 +190,7 @@ const LEXICAL_RULES = [
   prnLexicalRule(),
   PROCEDURAL_RULE,
   workflowLexicalRule(),
+  adviceNominalLexicalRule(),
   instructionLexicalRule(),
   siteLexicalRule(),
   bareSiteLexicalRule(),
@@ -193,7 +202,7 @@ const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
   combine: (context, left, right) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
-}];
+}, EVENT_CONSTITUENT_PHRASE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
@@ -242,6 +251,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
+  selectInstructionValences(context);
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
     return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
@@ -262,7 +272,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
-  if (!sign || sign.synsem.nonlocal?.scopeRequirements?.length) {
+  if (!sign || sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenActionDose(sign.synsem)) {
     return false;
   }
   const { head, valence } = sign.synsem;
@@ -274,6 +284,7 @@ function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
     valence.site ||
     valence.prn ||
     valence.instructions?.length ||
+    valence.instructionActions?.length ||
     valence.patientInstruction
   );
 }
@@ -291,7 +302,7 @@ function semanticFeatureCount(sign: HpsgSign): number {
   if (head.schedule) count += 1;
   if (valence.site) count += valence.site.coordination ? 3 : 1;
   if (valence.prn) count += 1;
-  if (valence.instructions?.length) count += 1;
+  if (valence.instructions?.length || valence.instructionActions?.length) count += 1;
   if (valence.patientInstruction) count += 1;
   if (sign.synsem.cont.clinicalAdjunct) count += 1;
   return count;
@@ -335,10 +346,11 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   // A long clinical adjunct can be the largest chart constituent while an
   // opaque connector separates its administration head. Complete the same
   // semantic cover before deciding whether a usable medication was found.
-  if (!best || best.synsem.nonlocal?.scopeRequirements?.length ||
-      (!hasUsefulAnalysis(best) && !hasClinicalAdjunctAnalysis(best))) return undefined;
-  const cover = buildCompatibleSemanticCover(context, result.signs, best);
-  if (!hasUsefulAnalysis(cover)) return undefined;
+  const selected = best && !best.synsem.nonlocal?.scopeRequirements?.length &&
+    (hasUsefulAnalysis(best) || hasClinicalAdjunctAnalysis(best))
+    ? selectClauseDurationValence(buildCompatibleSemanticCover(context, result.signs, best)) : undefined;
+  const cover = selectHpsgClauseDefaults(selected, context.options);
+  if (!cover || !hasUsefulAnalysis(cover)) return undefined;
   if (context.project) {
     projectHpsgSignToState(cover, context.state, context.tokens, context.deps);
   }

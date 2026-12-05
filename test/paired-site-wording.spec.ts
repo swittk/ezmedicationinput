@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, formatCanonicalCourse, formatSig, importCanonicalCourse,
-  parseSig, projectCanonicalCourse, RouteCode,
+  parseSig, parseSigAsync, projectCanonicalCourse, RouteCode,
   type FhirDosage, type FhirR6DosageInstruction
 } from "../src/index";
 import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
+import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
+import type { BodySiteDefinition } from "../src/types";
 
 const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day };
 const supplyWindow = {
@@ -180,5 +182,86 @@ describe("paired-site wording", () => {
       amounts: [{ quantity: { value: 1, unit } }], route: { coding: [{ code: route }] },
       schedule: { recurrence: repeat }
     });
+  });
+});
+
+
+describe("selected site target count", () => {
+  const SNOMED = "http://snomed.info/sct";
+  const fixtures: Array<{ site: string; definition: BodySiteDefinition; count: number; explicitMarker: boolean }> = [
+    { site: "bilateral eyes", definition: { text: "bilateral eyes", coding: { system: SNOMED, code: "40638003" } },
+      count: 2, explicitMarker: false },
+    { site: "bilateral eyes", definition: { text: "bilateral eyes", coding: { system: SNOMED, code: "40638003" },
+      administrationTargetCount: 3 }, count: 3, explicitMarker: true },
+    { site: "treated eyes", definition: { text: "both eyes", coding: { system: "urn:clinic:site", code: "treated-eyes" } },
+      count: 2, explicitMarker: true },
+    { site: "treated eyes", definition: { text: "both eyes" }, count: 2, explicitMarker: true }
+  ];
+
+  it.each(fixtures)("binds the provider's $site count $count before native compilation", fixture => {
+    const source = "Instill 1 drop in " + fixture.site + " daily at 08:00 for 2 days";
+    const options = { siteCodeMap: { [fixture.site]: fixture.definition } }, original = structuredClone(options);
+    const parsed = parseSig(source, options), native = parsed.meta.canonical.course!;
+    expect(parsed.meta.canonical.clauses[0].site?.administrationTargetCount).toBe(fixture.count);
+    const countMarker = parsed.fhir[0].site?.extension?.find(extension =>
+      extension.url === BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL);
+    if (fixture.explicitMarker) expect(countMarker?.valueInteger).toBe(fixture.count);
+    else expect(countMarker).toBeUndefined();
+    for (const input of [native, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.targetCount).toBe(fixture.count);
+      expect(member.doseAllocation).toBe("per-target");
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(member.target?.text).toBe(fixture.definition.text);
+      expect(member.target?.coding?.[0]?.code).toBe(fixture.definition.coding?.code);
+      expect(calculateTotalUnits({ dosage: input, ...supplyWindow })).toMatchObject({
+        totalUnits: 2 * fixture.count, unit: "drop"
+      });
+      for (const locale of ["en", "th"] as const)
+        expect(formatSig(input, "long", { locale })).toBe(formatSig(native, "long", { locale }));
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(options).toStrictEqual(original);
+  });
+
+  it("binds a code-only asynchronous site selection", async () => {
+    const source = "Instill 1 drop in {eye} daily at 08:00 for 2 days";
+    const requests: string[] = [];
+    const parsed = await parseSigAsync(source, { siteCodeResolvers: async request => {
+      requests.push(request.canonical ?? request.text);
+      return { coding: { system: SNOMED, code: "40638003" } };
+    } });
+    expect(requests).toEqual(["eye"]);
+    expect(parsed.meta.canonical.clauses[0].site?.administrationTargetCount).toBe(2);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.targetCount).toBe(2);
+      expect(member.target?.coding).toContainEqual(expect.objectContaining({ code: "40638003" }));
+      expect(calculateTotalUnits({ dosage: input, ...supplyWindow })).toMatchObject({ totalUnits: 4, unit: "drop" });
+    }
+  });
+
+  it("retains independent code-only wire multiplicity and explicit unknown count data", () => {
+    const countMarker = { url: BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, valueInteger: 3,
+      id: "authored-target-count", extension: [{ url: "urn:clinic:count-note", valueString: "three treatment sites" }] };
+    for (const site of [
+      { coding: [{ system: SNOMED, code: "40638003" }] },
+      { coding: [{ system: "urn:clinic:site", code: "treatment-sites" }], extension: [countMarker] }
+    ]) {
+      const component: FhirDosage = { site, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      const r6: FhirR6DosageInstruction = { step: [{ component: [{ ...component, site: { concept: site } }] }] };
+      for (const input of [component, r6]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0];
+        expect(member.targetCount).toBe(site.extension ? 3 : 2);
+        expect(member.doseAllocation).toBe("total");
+        expect(calculateTotalUnits({ dosage: input, ...supplyWindow })).toMatchObject({ totalUnits: 2, unit: "drop" });
+        if (site.extension) expect(projectCanonicalCourse(course).fhir[0].site?.extension).toContainEqual(countMarker);
+        expect(input).toStrictEqual(before);
+      }
+    }
   });
 });

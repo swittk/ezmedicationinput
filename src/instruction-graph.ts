@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -9,6 +10,7 @@ import {
   buildAdditionalInstructionFramesFromCoding,
   matchComposedAdviceCodings,
   preservesAdviceFrameFacts,
+  preservesAdviceArgumentFacts,
   hasAdviceArgumentFacts,
   adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
@@ -102,7 +104,6 @@ import {
   frameActionDefinition,
   argumentEventTiming,
   codingEquivalent,
-  sourceBackedTimeExtension,
   selectedAdviceFrameMatchesGraph,
   normalizedInstructionSurface,
   actionMatchesCanonicalMethod,
@@ -224,10 +225,10 @@ function frameIsSecondaryAdministration(
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
   if (!clause.method) return true;
-  // A separately quantified administration keeps its own occurrence even
-  // when method evidence also names it. Dose-free refinements retain the
-  // existing manner/site coverage path instead of becoming a second action.
-  return primaryAdministrationSpan && frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)
+  // The selected method head identifies the administration occurrence. Other
+  // admitted method daughters remain independent authored actions, including
+  // unmeasured instructions whose manner also has a standardized advice code.
+  return primaryAdministrationSpan
     ? !(frame.span.start < primaryAdministrationSpan.end && primaryAdministrationSpan.start < frame.span.end)
     : !frameOverlapsPrimaryMethod(frame, clause);
 }
@@ -277,6 +278,17 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   if (!definitionCanRepresentPrimaryAdministration(definition) ||
       !frameOverlapsPrimaryMethod(frame, clause)) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
+  // A selected adjunct row may already own a nominal complement of this
+  // authored head. Keep extra head meaning only when no selected row carries
+  // that same occurrence and argument; dose/site/schedule projection stays separate.
+  if (frame.args.some(argument => argument.relation &&
+      (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.MealState ||
+       argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Destination ||
+       argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Result) &&
+      !clause.additionalInstructions?.some(row => row.attachment === "administration" && row.frames?.some(owner =>
+        selectedActionOrigin(owner) === selectedActionOrigin(frame) && owner.args.some(candidate =>
+          candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
+          preservesAdviceArgumentFacts(argument, candidate)))))) return true;
   // A governed activity is part of this administration, even when its
   // method and coded manner are already represented by the canonical clause.
   if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {
@@ -440,7 +452,7 @@ function trailingDiscourseConnectorSpan(
 
 function doseSourceRange(clause: CanonicalSigClause): TextRange | undefined {
   for (const evidence of clause.evidence) {
-    if (!evidence.rule.startsWith("hpsg.lex.dose")) continue;
+    if (evidence.lexicalCategory !== "dose") continue;
     const span = evidence.spans.slice(0, 1)[0];
     if (span) return { start: span.start, end: span.end };
   }
@@ -735,18 +747,6 @@ export function buildInstructionCoverage(
   };
 }
 
-function actionSemanticScore(frame: AdviceFrame): number {
-  let score = frame.predicate.codings?.length ? 2 : 0;
-  for (const arg of frame.args) {
-    if (arg.quantity) score += 6;
-    if (arg.coding?.code) score += 4;
-    if (arg.codings?.length) score += 2;
-    if (arg.conceptId) score += 3;
-    if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Free) score += 1;
-  }
-  return score;
-}
-
 function actionAddsStructuredMeaning(frame: AdviceFrame): boolean {
   return frame.args.some((arg) =>
     Boolean(
@@ -774,12 +774,12 @@ function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptio
   });
 }
 
-function actionContainedInCanonicalSite(
+function actionContainedInCanonicalNominal(
   frame: AdviceFrame,
   clause: CanonicalSigClause
 ): boolean {
   for (const evidence of clause.evidence) {
-    if (!evidence.rule.startsWith("hpsg.lex.site")) continue;
+    if (evidence.lexicalCategory !== "site" && evidence.lexicalCategory !== "route") continue;
     for (const span of evidence.spans) {
       if (span.start <= frame.span.start && frame.span.end <= span.end) return true;
     }
@@ -858,61 +858,8 @@ function actionDominatedByCanonicalMethod(
   return textMatch;
 }
 
-function pushActionIfUnique(
-  target: AdviceFrame[],
-  frame: AdviceFrame,
-  appendIfNew = true
-): boolean {
-  const existingIndex = target.findIndex((candidate) =>
-    candidate.predicate.lemma === frame.predicate.lemma &&
-    candidate.span.start < frame.span.end &&
-    frame.span.start < candidate.span.end
-  );
-  if (existingIndex >= 0) {
-    const existing = target[existingIndex];
-    // A selected modal head owns the complete action occurrence, including
-    // the qualifier before a richer lexical action recovered inside it.
-    const modal = frame.polarity !== existing.polarity ? undefined :
-      frame.modality !== undefined && existing.modality === undefined &&
-        frame.span.start <= existing.span.start && existing.span.end <= frame.span.end ? frame :
-      existing.modality !== undefined && frame.modality === undefined &&
-        existing.span.start <= frame.span.start && frame.span.end <= existing.span.end ? existing : undefined;
-    if (modal) {
-      const semantic = actionSemanticScore(frame) > actionSemanticScore(existing) ? frame : existing;
-      target[existingIndex] = { ...semantic, force: modal.force, modality: modal.modality,
-        span: modal.span, sourceText: modal.sourceText };
-      return false;
-    }
-    // A selected temporal daughter can extend or refine the recovered
-    // action. Other preliminary instruction frames keep their existing owner.
-    if (!appendIfNew && !frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-        argument.span && !existing.args.some(prior => prior.role === AdviceArgumentRole.Time &&
-          prior.span?.start === argument.span!.start && prior.span?.end === argument.span!.end &&
-          prior.relation === argument.relation))) return false;
-    // Source-local fragments can omit an earlier coordinated negator.
-    // When a complete composed action owns the very same source range,
-    // its explicit or inherited polarity wins over an unscoped fragment.
-    // This cannot reach across two distinct source events.
-    const sameSourceAction = existing.span.start === frame.span.start &&
-      existing.span.end === frame.span.end;
-    if (sameSourceAction && existing.polarity !== AdvicePolarity.Negate &&
-        frame.polarity === AdvicePolarity.Negate) {
-      target[existingIndex] = frame;
-      return false;
-    }
-    const existingScore = actionSemanticScore(existing);
-    const nextScore = actionSemanticScore(frame);
-    if (
-      nextScore > existingScore ||
-      nextScore === existingScore && (sourceBackedTimeExtension(existing, frame) ||
-        // The selected temporal daughter can refine the same full occurrence
-        // without increasing its argument score; retain every existing fact.
-        !appendIfNew && sameSourceAction && existing.force === frame.force &&
-        existing.args.length === frame.args.length && selectedAdviceFrameMatchesGraph(existing, frame))
-    ) target[existingIndex] = frame;
-    return false;
-  }
-  if (!appendIfNew) return false;
+function pushActionIfUnique(target: AdviceFrame[], frame: AdviceFrame): boolean {
+  if (target.indexOf(frame) >= 0) return false;
   target.push(frame);
   return true;
 }
@@ -1284,8 +1231,8 @@ function attachSelectedAdviceManners(
     actionProgram[actionProgram.indexOf(owner)] = selected;
     result[rowIndex] = {
       ...result[rowIndex], frames: [selected],
-      text: realizeInstructionAction(selected, "en"),
-      i18n: { ...(result[rowIndex].i18n ?? {}), th: realizeInstructionAction(selected, "th") }
+      text: realizeSelectedInstructionAction(selected, "en"),
+      i18n: { ...(result[rowIndex].i18n ?? {}), th: realizeSelectedInstructionAction(selected, "th") }
     };
     attached.add(instruction);
   }
@@ -1428,7 +1375,7 @@ function reconcileComposedAdviceCoding(
             if (covered.has(frame)) {
               for (const instruction of coded) if (instruction.frames![0] === frame) reconciled.push(instruction);
             } else reconciled.push({
-              text: realizeInstructionAction(frame, "en", scopedGraph),
+              text: realizeSelectedInstructionAction(frame, "en", scopedGraph),
               frames: [frame]
             });
           }
@@ -1474,8 +1421,8 @@ function reconcileComposedAdviceCoding(
     if (retainsTypedNominal) { reconciled.push(instruction); continue; }
     reconciled.push({
       ...instruction,
-      text: realizeInstructionAction(semantic, "en", scopedGraph),
-      i18n: { ...(instruction.i18n ?? {}), th: realizeInstructionAction(semantic, "th", scopedGraph) },
+      text: realizeSelectedInstructionAction(semantic, "en", scopedGraph),
+      i18n: { ...(instruction.i18n ?? {}), th: realizeSelectedInstructionAction(semantic, "th", scopedGraph) },
       coding: undefined,
       frames: [semantic]
     });
@@ -1509,19 +1456,17 @@ export function buildInstructionGraph(
   clause: CanonicalSigClause,
   options: ParseOptions | undefined,
   semanticOwnershipRanges: readonly TextRange[] | undefined,
-  program: InstructionActionProgram
+  program: InstructionActionProgram,
+  selection?: {
+    primaryAdministrationSpan?: TextRange;
+    dose?: { frame: AdviceFrame; argument: AdviceArgument };
+  }
 ): CanonicalInstructionGraph | undefined {
   // The grammar has already selected action valence and directive scope.
   // Compilation owns its output shells but never interprets source fragments.
-  const fullInputFrames = program.frames.map(frame => ({
+  const fullInputFrames = program.frames.map(frame => preserveSelectedActionOrigin(frame, {
     ...frame, args: frame.args.slice(), span: { ...frame.span }
   }));
-  for (const instruction of clause.additionalInstructions ?? []) {
-    for (const frame of instruction.frames ?? []) {
-      pushActionIfUnique(fullInputFrames, { ...frame, args: frame.args.slice(), span: { ...frame.span } },
-        instruction.attachment === "independent");
-    }
-  }
   const actions: AdviceFrame[] = [];
   const selectedOpaqueSpans = program.opaqueSpans;
   // Finalization extends its output list; the cached HPSG selection stays owned
@@ -1529,7 +1474,11 @@ export function buildInstructionGraph(
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
-  let primaryAdministrationSpan = canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
+  let primaryAdministrationSpan = selection
+    ? selection.primaryAdministrationSpan
+    : canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
+  const selectedPrimaryAction = selection ? fullInputFrames.find(frame => primaryAdministrationSpan &&
+    frame.span.start <= primaryAdministrationSpan.start && primaryAdministrationSpan.end <= frame.span.end) ?? null : undefined;
   // A source noun between the typed administration head and its matching
   // amount belongs to that primary action's object slot. It is still retained
   // verbatim by clause.rawText and graph.sourceText, but must not be promoted
@@ -1673,12 +1622,12 @@ export function buildInstructionGraph(
       definitionCanRepresentPrimaryAdministration(definition) &&
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
-      primaryActionCoveredByCanonicalClause(actions[index], actions, clause)
+      primaryActionCoveredByCanonicalClause(actions[index], actions, clause, selectedPrimaryAction)
     );
     if (
       !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
-        actionContainedInCanonicalSite(actions[index], clause) ||
+        actionContainedInCanonicalNominal(actions[index], clause) ||
         // A procedural step remains part of a multi-action workflow even
         // when its verb also supplies the canonical administration method.
         // Removing it would turn "crush, mix, swallow" into a program that
@@ -1850,6 +1799,14 @@ export function buildInstructionGraph(
     }
   }
   graph.primaryOwnership = inferPrimaryOwnership(graph, clause, options);
+  if (selection?.dose) {
+    const binding = selection.dose;
+    const actionIndex = graph.actions.findIndex(action => action.args.indexOf(binding.argument) >= 0);
+    if (actionIndex >= 0) graph.primaryOwnership = {
+      ...graph.primaryOwnership,
+      dose: { actionIndex, argumentIndex: graph.actions[actionIndex].args.indexOf(binding.argument) }
+    };
+  }
   return graph;
 }
 
@@ -2061,10 +2018,11 @@ function translatedQuantity(
 }
 
 function argumentTextFallback(arg: AdviceArgument): string {
-  return arg.normalized || arg.text || arg.coding?.display || "";
+  return (arg.role === AdviceArgumentRole.MealState ? arg.text || arg.normalized : arg.normalized || arg.text) || arg.coding?.display || "";
 }
 
 function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+  if (arg.authoredPhrase) return arg.text;
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
@@ -2614,13 +2572,20 @@ function realizeAction(
     : complete;
 }
 
-/** Realize one selected action with its existing external graph scope, when supplied. */
+/**
+ * Import an independently supplied action record at the public formatting boundary.
+ * Native grammar and decoded graphs call the selected-frame renderer directly.
+ */
 export function realizeInstructionAction(
   frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true
 ): string {
-  // This exported entry accepts independent plain action records as well as
-  // grammar-selected ones. Normalize only their legacy shorthand at entry.
-  frame = importLegacyInstructionRelations(frame);
+  return realizeSelectedInstructionAction(importLegacyInstructionRelations(frame), locale, graph, useAdviceWording);
+}
+
+/** Realize one selected action with its existing external graph scope, when supplied. */
+export function realizeSelectedInstructionAction(
+  frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true
+): string {
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   // The requested tag still selects labels/callbacks; an inherited stock
@@ -2652,7 +2617,7 @@ export function realizeInstructionAction(
   if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
       frame.polaritySource !== "shared" && prefersAuthoredAction(frame, locale) &&
       conditions.some(condition => condition.sourceLocale !== undefined))
-    return realizeInstructionAction(frame, sourceLocale, graph, useAdviceWording);
+    return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording);
   return attachInstructionGraphPrimaryConditions(
     realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
 }
@@ -3361,7 +3326,7 @@ export function generateInstructionAdviceTranslations(
               selected.owners?.has(binding.actionIndices[0])) continue;
         }
       }
-      const translated = realizeInstructionAction(frame, locale, graph);
+      const translated = realizeSelectedInstructionAction(frame, locale, graph);
       if (translated) {
         let i18n = translations.get(instruction);
         if (!i18n) translations.set(instruction, i18n = {});
@@ -3844,7 +3809,7 @@ function realizeInstructionGraphInternal(
     if (explicitWording && (registeredAdviceWording ||
         graphOwnsWording && binding?.completeRow && !binding.instruction.coding?.code && uncoveredExternalRelation) &&
         binding?.instruction.frames?.length === 1 &&
-        explicitWording === realizeInstructionAction(frame, locale, graph, false)) {
+        explicitWording === realizeSelectedInstructionAction(frame, locale, graph, false)) {
       explicitWording = undefined;
       graphOwnsWording = true;
     }

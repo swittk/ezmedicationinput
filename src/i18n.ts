@@ -73,7 +73,7 @@ import {
   instructionGraphSourceConflictsWithDose,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
-  realizeInstructionAction,
+  realizeSelectedInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
   instructionGraphPrimaryConditionBody,
@@ -2316,7 +2316,7 @@ function formatLongThai(
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-      if (temporal) {
+      if (temporal && hasCanonicalAdministration) {
         (temporalQualifiers ??= new Map()).set(instruction, temporal);
         continue;
       }
@@ -2501,7 +2501,9 @@ function formatLongThai(
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: richRoutePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: timingText, clock: clockPart, asNeeded: asNeeded,
+        independentTiming: temporalQualifiers
+          ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
+        clock: clockPart, asNeeded: asNeeded,
         site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
@@ -2625,7 +2627,7 @@ function realizeAdviceFramesThai(frames: AdviceFrame[]): string | undefined {
         selected.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&
         selected.args.some(arg => arg.role === AdviceArgumentRole.Free)))
-    return realizeInstructionAction(selected, "th");
+    return realizeSelectedInstructionAction(selected, "th");
   let localizedFrames: AdviceFrame[] | undefined;
   for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
     const frame = frames[frameIndex];

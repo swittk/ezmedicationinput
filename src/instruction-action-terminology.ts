@@ -342,7 +342,8 @@ function cloneContinuationLicenses(
 
 /** The selected action owns occurrence duration; a unit restriction never grants a new introducer. */
 export function licensesAdministrationDuration(
-  definition: MedicationInstructionActionDefinition | undefined,
+  definition: Pick<MedicationInstructionActionDefinition,
+    "administrationDurationIntroducers" | "administrationDurationUnitsByIntroducer"> | undefined,
   introducer: string,
   unit?: FhirPeriodUnit
 ): boolean {

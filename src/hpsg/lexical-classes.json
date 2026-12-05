@@ -1634,6 +1634,7 @@
     "shake",
     "mix"
   ],
+  "workflowEventPhaseConnectors": ["of"],
   "workflowEventPhaseVerbs": [
     "end",
     "ends",
@@ -1775,6 +1776,7 @@
     ],
     ["same-time"]
   ],
+  "eventOffsetUnresolvedConnectors": ["of"],
   "eventPrepositions": [
     "in",
     "at",

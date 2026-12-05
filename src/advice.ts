@@ -469,6 +469,7 @@ type CompoundAdviceNominal = { parts: string[]; surface: string };
 const COMPOUND_CONCEPTS_BY_LAST_WORD: Record<string, CompoundAdviceNominal[]> = Object.create(null);
 const COMPOUND_CONCEPTS_BY_FIRST_WORD: Record<string, CompoundAdviceNominal[]> = Object.create(null);
 const LEXEME_LIST: AdviceLexemeEntry[] = [];
+const STYLE_LEXEMES_BY_FIRST_WORD: Record<string, CompoundAdviceNominal[]> = Object.create(null);
 const CONCEPT_LIST: AdviceConceptEntry[] = [];
 let MAX_LEXEME_WORDS = 1;
 let MAX_CONCEPT_WORDS = 1;
@@ -543,6 +544,10 @@ for (const entry of ADVICE_TERMINOLOGY.lexemes) {
     continue;
   }
   LEXEME_LIST.push(entry);
+  if (STYLE_SEMANTIC_CLASSES.has(entry.semanticClass ?? "")) {
+    const parts = surfaceKey.split(" ");
+    (STYLE_LEXEMES_BY_FIRST_WORD[parts[0]] ??= []).push({ parts, surface: surfaceKey });
+  }
   pushLexeme(surfaceKey, entry);
   const wordCount = countWords(surfaceKey);
   if (wordCount > MAX_LEXEME_WORDS) {
@@ -569,7 +574,7 @@ for (const entry of ADVICE_TERMINOLOGY.concepts) {
     (COMPOUND_CONCEPTS_BY_FIRST_WORD[parts[0]] ??= []).push(nominal);
   }
 }
-for (const index of [COMPOUND_CONCEPTS_BY_LAST_WORD, COMPOUND_CONCEPTS_BY_FIRST_WORD]) {
+for (const index of [COMPOUND_CONCEPTS_BY_LAST_WORD, COMPOUND_CONCEPTS_BY_FIRST_WORD, STYLE_LEXEMES_BY_FIRST_WORD]) {
   for (const word of Object.keys(index)) index[word].sort((left, right) => right.parts.length - left.parts.length);
 }
 
@@ -1001,8 +1006,8 @@ function framesShareMaterialReferent(
         frame.span.start < explicitFrame.span.end ||
         frame.span.end > impliedFrame.span.start) return false;
     const other = materialReferent(frame);
-    return Boolean(other && (other.role === AdviceArgumentRole.Site ||
-      referentIdentity(other) !== key));
+    return Boolean(other && !registeredMedicationMaterialReference(other) &&
+      (other.role === AdviceArgumentRole.Site || referentIdentity(other) !== key));
   });
 }
 
@@ -1326,6 +1331,50 @@ function findNormalizedLexeme(surface: string, partOfSpeech?: string): AdviceLex
     return entry;
   }
   return undefined;
+}
+
+/** Exact style lexemes are shared by the main grammar and the standalone API. */
+export function resolveAdviceStyleArgument(surface: string, sourceText = surface): AdviceArgument | undefined {
+  const normalized = normalizeAdditionalInstructionKey(surface);
+  const lexeme = findNormalizedLexeme(normalized);
+  if (!lexeme || !STYLE_SEMANTIC_CLASSES.has(lexeme.semanticClass ?? "")) return undefined;
+  const concept = findContainedConcept(normalized);
+  return { ...createArgument(mapSemanticClassToRole(lexeme.semanticClass), sourceText, normalized, concept?.conceptId),
+    ...(lexeme.i18n ? { i18n: { ...lexeme.i18n } } : {}) };
+}
+
+/** A complete action style keeps the same registered lexical coding while
+ * occupying the action grammar's Manner role instead of the elliptical Free slot. */
+export function resolveAdviceActionStyleArgument(surface: string, sourceText = surface): AdviceArgument | undefined {
+  const argument = resolveAdviceStyleArgument(surface, sourceText);
+  if (!argument) return undefined;
+  const lexicalFrame = createFrame(sourceText, { start: 0, end: sourceText.length }, AdviceForce.Instruction,
+    "take", "administration", [argument], 0);
+  const rule = matchAdviceCodingRule([lexicalFrame], normalizeAdditionalInstructionKey(surface));
+  const coding = cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n);
+  return { ...argument, role: argument.role === AdviceArgumentRole.Free ? AdviceArgumentRole.Manner : argument.role,
+    ...(coding ? { coding, codings: [coding] } : {}),
+    ...(rule?.definition.i18n ? { i18n: { ...rule.definition.i18n, ...argument.i18n } } : {}) };
+}
+
+export function resolveAdviceStyleAt(
+  tokens: readonly Pick<LexToken, "canonical" | "lower">[], start: number
+): { end: number; argument: AdviceArgument } | undefined {
+  const first = tokens[start];
+  if (!first) return undefined;
+  for (const entry of STYLE_LEXEMES_BY_FIRST_WORD[first.canonical ?? first.lower] ?? []) {
+    const end = start + entry.parts.length;
+    if (end > tokens.length || entry.parts.some((part, index) =>
+        part !== (tokens[start + index].canonical ?? tokens[start + index].lower))) continue;
+    const argument = resolveAdviceStyleArgument(entry.surface);
+    if (argument) return { end, argument };
+  }
+  const argument = resolveAdviceStyleArgument(first.canonical ?? first.lower);
+  return argument ? { end: start + 1, argument } : undefined;
+}
+
+export function isAdviceNegativeNominalLead(surface: string): boolean {
+  return NEGATIVE_NOMINAL_LEADS.has(normalizeAdditionalInstructionKey(surface));
 }
 
 /** Existing advice terminology supplies manner modifiers to the main action
@@ -2487,7 +2536,7 @@ function parseSequenceFrames(
 }
 
 function matchAdviceCodingRule(
-  frames: AdviceFrame[],
+  frames: readonly AdviceFrame[],
   normalizedText: string
 ): AdviceCodingRule | undefined {
   for (const rule of ADDITIONAL_INSTRUCTION_RULES) {
@@ -2560,7 +2609,7 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
   });
 }
 
-export function realizeAdviceFramesText(frames: AdviceFrame[], locale = "en",
+export function realizeAdviceFramesText(frames: readonly AdviceFrame[], locale = "en",
   typed?: { text: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
   if (frames.length !== 1) return undefined;
   const realized = realizeSingleAdviceFrame(frames[0], locale, typed);
@@ -2625,6 +2674,24 @@ export function parseAdditionalInstructions(
     });
   }
   return instructions;
+}
+
+/**
+ * Match one already constructed instruction constituent against the advice
+ * registry. Literal lexical entries and typed frame matchers share this owner;
+ * no default predicate or second action parse is introduced.
+ */
+export function selectAdditionalInstructionFromFrames(
+  sourceText: string, frames: readonly AdviceFrame[]
+): ParsedAdditionalInstruction {
+  const text = cleanFreeText(sourceText);
+  const normalized = normalizeAdditionalInstructionKey(text);
+  const rule = normalized ? matchAdviceCodingRule(frames, normalized) : undefined;
+  return {
+    text: rule?.definition.text ?? realizeAdviceFramesText(frames) ?? text,
+    coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n),
+    frames: frames.slice()
+  };
 }
 
 /** Complete registered wording permits only the existing presentation variants.

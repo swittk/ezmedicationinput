@@ -1,8 +1,10 @@
+import { selectedActionOrigin } from "./hpsg/action-binding";
 import { AdviceForce, type AdviceFrame, type CanonicalSigClause } from "./types";
 
 function bindAuthoredOccurrence(frame: AdviceFrame, sourceOffset: number): void {
-  frame.authoredOccurrenceId ??= (sourceOffset + frame.span.start) + ":" +
-    (sourceOffset + frame.span.end) + ":" + frame.predicate.lemma;
+  const origin = selectedActionOrigin(frame);
+  frame.authoredOccurrenceId ??= origin.authoredOccurrenceId ??
+    (sourceOffset + origin.span.start) + ":" + (sourceOffset + origin.span.end) + ":" + origin.predicate.lemma;
 }
 
 /** Give each selected action its authored identity before regimen constructions

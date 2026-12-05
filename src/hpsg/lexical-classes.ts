@@ -434,6 +434,8 @@ export const WORKFLOW_START_WORDS = new Set([
 export const WORKFLOW_NOUNS = setOf(source.workflowNouns);
 /** Finite event-phase verbs that complete a workflow temporal noun phrase. */
 export const WORKFLOW_EVENT_PHASE_VERBS = setOf(source.workflowEventPhaseVerbs);
+/** Partitive relation licensed by a prefixed event-phase nominal. */
+export const WORKFLOW_EVENT_PHASE_CONNECTORS = setOf(source.workflowEventPhaseConnectors);
 export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
@@ -470,6 +472,7 @@ export const TIMING_ANAPHORA_PHRASES =
     .sort((left, right) => right.length - left.length);
 
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
+export const EVENT_OFFSET_UNRESOLVED_CONNECTORS = setOf(source.eventOffsetUnresolvedConnectors);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
@@ -658,13 +661,10 @@ export const NEXT_DAY_MODIFIERS = setOf(source.nextDayModifiers);
 export const NEXT_DAY_HEADS = setOf(source.nextDayHeads);
 export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
 export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
-/** Typed derivation identity shared by lexical timing and phase composition. */
+/** Diagnostic names of the lexical timing productions. */
 export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";
 export const NEXT_DAY_ONSET_RULE = "hpsg.lex.schedule.nextDay.onset";
 export const PAIRED_REPEATED_DURATION_RULE = "hpsg.lex.schedule.duration.pairedRepeated";
-export function isNextDayScheduleRule(rule: string): boolean {
-  return rule === NEXT_DAY_SCHEDULE_RULE || rule === NEXT_DAY_ONSET_RULE;
-}
 export const FIXED_CLOCK_DAYPART_QUALIFICATION_RULE = "hpsg.cx.schedule.fixed-clock-daypart-qualification";
 export const ACTION_COORDINATION_CONNECTOR_I18N = source.actionCoordinationConnectorI18n as
   Record<string, Record<string, string>>;
