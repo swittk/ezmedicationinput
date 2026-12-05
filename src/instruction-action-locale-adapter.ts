@@ -140,13 +140,15 @@ export function realizeMedicationMeasurement(
   preserveAuthoredWording = false
 ): string {
   const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  const comparison = words.measurementName(condition.name) + " " + operator + " " + condition.value +
-    (condition.unit ? " " + condition.unit : "");
+  const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
+  const comparison = words.measurementName(condition.name) + value;
   const authored = preserveAuthoredWording && condition.text.trim();
-  // A measurement name does not account for qualifications in an authored label.
-  // Keep that complete wording beside the live comparison; do not reinterpret it.
-  return authored && authored.toLowerCase() !== comparison.toLowerCase()
-    ? comparison + " (" + authored + ")" : comparison;
+  if (!authored) return comparison;
+  const wording = authored.toLowerCase();
+  // The typed observation name is covered even when its localized label differs.
+  // Extra authored qualifications remain complete beside the live comparison.
+  return wording === comparison.toLowerCase() || wording === (condition.name + value).toLowerCase()
+    ? comparison : comparison + " (" + authored + ")";
 }
 
 /** A complete registered governor can introduce the same selected Time head.
