@@ -351,6 +351,9 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // method must not be reconstructed from a route prefix and a stock suffix.
     const actionHead = actionMatchAt(context.tokens, start, context.options, false, undefined, false, false, context.limit);
     const completeHead = actionHead?.definition.administrationMethod?.code ? actionHead : undefined;
+    // A registered compound action owns its internal verb even when it has no
+    // medication-method coding. Its procedural construction remains the head.
+    if (actionHead && actionHead.length > 1 && !completeHead) return [];
     const tokens = completeHead ? tokensAvailable(context, start, completeHead.length)
       : joined ? tokensAvailable(context, start, 2) : single;
     if (!tokens) return [];

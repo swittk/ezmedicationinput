@@ -112,6 +112,7 @@ function eventHeadsFeature(heads: readonly HpsgEventHead[]): HpsgFeatureNode {
       ...(head.recurring ? { RECURRING: featureAtom(true, "boolean") } : {}),
       ...(head.unresolved ? { UNRESOLVED: featureAtom(true, "boolean") } : {}),
       ...(head.nominalRelation ? { NOMINAL_RELATION: featureAtom(head.nominalRelation) } : {}),
+      ...(head.argumentRelation ? { ARGUMENT_RELATION: featureAtom(head.argumentRelation) } : {}),
       ...(head.quantity ? { QUANTITY: eventQuantityFeature(head.quantity) } : {}),
       ...(head.nominal ? { NOMINAL: eventNominalFeature(head.nominal) } : {}),
       ...(head.timing ? { EVENT: featureAtom(head.timing) } : {}),
@@ -128,7 +129,15 @@ function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
     KIND: featureAtom(selection.kind), SOURCE_START: featureAtom(selection.source.start, "number"),
     SOURCE_END: featureAtom(selection.source.end, "number"), DAUGHTERS: eventHeadsFeature(selection.daughters),
     ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {}),
-    ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {})
+    ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {}),
+    ...(selection.administration ? {
+      ADMINISTRATION_START: featureAtom(selection.administration.head.start, "number"),
+      ADMINISTRATION_END: featureAtom(selection.administration.head.end, "number"),
+      ...(selection.administration.refines ? {
+        REFINES_START: featureAtom(selection.administration.refines.start, "number"),
+        REFINES_END: featureAtom(selection.administration.refines.end, "number")
+      } : {})
+    } : {})
   });
   EVENT_NODE_CACHE.set(selection, node); return node;
 }

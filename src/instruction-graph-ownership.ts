@@ -742,6 +742,9 @@ export function primaryActionCoveredByCanonicalClause(
   const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
   if (realizer === "site-relation" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
       frame.args.some(arg => frameRelationNamesTemporalArgument(frame, arg))) return false;
+  // A result-capable action keeps its selected Manner in the action phrase.
+  // A separate coded style row does not realize that complete valence in every locale.
+  if (realizer === "result" && frame.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return false;
   return frame.args.every((arg) =>
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||

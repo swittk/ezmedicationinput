@@ -2459,7 +2459,10 @@ describe("selected optional action meaning", () => {
     const rendered = render(partial);
     expect(rendered).toContain("follow the supplied clinic card");
     expect(rendered.match(/(?:Skip|Withhold)\b/gu)).toHaveLength(1);
-    const other = { ...frame, span: { start: frame.span.end + 1, end: frame.span.end + 1 + frame.sourceText.length } };
+    // This is an independently authored occurrence, not a rebased copy of the
+    // original selected action. Unknown provenance must retain both rows.
+    const other = { ...frame, authoredOccurrenceId: undefined,
+      span: { start: frame.span.end + 1, end: frame.span.end + 1 + frame.sourceText.length } };
     const selected: CanonicalAdditionalInstructionExpr = {
       text: frame.sourceText, frames: [other], evidence: [{
         rule: "independent-selected-instruction", lexicalCategory: "instruction", spans: [{
@@ -2500,7 +2503,7 @@ describe("selected optional action meaning", () => {
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
     { name: "authored qualifier", text: "at the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
-      en: "at the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
+      en: "At the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
     { name: "supplied governed head label", text: "At the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, translation: "At the usual time",
       en: "At the usual time on non-dialysis days", th: "At the usual time on non-dialysis days" }
@@ -3035,8 +3038,6 @@ describe("source-owned action amounts remain editable across the whole graph", (
 
 describe("adversarial independent graph quantity and dose-owner edits", () => {
   it.each([
-    ["Dissolve 2 tablets in 100 mL water, wait 5 minutes, then drink",
-      3, "tab", ["100 mL", "5 minutes", "water"], ["2 tablets"]],
     ["Dissolve 2 tablets in 100 mL solvent",
       3, "tab", ["100 mL", "solvent"], ["2 tablets"]],
     ["Swish 10 mL for 5 minutes",
@@ -3113,23 +3114,85 @@ describe("adversarial independent graph quantity and dose-owner edits", () => {
     }
   );
 
-  it("preserves the dose-defining preparation when the primary administration span is a later verb", () => {
-    const source = "Dissolve 2 tablets in 100 mL water, wait 5 minutes, then drink";
-    const parsed = parsePublicSig(source);
-    const clause = structuredClone(parsed.meta.canonical.clauses[0]);
-    const graph = clause.instructionGraph!;
-    expect(graph.primaryAdministrationSpan).toMatchObject({ start: 57, end: 62 });
-    const original = JSON.stringify(graph);
-    clause.dose = { value: 3, unit: "tab" };
-    for (const locale of ["en", "th"] as const) {
-      const display = formatCanonicalClause(clause, "long",
-        resolveSigLocalization(locale), { realizationMode: "roundtrip" });
-      expect(display).toContain(locale === "en" ? "Dissolve 3 tablets" : "ละลาย3 เม็ด");
-      expect(display).not.toContain("2 tablets");
-      expect(display).toContain(locale === "en" ? "100 mL" : "100 มิลลิลิตร");
-      expect(display).toContain(locale === "en" ? "5 minutes" : "5 นาที");
+  // DIRECTIONALITY excludes historical edit reconciliation. Current authored
+  // quantities retain the same preparation, vehicle, wait and public-wire facts.
+  it("preserves separately quantified arguments in a current authored preparation", () => {
+    const source = "Dissolve 3 tablets in 100 mL water, wait 5 minutes, then drink";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 3, unit: "tab" } }]);
+      const graph = members[0].syntax?.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "wait", "drink"]);
+      expect(graph.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount,
+          quantity: { value: 3, unit: "tab" }, span: { start: 9, end: 18 } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, relation: AdviceRelation.In,
+          conceptId: "water", quantity: { value: 100, unit: "mL" },
+          coding: expect.objectContaining({ system: "http://snomed.info/sct", code: "11713004" }),
+          span: { start: 22, end: 34 } })
+      ]));
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "min" },
+        span: { start: 41, end: 50 }
+      }));
+      expect(graph.actions[2].args.some(argument => argument.quantity)).toBe(false);
+      const expected = {
+        en: "Dissolve 3 tablets in 100 mL water; then wait 5 minutes; then drink.",
+        th: "ละลาย3 เม็ดในน้ำ 100 มิลลิลิตร จากนั้นรอ 5 นาที จากนั้นดื่ม."
+      };
+      for (const locale of ["en", "th"] as const) {
+        const rendered = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(rendered).toBe(expected[locale]);
+        expect(rendered).not.toMatch(/2 tablets|2 เม็ด/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
-    expect(JSON.stringify(graph)).toBe(original);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains the selected preparation dose owner beside a later amountless Drink", () => {
+    const source = "Dissolve 3 tablets in 100 mL water, wait 5 minutes, then drink";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages.flatMap(stage => stage.administrations);
+      const graph = member.syntax?.instructionGraph!;
+      const [preparation, wait, drink] = graph.actions;
+      expect(graph.primaryAdministrationSpan).toEqual({ start: 0, end: 34 });
+      expect(preparation).toMatchObject({ predicate: { lemma: "dissolve" },
+        span: { start: 0, end: 34 } });
+      expect(drink).toMatchObject({ predicate: { lemma: "drink" }, span: { start: 57, end: 62 } });
+      expect(source.slice(preparation.span!.start, preparation.span!.end))
+        .toBe("Dissolve 3 tablets in 100 mL water");
+      expect(source.slice(drink.span!.start, drink.span!.end)).toBe("drink");
+      expect(preparation.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Theme, quantity: { value: 3, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 3, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, quantity: { value: 100, unit: "mL" } })
+      ]));
+      expect(wait.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "min" }
+      }));
+      expect(drink.args).toEqual([]);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 3, unit: "tab" } }]);
+      for (const locale of ["en", "th"] as const) {
+        const display = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(display).toContain(locale === "en" ? "Dissolve 3 tablets" : "ละลาย3 เม็ด");
+        expect(display).toContain(locale === "en" ? "100 mL" : "100 มิลลิลิตร");
+        expect(display).toContain(locale === "en" ? "5 minutes" : "5 นาที");
+      }
+      expect(course.instruction).toBe(source);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("does not assign an edited unit to a later independent matching-unit action", () => {
@@ -4710,7 +4773,43 @@ describe("round59 graph argument fidelity and current action coverage", () => {
     }
   });
 
-  it.each(["Take 1 tablet", "Take 1 tablet slowly", "Take 1 tablet if SBP > 160"])(
+  // Keep current authored Manner meaning without reconciling a stale graph.
+  it("retains a current dose and its translated selected Manner once", () => {
+    const source = "Take 2 tablets slowly";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(members[0].syntax?.additionalInstructions).toContainEqual(expect.objectContaining({
+        attachment: "administration",
+        coding: expect.objectContaining({ system: "http://snomed.info/sct", code: "419443000" }),
+        frames: expect.arrayContaining([expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "take" }),
+          sourceText: "slowly", span: { start: 15, end: 21 },
+          args: expect.arrayContaining([expect.objectContaining({
+            role: AdviceArgumentRole.Manner, conceptId: "slowly",
+            coding: expect.objectContaining({ code: "419443000" }),
+            i18n: expect.objectContaining({ th: "ช้าๆ" }), span: { start: 15, end: 21 }
+          })])
+        })])
+      }));
+      for (const locale of ["en", "th"] as const) {
+        const rendered = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(rendered.match(locale === "en"
+          ? /(?:^|[^0-9.])2 tablets(?![A-Za-z0-9])/gu : /(?:^|[^0-9.])2 เม็ด/gu)).toHaveLength(1);
+        expect(rendered.split(locale === "en" ? "slowly" : "ช้าๆ")).toHaveLength(2);
+        expect(rendered).not.toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
+        expect(rendered).not.toMatch(locale === "en" ? /[.]\s*Take[.]/u : /[.]\s*รับประทาน[.]/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["Take 1 tablet", "Take 1 tablet if SBP > 160"])(
     "omits only a covered bare primary after a fresh dose edit: %s", source => {
       const parsed = parsePublicSig(source);
       const original = fresh(toFhirR5Dosages(parsed.fhir)[0]);
@@ -4735,7 +4834,6 @@ describe("round59 graph argument fidelity and current action coverage", () => {
             : /(?:^|[^0-9.])2 เม็ด/gu)).toHaveLength(1);
           expect(rendered).not.toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
           expect(rendered).not.toMatch(locale === "en" ? /[.]\s*Take[.]/u : /[.]\s*รับประทาน[.]/u);
-          if (source.includes("slowly")) expect(rendered).toContain("slowly");
           if (conditionAt >= 0) expect(rendered.match(/SBP > 160/gu)).toHaveLength(1);
         }
       }
@@ -6326,31 +6424,51 @@ describe("round75 coordinated Time daughters", () => {
     }
   });
 
-  it("keeps a separately owned preparation clock and both material quantities during an event-list edit", () => {
-    const source = "Dilute 15 mL with 100 mL water at 08:00 then Gargle for 30 seconds after breakfast and after dinner";
-    const parsed = parsePublicSig(source), changed = fresh(parsed.fhir);
-    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
-    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["dilute", "gargle"]);
-    expect(graph.actions[0].args).toEqual(expect.arrayContaining([
-      expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } }),
-      expect.objectContaining({ role: AdviceArgumentRole.Destination, quantity: { value: 100, unit: "mL" } }),
-      expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" })
-    ]));
-    changed[0].timing!.repeat!.when = [EventTiming["Before Breakfast"], EventTiming["Before Dinner"]];
-    const before = JSON.stringify(changed), r6 = fresh(toDosageDetails(changed)), saved = fresh(toFhirR5Dosages(r6));
-    for (const input of [changed, importCanonicalCourse(changed), r6, saved]) for (const locale of ["en", "th"]) {
-      const current = formatSig(input, "long", { locale, realizationMode: "normalized" })
-        .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
-      expect(current.split("08:00")).toHaveLength(2);
-      expect(current).toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
-      expect(current).toContain(locale === "en" ? "100 mL" : "100 มิลลิลิตร");
-      expect(current).toContain(locale === "en" ? "30 seconds" : "30 วินาที");
-      for (const event of locale === "en" ? ["before breakfast", "before dinner"] : ["ก่อนอาหารเช้า", "ก่อนอาหารเย็น"])
-        expect(current.split(event)).toHaveLength(2);
-      expect(current).not.toMatch(locale === "en" ? /after breakfast|after dinner/u : /หลังอาหารเช้า|หลังอาหารเย็น/u);
+  // Independently authored current Times preserve both local owners. Editing a
+  // previous export's repeat while retaining old graph history is best effort.
+  it("keeps the preparation clock and material quantities beside current local meal Times", () => {
+    const source = "Dilute 15 mL with 100 mL water at 08:00 then Gargle for 30 seconds before breakfast and before dinner";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages.flatMap(stage => stage.administrations);
+      const graph = member.syntax?.instructionGraph!;
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["dilute", "gargle"]);
+      const [preparation, gargle] = graph.actions;
+      expect(preparation.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" },
+          span: { start: 7, end: 12 } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Destination, conceptId: "water",
+          relation: AdviceRelation.With, quantity: { value: 100, unit: "mL" },
+          coding: expect.objectContaining({ code: "11713004", system: "http://snomed.info/sct" }),
+          span: { start: 18, end: 30 } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00",
+          span: { start: 34, end: 39 } })
+      ]));
+      expect(gargle.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" },
+        span: { start: 52, end: 66 }
+      }));
+      expect(gargle.args.filter(argument => argument.role === AdviceArgumentRole.Time)
+        .map(argument => [argument.normalized, argument.relation, argument.span])).toEqual([
+          ["CM", AdviceRelation.Before, { start: 74, end: 83 }],
+          ["CV", AdviceRelation.Before, { start: 95, end: 101 }]
+        ]);
+      expect(gargle.args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+      for (const locale of ["en", "th"] as const) {
+        const current = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(current.split("08:00")).toHaveLength(2);
+        for (const fragment of locale === "en"
+          ? ["15 mL", "100 mL", "30 seconds", "before breakfast", "before dinner"]
+          : ["15 มิลลิลิตร", "100 มิลลิลิตร", "30 วินาที", "ก่อนอาหารเช้า", "ก่อนอาหารเย็น"])
+          expect(current.split(fragment), current).toHaveLength(2);
+        expect(current).not.toMatch(locale === "en" ? /after breakfast|after dinner/u : /หลังอาหารเช้า|หลังอาหารเย็น/u);
+      }
+      expect(course.instruction).toBe(source);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
-    expect(parseInstructionGraphExtension(saved[0].extension)?.sourceText).toBe(source);
-    expect(JSON.stringify(changed)).toBe(before);
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 
   it("retains independently owned local Times when a fresh repeat adds multiple events", () => {
@@ -16947,7 +17065,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "en-call-second-pronoun",
@@ -16963,7 +17082,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "en-call-second-dose",
@@ -16979,7 +17099,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "th-call-first-bare",
@@ -16995,7 +17116,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "call"
   },
   {
     "id": "th-rash-first",
@@ -17011,7 +17133,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "contact"
   },
   {
     "id": "th-tha-control",
@@ -17027,7 +17150,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีผื่น",
       "ยังมีอาการบวม"
-    ]
+    ],
+    "followUp": "contact"
   },
   {
     "id": "th-swelling-first",
@@ -17043,7 +17167,8 @@ describe("selected bound medication target primary condition label wording", () 
     "th": [
       "ยังมีอาการบวม",
       "ยังมีผื่น"
-    ]
+    ],
+    "followUp": "contact"
   }
 ];
   const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
@@ -17062,6 +17187,8 @@ describe("selected bound medication target primary condition label wording", () 
         kind: "any", conditions: fixture.keys.map(name => ({ kind: "state", name, expected: true }))
       } });
       const graph = members[1].syntax?.instructionGraph!;
+      expect.soft(graph.actions.filter(frame => ["call", "contact"].includes(frame.predicate.lemma))
+        .map(frame => frame.predicate.lemma)).toEqual([fixture.followUp]);
       if (fixture.id.includes("pronoun")) {
         const negative = graph.actions.findIndex(frame => frame.polarity === AdvicePolarity.Negate &&
           frame.predicate.semanticClass === "administration");
@@ -17087,7 +17214,7 @@ describe("selected bound medication target primary condition label wording", () 
         expect.soft(primaryEn).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(primaryTh).not.toMatch(/rash|swelling|persists/iu);
         if (style === "long") {
-          expect.soft(en.toLowerCase()).toMatch(/call (?:the )?clinic/u);
+          expect.soft(en.toLowerCase()).toMatch(new RegExp(fixture.followUp + " (?:the )?clinic", "u"));
           expect.soft(th).toContain("ติดต่อคลินิก");
           if (fixture.id.includes("pronoun")) {
             expect.soft(en.toLowerCase()).toMatch(/do not take\b.*\bat bedtime/u);

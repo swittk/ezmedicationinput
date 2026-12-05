@@ -764,7 +764,7 @@ function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptio
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
     // The selected nominal's identity is not represented by the method alone.
     // The existing canonical coverage owner still removes represented arguments.
-    if (arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
+    if (arg.relation || arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
     if (!getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text)) return false;
     const normalized = normalizeActionSurface(arg.normalized ?? arg.text);
     const words = normalized.split(/\s+/).filter(Boolean);
@@ -2425,7 +2425,11 @@ function realizeAction(
       relationHasSemanticClass(arg.relation, "temporal");
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
     const additionalPointTime = additionalTime && !temporalRelation;
-    if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
+    // Object-duration heads realize their recipient and elapsed duration.
+    // A separately selected temporal Activity is an adjunct to that valence,
+    // even when its relation also supplies the compatibility frame summary.
+    const activityAdjunct = arg.role === AdviceArgumentRole.Activity && realizerKey === "object-duration";
+    if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || activityAdjunct || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
         temporalRelation &&
         (arg.role === AdviceArgumentRole.Activity || arg.role === AdviceArgumentRole.Time ||
@@ -3502,6 +3506,7 @@ function realizeInstructionGraphInternal(
   const coveredActions = preview ? new Set<number>() : undefined;
   const representedActions = preview ? new Set<number>() : undefined;
   const renderedRows = preview ? new Set<number>() : undefined;
+  let independentWithholdingRows: Set<number> | undefined;
   let rowByAction: Map<number, InstructionAdviceBinding[]> | undefined;
   let coveredConditions: Set<CanonicalInstructionRelation> | undefined;
   for (const binding of preview?.bindings ?? []) {
@@ -3603,6 +3608,16 @@ function realizeInstructionGraphInternal(
     const withholding = options?.omitCanonicalAdministration?.clinicalAdjuncts
       ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
     if (withholding) {
+      // The guard represents the selected withholding decision, not extra
+      // clinician wording supplied on an independently authored row.
+      for (const binding of rowByAction?.get(actionIndex) ?? []) {
+        const wording = localizedValue(binding.instruction.i18n, locale);
+        // A complete source row can carry that same label in its own locale.
+        // Its identical copy adds no wording beyond the covered guard.
+        if (!binding.stockWording && (!binding.completeRow ||
+            wording && wording !== binding.instruction.text))
+          (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
+      }
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
       representedActions?.add(actionIndex);
@@ -3972,6 +3987,7 @@ function realizeInstructionGraphInternal(
           (graph.relations ?? []).every(relation => relation.fromActionIndex !== undefined ||
             binding.actionIndices.indexOf(relation.toActionIndex) < 0 || coveredConditions!.has(relation))) continue;
       if (binding.alreadyRendered || renderedRows!.has(binding.rowIndex) ||
+          !independentWithholdingRows?.has(binding.rowIndex) &&
           !binding.stockComposite && (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
             coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0) &&
           binding.actionIndices.every(index => coveredActions!.has(index))) continue;

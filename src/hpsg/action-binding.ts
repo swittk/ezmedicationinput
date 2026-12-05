@@ -1,7 +1,6 @@
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
 import type { HpsgDoseFeature, HpsgMethodFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
-import { selectAdditionalInstructionFromFrames } from "../advice";
 
 interface BoundAction {
   origin: AdviceFrame;
@@ -137,10 +136,10 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
     } else args.push(argument);
   }
   args.splice(insertion, 0, ...selected);
-  // The frame-level relation is only a compatibility summary. Argument
-  // relations above remain authoritative for every downstream consumer.
-  const relation = args.find(argument => argument.relation)?.relation ??
-    (event.representation === "schedule" ? undefined : frame.relation);
+  // Each selected complement owns its relation. A later event cannot impose
+  // its governor on an unrelated Time such as Immediate or a first-dose
+  // reference, so retain the authored head's compatibility summary unchanged.
+  const relation = frame.relation;
   const span = { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
@@ -174,6 +173,24 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
   }
   for (const event of bindings.get(right)?.events ?? []) result = bindEvent(result, event, bindings.get(right)?.sourceText);
   return result;
+}
+
+/** A completed event cannot cut a complete selected typed nominal. The chart
+ * must select compatible daughters before binding either interpretation. */
+export function selectedActionEventsCompatible(
+  actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined
+): boolean {
+  if (!actions?.length || !events?.length) return true;
+  for (const event of events) for (const action of actions) {
+    if (!overlaps(action.span, event.source)) continue;
+    for (const argument of action.args) {
+      if (!(argument.role === "material" || argument.role === "substance" ||
+          argument.role === "time" && argument.quantity) || !argument.span) continue;
+      if (overlaps(argument.span, event.source) &&
+          !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
+    }
+  }
+  return true;
 }
 
 /** Discharge completed event valence against the selected enclosing command.
@@ -233,10 +250,10 @@ export function bindSelectedActionEvents(
         sourceText: source.text
       };
       preserveSelectedActionOrigin(bound, frame);
-      // Complete the row from the selected governor as well as its nominal.
-      // A pre-binding adjunct label must not erase the authored modal or keep
-      // coding that no longer represents the completed action.
-      return { ...row, ...selectAdditionalInstructionFromFrames(source.text, [frame]) };
+      // Binding retains the selected adjunct wording. Complete headed
+      // warnings are materialized once after graph closure, using this exact
+      // action identity rather than generating a second competing row here.
+      return { ...row, frames: [frame] };
     });
   }
   return { actions: selected, instructions: rows, doses };

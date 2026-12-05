@@ -99,10 +99,17 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (candidateEventSpecificity !== bestEventSpecificity) return candidateEventSpecificity > bestEventSpecificity;
   // The selected registered compound head is more specific than a
   // decomposition into its internal lexical words. The source producer binds
-  // this extent once; ordinary one-word methods add no specificity preference.
-  const candidateHeadLength = candidate.synsem.head.method?.lexicalHeadLength ?? 0;
-  const bestHeadLength = best.synsem.head.method?.lexicalHeadLength ?? 0;
-  if (candidateHeadLength !== bestHeadLength) return candidateHeadLength > bestHeadLength;
+  // this extent once. Specificity compares overlapping readings of that head;
+  // an unrelated later multiword procedure cannot displace an administration.
+  const candidateHead = candidate.synsem.head.method;
+  const bestHead = best.synsem.head.method;
+  const candidateHeadLength = candidateHead?.lexicalHeadLength ?? 0;
+  const bestHeadLength = bestHead?.lexicalHeadLength ?? 0;
+  const competingHeadReadings = candidateHead?.sourceRange && bestHead?.sourceRange &&
+    candidateHead.sourceRange.start < bestHead.sourceRange.end &&
+    bestHead.sourceRange.start < candidateHead.sourceRange.end;
+  if (competingHeadReadings && candidateHeadLength !== bestHeadLength)
+    return candidateHeadLength > bestHeadLength;
   const candidateFeatures = countSynsemFeatures(candidate);
   const bestFeatures = countSynsemFeatures(best);
   if (candidateFeatures !== bestFeatures) {

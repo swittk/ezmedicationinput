@@ -10,6 +10,7 @@ import { findMedicationDateListSpans } from '../date-interpretation';
 import {
   annotateLexTokens,
   getDayOfWeekMeaning,
+  getEventTimingMeaning,
   hasEventTimingMeaning,
   hasSiteMeaningCandidate,
   hasTimingAbbreviationMeaning
@@ -706,6 +707,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const guardLexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
   const hasGuardBoundaryCandidate = sites.some(site => {
     if (site.kind === 'coordination') return true;
+    if (site.kind === 'comma') {
+      const alternative = guardLexicon.boundaries.alternative.exec(input.slice(site.start));
+      // Lexical admission only: the cached whole HPSG target below must still
+      // select this alternative before it can own the surrounding commas.
+      if (alternative?.index === 0) return true;
+    }
     if (site.kind !== 'punctuation' || site.surface !== ';' && site.surface !== '.') return false;
     const tail = input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length);
     return guardLexicon.boundaries.frontedLead.test(tail) ||
@@ -804,11 +811,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const start = summary.start + ownedSpan.start;
     const end = summary.start + ownedSpan.end;
     // A proposed shared prefix cannot hide the right daughter's own selected
-    // postfix measure. Lexical measurement only admits the bounded probe;
-    // its complete event extent decides whether this prefix is authoritative.
+    // postfix measure or Immediate nominal. Lexical candidates only admit
+    // the bounded probe; its complete selected event extent decides ownership.
     const followingIndex = tokens.findIndex(token => token.sourceStart >= end);
     if (followingIndex >= 0 && tokens[followingIndex].sourceStart < windowEnd &&
-        eventOffsetQuantityAt({ tokens, options }, followingIndex)) {
+        (eventOffsetQuantityAt({ tokens, options }, followingIndex) ||
+          getEventTimingMeaning(tokens[followingIndex]) === EventTiming.Immediate)) {
       const right = evidence.probe(tokens[site.rightIndex].sourceStart, windowEnd);
       if (right.temporalValence?.eventAnchors?.some(anchor => {
         const range = anchor.phraseRange ?? anchor.sourceRange;

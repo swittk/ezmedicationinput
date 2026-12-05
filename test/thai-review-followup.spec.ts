@@ -455,7 +455,7 @@ describe("round78 scoped additional-instruction translations", () => {
       expect(instructions).toHaveLength(2);
       expect(getPrimitiveTranslation(instructions[0]._text, "en")).toBe("If skin irritation occurs, do not apply patch");
       expect(getPrimitiveTranslation(instructions[0]._text, "th")).toBe("If skin irritation occurs ห้ามแปะแผ่นแปะ");
-      expect(instructions[1].text).toBe("do not lie down immediately");
+      expect(instructions[1].text).toBe("Do not lie down immediately");
       expect(getPrimitiveTranslation(instructions[1]._text, "en")).toBe("Do not lie down immediately");
       expect(getPrimitiveTranslation(instructions[1]._text, "th")).toBe("ห้ามนอนราบทันที");
     }

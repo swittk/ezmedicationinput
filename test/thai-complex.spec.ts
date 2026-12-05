@@ -125,13 +125,18 @@ describe("Thai clinician free-text parsing", () => {
     expect(result.fhir.additionalInstruction?.map((item) => item.text)).toContain(
       "ห้ามสวนล้างช่องคลอด"
     );
+    // The patient field retains selected procedural fragments. The complete
+    // source sequence, including the canonical target, belongs to the action graph.
     const preparation =
       "เขย่าขวดก่อนใช้; เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร; " +
-      "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด";
+      "ผสมน้ำเล็กน้อย; ถูให้เกิดฟอง; ล้างด้วยน้ำสะอาด";
     expect(result.fhir.patientInstruction).toBe(preparation);
     for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
       JSON.parse(JSON.stringify(result.dosageDetails))]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(course.instruction).toBe(COMPLEX_THAI_SIG);
       expect(member.patientInstruction).toBe(preparation);
       const actions = member.syntax?.instructionGraph?.actions ?? [];
       expect(actions.map(action => action.predicate.lemma))
@@ -141,6 +146,17 @@ describe("Thai clinician free-text parsing", () => {
         role: "amount", quantity: { range: { low: 1, high: 2 }, unit: "mL" }
       }));
       expect(actions[2].sourceText).toBe("ผสมน้ำเล็กน้อย");
+      expect(actions.map(action => action.sourceText)).toEqual([
+        "เขย่าขวดก่อนใช้", "เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร", "ผสมน้ำเล็กน้อย",
+        "ถูให้เกิดฟอง", "ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น", "ล้างด้วยน้ำสะอาด",
+        "ห้ามสวนล้างช่องคลอด"
+      ]);
+      expect(actions[4].args).toContainEqual(expect.objectContaining({
+        role: "site", conceptId: "external_intimate_area",
+        text: "บริเวณภายนอกจุดซ่อนเร้น"
+      }));
+      expect(actions[6].polarity).toBe("negate");
+      expect(JSON.stringify(input)).toBe(before);
     }
     expect(result.meta.leftoverText).toBeUndefined();
     expect(lintSig(COMPLEX_THAI_SIG, { locale: "th" }).issues).toEqual([]);

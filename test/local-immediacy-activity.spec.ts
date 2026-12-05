@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+import { parseClauseSign } from "../src/parser";
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 const bilingual = "Take 1 tablet orally twice daily after breakfast and dinner. " +
   "กินหลังอาหารทันที ดื่มน้ำตามมากๆ ไม่ควรนอนราบทันทีหลังกินยา กินต่อเนื่องจนหมด";
@@ -8,6 +10,16 @@ describe("local immediacy beside a governed procedural Activity", () => {
   it.each(["Should not lie down immediately after taking medication", "ไม่ควรนอนราบทันทีหลังกินยา", bilingual])(
     "gives the selected Activity its After without governing the local immediacy: %s", source => {
       const parsed = parseSig(source), original = JSON.stringify(parsed);
+      if (source === bilingual) {
+        const selected = parseClauseSign(source)!.synsem;
+        const owner = selected.head.dose!.actionBinding!.frame;
+        const refinement = selected.valence.temporal!.eventAnchors!.find(anchor => anchor.administration?.refines)!;
+        expect(refinement.administration!.refines).toEqual(selectedActionOrigin(owner).span);
+        expect(selected.valence.instructionActions!.some(action =>
+          selectedActionOrigin(action).span.start === refinement.administration!.head.start &&
+          selectedActionOrigin(action).span.end === refinement.administration!.head.end)).toBe(true);
+        expect(selected.head.schedule).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
+      }
       for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const before = JSON.stringify(input), course = importCanonicalCourse(input);

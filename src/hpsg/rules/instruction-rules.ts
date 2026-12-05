@@ -1,4 +1,5 @@
 import { preserveSelectedActionOrigin } from "../action-binding";
+import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
@@ -237,6 +238,11 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
       (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument ??
       (lexicalArguments?.length === 1 ? lexicalArguments[0] : undefined);
+    // A governor's open source domain does not extend its selected nominal
+    // valence across a detached instruction boundary. Within the same clause,
+    // a bare style can still modify the administration across its cadence.
+    if (owner && !selectedArgument && owner.frame.span.end <= argumentSpan.start &&
+        isInstructionSeparator(context, start - 1)) return [];
     const argument: AdviceArgument = selectedArgument ?? {
       ...nominal, text: context.state.input.slice(argumentSpan.start, argumentSpan.end), span: argumentSpan };
     const frame: AdviceFrame = {
@@ -560,6 +566,36 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         },
         score: 18 + tokens.length + frame.args.length * 2
       });
+      const preposed = preposedActionDaughters(frame);
+      const complement = preposed?.complements.length === 1 ? preposed.complements[0] : undefined;
+      const split = preposed ? tokens.findIndex(token => token.sourceStart === preposed.head.start) : -1;
+      if (preposed && complement?.span && split > 0 &&
+          (complement.role === AdviceArgumentRole.Activity || complement.role === AdviceArgumentRole.Time)) {
+        const nominalTokens = tokens.slice(0, split), headTokens = tokens.slice(split);
+        const nominalMembers = nominalTokens.filter(token => complement.span!.start <= token.sourceStart &&
+          token.sourceEnd <= complement.span!.end);
+        const nominalStart = nominalMembers[0]?.index;
+        const nominalEnd = nominalMembers.length ? nominalMembers[nominalMembers.length - 1].index + 1 : undefined;
+        if (nominalStart !== undefined && nominalEnd !== undefined) {
+          const headFrame = preserveSelectedActionOrigin(frame, { ...frame,
+            args: frame.args.filter(argument => preposed.complements.indexOf(argument) < 0),
+            relation: undefined, span: preposed.head,
+            sourceText: context.state.input.slice(preposed.head.start, preposed.head.end) });
+          const head = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.preposedHead", tokens: headTokens,
+            synsem: { head: {}, valence: { instructionActions: [headFrame] }, cont: { clauseKind: "administration" } } });
+          const nominal = lexicalSign({ type: "event-nominal-sign", rule: "hpsg.lex.action.preposedComplement",
+            tokens: nominalTokens, synsem: { head: {}, valence: {}, cont: { eventSyntax: {
+              kind: "nominal", nominal: { start: nominalStart, end: nominalEnd,
+                kind: complement.role === AdviceArgumentRole.Activity ? "activity" : "opaque",
+                lead: complement.text, argument: complement, specificity: 2 }
+            } } } });
+          const fs = combineSignFeatureStructures(nominal.fs, head.fs, "head-adjunct-phrase", "right", sign.synsem);
+          if (fs) sign = { ...sign, type: "head-adjunct-phrase", fs,
+            construction: { kind: "head-adjunct", operation: "unify", headSide: "right",
+              leftType: nominal.type, rightType: head.type },
+            evidence: [...sign.evidence, { rule: "hpsg.cx.action.preposed-adjunct", tokenIndices: tokens.map(token => token.index) }] };
+        }
+      }
       const pause = finiteTreatmentPauseAt(context, frame, frameStart);
       if (pause) {
         const headTokens = pause.headTokens;

@@ -31,6 +31,8 @@ export interface ActionValenceSelection {
   attachmentClass: HpsgAttachmentClass;
   /** A selected temporal reference is an action daughter of this governor, not a dosing head. */
   reference?: { owner: AdviceFrame };
+  /** An unquantified repeated generic head refines this selected administration. */
+  refinesAdministration?: AdviceFrame;
   /** A declared Amount license; only a selected head and its daughter discharge it. */
   dose?: HpsgDoseFeature;
   complements: readonly ActionComplementSelection[];

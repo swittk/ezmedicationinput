@@ -19,10 +19,10 @@ import {
   resolveMedicationInstructionConcept
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
-import { resolveAdviceRelationSurface } from "../relation-terminology";
+import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../relation-terminology";
 import type { HpsgClauseContext } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
-import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass } from "./procedural-context";
+import { actionArgumentSpan, getProceduralFrames, selectedActionValenceAt, sourceRangeAttachmentClass } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   coordinationConnectorKind, normalizeTokenLower, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
@@ -65,6 +65,8 @@ export interface HpsgEventHead {
   unresolved?: true;
   /** A non-temporal nominal governor selected by the advice lexicon. */
   nominalRelation?: AdviceRelation;
+  /** Explicit non-offset governor retained for the selected action argument. */
+  argumentRelation?: AdviceRelation;
 }
 export interface HpsgEventComplement extends HpsgEventHead {
   /** This daughter is authored without its own event governor. */
@@ -85,6 +87,8 @@ export interface HpsgEventSelection {
   arguments?: readonly AdviceArgument[];
   /** The completed phrase owns either executable timing or authored instruction meaning. */
   representation?: "schedule" | "instruction";
+  /** Selected administration identity shared with the closed temporal anchors. */
+  administration?: { head: TextRange; refines?: TextRange };
 }
 /** Open valence is visible to the chart and can only be discharged by the event
  * phrase rules. Completed selections retain their daughters through projection. */
@@ -279,13 +283,14 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     if (article || opaqueNominalWord(context, start))
       signs.push(eventLexeme(context, start, start + 1, "event-modifier-sign",
         { kind: "modifier", text: token.original, article }));
+    const adviceRelation = resolveAdviceRelationSurface(lower);
     const relation = mealRelationFromToken(lower) ??
-      (resolveAdviceRelationSurface(lower) === AdviceRelation.Without ? "without" : undefined);
+      (adviceRelation === AdviceRelation.Without ? "without" : undefined);
     if (relation || EVENT_PREPOSITIONS.has(lower))
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
-        { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : {}),
+        { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
           ...(EVERY_INTERVAL_TOKENS_DATA.has(lower) ? { recurring: true as const } : {}) }] }));
-    if (resolveAdviceRelationSurface(lower) === AdviceRelation.On)
+    if (adviceRelation === AdviceRelation.On)
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, nominalRelation: AdviceRelation.On }] }));
     if (EVENT_OFFSET_UNRESOLVED_CONNECTORS.has(lower) && boundedEventLexicon(context))
@@ -442,7 +447,9 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
     return timing && offsetSchedule(daughter.quantity, [timing]);
   });
   const registered = registeredRelationInstruction(context, selection);
-  if (!registered && branches.every((branch): branch is HpsgScheduleFeature => Boolean(branch))) {
+  const exactTiming = branches.every((branch): branch is HpsgScheduleFeature => Boolean(branch));
+  const attachmentClass = sourceRangeAttachmentClass(context, selection.source.start, selection.source.end);
+  if (!registered && exactTiming && attachmentClass !== "procedure") {
     selection.representation = "schedule";
     let schedule: HpsgScheduleFeature;
     if (selection.coordination === "disjunction" && branches.length > 1)
@@ -459,14 +466,19 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
       schedule.timingCode = ["", "QD", "BID", "TID", "QID"][selection.daughters.length] || undefined;
     }
     schedule.sourceRanges = [selection.source];
-    schedule.attachmentClass = sourceRangeAttachmentClass(context, selection.source.start, selection.source.end);
+    schedule.attachmentClass = attachmentClass;
+    const action = selectedActionValenceAt(context, selection.source.start, selection.source.end);
+    const administration = action?.attachmentClass === "administration"
+      ? { head: action.frame.span, ...(action.refinesAdministration ? { refines: action.refinesAdministration.span } : {}) }
+      : undefined;
+    selection.administration = administration;
     return { head: { schedule }, valence: { temporal: {
       ...(selection.daughters.some(daughter => daughter.recurring)
         ? { recurrenceRanges: [selection.source] } : {}),
       eventAnchors: selection.daughters.map(daughter => {
         const event = selectedTiming(daughter)!, facts = eventTimingNominalFacts(event);
         return { event, sourceRange: sourceRange(context, daughter.start, daughter.end),
-          phraseRange: selection.source,
+          phraseRange: selection.source, administration,
           ...(daughter.relation && daughter.relation !== "without"
             ? { relation: daughter.relation, nominalEvent: facts.nominalEvent }
             : daughter.bare ? facts : { ...facts, bare: undefined }),
@@ -476,7 +488,36 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
     } }, cont };
   }
   selection.representation = "instruction";
-  if (!registered) selection.arguments = selectedEventArguments(context, selection);
+  if (!registered) {
+    // A selected procedural event is a Time daughter of that command. Its
+    // temporal meaning cannot become a material argument merely because the
+    // conditional construction keeps it outside the medication schedule.
+    if (exactTiming && attachmentClass === "procedure") {
+      const first = selection.daughters[0];
+      if (selection.daughters.some(daughter => daughter.quantity) ||
+          selection.coordination === "disjunction" &&
+          !selection.daughters.every(daughter => daughter.relation === first.relation)) {
+        selection.arguments = [{ role: AdviceArgumentRole.Time,
+          text: source(context, selection.start, selection.end), authoredPhrase: true, span: selection.source }];
+      } else if (selection.coordination === "disjunction") {
+        // One alternative nominal keeps its authored alternatives; it does not
+        // assert that both event daughters occur or donate a sole event code.
+        selection.arguments = [{ role: AdviceArgumentRole.Time,
+          text: source(context, first.nominal.start, selection.end),
+          relation: first.relation as AdviceRelation | undefined,
+          span: sourceRange(context, first.nominal.start, selection.end) }];
+      } else selection.arguments = selection.daughters.map(daughter => ({
+        ...(daughter.nominal.argument?.role === AdviceArgumentRole.Time ? daughter.nominal.argument : {}),
+        role: AdviceArgumentRole.Time,
+        text: source(context, daughter.nominal.start, daughter.nominal.end),
+        normalized: daughter.timing
+          ? eventTimingNominalFacts(daughter.timing).nominalEvent ?? daughter.timing
+          : daughter.nominal.event!.timing,
+        relation: daughter.relation as AdviceRelation | undefined ?? daughter.argumentRelation ?? daughter.nominal.argument?.relation,
+        span: sourceRange(context, daughter.nominal.start, daughter.nominal.end)
+      }));
+    } else selection.arguments = selectedEventArguments(context, selection);
+  }
   const instruction: CanonicalAdditionalInstructionExpr = registered ?? nominalInstruction(context, selection);
   instruction.evidence = [{ rule: "hpsg.cx.event." + selection.kind, lexicalCategory: "instruction",
     spans: [{ ...selection.source, text: source(context, selection.start, selection.end) }] }];
@@ -694,7 +735,11 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         bound: undefined, minutes: 0, next: right.span.end };
       return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end,
-          immediatePhrase.selection.daughters.map(daughter => ({ ...daughter, quantity })),
+          immediatePhrase.selection.daughters.map((daughter, index) =>
+            immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
+              ...daughter, quantity,
+              ...(immediate === r ? { end: right.span.end } : {})
+            }),
           immediatePhrase.selection.kind, immediatePhrase.selection.coordination) });
     }
     // Clinical meal shorthand coordinates adjacent nominal daughters under

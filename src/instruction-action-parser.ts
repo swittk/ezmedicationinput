@@ -85,6 +85,7 @@ import {
   INSTRUCTION_DURATION_APPROXIMATION_LEADS,
   INSTRUCTION_START_WORDS,
   INSTRUCTION_NOMINAL_ARTICLES,
+  WORKFLOW_CONTINUATION_LICENSES,
   MEDICATION_OBJECT_FILLERS,
   MEDICATION_OBJECT_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
@@ -2065,6 +2066,21 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       finalManner = qualified.manner;
     }
   }
+  if (!finalManner && object && unresolvedObjectArgument(object) && c.definition.applicationVerb) {
+    // A registered leading Manner can select an adjacent complete Site without
+    // a separate locative word. Whole provider nominals above stay authoritative.
+    const last = Math.min(objectEnd - 1, argumentStart +
+      medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options));
+    for (let end = argumentStart + 1; end <= last; end += 1) {
+      const manner = terminalMannerArgument(parts, argumentStart, end, input, offset, options);
+      if (manner?.start !== argumentStart) continue;
+      const site = argumentFromParts(parts, end, objectEnd, input, undefined, options);
+      if (site?.role !== AdviceArgumentRole.Site) continue;
+      object = { ...site, span: rangeFor(parts, end, objectEnd, offset) };
+      finalManner = manner.argument;
+      break;
+    }
+  }
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
       !object.coding?.code && c.definition.applicationVerb) {
     // An unmeasured registered presentation can qualify a complete material
@@ -2273,8 +2289,39 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
       ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
-    if (times) for (const time of times) pushArgument(args, time);
-    else if (relation === AdviceRelation.Until) {
+    if (times) {
+      for (const time of times) pushArgument(args, time);
+      // A complete temporal daughter leaves later governed material available
+      // to this preparation. The registered whole nominal wins over an
+      // apparent relation inside a provider-owned vehicle name.
+      let materialIndex = targetEnd;
+      while (materialIndex < segmentEnd) {
+        const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
+        if (!relationHasSemanticClass(materialRelation, "locative") &&
+            !relationHasGrammarFeature(materialRelation, "accompanimentComplement")) break;
+        const next = relationIndex(parts, materialIndex + 1, segmentEnd, options);
+        const selected = next >= 0
+          ? argumentFromParts(parts, materialIndex + 1, segmentEnd, input, AdviceArgumentRole.Material, options)
+          : undefined;
+        const complete = selected?.conceptId ? selected : undefined;
+        const materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
+        const materialTimes = !complete && relationHasGrammarFeature(materialRelation, "timeComplement")
+          ? timeArgumentsFromParts(parts, materialIndex + 1, materialEnd, input, offset,
+              materialRelation, materialEnd, options, false, true) : undefined;
+        if (materialTimes) for (const time of materialTimes) pushArgument(args, time);
+        else {
+          const material = complete ?? argumentFromParts(parts, materialIndex + 1, materialEnd,
+            input, AdviceArgumentRole.Material, options);
+          if (!material) break;
+          const bounds = semanticArgumentBounds(parts, materialIndex + 1, materialEnd);
+          pushArgument(args, governedActionComplement(material, materialRelation,
+            rangeFor(parts, bounds.start, bounds.endExclusive, offset)));
+        }
+        materialIndex = materialEnd;
+      }
+      if (materialIndex > targetEnd)
+        return { args, tailRelationIndex: materialIndex < segmentEnd ? materialIndex : -1 };
+    } else if (relation === AdviceRelation.Until) {
       const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {
@@ -3922,6 +3969,14 @@ function actionCandidateBelongsToCurrentFrame(
     const token = key(parts[cursor]);
     if (/^[,;:.]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
     const relation = resolveActionRelationSurface(token);
+    // The declared relation/quantifier selects one complete activity nominal.
+    // An internal noun with an imperative spelling (dressing change) cannot
+    // become a second command. This licenses source extent, not a schedule.
+    if (!directiveLicense && EVERY_INTERVAL_TOKENS.has(key(parts[cursor + 1])) &&
+        WORKFLOW_CONTINUATION_LICENSES.has(`${token} ${key(parts[cursor + 1])}`)) {
+      const nominal = activityEventNominalAt({ tokens: parts, options }, cursor + 2);
+      if (nominal && nominal.start <= index && index < nominal.end) return true;
+    }
     // An unrecognized locative head keeps a contiguous source compound.
     // Its internal action spelling cannot prove a new imperative. A resolved
     // head, separate source word, connector or explicit directive can.
@@ -4081,7 +4136,9 @@ function preposedActionRelation(
   // A fronted qualifier belongs to the same instruction as its action.
   // Keep an earlier sentence's calendar with its already selected regimen.
   for (let index = actionStart - 1; index >= cursor; index--) {
-    if (/^[;.!?]$/u.test(parts[index].original)) {
+    const opensPreposedRelation = parts[index].original === "," &&
+      resolveActionRelationSurfaceByGrammarFeature(key(parts[index + 1]), "preposedAction");
+    if (/^[;.!?]$/u.test(parts[index].original) || opensPreposedRelation) {
       cursor = index + 1;
       break;
     }
@@ -4109,6 +4166,17 @@ function preposedActionRelation(
   return undefined;
 }
 
+export interface PreposedActionDaughters {
+  head: TextRange;
+  complements: readonly AdviceArgument[];
+}
+const PREPOSED_ACTION_DAUGHTERS = new WeakMap<AdviceFrame, PreposedActionDaughters>();
+
+/** Source daughters chosen with the lexical action candidate, before chart admission. */
+export function preposedActionDaughters(frame: AdviceFrame): PreposedActionDaughters | undefined {
+  return PREPOSED_ACTION_DAUGHTERS.get(frame);
+}
+
 function attachPreposedActionRelation(
   frame: AdviceFrame,
   attachment: PreposedActionRelation,
@@ -4118,6 +4186,7 @@ function attachPreposedActionRelation(
   options?: ParseOptions
 ): void {
   if (frame.relation !== undefined && !attachment.calendar) return;
+  const head = { ...frame.span }, originalArguments = new Set(frame.args);
   frame.relation ??= attachment.relation;
   // The selected calendar nominal owns its complete coordination, just as
   // the same weekday complement does after the withholding predicate.
@@ -4139,6 +4208,8 @@ function attachPreposedActionRelation(
   if (!first) return;
   frame.span.start = baseOffset + first.sourceStart;
   frame.sourceText = sourceText.slice(first.sourceStart, frame.span.end - baseOffset);
+  const complements = frame.args.filter(argument => !originalArguments.has(argument));
+  if (complements.length) PREPOSED_ACTION_DAUGHTERS.set(frame, { head, complements });
 }
 
 const ACTION_TAIL_PHRASE_TOKEN_CACHE = new WeakMap<object, string[][]>();
@@ -5616,7 +5687,15 @@ export function parseInstructionActionProgram(
         pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
           tailStart: baseOffset + parts[followingAction].sourceStart, unresolvedLink: true };
       }
-      const preposed = preposedActionRelation(parts, cursor, start,
+      // Candidate argument parsing can close the preceding command before the
+      // lexical search cursor (for example, its independently selected cadence).
+      // Admit a preposed constituent from that remaining source gap, bounded by
+      // the preceding selected frame rather than treating the gap as consumed.
+      let preposedStart = cursor;
+      const precedingFrame = frames[frames.length - 1];
+      if (precedingFrame) while (preposedStart > 0 &&
+          baseOffset + parts[preposedStart - 1].sourceStart >= precedingFrame.span.end) preposedStart--;
+      const preposed = preposedActionRelation(parts, preposedStart, start,
         isMedicationWithholdingHeadCandidate(startingMatch?.definition, frame.polarity === AdvicePolarity.Negate), options);
       if (preposed) {
         attachPreposedActionRelation(frame, preposed, parts, sourceText, baseOffset, options);

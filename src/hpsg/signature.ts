@@ -159,6 +159,8 @@ export interface HpsgTemporalValence {
     relation?: "before" | "after" | "with";
     nominalEvent?: EventTiming;
     nominalEllipsis?: Readonly<Partial<Record<EventTiming, EventTiming>>>;
+    /** Selected action ownership, kept as source identity rather than reparsed wording. */
+    administration?: { head: TextRange; refines?: TextRange };
   }>;
   /** Selected civil onset; later clock refinement never reparses its source. */
   dayOnset?: { event?: EventTiming; sourceRange: TextRange };

@@ -2314,11 +2314,16 @@ function formatLongThai(
     string
   >();
   let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
+  let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+      if (temporal?.placement === "independent") {
+        (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
+        continue;
+      }
       if (temporal && hasCanonicalAdministration) {
-        (temporalQualifiers ??= new Map()).set(instruction, temporal);
+        (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
         continue;
       }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
@@ -2464,9 +2469,10 @@ function formatLongThai(
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
-  // The medication target precedes its PRN condition. A trailing locative
-  // after a symptom would instead qualify the symptom itself.
-  if (!siteFirst && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
+  // Round-trip wording keeps the medication target before its PRN condition:
+  // a following locative would instead become part of the parsed symptom.
+  const siteBeforePrn = siteFirst || options?.realizationMode === "roundtrip";
+  if (!siteFirst && siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const prnCanAttachToVerb = segments.length === 0;
   const prnCanAttachToGenericObject = Boolean(
     usesGenericMedicationObject && !explicitDosePart &&
@@ -2474,7 +2480,7 @@ function formatLongThai(
   );
   // A prior site is not a continuation for a bare coded finding. The same
   // complete typed relation can still scope the Thai conditional on this action.
-  if (sitePart && siteWording) siteWording.coding = undefined;
+  if (siteBeforePrn && siteWording) siteWording.coding = undefined;
   const asNeeded = formatAsNeededThai(
     clause,
     prnCanAttachToVerb || prnCanAttachToGenericObject,
@@ -2484,6 +2490,7 @@ function formatLongThai(
     if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
     else segments.push(asNeeded);
   }
+  if (!siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const richPrimaryDefinition = richPrimaryGraphAction
     ? getMedicationInstructionAction(richPrimaryGraphAction.predicate.lemma, options)
@@ -2525,7 +2532,11 @@ function formatLongThai(
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction,
     displayedWarnings
-  }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
     [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;

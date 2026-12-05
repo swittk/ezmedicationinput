@@ -456,7 +456,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "event-head-feature", parents: ["top"], features: {
     START: { valueType: "number", required: true }, END: { valueType: "number", required: true },
-    RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" },
+    RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" }, ARGUMENT_RELATION: { valueType: "string" },
     BARE: { valueType: "boolean" }, RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
     QUANTITY: { valueType: "event-quantity-feature" },
     NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" }
@@ -469,7 +469,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "event-selection-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
     SOURCE_END: { valueType: "number", required: true }, DAUGHTERS: { valueType: "event-head-list", required: true },
-    COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" }
+    COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" },
+    ADMINISTRATION_START: { valueType: "number" }, ADMINISTRATION_END: { valueType: "number" },
+    REFINES_START: { valueType: "number" }, REFINES_END: { valueType: "number" }
   } },
   { name: "event-selection-list", parents: ["top"] },
   { name: "event-selection-list-end", parents: ["event-selection-list"] },

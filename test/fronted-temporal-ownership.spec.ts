@@ -4,6 +4,8 @@ import {
   formatSig, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseClauseSign } from "../src/parser";
+import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 
 describe("fronted temporal procedure ownership", () => {
   it.each([
@@ -137,6 +139,31 @@ describe("administration activity retains its local temporal adjunct", () => {
 describe("FULL6201939459 fronted activity ownership", () => {
   it("keeps the comma-fronted exercise adjunct with Call rather than the standing dose", () => {
     const source = "Take 1 tablet daily, after exercising call your doctor";
+    const selected = parseClauseSign(source)!;
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const pending = [selected.fs];
+    let constituent: HpsgFeatureNode | undefined;
+    while (pending.length) {
+      const node = pending.pop()!;
+      const left = node.features.LEFT_DTR, right = node.features.RIGHT_DTR;
+      if (left?.kind === "node" && right?.kind === "node") {
+        if (node.type === "head-adjunct-phrase" && left.type === "event-nominal-sign" && right.type === "instruction-sign") {
+          constituent = node;
+          break;
+        }
+        pending.push(left, right);
+      }
+    }
+    expect(constituent).toBeDefined();
+    expect(constituent!.features.HEAD_DTR).toBe(constituent!.features.RIGHT_DTR);
+    const path = (node: HpsgFeatureNode, ...features: string[]) => {
+      for (const feature of features) node = node.features[feature] as HpsgFeatureNode;
+      return node;
+    };
+    expect(path(constituent!.features.LEFT_DTR as HpsgFeatureNode,
+      "SYNSEM", "CONT", "EVENT_SYNTAX", "NOMINAL").features.CONCEPT).toMatchObject({ value: "exercise" });
+    expect(path(constituent!.features.RIGHT_DTR as HpsgFeatureNode,
+      "SYNSEM", "VALENCE", "ACTIONS", "MEMBERS", "FIRST").features.PREDICATE).toMatchObject({ value: "call" });
     const parsed = parseSig(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {

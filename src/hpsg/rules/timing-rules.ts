@@ -2638,6 +2638,15 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         if (matched) {
           const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
           for (const member of matched) owned.add(member.index);
+          // The complete nominal closes its governor without asserting an
+          // executable count. Keep its source unresolved while adjacent typed
+          // administration adjuncts retain their own meaning.
+          signs.push(lexicalSign({
+            type: "word-sign", rule: "hpsg.lex.schedule.count.unresolvedRange",
+            tokens: matched, consumedTokenIndices: [],
+            synsem: { head: {}, valence: {}, cont: { clauseKind: "administration" } },
+            score: matched.length
+          }));
         }
         return signs;
       }

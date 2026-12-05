@@ -1,6 +1,5 @@
 import { registerActionValenceDomain } from "./action-binding";
 import { actionValenceCovering, selectedValenceAttachment, type ActionAttachmentInterval, type ActionDaughterKind, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
-import { argumentEventTiming } from "../instruction-graph-ownership";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
@@ -819,22 +818,27 @@ const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
 function lexicalActionAttachment(
   context: HpsgClauseContext, frame: AdviceFrame, frames: AdviceFrame[],
   definition: ReturnType<typeof frameActionDefinition>
-): HpsgAttachmentClass {
+): Pick<ActionValenceSelection, "attachmentClass" | "refinesAdministration"> {
+  let refinesAdministration: AdviceFrame | undefined;
+  const selected = (attachmentClass: HpsgAttachmentClass) => ({ attachmentClass,
+    ...(attachmentClass === "administration" && refinesAdministration ? { refinesAdministration } : {}) });
   if (frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
-      hasMeasuredFirstAdministrationReference(frame)) return "procedure";
-  if (definition?.semanticClass === "administration_pattern") return "administration";
-  if (isMedicationAdministrationAdvice(frame, context.options)) {
+      hasMeasuredFirstAdministrationReference(frame)) return selected("procedure");
+  if (definition?.semanticClass === "administration_pattern") return selected("administration");
+  const counsel = isMedicationAdministrationAdvice(frame, context.options);
+  if (counsel || definition?.semanticClass === "administration" && !frameHasQuantifiedAmount(frame)) {
     const priorHeads = frames.filter(prior => prior.span.end <= frame.span.start &&
       prior.polarity !== AdvicePolarity.Negate &&
       definitionCanRepresentPrimaryAdministration(frameActionDefinition(prior, context.options)));
-    const repeatedGenericHead = definition?.semanticClass === "administration" &&
-      priorHeads.some(prior => frameHasQuantifiedAmount(prior) &&
-        frameActionDefinition(prior, context.options)?.code === definition.code);
-    if (priorHeads.length && !repeatedGenericHead) return "procedure";
+    const repeatedGenericHead = definition?.semanticClass === "administration"
+      ? priorHeads.slice().reverse().find(prior => frameHasQuantifiedAmount(prior) &&
+          frameActionDefinition(prior, context.options)?.code === definition.code) : undefined;
+    if (repeatedGenericHead && !frameHasQuantifiedAmount(frame)) refinesAdministration = repeatedGenericHead;
+    if (counsel && priorHeads.length && !repeatedGenericHead) return selected("procedure");
   }
   const hydration = isSupplementalHydrationInstruction(frame, true) &&
     (!frameHasQuantifiedAmount(frame) || hasAdministrationBefore(context, frames, frame.span.start));
-  if (definition && !definition.procedural && !hydration) return "administration";
+  if (definition && !definition.procedural && !hydration) return selected("administration");
   const localRelation = relationHasGrammarFeature(frame.relation, "activityFallback") ||
     frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
       relationHasGrammarFeature(argument.relation, "activityFallback"));
@@ -842,9 +846,9 @@ function lexicalActionAttachment(
       frames.some(prior => prior.span.start < frame.span.start && prior.polarity !== AdvicePolarity.Negate &&
         (() => { const head = frameActionDefinition(prior, context.options);
           return head && (!head.procedural || head.primaryAdministrationHead ||
-            prior.args.some(argument => argument.role === AdviceArgumentRole.Site)); })()))) return "procedure";
-  return definition?.primaryAdministrationHead || frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
-    ? "administration" : "procedure";
+            prior.args.some(argument => argument.role === AdviceArgumentRole.Site)); })()))) return selected("procedure");
+  return selected(definition?.primaryAdministrationHead || frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
+    ? "administration" : "procedure");
 }
 
 /** The registered head licenses one exact Amount. Both whole-action and
@@ -884,7 +888,9 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
     const referenceRange = previous && program.interleavedCadences?.get(previous)?.measuredReference;
     const reference = referenceRange?.start === frame.span.start && referenceRange.end === frame.span.end
       ? { owner: previous } : undefined;
-    const attachmentClass = reference ? "procedure" : lexicalActionAttachment(context, frame, frames, definition);
+    const attachment = reference ? { attachmentClass: "procedure" as const }
+      : lexicalActionAttachment(context, frame, frames, definition);
+    const { attachmentClass } = attachment;
     let governorEnd = frames[index + 1]?.span.start ?? context.state.input.length;
     for (const token of context.tokens) {
       if (token.sourceStart < frame.span.end) continue;
@@ -901,7 +907,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       return { argument, span, attachmentClass };
     });
     return {
-      selected: { frame, definition, attachmentClass, reference, complements, intervals: [],
+      selected: { frame, definition, ...attachment, reference, complements, intervals: [],
         dose: reference ? undefined : actionDoseValence(context, frame, definition, attachmentClass, program),
         governorSpan: { start: frame.span.start, end: governorEnd } },
       amount: frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity),
@@ -1037,16 +1043,6 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
       for (const argument of daughter.immediate) if (argument.span) add(argument.span, "procedure");
 
     const times = frame.args.filter(argument => argument.role === AdviceArgumentRole.Time);
-    if (definition?.argumentParser === "amount-duration" && definition.definesDose &&
-        frame.span.start === context.tokens[0]?.sourceStart && !frame.modality && daughter.quantified &&
-        daughter.duration?.span && times.length === 1 && times[0].span?.end === frame.span.end) {
-      const time = times[0], relation = time.relation, event = argumentEventTiming(time);
-      if (event && (relation === AdviceRelation.Before || relation === AdviceRelation.After || relation === AdviceRelation.With) &&
-          (MEAL_TIMING_BY_RELATION.get(relation)?.has(event) ||
-          relation === AdviceRelation.Before && event === EventTiming["Before Sleep"] ||
-          relation === AdviceRelation.After && event === EventTiming.Wake))
-        complete(time, daughter.duration.span.end);
-    }
     // The registered dose valence owns this Amount even when the surrounding
     // action remains a procedure. The same relation licenses a prepared dose.
     const administrationAmount = definition?.definesDose ? daughter.amount

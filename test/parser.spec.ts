@@ -1426,7 +1426,8 @@ describe("parseSig core scenarios", () => {
     expect(instructionFields).toEqual({ text: "Use caution in storms", coding: undefined });
     expect(instructionExtensions).toHaveLength(1);
     expect(instructionExtensions![0].url).toBe("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-    expect(instructionExtensions![0].extension?.map(child => child.url)).toEqual(["action", "coverage"]);
+    expect(instructionExtensions![0].extension?.map(child => child.url)).toEqual(["action", "attachment", "coverage"]);
+    expect(instructionExtensions![0].extension?.find(child => child.url === "attachment")?.valueCode).toBe("independent");
     const instructionGraph = parseInstructionGraphExtension(instructionExtensions);
     expect(instructionGraph?.actions).toEqual([{
       force: "sequence", relation: AdviceRelation.In,
@@ -1435,7 +1436,7 @@ describe("parseSig core scenarios", () => {
         codings: [{ system: "http://snomed.info/sct", code: "419385000", display: "Use" }]
       },
       args: [
-        { role: AdviceArgumentRole.Object, text: "caution", normalized: "caution", codings: [] },
+        { role: AdviceArgumentRole.Object, text: "caution", normalized: "caution", codings: [], span: { start: 20, end: 27 } },
         { role: AdviceArgumentRole.Object, text: "storms", normalized: "storms", codings: [],
           relation: AdviceRelation.In, span: { start: 31, end: 37 },
           sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" } }
@@ -1458,7 +1459,8 @@ describe("parseSig core scenarios", () => {
     const result = parseSig("1x3 po prn vomiting; no alcohol", { context: TAB_CONTEXT });
     expect(result.fhir.asNeeded).toBe(true);
     expect(result.fhir.asNeededFor?.[0]?.text).toBe("vomiting");
-    expect(result.fhir.additionalInstruction?.[0]).toEqual({
+    const { extension: alcoholExtensions, ...alcoholInstruction } = result.fhir.additionalInstruction![0];
+    expect(alcoholInstruction).toEqual({
       text: "Avoid alcoholic drinks",
       coding: [
         {
@@ -1467,6 +1469,17 @@ describe("parseSig core scenarios", () => {
           display: "Warning. Avoid alcoholic drink (qualifier value)"
         }
       ]
+    });
+    expect(alcoholExtensions).toHaveLength(1);
+    expect(alcoholExtensions![0].url).toBe(MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL);
+    expect(alcoholExtensions![0].extension?.find(child => child.url === "attachment")?.valueCode).toBe("independent");
+    const alcoholActions = parseInstructionGraphExtension(alcoholExtensions)?.actions;
+    expect(alcoholActions).toHaveLength(1);
+    expect(alcoholActions![0]).toMatchObject({
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "drink", semanticClass: "ingest" },
+      sourceText: "no alcohol",
+      args: [{ role: AdviceArgumentRole.Substance, text: "alcohol", conceptId: "alcohol" }]
     });
     expect(result.meta.normalized.prnReason?.text).toBe("vomiting");
     expect(result.meta.normalized.additionalInstructions?.[0]?.text).toBe(
@@ -4973,11 +4986,30 @@ describe("topical workflow and timing", () => {
   });
 
   it("keeps workflow timing separate from medication timing", () => {
-    const result = parseSig("apply to scalp nightly and rinse in the morning");
-    expect(result.fhir.site?.text).toBe("scalp");
-    expect(result.fhir.timing?.repeat?.when).toEqual([EventTiming.Night]);
-    expect(result.fhir.patientInstruction).toBe("rinse in the morning");
-    expect(result.meta.normalized.patientInstruction).toBe("rinse in the morning");
+    const source = "apply to scalp nightly and rinse in the morning";
+    const result = parsePublicSig(source), original = JSON.stringify(result);
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+      JSON.parse(JSON.stringify(result.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages.flatMap(stage => stage.administrations);
+      expect(member.target?.text).toBe("scalp");
+      expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Night]);
+      const graph = member.syntax?.instructionGraph;
+      const rinse = graph?.actions.find(frame => frame.predicate.lemma === "rinse");
+      expect(rinse?.sourceText).toBe("rinse in the morning");
+      expect(rinse?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: EventTiming.Morning, text: "the morning"
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Apply the medication at night to the scalp and rinse in the morning.");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("ล้าง");
+      expect(thai).toContain("ตอนเช้า");
+      expect(graph?.sourceText).toBe(source);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(result)).toBe(original);
   });
 
   it("keeps explicit topical sites introduced by at after timing phrases", () => {
@@ -5494,11 +5526,35 @@ describe("topical product forms and workflow", () => {
     expect(sun.fhirNext.renderedInstruction).toBe("apply sunscreen before sun exposure");
     expect(sun.fhir.timing?.repeat?.dayOfWeek).toBeUndefined();
 
-    const dressing = parseSig("apply with each dressing change");
-    expect(dressing.fhir.patientInstruction).toBe("with each dressing change");
-
-    const bowel = parseSig("apply after each bowel movement");
-    expect(bowel.fhir.patientInstruction).toBe("after each bowel movement");
+    for (const fixture of [
+      { source: "apply with each dressing change", nominal: "each dressing change", relation: AdviceRelation.With,
+        role: AdviceArgumentRole.Object },
+      { source: "apply after each bowel movement", nominal: "each bowel movement", relation: AdviceRelation.After,
+        role: AdviceArgumentRole.Activity }
+    ]) {
+      const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toBeUndefined();
+        expect(members[0].schedule).toBeUndefined();
+        const graph = members[0].syntax?.instructionGraph;
+        expect(graph?.actions).toHaveLength(1);
+        expect(graph?.actions[0].predicate.lemma).toBe("apply");
+        expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+          role: fixture.role, text: fixture.nominal, relation: fixture.relation
+        }));
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(english).toBe(`Apply ${fixture.relation} ${fixture.nominal} topically.`);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.nominal);
+        expect(graph?.sourceText).toBe(fixture.source);
+        expect(course.instruction).toBe(fixture.source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    }
   });
 
   it("does not force suppository or pessary units onto creams", () => {
@@ -5549,21 +5605,27 @@ describe("canonical clause ir", () => {
   });
 
   it("rebases canonical clause spans across segmented batches", () => {
-    const input = "1 tab po daily, apply cream to scalp nightly";
-    const secondClause = "apply cream to scalp nightly";
+    const firstClause = "Apply to right arm once daily";
+    const input = firstClause + ", apply to left leg twice daily";
+    const secondClause = "apply to left leg twice daily";
     const secondStart = input.indexOf(secondClause);
     const result = parseSig(input);
 
     expect(result.meta.canonical.clauses).toHaveLength(2);
     expect(result.meta.canonical.clauses[0]?.span).toEqual({
       start: 0,
-      end: "1 tab po daily".length
+      end: firstClause.length
+    });
+    expect(result.meta.canonical.clauses[0]).toMatchObject({
+      route: { code: RouteCode["Topical route"] },
+      site: { text: "right arm" },
+      schedule: { frequency: 1, period: 1, periodUnit: "d" }
     });
     expect(result.meta.canonical.clauses[1]).toMatchObject({
       rawText: secondClause,
       route: { code: RouteCode["Topical route"] },
-      site: { text: "scalp" },
-      schedule: { when: [EventTiming.Night] }
+      site: { text: "left leg" },
+      schedule: { frequency: 2, period: 1, periodUnit: "d" }
     });
     expect(result.meta.canonical.clauses[1]?.span).toEqual({
       start: secondStart,
@@ -6310,7 +6372,7 @@ describe("round77 independent advice and selected Time ownership", () => {
     const parsed = parsePublicSig(source, { locale: "th" });
     for (const instruction of [parsed.fhir[0].additionalInstruction![0], parsed.fhirNext.step![0].component[0].additionalInstruction![0],
       toFhirR5Dosages(persist(parsed.fhirNext))[0].additionalInstruction![0]]) {
-      expect(instruction.text).toBe("do not lie down immediately");
+      expect(instruction.text).toBe("Do not lie down immediately");
       expect(instruction.coding).toBeUndefined();
       expect(getPrimitiveTranslation(instruction._text, "th")).toBe("ห้ามนอนราบทันที");
     }
@@ -8344,9 +8406,11 @@ describe("round62 reviewed interchange ownership", () => {
   it.each(["fresh", "persisted"] as const)("checks detached clocked source replay through %s rows and saves", kind => {
     const parsed = parseSig("Swallow 1 tablet slowly with water at 08:00 and swallow 2 tablets slowly with water at 20:00");
     expect(parsed.fhir).toHaveLength(2);
-    expect(parsed.meta.canonical.clauses[1].instructionGraph!.actions.flatMap(action => action.args))
-      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
-        coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
+    expect(parsed.meta.canonical.clauses[1].instructionGraph!.actions)
+      .toContainEqual(expect.objectContaining({ args: expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
+          coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) })
+      ]) }));
     const row = kind === "fresh" ? structuredClone(parsed.fhir[1]) : persist(parsed.fhir[1]);
     const original = persist(row);
     const options = { locale: "en", realizationMode: "roundtrip" as const };

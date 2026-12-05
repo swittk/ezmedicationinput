@@ -625,6 +625,12 @@ export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     const text = context.state.input.slice(range.start, range.end).trim();
     const reasonText = joinTokenText(reasonTokens);
     const canonical = normalizeSymptomKey(reasonText);
+    const retainsAdjustment = SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(normalizeTokenLower(lead));
+    // The adjustment head and the selected indication are both daughters of
+    // this construction. Consuming its PRN phrase must not discard the actual
+    // authored adjustment action retained in the patient instruction.
+    const adjustment = retainsAdjustment ? getProceduralFrames(context).find(frame =>
+      frame.span.start === range.start && frame.span.end === range.end) : undefined;
 
     return [
       lexicalSign({
@@ -641,9 +647,8 @@ export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContex
               reasons: atoms.map((atom) => ({ text: atom.text, lookupRequest: atom.request })),
               lookupRequests: atoms.map((atom) => atom.request)
             },
-            patientInstruction: SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(normalizeTokenLower(lead))
-              ? { text }
-              : undefined
+            instructionActions: adjustment ? [adjustment] : undefined,
+            patientInstruction: retainsAdjustment ? { text } : undefined
           },
           cont: { clauseKind: "administration" }
         },
