@@ -96,6 +96,26 @@ The extended rows under `fhir` remain the compatibility/editing surface.
 Use `toFhirR5Dosages(batch.fhir, batch.course)` for strict R5 wire export.
 This projects the extended clinical fields into supported R5 fields and extensions,
 while retaining the supplied course metadata.
+
+Keep each authored instruction in its own course record. In the public R6
+shape, `batch.fhirNext` contains that instruction's `step` list and retained
+`renderedInstruction`. When starting from one instruction's R5 rows,
+`toDosageDetails(rows)` restores the course wrapper. Keep the boundaries between
+separately authored instructions when storing or concatenating row arrays.
+
+The `medication-rendered-instruction` extension also carries row-local source
+agreement. Its presence on an inner row does not identify a new instruction:
+local agreement can have no `instruction` child. A whole-source marker carries
+the instruction and its row baselines; explicit course records are preferable
+to inferring boundaries from an extension URL.
+
+Source projection fingerprints bind a saved narrative to a particular projected
+clinical row and its retained phase context. They are not stable application
+course IDs. An R5 → R6 → R5 conversion can add required phase-context metadata,
+changing those fingerprints while preserving the dose, timing and source.
+Keep your application record identity separately, retain the source metadata,
+and let the import/export APIs evaluate agreement with current clinical fields.
+
 The `fhirNext` object follows the **pinned HL7 R6 CI build dated November 13, 2026**,
 whose profiles use the version label `6.0.0-snapshot1`. The
 [checked-in contract](fhir/r6/official-snapshot1-20261113-contract.json) records
