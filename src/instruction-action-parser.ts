@@ -2315,7 +2315,7 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       while (materialIndex < segmentEnd) {
         const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
         if (!relationHasSemanticClass(materialRelation, "locative") &&
-            !relationHasGrammarFeature(materialRelation, "accompanimentComplement")) break;
+            !relationHasSemanticClass(materialRelation, "accompaniment")) break;
         const next = relationIndex(parts, materialIndex + 1, segmentEnd, options);
         // Only an apparent internal relation needs this whole-nominal probe.
         // The complete selected provider retains priority over decomposition.

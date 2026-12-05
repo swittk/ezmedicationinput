@@ -286,3 +286,74 @@ describe("FULL6203456970 selected advice owners", () => {
     }
   });
 });
+
+describe("registered progressive state and preparation restrictions", () => {
+  it("retains the known chest-pain condition under a progressive state lead", () => {
+    for (const state of ["you are having chest pain", "you have chest pain"]) {
+      const source = "Hold the dose if " + state;
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(graph.actions).toHaveLength(1);
+        expect(graph.actions[0].predicate.semanticClass).toBe("withhold-administration");
+        expect(graph.relations).toMatchObject([{
+          kind: AdviceRelation.If, toActionIndex: 0,
+          condition: { text: state, coding: { system: "http://snomed.info/sct", code: "29857009" } }
+        }]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(state);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ถ้าเจ็บหน้าอก");
+        expect(graph.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("retains a negative preparation accompaniment after its selected Time and vehicle", () => {
+    for (const [tail, relation, material] of [
+      ["without added sugar", AdviceRelation.Without, "added sugar"],
+      ["with a little water", AdviceRelation.With, "a little water"]
+    ] as const) {
+      const source = "Sprinkle the granules with breakfast, in applesauce " + tail;
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(graph.actions).toHaveLength(1);
+        const action = graph.actions[0];
+        expect(action.predicate.lemma).toBe("sprinkle");
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Time))
+          .toMatchObject([{ normalized: "CM", relation: AdviceRelation.With }]);
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Material))
+          .toMatchObject([
+            { text: "applesauce", relation: AdviceRelation.In },
+            { text: material, relation }
+          ]);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("in applesauce " + tail);
+        expect(en).toContain("with breakfast");
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain(material);
+        if (relation === AdviceRelation.Without) expect(th).toMatch(/without|โดยไม่/iu);
+        expect(graph.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("names the medication in the Thai morning-dose target without adding an amount", () => {
+    const source = "Double the morning dose";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(graph.actions).toHaveLength(1);
+      expect(graph.actions[0].predicate.lemma).toBe("double");
+      expect(graph.actions[0].args).toMatchObject([{
+        role: AdviceArgumentRole.Object, text: "the morning dose", conceptId: "medication-dose",
+        i18n: { en: "the morning dose", th: "ยามื้อเช้า" }
+      }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Double the morning dose.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe("เพิ่มเป็นสองเท่ายามื้อเช้า.");
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

@@ -26,7 +26,7 @@
     }
   },
   "medicationDoseSlotNominals": {
-    "MORN": { "en": "the morning dose", "th": "มื้อเช้า" },
+    "MORN": { "en": "the morning dose", "th": "ยามื้อเช้า" },
     "HS": { "en": "the bedtime dose", "th": "ยามื้อก่อนนอน" }
   },
   "timeArguments": {

@@ -7003,7 +7003,7 @@ describe("conditional warning ownership on fresh projections", () => {
           const amounts = graph!.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Amount);
           expect(target).toMatchObject({
             text: "the 1-tablet morning dose", normalized: "the 1-tablet morning dose",
-            i18n: { en: "the morning dose", th: "มื้อเช้า" }
+            i18n: { en: "the morning dose", th: "ยามื้อเช้า" }
           });
           expect(target?.conceptId).toBeUndefined();
           expect(target?.coding).toBeUndefined();
@@ -7029,7 +7029,7 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(th.match(/ห้ามรับประทาน/gu)).toHaveLength(1);
         expect(th).not.toContain("ห้ามรับประทาน the 1 tablet morning dose");
         expect(th).not.toContain("morning dose");
-        expect(th).toContain("ห้ามรับประทานมื้อเช้า 1 เม็ด");
+        expect(th).toContain("ห้ามรับประทานยามื้อเช้า 1 เม็ด");
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :
