@@ -1814,7 +1814,7 @@ export function buildInstructionGraph(
   if (procedureSequences) for (const { procedure, connector, lemma } of procedureSequences) {
     const from = actions.findIndex(action => selectedAdviceFrameMatchesGraph(procedure, action));
     const to = actions.findIndex(action => action.span.start === connector.end &&
-      action.predicate.lemma === lemma && action.polarity !== AdvicePolarity.Negate);
+      action.predicate.lemma === lemma);
     if (from >= 0 && to >= 0) selectedRelations.push({
       kind: AdviceRelation.Then, fromActionIndex: from, toActionIndex: to, span: connector,
       text: input.slice(connector.start, connector.end).trim()
@@ -3661,13 +3661,23 @@ function realizeInstructionGraphInternal(
     if (withholding) {
       // The guard represents the selected withholding decision, not extra
       // clinician wording supplied on an independently authored row.
+      let withholdingRanges: TextRange[] | undefined;
       for (const binding of rowByAction?.get(actionIndex) ?? []) {
-        const wording = localizedValue(binding.instruction.i18n, locale);
-        // A complete source row can carry that same label in its own locale.
-        // Its identical copy adds no wording beyond the covered guard.
-        if (!binding.stockWording && (!binding.completeRow ||
-            wording && wording !== binding.instruction.text))
-          (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
+        if (binding.stockWording) continue;
+        if (!withholdingRanges) {
+          withholdingRanges = [sourceFrame.span];
+          for (const relation of withholding) if (relation.span) withholdingRanges.push(relation.span);
+        }
+        const wording = localizedValue(binding.instruction.i18n, locale) ?? binding.instruction.text;
+        // Complete action evidence does not prove that the row contains only
+        // this guard. Omit its wording only when that exact source occurrence
+        // is covered by the selected withholding action and its conditions.
+        const covered = binding.range && wording &&
+          normalizedInstructionSurface(wording) === normalizedInstructionSurface(
+            graph.sourceText.slice(binding.range.start, binding.range.end)) &&
+          uncoveredSourceRanges(binding.range, withholdingRanges)
+            .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
+        if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
       }
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
@@ -4037,7 +4047,9 @@ function realizeInstructionGraphInternal(
           !binding.stockComposite && (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
             coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0) &&
           binding.actionIndices.every(index => coveredActions!.has(index))) continue;
-      const text = preview.render(binding.instruction);
+      const independentWording = independentWithholdingRows?.has(binding.rowIndex)
+        ? localizedValue(binding.instruction.i18n, locale) ?? binding.instruction.text : undefined;
+      const text = independentWording ?? preview.render(binding.instruction);
       if (!text) continue;
       let start = binding.range?.start;
       if (start === undefined) {

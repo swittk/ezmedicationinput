@@ -1164,3 +1164,53 @@ describe("032 selected temporal references and procedure PRN", () => {
     }
   });
 });
+
+describe("measured procedure sequel ownership", () => {
+  it.each(["eat", "do not eat"])("keeps Then on the gargle before %s", sequel => {
+    const source = "Gargle 10 mL BID for 30 seconds after taking 1 tablet, then " + sequel + " for 30 minutes";
+    const parsed = parsePublicSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical!.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const graph = members[0].syntax!.instructionGraph!;
+      const gargle = graph.actions.findIndex(action => action.predicate.lemma === "gargle");
+      const take = graph.actions.findIndex(action => action.predicate.lemma === "take");
+      const eat = graph.actions.findIndex(action => action.predicate.lemma === "eat-food");
+      expect(gargle).toBeGreaterThanOrEqual(0); expect(take).toBeGreaterThanOrEqual(0); expect(eat).toBeGreaterThanOrEqual(0);
+      expect(graph.actions[eat].polarity).toBe(sequel === "eat" ? undefined : AdvicePolarity.Negate);
+      expect(graph.actions[take].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      expect(graph.actions[gargle].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } })
+      ]));
+      expect(graph.actions[eat].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "min" }
+      }));
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: gargle, toActionIndex: take }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: gargle, toActionIndex: eat })
+      ]));
+      expect(graph.relations).not.toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: take, toActionIndex: eat
+      }));
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "gargle 10 mL" : "กลั้วคอ 10");
+        expect(text).toContain(locale === "en" ? "30 minutes" : "30 นาที");
+        if (sequel !== "eat") expect(text).toContain(locale === "en" ? "do not eat" : "ห้ามรับประทานอาหาร");
+      }
+      const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

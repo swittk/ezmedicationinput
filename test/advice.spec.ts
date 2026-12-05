@@ -3587,3 +3587,48 @@ describe("FULL f2 complete adjunct ownership", () => {
   });
 
 });
+
+describe("fresh withholding row wording beyond complete action evidence", () => {
+  it.each(["extra-untranslated", "extra-equal-label", "plain-control"])("retains only the independent wording: %s", id => {
+    const source = "Take 1 tablet daily. If you feel dizzy, skip this dose.";
+    const selected = parsePublicSig(source).meta.canonical!.course!.stages[0].administrations[0];
+    const graph = selected.syntax!.instructionGraph!;
+    const frame = graph.actions.find(action => action.predicate.lemma === "withhold-administration")!;
+    const text = "If you feel dizzy, skip this dose" + (id === "plain-control" ? "" : " and sit down");
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "en" }, { url: "content", valueString: text }
+    ] };
+    // This fresh row supplies a complete selected action, plus its own patient wording.
+    // Coverage is the selected frame's coverage, not a claim that its text has no other advice.
+    const row = { text, ...(id === "extra-equal-label" ? { _text: { extension: [translation] } } : {}),
+      extension: [buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [frame],
+        coverage: { understoodCharacters: frame.span.end - frame.span.start, opaqueCharacters: 0, ratio: 1, complete: true }
+      })!] };
+    const input: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{
+      text: source, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      condition: [conditionToR6(selected.predicate!)],
+      extension: [buildInstructionGraphExtension(graph)!], additionalInstruction: [row]
+    }] }] };
+    const saved = JSON.stringify(input), native = importCanonicalCourse(input), projection = projectCanonicalCourse(native);
+    for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projection.fhirNext))),
+      JSON.parse(JSON.stringify(projection.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].predicate).toEqual(selected.predicate);
+      for (const locale of ["en", "th"]) {
+        const wording = formatSig(view, "long", { locale, realizationMode: "normalized" });
+        if (id === "plain-control") expect(wording).not.toContain(text);
+        else expect(wording.split(text)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction)
+        .toContainEqual(expect.objectContaining({ text }));
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });
+});
