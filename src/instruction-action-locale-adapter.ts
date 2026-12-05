@@ -355,23 +355,36 @@ function siteRelationActivity(input: InstructionActionRealizationInput): string 
 }
 
 /** Keep the selected nominal and its attachment together, independently of Time. */
-function accompanimentContent(c: InstructionActionRealizationInput): Array<{ text: string; relation: AdviceRelation }> {
+function accompanimentContent(
+  c: InstructionActionRealizationInput, includeMaterials = false
+): Array<{ text: string; relation: AdviceRelation }> {
   const contents: Array<{ text: string; relation: AdviceRelation }> = [];
+  let firstMaterial = true;
   for (const arg of c.frame.args) {
     if (arg === c.selectedObject) continue;
-    if (arg.role !== AdviceArgumentRole.Substance &&
+    const material = includeMaterials && arg.role === AdviceArgumentRole.Material;
+    if (!material && arg.role !== AdviceArgumentRole.Substance &&
         (arg.role === AdviceArgumentRole.Time || !relationHasSemanticClass(arg.relation, "accompaniment"))) continue;
-    const relation = arg.relation ?? (relationHasSemanticClass(c.frame.relation, "accompaniment")
-      ? c.frame.relation! : AdviceRelation.With);
-    const { amount, text } = instructionCompanionContent(c, arg);
-    contents.push({ text: joinLocalizedTokens(c.locale, [amount, text]), relation });
+    const relation = material ? instructionFrameMaterialRelation(c.frame, arg)
+      : arg.relation ?? (relationHasSemanticClass(c.frame.relation, "accompaniment")
+        ? c.frame.relation! : AdviceRelation.With);
+    let text: string;
+    // Keep the selected first Material's existing wording; additional complete
+    // daughters use the same quantity/nominal owner as other accompaniments.
+    if (material && firstMaterial && c.material !== undefined) text = c.material;
+    else {
+      const content = instructionCompanionContent(c, arg);
+      text = joinLocalizedTokens(c.locale, [content.amount, content.text]);
+    }
+    if (material) firstMaterial = false;
+    contents.push({ text, relation });
   }
   return contents;
 }
 
-function renderEnglishAccompaniment(c: InstructionActionRealizationInput): string {
+function renderEnglishAccompaniment(c: InstructionActionRealizationInput, includeMaterials = false): string {
   let text = "";
-  for (const content of accompanimentContent(c)) if (content.text)
+  for (const content of accompanimentContent(c, includeMaterials)) if (content.text)
     text += ` ${localizeAdviceRelation(content.relation, c.locale, "complement") ?? content.relation} ${content.text}`;
   return text;
 }
@@ -388,16 +401,12 @@ export function instructionFrameMaterialRelation(frame: AdviceFrame, material?: 
     (relationHasSemanticClass(frame.relation, "accompaniment") ? frame.relation! : AdviceRelation.With);
 }
 
-function materialRelation(c: InstructionActionRealizationInput): AdviceRelation {
-  return instructionFrameMaterialRelation(c.frame);
-}
-
-function renderThaiAccompaniment(c: InstructionActionRealizationInput): string {
+function renderThaiAccompaniment(c: InstructionActionRealizationInput, includeMaterials = false): string {
   let text = "";
-  for (const content of accompanimentContent(c)) {
+  for (const content of accompanimentContent(c, includeMaterials)) {
     if (!content.text) continue;
     const label = thaiAccompanimentRelation(content.relation, c.locale);
-    text += label + content.text;
+    text += label + (includeMaterials ? thaiAsciiSeparated(content.text) : content.text);
   }
   return text;
 }
@@ -777,10 +786,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "object-amount-material": {
       const object = siteRelationObject(c);
-      const relation = c.material ? materialRelation(c) : undefined;
-      const lead = relation && (localizeAdviceRelation(relation, c.locale, "complement") ?? relation);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}${time ? ` ${time}` : ""}`;
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -799,7 +806,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
+      return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
@@ -955,9 +962,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "object-amount-material": {
       const object = siteRelationObject(c);
-      const lead = c.material ? thaiAccompanimentRelation(materialRelation(c), c.locale) : undefined;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}${time ?? ""}`;
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -977,7 +983,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      return `${c.label}${object ?? ""}${c.manner ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;

@@ -2663,10 +2663,16 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     relationHasGrammarFeature(c.relation, "timeComplement") &&
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
   const objectEnd = timeRelation ? c.relIndex : time?.start ?? c.segmentEnd;
-  return { args: parsedArgs(
-    objectEnd > c.argumentStart
-      ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
-      : undefined,
+  const object = objectEnd > c.argumentStart
+    ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
+    : undefined;
+  // The selected Amount owns this whole nominal. Keep complete registered
+  // objects and any additional target wording; only its untyped copy is empty.
+  const amountOnly = object?.role === AdviceArgumentRole.Object && !object.conceptId &&
+    !object.coding && !object.codings?.length && !object.i18n && c.amount?.quantity && c.amount.span &&
+    c.amount.span.start === c.offset + c.parts[c.argumentStart]?.sourceStart &&
+    c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
+  return { args: parsedArgs(amountOnly ? undefined : object,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
   ) };
 };
@@ -4833,7 +4839,8 @@ function actionListCoordination(
     let daughter = cursor + 1;
     while (daughter < end && key(parts[daughter]) === ",") daughter += 1;
     if (daughter >= end || /^[;.!?:]$/u.test(key(parts[daughter])) ||
-        ACTION_SEQUENCE_MARKERS.has(key(parts[daughter])) || prefixedActionAt(parts, daughter, options)) continue;
+        ACTION_SEQUENCE_MARKERS.has(key(parts[daughter])) ||
+        prefixedActionAt(parts, daughter, options)?.explicitDirective === true) continue;
     if (bareHead || directObject && afterComma || actionMatchAt(parts, daughter, options)) {
       return coordinationConnectorKind(token);
     }

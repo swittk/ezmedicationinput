@@ -2393,6 +2393,37 @@
       "procedural": true
     },
     {
+      "code": "repeat-suck",
+      "semanticClass": "repeat",
+      "display": "Suck again",
+      "i18n": {
+        "th": "อมซ้ำ"
+      },
+      "aliases": [
+        "อมซ้ำ"
+      ],
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+            "code": "C47886",
+            "display": "Repeat"
+          }
+        },
+        {
+          "role": "technique",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "764498003",
+            "display": "Suck"
+          }
+        }
+      ],
+      "procedural": true,
+      "realizer": "relation-duration"
+    },
+    {
       "code": "repeat",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "repeat", "display": "Repeat", "i18n": {"th": "ทำซ้ำ"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C47886", "display": "Repeat"}],
@@ -2406,8 +2437,7 @@
         "ทำซ้ำ",
         "กินซ้ำ",
         "รับประทานซ้ำ",
-        "ใช้ซ้ำ",
-        "อมซ้ำ"
+        "ใช้ซ้ำ"
       ],
       "procedural": true,
       "realizer": "relation-duration"

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, toFhirR5Dosages
+  nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages
 } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -140,6 +140,146 @@ describe("selected action modifiers and medication target ownership", () => {
           expect(text).toContain("30");
           if (modifier) expect(text).toMatch(locale === "en" ? /spit out immediately/i : /บ้วนทิ้งทันที/);
         }
+        expect(graph.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+});
+
+
+describe("FULL6203456970 selected advice owners", () => {
+  it("renders every selected Material while retaining its own relation and complete Time", () => {
+    for (const source of [
+      "Sprinkle the granules with breakfast, in applesauce",
+      "Sprinkle the granules with breakfast, in applesauce with a little water"
+    ]) {
+      const multiple = source.endsWith("with a little water");
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        const action = graph.actions[0];
+        expect(action.predicate.lemma).toBe("sprinkle");
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Material).map(arg => ({
+          text: arg.text, relation: arg.relation
+        }))).toEqual(multiple ? [
+          { text: "applesauce", relation: AdviceRelation.In },
+          { text: "a little water", relation: AdviceRelation.With }
+        ] : [{ text: "applesauce", relation: AdviceRelation.In }]);
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With
+        }));
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toBe(multiple
+          ? "Sprinkle the granules in applesauce with a little water with breakfast."
+          : "Sprinkle the granules in applesauce with breakfast.");
+        for (const locale of ["en", "th"]) {
+          const text = realizeInstructionGraph(graph, locale) ?? "";
+          expect(text).toContain("applesauce");
+          if (multiple) expect(text).toContain("a little water");
+        }
+        expect(graph.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("renders selected Contact urgency without changing the plain Contact control", () => {
+    for (const source of ["Urgently contact the clinic", "Contact the clinic"]) {
+      const urgent = source.startsWith("Urgently");
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(graph.actions[0].predicate.lemma).toBe("contact");
+        expect(graph.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Manner))
+          .toMatchObject(urgent ? [{ conceptId: "urgency" }] : []);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe(urgent ? "Contact the clinic urgently." : "Contact the clinic.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe(urgent ? "ติดต่อคลินิกโดยด่วน." : "ติดต่อคลินิก.");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("keeps all coordinated prohibitions when the last daughter has a bare preposed modifier", () => {
+    for (const source of [
+      "Do not crush, chew, or immediately swallow the tablet",
+      "Do not crush, chew, or swallow the tablets"
+    ]) {
+      const immediate = source.indexOf("immediately") >= 0;
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew", "swallow"]);
+        expect(graph.actions.map(action => action.polarity)).toEqual([
+          AdvicePolarity.Negate, AdvicePolarity.Negate, AdvicePolarity.Negate
+        ]);
+        const times = graph.actions.map(action => action.args.filter(arg => arg.role === AdviceArgumentRole.Time));
+        expect(times[0]).toEqual([]); expect(times[1]).toEqual([]);
+        expect(times[2]).toMatchObject(immediate ? [{ conceptId: "immediacy" }] : []);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en.match(/do not/gi)).toHaveLength(3);
+        expect(th.match(/ห้าม/g)).toHaveLength(3);
+        expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
+        expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+        expect(graph.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("retains one patch Amount without a duplicate quantity-only Object in the public graph", () => {
+    const source = "แปะ 1 แผ่น";
+    const actions = parseInstructionActions(source), saved = JSON.stringify(actions);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Amount))
+      .toMatchObject([{ quantity: { value: 1, unit: "patch" } }]);
+    expect(actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Object)).toEqual([]);
+    const graph = { sourceText: source, actions };
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+    for (const locale of ["en", "th"]) {
+      expect((realizeInstructionGraph(graph, locale) ?? "").match(/1/g)).toHaveLength(1);
+      for (const input of inputs) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "patch" });
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).match(/1/g)).toHaveLength(1);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+    expect(JSON.stringify(actions)).toBe(saved);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains the Suck technique in the registered repeated form and leaves generic Repeat generic", () => {
+    for (const source of ["อมซ้ำ", "ทำซ้ำ"]) {
+      const technique = source === "อมซ้ำ";
+      for (const { input, before, member, graph } of views(source)) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toBeUndefined();
+        const action = graph.actions[0];
+        expect(action.predicate.semanticClass).toBe("repeat");
+        if (technique) {
+          expect(action.predicate.semanticComponents).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "operation", coding: expect.objectContaining({ code: "C47886" }) }),
+            expect.objectContaining({ role: "technique", coding: expect.objectContaining({ code: "764498003" }) })
+          ]));
+        } else {
+          expect(action.predicate.lemma).toBe("repeat");
+          expect(action.predicate.semanticComponents?.some(part => part.role === "technique")).toBeFalsy();
+        }
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe(technique ? "Suck again." : "Repeat.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe(technique ? "อมซ้ำ." : "ทำซ้ำ.");
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }
