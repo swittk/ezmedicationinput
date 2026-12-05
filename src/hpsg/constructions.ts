@@ -1,4 +1,5 @@
 import { governedActionComplement } from "./action-complements";
+import { selectedActionOrigin } from "./action-binding";
 import { getInstructionActionLocaleAdapter } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
@@ -310,7 +311,22 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
     // The condition owns its exact action constituent. A neighboring
     // medication duration or cap unifies outside that scope.
     if (token.kind !== LexKind.Separator &&
-        (token.sourceStart < condition.targetStart || token.sourceEnd > condition.targetEnd)) return false;
+        (token.sourceStart < condition.targetStart || token.sourceEnd > condition.targetEnd)) {
+      // A closed inner scope retains its antecedent beside the selected actions
+      // it owns. Only that antecedent may extend beyond the outer action target.
+      const ownedAntecedent = target.synsem.cont.scopedAdministrations?.some(scope => {
+        const prior = scope.condition;
+        if (prior.targetStart < condition.targetStart || prior.targetEnd > condition.targetEnd ||
+            !prior.frames.length || prior.sourceStart > token.sourceStart ||
+            token.sourceEnd > prior.sourceEnd) return false;
+        return prior.frames.every(frame =>
+          condition.frames.some(candidate => selectedActionOrigin(candidate) === selectedActionOrigin(frame)) &&
+          target.synsem.valence.instructionActions?.some(action =>
+            selectedActionOrigin(action) === selectedActionOrigin(frame)));
+      });
+      if (!ownedAntecedent) return false;
+      continue;
+    }
     start = Math.min(start, token.sourceStart);
     end = Math.max(end, token.sourceEnd);
   }
@@ -432,6 +448,7 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
 }
 
 export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
+  if (left.synsem.valence.instructionSiteEllipsis || right.synsem.valence.instructionSiteEllipsis) return undefined;
   // Event heads and nominal daughters discharge their valence in dedicated
   // main-chart phrase rules; generic adjacency cannot execute a partial event.
   if (left.synsem.cont.eventSyntax && left.synsem.cont.eventSyntax.kind !== "phrase" ||
@@ -869,7 +886,12 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
     const condition: MedicationCondition = marker === "unless" && predicate.marker !== "unless"
       ? { kind: "not", condition: positive } : positive;
     const result = guardMother(left, right, "medication-guard-phrase", {
-      head: {}, valence: {}, cont: { clauseKind: "administration", clinicalAdjunct: {
+      head: {}, valence: {}, cont: { clauseKind: "administration",
+        // Keep the selected predicate value for an authored alternative scope.
+        // This is the same head/predicate derivation, including its negation.
+        guard: { marker, expression: marker === "unless" && predicate.marker !== "unless"
+          ? { kind: "negation", operand: predicate.expression } : predicate.expression },
+        clinicalAdjunct: {
         condition, localRanges: [context.range],
         ...(guardExpressionHasDayDomain(predicate.expression) ? { calendarDayCondition: condition } : {}),
         evidence: [{ rule: this.id, kind: "condition", ranges: [context.range] }]
@@ -1225,18 +1247,20 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
   if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
-    let precedingNominals = true;
+    let trailingNominalStart = 0;
     for (let index = 0; index < expression.parts.length; index++) {
       const member = instructionConditionValue(expression.parts[index], evidence);
       if (!member) return undefined;
-      if (index === expression.parts.length - 1 && member.closingAspect && precedingNominals) {
-        for (let prior = 0; prior < operands.length; prior++) {
+      if (index === expression.parts.length - 1 && member.closingAspect) {
+        for (let prior = trailingNominalStart; prior < operands.length; prior++) {
           const nominal = operands[prior];
           if (!("operator" in nominal))
             operands[prior] = withInstructionConditionAspect(nominal, member.closingAspect);
         }
       }
-      precedingNominals = precedingNominals && Boolean(member.bareNominal);
+      // A complete predicate ends the preceding nominal group; a closing
+      // aspect can still govern the bare nominal daughters that follow it.
+      if (!member.bareNominal) trailingNominalStart = operands.length + 1;
       operands.push(member.condition);
     }
     return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;
@@ -1260,6 +1284,17 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   return predicate.kind === "state" && !predicate.expected
     ? { condition: {operator: "not", operands: [leaf]} }
     : { ...selection, condition: leaf };
+}
+
+/** Project the already selected guard predicate into an instruction scope.
+ * Alternative branches share this daughter; they do not parse its source again. */
+export function selectedGuardInstructionPredicate(
+  source: string, guard: ParsedMedicationGuard
+): CanonicalInstructionCondition | undefined {
+  const expression = guard.sign.synsem.cont.guard?.expression;
+  return expression && instructionConditionValue(expression, {
+    source, cursor: guard.markerEnd, end: guard.end
+  })?.condition;
 }
 
 /** The same predicate constituent is also the daughter of a procedural

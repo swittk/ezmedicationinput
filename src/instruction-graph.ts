@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { rememberDisplayedWarning } from "./instruction-occurrence";
@@ -37,6 +38,7 @@ import {
   instructionActionDefinitionForRealization,
   hasRelativeActivityRealization,
   realizeTimeArgument,
+  realizeArgumentRelationAlternatives,
   realizeDurationArgument,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
@@ -78,7 +80,6 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
-  CanonicalDoseExpr,
   CanonicalInstructionCoverage,
   CanonicalInstructionCondition,
   CanonicalInstructionGraph,
@@ -450,104 +451,8 @@ function trailingDiscourseConnectorSpan(
   return undefined;
 }
 
-function doseSourceRange(clause: CanonicalSigClause): TextRange | undefined {
-  for (const evidence of clause.evidence) {
-    if (evidence.lexicalCategory !== "dose") continue;
-    const span = evidence.spans.slice(0, 1)[0];
-    if (span) return { start: span.start, end: span.end };
-  }
-  return undefined;
-}
-
-function amountText(dose: CanonicalDoseExpr, source: string): string {
-  if (source.trim()) return source.trim();
-  if (dose.range) return `${dose.range.low ?? ""}-${dose.range.high ?? ""} ${dose.unit ?? ""}`.trim();
-  return `${dose.comparator ?? ""}${dose.value ?? ""} ${dose.unit ?? ""}`.trim();
-}
-
-function attachDoseToNearestAction(
-  actions: AdviceFrame[],
-  clause: CanonicalSigClause,
-  input: string,
-  options?: ParseOptions
-): void {
-  if (!clause.dose) return;
-  const range = doseSourceRange(clause);
-  if (!range) return;
-  let best: AdviceFrame | undefined;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (const action of actions) {
-    const definition = frameActionDefinition(action, options);
-    if (!definition?.acceptsAmount || action.span.end > range.start) continue;
-    const gap = input.slice(action.span.end, range.start);
-    if (gap.trim() || gap.length > 8) continue;
-    const distance = range.start - action.span.end;
-    if (distance < bestDistance) {
-      best = action;
-      bestDistance = distance;
-    }
-  }
-  if (!best) return;
-  best.args.push({
-    role: AdviceArgumentRole.Amount,
-    text: amountText(clause.dose, input.slice(range.start, range.end)),
-    normalized: clause.dose.unit,
-    quantity: {
-      value: clause.dose.value,
-      range: clause.dose.range ? { ...clause.dose.range } : undefined,
-      unit: clause.dose.unit,
-      ...(clause.dose.comparator ? { comparator: clause.dose.comparator } : {})
-    },
-    span: range
-  });
-  best.span.end = range.end;
-  best.sourceText = input.slice(best.span.start, best.span.end);
-}
-
-export function relationFromSourceText(text: string): AdviceRelation | undefined {
-  let relation: AdviceRelation | undefined;
-  for (const token of lexInput(text)) {
-    const candidate = key(token);
-    if (!candidate || /^[,;:.()\-\s]+$/u.test(candidate) || ACTION_COORDINATION_CONNECTORS.has(candidate)) continue;
-    const selected = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap") ??
-      (ACTION_SEQUENCE_MARKERS.has(candidate)
-        ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
-    // A cue inside opaque prose does not introduce a qualifier. A leading
-    // condition can retain an unknown body; sequence links must own the gap.
-    if (!selected) return undefined;
-    if (!relation) {
-      relation = selected;
-      if (relationHasGrammarFeature(relation, "conditionScope")) return relation;
-    } else if (selected !== relation) return undefined;
-  }
-  return relation;
-}
-
 function availableInstructionSourceSpan(span: TextRange | undefined, sourceLength: number): span is TextRange {
   return Boolean(span && span.start >= 0 && span.end > span.start && span.end <= sourceLength);
-}
-
-/** Selected relations and opaque constituents precede raw gap recovery.
- * Source ranges are derived only when an existing selection owns source. */
-function nextOwnedInstructionSpan(
-  owners: readonly TextRange[], start: number, end: number, sourceLength: number
-): TextRange | undefined {
-  let next: TextRange | undefined;
-  for (const span of owners) {
-    if (!availableInstructionSourceSpan(span, sourceLength) || span.end <= start || end <= span.start) continue;
-    if (!next || span.start < next.start || span.start === next.start && span.end > next.end) next = span;
-  }
-  return next;
-}
-
-/** A complete registered link can target the existing omitted-head primary
- * span. Unknown condition bodies remain independent unary relations. */
-function directPrimaryEventRelation(
-  input: string, action: AdviceFrame, primary: TextRange
-): AdviceRelation | undefined {
-  if (action.span.end > primary.start) return undefined;
-  const kind = resolveActionRelationSurface(input.slice(action.span.end, primary.start).trim());
-  return kind === AdviceRelation.Before || kind === AdviceRelation.After ? kind : undefined;
 }
 
 interface EmbeddedProcedureReference {
@@ -555,152 +460,24 @@ interface EmbeddedProcedureReference {
   reference: AdviceFrame;
 }
 
-function buildInstructionRelations(
-  input: string,
-  actions: AdviceFrame[],
-  opaqueSpans: CanonicalSourceSpan[],
-  primary: CanonicalInstructionGraph["primaryAdministrationSpan"],
-  sourceOwners?: readonly TextRange[],
-  selectedGuards?: readonly CanonicalInstructionRelation[],
-  procedureReference?: EmbeddedProcedureReference
+/** Projection indexes endpoints selected by the main-chart construction. */
+function projectInstructionRelations(
+  input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined
 ): CanonicalInstructionRelation[] {
-  const relations: CanonicalInstructionRelation[] = [];
-  let countedPrograms: Map<number, CanonicalInstructionRelation> | undefined;
-  for (const guard of selectedGuards ?? []) {
-    const condition = guard.condition;
-    if (guard.fromActionIndex !== undefined || !guard.span || !condition ||
-        "operator" in condition || !condition.quantity ||
-        guard.span.end > actions[guard.toActionIndex]?.span.start) continue;
-    (countedPrograms ??= new Map()).set(guard.toActionIndex, guard);
+  const result: CanonicalInstructionRelation[] = [];
+  const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number => endpoint.action
+    ? actions.findIndex(action => selectedActionOrigin(action) === selectedActionOrigin(endpoint.action!)) : -1;
+  for (const relation of relations ?? []) {
+    const from = indexOf(relation.from), to = indexOf(relation.to);
+    if (from >= 0 && to >= 0) result.push({ kind: relation.kind,
+      fromActionIndex: from, toActionIndex: to,
+      span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
+    else if (from >= 0 && relation.to.administration &&
+        (relation.kind === AdviceRelation.Before || relation.kind === AdviceRelation.After))
+      result.push({ kind: relation.kind, toActionIndex: from, administrationTarget: true,
+        span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
   }
-  for (let index = 1; index < actions.length; index += 1) {
-    const previous = actions[index - 1];
-    const current = actions[index];
-    const gapStart = previous.span.end;
-    const gapEnd = current.span.start;
-    // An omitted canonical administration is still an intervening semantic
-    // node; a connector across it cannot directly relate these two actions.
-    if (primary && gapStart < primary.end && primary.start < gapEnd) continue;
-    let cursor = gapStart;
-    let owned = sourceOwners?.length
-      ? nextOwnedInstructionSpan(sourceOwners, cursor, gapEnd, input.length) : undefined;
-    const hasSelectedSource = owned !== undefined;
-    do {
-      const start = cursor;
-      const end = owned ? Math.max(start, owned.start) : gapEnd;
-      cursor = owned ? Math.min(gapEnd, owned.end) : gapEnd;
-      owned = sourceOwners && cursor < gapEnd
-        ? nextOwnedInstructionSpan(sourceOwners, cursor, gapEnd, input.length) : undefined;
-      if (hasSelectedSource && end <= start) continue;
-      const source = end > start ? input.slice(start, end) : "";
-      const trimmed = source.trim();
-      const beforeGuard = countedPrograms?.get(index - 1), afterGuard = countedPrograms?.get(index);
-      const sameCountedProgram = beforeGuard && afterGuard && beforeGuard.kind === afterGuard.kind &&
-        beforeGuard.span?.start === afterGuard.span?.start && beforeGuard.span?.end === afterGuard.span?.end &&
-        equalStructuredValues(beforeGuard.condition, afterGuard.condition);
-      const coordinatedProgram = sameCountedProgram && (!trimmed || trimmed === "," ||
-        coordinationConnectorKind(trimmed.replace(/^,\s*/u, "")) === "conjunction") &&
-        !lexInput(source).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
-      // Plain coordination contributes no temporal edge in the current graph.
-      if (coordinatedProgram) continue;
-      const explicitRelation = relationFromSourceText(source);
-      const onlyStructuralGap = !trimmed || /^[,;:.()\-]+$/.test(trimmed);
-      // Removing selected source does not invent an implicit sequence.
-      // A separately authored marker in the same gap still owns its edge.
-      if (!explicitRelation && (hasSelectedSource || !onlyStructuralGap)) continue;
-      // Whitespace/punctuation can license an implicit procedural sequence, but it
-      // must not turn either independent safety statement into a temporal "then".
-      // Warnings/cautions need an explicit sequence marker to acquire that edge.
-      if (
-        !explicitRelation &&
-        (current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
-          previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
-      ) continue;
-      const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
-        resolveActionRelationSurface(trimmed.replace(/^[,;:.()\-\s]+|[,;:.()\-\s]+$/gu, "")) === explicitRelation;
-      if (explicitRelation && relationHasGrammarFeature(explicitRelation, "conditionScope") &&
-          !directEventLink) {
-        const conditionTargetsCurrent = /^[,;:.()\-]/.test(trimmed);
-        relations.push({
-          kind: explicitRelation,
-          toActionIndex: conditionTargetsCurrent ? index : index - 1,
-          text: trimmed || undefined,
-          span: end > start ? { start, end } : undefined
-        });
-        continue;
-      }
-      relations.push({
-        kind: explicitRelation ??
-          getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") ??
-          (() => { throw new Error("Missing declarative default sequence relation"); })(),
-        fromActionIndex: explicitRelation === AdviceRelation.Then && previous === procedureReference?.reference
-          ? actions.indexOf(procedureReference.procedure) : index - 1,
-        toActionIndex: index,
-        text: trimmed || undefined,
-        span: end > start ? { start, end } : undefined
-      });
-    } while (cursor < gapEnd);
-  }
-
-  // A dose-led primary is still the right event of a complete BEFORE/AFTER
-  // link. Retain that source-clause edge without inventing an action for it.
-  if (primary && !actions.some(action =>
-      action.span.start < primary.end && primary.start < action.span.end)) {
-    for (let index = 0; index < actions.length; index++) {
-      const action = actions[index];
-      const kind = directPrimaryEventRelation(input, action, primary);
-      if (!kind || sourceOwners?.some(span =>
-          span.start < primary.start && action.span.end < span.end)) continue;
-      relations.push({ kind, toActionIndex: index,
-        text: input.slice(action.span.end, primary.start).trim(),
-        span: { start: action.span.end, end: primary.start } });
-    }
-  }
-
-  for (const opaque of opaqueSpans) {
-    let cursor = opaque.start;
-    let owned = sourceOwners?.length
-      ? nextOwnedInstructionSpan(sourceOwners, cursor, opaque.end, input.length) : undefined;
-    const hasSelectedSource = owned !== undefined;
-    do {
-      const start = cursor;
-      const end = owned ? Math.max(start, owned.start) : opaque.end;
-      cursor = owned ? Math.min(opaque.end, owned.end) : opaque.end;
-      owned = sourceOwners && cursor < opaque.end
-        ? nextOwnedInstructionSpan(sourceOwners, cursor, opaque.end, input.length) : undefined;
-      if (hasSelectedSource && end <= start) continue;
-      const text = hasSelectedSource ? input.slice(start, end).trim() : opaque.text;
-      const kind = relationFromSourceText(text);
-      if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
-      // An opaque qualifier can attach through an adjacent structural gap,
-      // as in HPSG temporal-adjunct ownership. A sentence or an intervening
-      // condition does not license a link to a different action.
-      const after = actions.findIndex((action) => action.span.start >= end &&
-        /^[\s,:]*$/u.test(input.slice(end, action.span.start)));
-      let before = -1;
-      for (let index = actions.length - 1; index >= 0; index -= 1) {
-        if (actions[index].span.end <= start &&
-            /^[\s,:]*$/u.test(input.slice(actions[index].span.end, start))) { before = index; break; }
-      }
-      let target = after;
-      if (before >= 0 && after >= 0) {
-        const beforeDistance = start - actions[before].span.end;
-        const afterDistance = actions[after].span.start - end;
-        if (beforeDistance <= afterDistance) target = before;
-      } else if (before >= 0) target = before;
-      if (target < 0) continue;
-      if (relations.some((relation) =>
-        relation.kind === kind &&
-        relation.toActionIndex === target &&
-        relation.fromActionIndex === undefined &&
-        relation.span?.start === start &&
-        relation.span?.end === end
-      )) continue;
-      relations.push({ kind, toActionIndex: target, text, span: { start, end } });
-    } while (cursor < opaque.end);
-  }
-
-  return relations;
+  return result;
 }
 
 function mergedSpanLength(spans: TextRange[]): number {
@@ -764,7 +541,7 @@ function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptio
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
     // The selected nominal's identity is not represented by the method alone.
     // The existing canonical coverage owner still removes represented arguments.
-    if (arg.relation || arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
+    if (arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
     if (!getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text)) return false;
     const normalized = normalizeActionSurface(arg.normalized ?? arg.text);
     const words = normalized.split(/\s+/).filter(Boolean);
@@ -1013,27 +790,9 @@ export function refreshInstructionGraphDerivedState(
   const opaqueSpans = graph.opaqueSpans ?? [];
   opaqueSpans.sort((left, right) => left.start - right.start || left.end - right.end);
   graph.opaqueSpans = opaqueSpans.length ? opaqueSpans : undefined;
-  // Keep the supplied typed relation and its remapped endpoints. Normal
-  // parsing also carries selected opaque proof, which is not an unowned gap.
-  const preserved = graph.relations ?? [];
-  let sourceOwners: TextRange[] | undefined;
-  for (const relation of preserved)
-    if (availableInstructionSourceSpan(relation.span, graph.sourceText.length))
-      (sourceOwners ??= []).push(relation.span);
-  if (selectedOpaqueSpans?.length) (sourceOwners ??= []).push(...selectedOpaqueSpans);
-  if (selectedGapSpans?.length) (sourceOwners ??= []).push(...selectedGapSpans);
-  const relations = buildInstructionRelations(
-    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners, preserved, procedureReference
-  );
-  for (const relation of preserved) {
-    if (!relations.some(candidate =>
-      candidate.kind === relation.kind && candidate.fromActionIndex === relation.fromActionIndex &&
-      candidate.toActionIndex === relation.toActionIndex &&
-      availableInstructionSourceSpan(candidate.span, graph.sourceText.length) &&
-      availableInstructionSourceSpan(relation.span, graph.sourceText.length) &&
-      candidate.span.start === relation.span.start && candidate.span.end === relation.span.end
-    )) relations.push(relation);
-  }
+  // Refresh only indexes and source coverage. Meaning is supplied by the
+  // selected construction or the independent imported graph itself.
+  const relations = graph.relations ?? [];
   graph.relations = relations.length ? relations : undefined;
   let remainingOpaqueSpans = opaqueSpans;
   if (opaqueSpans.length) {
@@ -1062,107 +821,6 @@ export function refreshInstructionGraphDerivedState(
   graph.coverage = buildInstructionCoverage(graph.actions, relations, remainingOpaqueSpans);
 }
 
-function promoteDoseFromDefiningAction(
-  clause: CanonicalSigClause,
-  actions: AdviceFrame[],
-  options?: ParseOptions
-): void {
-  if (clause.dose?.value !== undefined || clause.dose?.range) return;
-  let first: AdviceArgument["quantity"];
-  for (const action of actions) {
-    if (action.polarity === AdvicePolarity.Negate ||
-        !frameActionDefinition(action, options)?.definesDose) continue;
-    const quantity = action.args.find(arg =>
-      arg.role === AdviceArgumentRole.Amount && arg.quantity)?.quantity;
-    if (!quantity) continue;
-    if (!first) first = quantity;
-    else if (quantity.value !== first.value || quantity.unit !== first.unit ||
-        quantity.comparator !== first.comparator ||
-        quantity.range?.low !== first.range?.low || quantity.range?.high !== first.range?.high) return;
-  }
-  if (!first) return;
-  clause.dose = {
-    value: first.value,
-    range: first.range ? { ...first.range } : undefined,
-    unit: first.unit,
-    ...(first.comparator ? { comparator: first.comparator } : {})
-  };
-}
-
-function canonicalPrimaryAdministrationSpan(
-  clause: CanonicalSigClause,
-  frames: readonly AdviceFrame[]
-): TextRange | undefined {
-  let methodSpan: TextRange | undefined;
-  let methodSpanCount = 0;
-  for (const evidence of clause.evidence) if (evidence.lexicalCategory === "method") {
-    for (const span of evidence.spans) { methodSpan = span; methodSpanCount++; }
-  }
-  let semantic: AdviceFrame | undefined;
-  for (const frame of frames) {
-    if (frame.polarity === AdvicePolarity.Negate || !actionMatchesCanonicalMethod(frame, clause) ||
-        methodSpanCount === 1 && methodSpan &&
-        !(frame.span.start <= methodSpan.start && methodSpan.end <= frame.span.end)) continue;
-    if (!semantic || frame.span.start < semantic.span.start ||
-        frame.span.start === semantic.span.start && frame.span.end < semantic.span.end) semantic = frame;
-  }
-  if (semantic) {
-    let best: TextRange | undefined;
-    for (const evidence of clause.evidence) {
-      if (evidence.lexicalCategory !== "method") continue;
-      for (const span of evidence.spans) {
-        if (span.start < semantic.span.start || semantic.span.end < span.end) continue;
-        const candidate = { start: span.start, end: span.end };
-        if (!best ||
-            candidate.end - candidate.start < best.end - best.start ||
-            candidate.end - candidate.start === best.end - best.start && candidate.start < best.start) {
-          best = candidate;
-        }
-      }
-    }
-    return best ?? { start: semantic.span.start, end: semantic.span.end };
-  }
-  if (clause.method) for (const evidence of clause.evidence) {
-    if (evidence.lexicalCategory !== "method") continue;
-    const span = evidence.spans[0];
-    if (span) return { start: span.start, end: span.end };
-  }
-  // An omitted administration head still has its selected HPSG dose range.
-  // Keep separate preparation before that range without assigning its action
-  // or Site as the medication's primary owner.
-  let doseSpan: TextRange | undefined;
-  if (clause.dose) for (const evidence of clause.evidence) {
-    if (evidence.lexicalCategory !== "dose") continue;
-    for (const span of evidence.spans) {
-      if (frames.some(frame => frame.span.start < span.end && span.start < frame.span.end)) continue;
-      if (doseSpan && (doseSpan.start !== span.start || doseSpan.end !== span.end)) return undefined;
-      doseSpan = span;
-    }
-  }
-  return doseSpan ? { start: doseSpan.start, end: doseSpan.end } : undefined;
-}
-
-/** Record the owner after HPSG/action promotion established the live dose. */
-function doseDefiningPrimarySpan(
-  clause: CanonicalSigClause,
-  frames: readonly AdviceFrame[],
-  options?: Pick<ParseOptions, "instructionActionMap">
-): TextRange | undefined {
-  // A standalone dose-defining preparation can supply the HPSG dose without
-  // a method head. Record that existing owner while the live dose proves
-  // the relationship; imported spanless graphs must not infer a deletion.
-  if (!clause.dose) return undefined;
-  let doseOwner: AdviceFrame | undefined;
-  for (const frame of frames) {
-    if (frame.polarity === AdvicePolarity.Negate ||
-        !frameActionDefinition(frame, options)?.definesDose ||
-        !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose))) continue;
-    if (doseOwner) return undefined;
-    doseOwner = frame;
-  }
-  return doseOwner ? { start: doseOwner.span.start, end: doseOwner.span.end } : undefined;
-}
-
 /** The current indexed condition is part of coding evidence, while the original
  * action objects and source spans remain untouched for graph projection. */
 function scopeAdviceCodingFrames(
@@ -1187,58 +845,6 @@ function scopeAdviceCodingFrames(
  * own the same complete nominal. Keep the qualifier on that argument instead
  * of inventing the advice template's implicit administration beside it.
  */
-function attachSelectedAdviceManners(
-  instructions: readonly CanonicalAdditionalInstructionExpr[],
-  actionProgram: AdviceFrame[]
-): CanonicalAdditionalInstructionExpr[] {
-  const result = instructions.slice();
-  const attached = new Set<CanonicalAdditionalInstructionExpr>();
-  for (const instruction of instructions) {
-    const coding = instruction.coding;
-    const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
-    const argument = frame?.args.length === 1 ? frame.args[0] : undefined;
-    if (!coding?.code || !frame || argument?.role !== AdviceArgumentRole.Free || !argument.conceptId ||
-        argument.relation || argument.quantity || frame.relation || frame.modality ||
-        frame.polarity === AdvicePolarity.Negate ||
-        normalizedInstructionSurface(frame.sourceText) !== normalizedInstructionSurface(argument.text) ||
-        !adviceTemplateRepresentedActions([frame], coding).length) continue;
-    const matchesNominal = (part: AdviceArgument): boolean => part.role === AdviceArgumentRole.Object &&
-      !hasAdviceArgumentFacts(part) &&
-      normalizedInstructionSurface(part.text) === normalizedInstructionSurface(argument.text);
-    const owners = actionProgram.filter(candidate =>
-      candidate.predicate.display && candidate.span.start < frame.span.start && frame.span.end <= candidate.span.end &&
-      candidate.polarity === frame.polarity && candidate.modality === frame.modality &&
-      candidate.args.filter(matchesNominal).length === 1);
-    if (owners.length !== 1) continue;
-    const owner = owners[0];
-    const rowIndex = result.findIndex(row => !row.coding?.code && row.frames?.length === 1 &&
-      row.frames[0].predicate.lemma === owner.predicate.lemma &&
-      row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end);
-    // A method-only administration still owns its usual coded style. This
-    // refinement requires an independently selected instruction occurrence.
-    if (rowIndex < 0) continue;
-    const argumentIndex = owner.args.findIndex(matchesNominal);
-    const args = owner.args.slice();
-    args[argumentIndex] = argument;
-    const candidate = { ...owner, args };
-    if (!composedCodedAdviceActions([candidate], coding).length) continue;
-    args[argumentIndex] = {
-      ...owner.args[argumentIndex], ...argument, role: AdviceArgumentRole.Manner, span: { ...frame.span },
-      coding: { ...coding },
-      i18n: { ...(coding.i18n ?? {}), ...(instruction.i18n ?? {}), ...(argument.i18n ?? {}) }
-    };
-    const selected = { ...owner, args };
-    actionProgram[actionProgram.indexOf(owner)] = selected;
-    result[rowIndex] = {
-      ...result[rowIndex], frames: [selected],
-      text: realizeSelectedInstructionAction(selected, "en"),
-      i18n: { ...(result[rowIndex].i18n ?? {}), th: realizeSelectedInstructionAction(selected, "th") }
-    };
-    attached.add(instruction);
-  }
-  return result.filter(instruction => !attached.has(instruction));
-}
-
 /**
  * HPSG-composed instruction meaning is the source of truth for structurally
  * scoped advice coding. Preliminary phrase-level coding can carry an
@@ -1447,7 +1053,7 @@ function reconcileComposedAdviceCoding(
   // "Take without chewing" frame may have been superseded by a true negated
   // subordinate action. Do not preserve that invalid positive instruction.
   if (reconciled.length || clause.additionalInstructions?.length) {
-    clause.additionalInstructions = attachSelectedAdviceManners(reconciled, actionProgram);
+    clause.additionalInstructions = reconciled;
   }
 }
 
@@ -1457,10 +1063,11 @@ export function buildInstructionGraph(
   options: ParseOptions | undefined,
   semanticOwnershipRanges: readonly TextRange[] | undefined,
   program: InstructionActionProgram,
-  selection?: {
+  selection: {
     primaryAdministrationSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
-    dose?: { frame: AdviceFrame; argument: AdviceArgument };
+    dose?: { frame: AdviceFrame; argument: AdviceArgument; administration?: AdviceFrame };
+    relations?: readonly HpsgInstructionRelation[];
   }
 ): CanonicalInstructionGraph | undefined {
   // The grammar has already selected action valence and directive scope.
@@ -1475,55 +1082,33 @@ export function buildInstructionGraph(
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
-  let primaryAdministrationSpan = selection
-    ? selection.primaryAdministrationSpan
-    : canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
-  const selectedPrimaryAction = selection ? fullInputFrames.find(frame => primaryAdministrationSpan &&
-    frame.span.start <= primaryAdministrationSpan.start && primaryAdministrationSpan.end <= frame.span.end) ?? null : undefined;
+  const primaryAdministrationSpan = selection.primaryAdministrationSpan;
+  const selectedPrimaryAction = fullInputFrames.find(frame => primaryAdministrationSpan &&
+    frame.span.start <= primaryAdministrationSpan.start && primaryAdministrationSpan.end <= frame.span.end) ?? null;
   // A source noun between the typed administration head and its matching
   // amount belongs to that primary action's object slot. It is still retained
   // verbatim by clause.rawText and graph.sourceText, but must not be promoted
   // into an independent later instruction merely because medication identity
   // is outside Dosage semantics.
   const primaryObjectGap = (() => {
-    if (!primaryAdministrationSpan || !clause.dose) return undefined;
-    let owner: AdviceFrame | undefined;
-    let amount: AdviceArgument | undefined;
-    for (const frame of fullInputFrames) {
-      if (frame.polarity === AdvicePolarity.Negate ||
-          !actionMatchesCanonicalMethod(frame, clause) ||
-          frame.span.start > primaryAdministrationSpan.start ||
-          primaryAdministrationSpan.end > frame.span.end) continue;
-      const candidateAmount = frame.args.find((arg) =>
-        arg.span && quantityCoveredByDose(arg, clause.dose)
-      );
-      if (!candidateAmount) continue;
-      if (!owner || frame.span.start < owner.span.start ||
-          frame.span.start === owner.span.start && frame.span.end < owner.span.end) {
-        owner = frame;
-        amount = candidateAmount;
-      }
-    }
-    if (!owner || !amount?.span || amount.span.start < primaryAdministrationSpan.end) return undefined;
-    return {
-      start: primaryAdministrationSpan.end,
-      end: amount.span.start,
-      owner
-    };
+    const dose = selection.dose;
+    if (!primaryAdministrationSpan || !dose?.argument.span) return undefined;
+    const origin = selectedActionOrigin(dose.administration ?? dose.frame);
+    const owner = fullInputFrames.find(frame => selectedActionOrigin(frame) === origin);
+    const amount = dose.argument;
+    if (!owner || owner.span.start > primaryAdministrationSpan.start ||
+        primaryAdministrationSpan.end > owner.span.end || amount.span!.start < primaryAdministrationSpan.end)
+      return undefined;
+    return { start: primaryAdministrationSpan.end, end: amount.span!.start, owner };
   })();
-  let selectedSourceOwners: TextRange[] | undefined = clause.instructionScopes?.map(scope => scope.span);
-  if (selectedOpaqueSpans?.length) (selectedSourceOwners ??= []).push(...selectedOpaqueSpans);
   let procedureSequences: Array<{ procedure: AdviceFrame; connector: TextRange; lemma: string }> | undefined;
   if (program.interleavedCadences) for (const [procedure, cadence] of program.interleavedCadences) {
     const continuation = cadence.measuredReference?.continuation;
     if (!continuation) continue;
-    (selectedSourceOwners ??= []).push(continuation.span);
     (procedureSequences ??= []).push({ procedure, connector: continuation.span, lemma: continuation.lemma });
   }
   const temporalEndpoints = new Set<AdviceFrame>();
-  for (const relation of buildInstructionRelations(
-    input, fullInputFrames, [], primaryAdministrationSpan, selectedSourceOwners
-  )) {
+  for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations)) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
     temporalEndpoints.add(fullInputFrames[relation.fromActionIndex]);
     temporalEndpoints.add(fullInputFrames[relation.toActionIndex]);
@@ -1624,7 +1209,7 @@ export function buildInstructionGraph(
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
       primaryActionCoveredByCanonicalClause(actions[index], actions, clause,
-        selection?.administrationSpans?.some(span => actions[index].span.start <= span.start &&
+        selection.administrationSpans?.some(span => actions[index].span.start <= span.start &&
           span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction)
     );
     if (
@@ -1643,9 +1228,6 @@ export function buildInstructionGraph(
     }
   }
   if (!actions.length && !opaqueSpans.length) return undefined;
-  promoteDoseFromDefiningAction(clause, actions, options);
-  attachDoseToNearestAction(actions, clause, input, options);
-  primaryAdministrationSpan ??= doseDefiningPrimarySpan(clause, actions, options);
   // HPSG evidence can own the entire ", but <instruction>" span while the
   // action frame correctly begins at the verb. Retain the closed-class
   // discourse daughter separately so graph realization does not turn
@@ -1701,7 +1283,8 @@ export function buildInstructionGraph(
     sourceText: input,
     sourceLocale
   };
-  const selectedRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
+  const selectedRelations = conditionRelationsFromHpsgScopes(clause, input, actions)
+    .concat(projectInstructionRelations(input, actions, selection.relations));
   if (procedureSequences) for (const { procedure, connector, lemma } of procedureSequences) {
     const from = actions.findIndex(action => selectedAdviceFrameMatchesGraph(procedure, action));
     const to = actions.findIndex(action => action.span.start === connector.end &&
@@ -1828,13 +1411,10 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     if (relation.fromActionIndex === undefined) {
       const primary = graph.primaryAdministrationSpan;
       const action = graph.actions[relation.toActionIndex];
-      if (!primary || !action || !relation.span ||
-          relation.span.start !== action.span.end || relation.span.end !== primary.start) continue;
+      if (!primary || !action || !relation.administrationTarget) continue;
       primaryHasAction ??= graph.actions.some(candidate =>
         candidate.span.start < primary.end && primary.start < candidate.span.end);
-      if (primaryHasAction ||
-          directPrimaryEventRelation(graph.sourceText, action, primary) !== relation.kind ||
-          resolveActionRelationSurface(relation.text?.trim() ?? "") !== relation.kind) continue;
+      if (primaryHasAction) continue;
       (primaryOrders ??= new Map()).set(relation.toActionIndex, relation.kind === AdviceRelation.After ? 1 : -1);
       (primaryRelations ??= new Set()).add(relation);
       continue;
@@ -2394,8 +1974,11 @@ function realizeAction(
   }
   const definition = instructionActionDefinitionForRealization(frame);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
+  const relationChoices = frame.args.filter(argument => argument.relationAlternatives?.length);
+  const argumentFrame = relationChoices.length
+    ? { ...frame, args: frame.args.filter(argument => !argument.relationAlternatives?.length) } : frame;
   const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
-    ? defaultActionArguments(frame) : undefined;
+    ? defaultActionArguments(argumentFrame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
   let temporalAdjuncts: AdviceArgument[] | undefined;
   let retainedMeasuredSource: string | undefined;
@@ -2403,7 +1986,7 @@ function realizeAction(
   // A frame relation can govern its Time only when that registered relation
   // admits a temporal complement. Duration/purpose relations keep their owner.
   const inheritedTimeRelation = inheritedFrameTimeRelation(frame, defaultArguments);
-  for (const arg of frame.args) {
+  for (const arg of argumentFrame.args) {
     if (instructionArgumentNeedsAuthoredDirections(arg, locale) && arg.text)
       retainedMeasuredSource = retainedMeasuredSource ? retainedMeasuredSource + "; " + arg.text : arg.text;
     const firstTime = firstArguments[AdviceArgumentRole.Time];
@@ -2496,7 +2079,7 @@ function realizeAction(
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
-    frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg, presentation,
+    frame: argumentFrame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg, presentation,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
       ? advice.realizeModality(frame.modality) : undefined,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
@@ -2573,6 +2156,11 @@ function realizeAction(
     }
     if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
       temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
+  }
+  for (const argument of relationChoices) {
+    const nominal = argument.role === AdviceArgumentRole.Time
+      ? localizedValue(argument.i18n, locale) ?? argument.text : translatedArgumentConcept(argument, locale);
+    complete = joinLocalizedTokens(locale, [complete, realizeArgumentRelationAlternatives(argument, locale, nominal)]);
   }
   const purpose = firstArguments[AdviceArgumentRole.Free];
   if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
@@ -2888,15 +2476,15 @@ function primaryConditionOwnsSource(
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source;
 }
 
-function sameCountedInstructionConditionScope(
+function sameAuthoredInstructionConditionScope(
   left: CanonicalInstructionRelation | undefined, right: CanonicalInstructionRelation | undefined
 ): boolean {
+  // A selected antecedent can govern several actions, including an action
+  // with its own nested condition. Its authored range identifies that scope.
   return Boolean(left?.condition && right?.condition &&
-    !("operator" in left.condition) && left.condition.quantity &&
-    !("operator" in right.condition) && right.condition.quantity && left.span && right.span &&
-    left.kind === right.kind && left.span.start === right.span.start && left.span.end === right.span.end &&
-    equalStructuredValues(left.condition, right.condition) &&
-    equalStructuredValues(left.conditionTiming, right.conditionTiming));
+    left.fromActionIndex === undefined && right.fromActionIndex === undefined &&
+    left.span && right.span && left.span.start < left.span.end &&
+    left.kind === right.kind && left.span.start === right.span.start && left.span.end === right.span.end);
 }
 
 function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
@@ -3015,7 +2603,8 @@ function inlineInstructionCondition(
 ): InstructionGraphPrimaryCondition | undefined {
   const kind = frame.relation;
   if (frame.polarity !== AdvicePolarity.Negate || !kind || !relationHasGrammarFeature(kind, "conditionScope")) return undefined;
-  const arguments_ = frame.args.filter(arg => arg.role === AdviceArgumentRole.Free && arg.text.trim());
+  const arguments_ = frame.args.filter(arg =>
+    (arg.role === AdviceArgumentRole.Free || arg.role === AdviceArgumentRole.Condition) && arg.text.trim());
   if (!arguments_.length) return undefined;
   // Occurrence coverage uses current argument/edge facts before any locale
   // fragment is rendered. A custom joiner cannot decide condition ownership.
@@ -4163,7 +3752,7 @@ function realizeInstructionGraphInternal(
     const nextNode = nodes[nodeIndex + 1];
     if (node.conditionTargetActionIndex !== undefined && nextNode?.actionIndex === node.conditionTargetActionIndex &&
         previous?.understood && previous.actionIndex !== undefined &&
-        sameCountedInstructionConditionScope(previous.emittedGuard, node.conditionRelation)) {
+        sameAuthoredInstructionConditionScope(previous.emittedGuard, node.conditionRelation)) {
       const edge = graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
         relation.toActionIndex === node.conditionTargetActionIndex);
       if (!edge || edge.kind === AdviceRelation.Then) {
@@ -4230,7 +3819,7 @@ function realizeInstructionGraphInternal(
           output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
         } else if (node.sharedGuardContinuation && previous.emittedGuard &&
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
-          const moreSiblings = sameCountedInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
+          const moreSiblings = sameAuthoredInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
           output += localeAdapter.continuationText(node.text, true);
         } else if (previous.understood && node.understood && node.warning &&
@@ -4292,7 +3881,9 @@ function realizeInstructionGraphInternal(
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
-            relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));
+            graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
+              relation.toActionIndex === firstPost?.actionIndex && relation.span &&
+              primary.end <= relation.span.start && relation.span.end <= firstPost.start)));
         if (preview.result.postFlowsFromAdministration && firstPost) {
           // The selected connector remains the owner when its left action is
           // already represented by the canonical administration. AND/OR does

@@ -2,6 +2,7 @@ import { clinicalMassTerm as massTerm } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
+import { adviceNominalLexicalRule } from "./advice-nominal-rules";
 import { combineSigns } from "../unification";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning, hasPrnMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
@@ -406,8 +407,8 @@ function activeDoseInCarrierOverTime(
   const markedIV = markedRoute !== undefined;
   const routeEnd = markedRoute?.end ?? cursor;
   if (markedRoute) cursor = markedRoute.end;
-  // Manner modifiers are independent daughters, not carrier material. Leave
-  // their tokens available to the existing instruction lexicon.
+  // The existing instruction lexicon supplies these exact manner daughters;
+  // the enclosing quantity must compose them before its interval closes.
   while (available(context, cursor) &&
       SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   const mannerEnd = cursor;
@@ -443,19 +444,34 @@ function activeDoseInCarrierOverTime(
     } } : {}),
     ...(!duration.range ? { administrationDuration: { value: durationValue, unit: durationUnit, ...durationQualifier } } : {})
   };
-  return clinicalSign(
+  let sign = composeSelectedQuantityRoutes(context, clinicalSign(
     context,
     "hpsg.lex.clinicalQuantity.activeDoseInCarrierOverTime",
     Array.from({ length: durationEnd - start }, (_, offset) => start + offset)
-      .filter(index => index < mannerStart || index >= mannerEnd || markedIV && index >= routeIndex && index < routeEnd),
+      .filter(index => index < mannerStart || index >= mannerEnd),
     clinicalQuantity,
     activeRange ? { range: activeRange, unit: activeDose.unit } : clinicalQuantity.projectedDose,
     { ...durationRangeSchedule(duration), sourceRanges: [{
       start: overToken.sourceStart, end: context.tokens[durationEnd - 1].sourceEnd
-    }] },
-    undefined,
-    markedRoute?.route
-  );
+    }] }
+  ), markedRoute ? [markedRoute.sign] : undefined);
+  if (!sign) return undefined;
+  for (let index = mannerStart; index < mannerEnd;) {
+    if (markedIV && index === routeIndex) { index = routeEnd; continue; }
+    const manner = adviceNominalLexicalRule().match(context, index).find(candidate =>
+      candidate.tokens.every(token => token.index < mannerEnd &&
+        !(markedIV && routeIndex <= token.index && token.index < routeEnd)) &&
+      candidate.synsem.valence.instructions?.some(row => row.frames?.some(frame =>
+        frame.args.length > 0 && frame.args.every(argument => argument.role === "manner"))));
+    if (!manner) return undefined;
+    const combined = combineSigns(sign, manner, context.deps, "hpsg.cx.clinical-quantity-manner");
+    if (!combined) return undefined;
+    combined.tokens.sort((left, right) => left.index - right.index);
+    combined.consumedTokenIndices.sort((left, right) => left - right);
+    sign = combined;
+    index = manner.tokens[manner.tokens.length - 1].index + 1;
+  }
+  return sign;
 }
 
 function fixedVolumeOverTime(

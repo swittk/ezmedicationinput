@@ -43,7 +43,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGra
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
-import { isFirstAdministrationReference } from '../instruction-concept-terminology';
+import { isFirstAdministrationReference, isMedicationDosageFormConcept } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { selectAdditionalInstructionFromFrames } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
@@ -665,6 +665,20 @@ class EvidenceContext {
     const program = this.allActions ??= this.actionProgram(0, this.input.length);
     const frames = program.frames.filter(frame => lead.sourceStart <= frame.span.start && frame.span.end <= end);
     const selected = selectAdditionalInstructionFromFrames(this.input.slice(start, end), frames);
+    const reference = selected.frames.find(frame => frame.span.start === lead.sourceStart &&
+      frame.polarity !== AdvicePolarity.Negate && frame.args.some(argument =>
+        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+        isMedicationDosageFormConcept(argument.conceptId)));
+    if (reference) {
+      const right = this.probe(lead.sourceStart, end);
+      const method = resolveMedicationInstructionActionForMethod(right.clause.method, this.options);
+      // A selected reference with its own clock and cadence is another
+      // administration; the ordinary comma-head boundary owns that decision.
+      if (right.hasClocks && right.hasRecurringCadence && method &&
+          frameActionDefinition(reference, this.options)?.code === method.code &&
+          reference.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+            argument.normalized !== undefined && right.clocks.indexOf(argument.normalized) >= 0)) return false;
+    }
     return Boolean(selected.coding?.code || selected.frames.length);
   }
 }
@@ -1503,14 +1517,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               'right.schedule-modifies-left-dose', true));
           }
         }
-        // A measured procedural companion may supply the standalone dose
-        // fallback. Across a local action sequence, keep the selected whole
-        // clause when its actual administration is the later daughter.
+        // A measured procedural companion without its own selected method may
+        // supply the standalone dose fallback. An actual left administration
+        // keeps its independent dose; the ordinary phase construction owns it.
         if (site.kind === 'sequence' || site.kind === 'coordination' &&
             semanticConnectorKind(site) === 'conjunction') {
           const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
           const graph = left.clause.instructionGraph;
-          const owner = graph && canReceivePostposedOnset(left)
+          const owner = graph && !left.method && canReceivePostposedOnset(left)
             ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
           if (owner && amountSharesMeasuredAccompaniment(owner.action, owner.argument) &&
               evidence.proceduralBridge(site)) {

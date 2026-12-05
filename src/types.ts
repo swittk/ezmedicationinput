@@ -1240,6 +1240,9 @@ export interface AdviceArgument {
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */
   relation?: AdviceRelation;
+  /** An authored OR among relation heads sharing this one selected nominal.
+   * Order is retained; no member is asserted independently. */
+  relationAlternatives?: AdviceRelation[];
   /** Original relation Coding annotations; the current typed relation owns meaning. */
   sourceRelationCoding?: FhirCoding;
   normalized?: string;
@@ -2259,6 +2262,8 @@ export interface CanonicalInstructionRelation {
   kind: AdviceRelation;
   fromActionIndex?: number;
   toActionIndex: number;
+  /** The other endpoint is the selected canonical administration, which has no action node. */
+  administrationTarget?: true;
   text?: string;
   /** A complete registered predicate selected for this instruction scope. */
   condition?: CanonicalInstructionCondition;

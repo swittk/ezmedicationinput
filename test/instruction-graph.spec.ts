@@ -201,6 +201,24 @@ describe("procedural instruction graph", () => {
     expect(observedCodings).toBeGreaterThan(0);
   });
 
+  it("preserves a selected primary span when all advice is carried by framed rows", () => {
+    const source = "After cleaning wound with saline, apply 1 g gel BID";
+    const graph = parseSig(source).meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toEqual([]);
+    expect(graph.primaryAdministrationSpan).toEqual({ start: source.indexOf("apply"), end: source.indexOf("apply") + 5 });
+    graph.sourceId = "selected-primary";
+    graph.sourceExtensions = [{ url: "urn:clinic:source-note", valueString: "Keep the preparation before administration" }];
+    const original = JSON.stringify(graph), extension = buildInstructionGraphExtension(graph)!;
+    const restored = parseInstructionGraphExtension(JSON.parse(JSON.stringify([extension])))!;
+    expect(restored).toMatchObject({ actions: [], primaryAdministrationSpan: graph.primaryAdministrationSpan,
+      sourceText: source, sourceId: graph.sourceId, sourceExtensions: graph.sourceExtensions });
+    expect(buildInstructionGraphExtension(restored)).toEqual(extension);
+    expect(JSON.stringify(graph)).toBe(original);
+    expect(buildInstructionGraphExtension({ actions: [], sourceText: "" })).toBeUndefined();
+    const incomplete = { ...extension, extension: extension.extension!.filter(field => field.url !== "primaryAdministrationEnd") };
+    expect(parseInstructionGraphExtension([incomplete])).toBeUndefined();
+  });
+
   it("rebases primary administration spans with the rest of a later batch segment", () => {
     const input = "1 tab po daily | wash hands before instill 1 drop od";
     const parsed = parseSig(input);
@@ -365,7 +383,8 @@ describe("procedural instruction graph", () => {
       predicate: { lemma: "rinse" },
       relation: "in"
     });
-    expect(rinseAction?.args[0]).toMatchObject({ role: "time", normalized: "the morning" });
+    expect(rinseAction?.args[0]).toMatchObject({ role: "time", text: "the morning",
+      normalized: "MORN", relation: AdviceRelation.In, coding: { code: "73775008" } });
   });
 
   it.each([
@@ -925,7 +944,7 @@ describe("procedural instruction graph", () => {
     expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex))
       .toEqual([0, 1]);
     expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, complete: true, ratio: 1 });
-    const expected = "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นหากฝันชัดเจนให้แปะแผ่นใหม่ตอนเช้า";
+    const expected = "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นแปะแผ่นใหม่ตอนเช้า";
     expect(parsed.longText).toBe(expected + ".");
     const typed = structuredClone(graph!);
     const sequence = typed.relations!.find(relation => relation.kind === AdviceRelation.Then)!;
@@ -1399,7 +1418,8 @@ describe("selected bilingual conditional safety actions", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toMatch(action === "contact" ? /contact (?:the )?clinic/iu : /call (?:the )?clinic/iu);
       if (action === "contact") expect(en).not.toMatch(/call (?:the )?clinic/iu);
-      expect(th).toContain("ติดต่อคลินิก");
+      expect(th).toContain(action === "call" ? "โทรติดต่อคลินิก" : "ติดต่อคลินิก");
+      if (action === "contact") expect(th).not.toContain("โทรติดต่อ");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -2326,7 +2346,7 @@ describe("selected optional action meaning", () => {
     // lexical candidates remain a chart concern, before this boundary.
     const selected = clause.additionalInstructions![0].frames![0];
     const composed = buildInstructionGraph(source, { ...clause, additionalInstructions: [] },
-      undefined, undefined, { frames: [selected] })!;
+      undefined, undefined, { frames: [selected] }, { primaryAdministrationSpan: graph.primaryAdministrationSpan })!;
     expect(composed.actions).toHaveLength(1);
     expect(composed.actions[0]).toMatchObject({ modality: "may", span: { start: 16, end: 49 },
       predicate: { lemma: "cover", realizer: "object-amount-material" } });
@@ -2499,7 +2519,9 @@ describe("selected optional action meaning", () => {
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the usual time", th: "ตามเวลาปกติ" },
     { name: "registered wording", text: "the usual time", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the usual time", th: "ตามเวลาปกติ" },
-    { name: "governed same time", text: "at the same time", code: "same-time",
+    { name: "governed same time", text: "at the same time", code: "same-time", translation: "at the same time",
+      system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
+    { name: "bare same time label", text: "the same time", code: "same-time", translation: "the same time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
     { name: "authored qualifier", text: "at the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
@@ -2535,6 +2557,7 @@ describe("selected optional action meaning", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toContain(fixture.en);
       if (fixture.name === "governed bedtime") expect(en).toBe("Take 1 tablet orally once daily at bedtime.");
+      if (fixture.code === "same-time") expect(en).toBe("Take 1 tablet orally once daily at the same time.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.th);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -9290,7 +9313,10 @@ describe("fragment recovery respects selected material nominals", () => {
         expect(projected.fhir[0].doseAndRate).toBeUndefined();
       } else {
         expect(members[0].additionalInstructions?.map(instruction => instruction.text))
-          .toEqual(["Take with 120 mL of warm water"]);
+          .toEqual(["Take with 120 mL warm water"]);
+        expect(members[0].syntax?.additionalInstructions?.[0].frames?.[0].args).toContainEqual(
+          expect.objectContaining({ role: AdviceArgumentRole.Substance, text: "120 mL of warm water",
+            normalized: "warm water", quantity: { value: 120, unit: "mL" }, relation: AdviceRelation.With }));
         expect(members[0].amounts).toHaveLength(1);
         expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]])
@@ -11777,6 +11803,9 @@ describe("selected activity ownership with medication action aliases", () => {
     }));
     expect(actions[0].sourceText).toContain(event);
     expect(actions[1].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(true);
+    const selected = parseClauseSign(source)?.synsem.valence.instructionActions;
+    expect(selected?.find(frame => frame.predicate.lemma === "wash")?.args)
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, text: event }));
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -13808,7 +13837,7 @@ describe("selected structural coverage of opaque residuals", () => {
         spans: [{ start: 0, end: source.length, text: source }] }] };
     if (fixture.selected) clause.evidence.push({ rule: "selected.connector", lexicalCategory: "connector",
       spans: [{ start: 0, end: fixture.selected.length, text: fixture.selected }] });
-    const graph = buildInstructionGraph(source, clause, undefined, undefined, { frames: parseInstructionActions(source) })!;
+    const graph = buildInstructionGraph(source, clause, undefined, undefined, { frames: parseInstructionActions(source) }, {})!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
     expect(graph.opaqueSpans?.map(span => span.text) ?? []).toEqual(fixture.opaque);
     expect(graph.coverage?.complete).toBe(fixture.opaque.length === 0);
@@ -16424,6 +16453,11 @@ describe("032 governed product activity", () => {
       relation: AdviceRelation.Before, elapsed: { value: 5, unit: "min" }, locale: "th"
     }
   ])("retains the complete governed activity in $source", ({ source, activity, relation, elapsed, locale, options }) => {
+    const selected = parseClauseSign(source, { ...options, locale })?.synsem.valence.instructionActions;
+    expect(selected?.find(frame => frame.predicate.lemma === "wait")?.args).toMatchObject([
+      { role: AdviceArgumentRole.Duration, quantity: elapsed },
+      { role: AdviceArgumentRole.Activity, text: activity, relation }
+    ]);
     const parsed = parsePublicSig(source, { ...options, locale });
     const activityStart = source.indexOf(activity);
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
@@ -16545,7 +16579,7 @@ describe("preparation ownership across sentence boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it("keeps a new-sentence preparation before its following advice", () => {
+  it("keeps a new-sentence preparation scoped to its following advice", () => {
     const source = "Apply a thin layer to the perineal wound twice daily. After cleaning, consult a doctor.";
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!,
@@ -16559,8 +16593,14 @@ describe("preparation ownership across sentence boundaries", () => {
         action.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
           argument.relation === AdviceRelation.After))).toBe(false);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toContain("After cleaning");
-      expect(text.toLowerCase().indexOf("after cleaning")).toBeLessThan(text.toLowerCase().indexOf("consult"));
+      expect(graph?.actions).toEqual([expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "consult" }),
+        sourceText: "After cleaning, consult a doctor",
+        args: [expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "cleaning",
+          relation: AdviceRelation.After, coding: expect.objectContaining({ code: "C65076" }),
+          span: { start: source.indexOf("cleaning"), end: source.indexOf("cleaning") + "cleaning".length } })]
+      })]);
+      expect(text).toContain("Consult a doctor after cleaning.");
       expect(course.instruction).toBe(source);
     }
   });
@@ -16983,6 +17023,7 @@ describe("saved capsule and patch selected nominal fidelity", () => {
   it.each([["crush-coordinated", "กลืนยาทั้งแคปซูลครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะ บด หรือเคี้ยวยา"], ["crush-separate", "กลืนครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะแคปซูล ห้ามบด ห้ามเคี้ยว"], ["crush-known-control", "กลืนยา 1 แคปซูล ทุกเช้า ห้ามบดหรือเคี้ยว"], ["patch-peel", "แปะแผ่นยาที่หน้าอก 1 แผ่น ทุกเช้า ลอกแผ่นยาออกก่อนนอน สลับตำแหน่งที่แปะ"], ["patch-remove-control", "แปะยา 1 แผ่น บริเวณหน้าอก ทุกเช้า เอาแผ่นยาออกก่อนนอน"]] as const)("keeps the same selected dose and nominal across strict wires: %s", (id, source) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
     const capsule = id.startsWith("crush");
+    expect(parseClauseSign(source)?.synsem.head.dose).toMatchObject({ value: 1, unit: capsule ? "cap" : "patch" });
     if (id === "patch-peel") {
       const selectedSite = resolveBodySitePhrase("หน้าอก", { "หน้าอก": {
         text: "clinic chest area", coding: { system: "urn:clinic:site", code: "clinic-chest" }
@@ -17260,5 +17301,93 @@ describe("selected bound medication target primary condition label wording", () 
       expect(instructionGraphPrimaryConditionBody(supplied, member.predicate!, "th", words)).toBeUndefined();
     }
     expect(JSON.stringify(clause)).toBe(before);
+  });
+});
+
+
+describe("selected rendering obligations from complete current facts", () => {
+  it("retains the materialized warning Condition without an external graph edge", () => {
+    const frame = buildAdditionalInstructionFramesFromCoding("http://snomed.info/sct", "418954008")!
+      .find(action => action.predicate.lemma === "drive")!;
+    const saved = JSON.stringify(frame);
+    expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" }));
+    const en = realizeInstructionAction(frame, "en");
+    expect(en).toMatch(/if affected/iu);
+    expect(en).toMatch(/do not drive or operate machinery/iu);
+    expect(en.match(/if affected/giu)).toHaveLength(1);
+    const graph: CanonicalInstructionGraph = { sourceText: frame.sourceText, sourceLocale: "en", actions: [frame],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if affected" }] };
+    expect(realizeInstructionAction(frame, "en", graph).match(/if affected/giu)).toHaveLength(1);
+    const legacy = { ...frame, args: frame.args.map(arg => arg.role === AdviceArgumentRole.Condition
+      ? { ...arg, role: AdviceArgumentRole.Free } : arg) };
+    expect(realizeInstructionAction(legacy, "en").match(/if affected/giu)).toHaveLength(1);
+    expect(JSON.stringify(frame)).toBe(saved);
+  });
+
+  it.each([
+    { source: "Prime the inhaler immediately", immediate: true },
+    { source: "Prime the inhaler", immediate: false }
+  ])("retains the selected Prime Time once: $source", ({ source, immediate }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts ?? []).toHaveLength(0);
+      expect(members[0].recurrence).toBeUndefined();
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("prime");
+      const time = actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(time).toHaveLength(immediate ? 1 : 0);
+      if (immediate) expect(time[0]).toMatchObject({ conceptId: "immediacy" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(immediate ? "Prime inhaler immediately." : "Prime inhaler.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(immediate ? "เตรียมยาสูดพ่นทันที." : "เตรียมยาสูดพ่น.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("fresh structured preparation dose ownership", () => {
+  it("keeps a supplied preparation and dose beside independent patient advice", () => {
+    const source = "Dissolve 1 tablet in water, then take. Avoid alcohol.";
+    const actions = parseInstructionActions(source);
+    const administrationActionIndex = actions.findIndex(action => action.predicate.lemma === "take");
+    const amountIndex = actions[0].args.findIndex(arg => arg.role === AdviceArgumentRole.Amount);
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions,
+      primaryAdministrationSpan: actions[administrationActionIndex].span,
+      primaryOwnership: { administrationActionIndex, dose: { actionIndex: 0, argumentIndex: amountIndex } } };
+    const rows: FhirDosage[] = [{ text: source, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      patientInstruction: "Seek medical advice if symptoms persist.",
+      extension: [buildInstructionGraphExtension(graph)!] }];
+    const original = JSON.stringify(rows), native = importCanonicalCourse(rows), projection = projectCanonicalCourse(native);
+    for (const input of [native, structuredClone(toFhirR5Dosages(projection.fhirNext)), structuredClone(projection.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].recurrence).toBeUndefined();
+      expect(members[0].syntax?.instructionGraph?.primaryOwnership?.dose)
+        .toEqual({ actionIndex: 0, argumentIndex: amountIndex });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const current = en.split("; original directions:")[0];
+      expect(current.match(/Dissolve 1 tablet in water/gu)).toHaveLength(1);
+      expect(current).toContain("Avoid alcohol.");
+      expect(current).toContain("Seek medical advice if symptoms persist");
+      expect(current).not.toMatch(/then\s*(?:[.;]|$)/iu);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+        .split("; ข้อความเดิม:")[0];
+      expect(th).toContain("ละลาย1 เม็ดในน้ำ");
+      expect(th).toContain("งดแอลกอฮอล์");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(rows)).toBe(original);
   });
 });

@@ -84,7 +84,7 @@ function preservesAdviceTranslations(
 
 /** Text, source spans and retained Element annotations are not typed argument facts. */
 export function hasAdviceArgumentFacts(argument: AdviceArgument): boolean {
-  return Boolean(argument.conceptId !== undefined || argument.relation !== undefined ||
+  return Boolean(argument.conceptId !== undefined || argument.relation !== undefined || argument.relationAlternatives?.length ||
     argument.administrationTargetCount !== undefined || argument.quantity || argument.coding ||
     argument.codings?.length || argument.components?.length || argument.i18n || argument.sourceRelationCoding);
 }
@@ -92,6 +92,8 @@ export function hasAdviceArgumentFacts(argument: AdviceArgument): boolean {
 export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: AdviceArgument): boolean {
   if (selected.role !== actual.role ||
       selected.relation !== undefined && selected.relation !== actual.relation ||
+      selected.relationAlternatives !== undefined &&
+        !equalStructuredValues(selected.relationAlternatives, actual.relationAlternatives) ||
       selected.conceptId !== undefined && selected.conceptId !== actual.conceptId ||
       selected.administrationTargetCount !== undefined &&
         selected.administrationTargetCount !== actual.administrationTargetCount ||
@@ -2704,7 +2706,10 @@ export function selectAdditionalInstructionFromFrames(
 ): ParsedAdditionalInstruction {
   const text = cleanFreeText(sourceText);
   const normalized = normalizeAdditionalInstructionKey(text);
-  const rule = normalized ? matchAdviceCodingRule(frames, normalized) : undefined;
+  // A flat registered template cannot erase a selected relation alternative.
+  // Whole registered relation-choice entries are selected by their own typed matcher.
+  const rule = normalized && !frames.some(frame => frame.args.some(argument => argument.relationAlternatives?.length))
+    ? matchAdviceCodingRule(frames, normalized) : undefined;
   return {
     text: rule?.definition.text ?? realizeAdviceFramesText(frames) ?? text,
     coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n),

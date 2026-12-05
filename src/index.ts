@@ -79,6 +79,7 @@ export { compareDosages, areDosagesEquivalent } from "./canonical/dosage-agreeme
 export type { DosageComparisonInput, DosageComparisonMode, DosageComparisonOptions,
   DosageComparisonPolicy, DosageComparisonResult, DosageDifference } from "./canonical/dosage-agreement";
 export { combineMultilingualDosages } from "./combine-multilingual-dosages";
+export { hasUntranslatedText } from "./untranslated-text";
 export type {
   CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput
 } from "./combine-multilingual-dosages";
@@ -1951,9 +1952,10 @@ function buildParseResult(
     if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
     if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
   }
-  // Branch identity and administration-scoped maxima already have a complete
-  // native R5 lowering owner, including retained multiple-limit metadata.
-  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart);
+  // Branches, scoped maxima and event boundaries use the complete native R5
+  // lowering owner, including non-calendar start/end and multiple-limit metadata.
+  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart ||
+    clause.clinicalAdjuncts?.courseStart || clause.clinicalAdjuncts?.courseEnd);
   const administration = compileStandaloneAdministration || nativeProjection
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
   if (choice) administration!.choice = choice;

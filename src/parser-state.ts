@@ -39,6 +39,7 @@ type LocalizedCoding = FhirCoding & { i18n?: Record<string, string> };
 export class ParserState {
   /** Only action constituents present in the selected chart may compile into commands. */
   selectedInstructionActions?: import("./types").AdviceFrame[];
+  selectedInstructionRelations?: readonly import("./hpsg/signature").HpsgInstructionRelation[];
   selectedAdministrationHeadRange?: import("./types").TextRange;
   selectedAdministrationHeadRanges?: import("./types").TextRange[];
   selectedInstructionDoseBinding?: import("./hpsg/signature").HpsgDoseFeature["actionBinding"];

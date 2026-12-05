@@ -6,7 +6,7 @@ import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministrat
 import {
   isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
@@ -144,9 +144,11 @@ export function selectedPreparationBinding(
   frame: AdviceFrame,
   program: InstructionActionProgram
 ): { argument: AdviceFrame["args"][number]; administration: AdviceFrame } | undefined {
+  const definition = frameActionDefinition(frame, context.options);
+  const measuredTechnique = definition?.procedural && definition.definesDose &&
+    !definitionCanRepresentPrimaryAdministration(definition);
   if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frameActionDefinition(frame, context.options)?.semanticClass !== "prepare" ||
-      frame.args.some(argument => argument.role === AdviceArgumentRole.Time)) return undefined;
+      definition?.semanticClass !== "prepare" && !measuredTechnique) return undefined;
   const amount = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ??
     frame.args.find(argument => argument.role === AdviceArgumentRole.Theme && argument.quantity && !argument.relation);
   if (!amount?.span) return undefined;
@@ -154,15 +156,30 @@ export function selectedPreparationBinding(
   if (index < 0 || !use || use.polarity === AdvicePolarity.Negate || use.modality ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(use, context.options)) ||
       use.args.some(argument => argument.role !== AdviceArgumentRole.Time &&
-        argument.role !== AdviceArgumentRole.MealState && !(argument.role === AdviceArgumentRole.Theme &&
+        argument.role !== AdviceArgumentRole.MealState && argument.role !== AdviceArgumentRole.Manner &&
+        !((argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+          relationHasSemanticClass(argument.relation, "accompaniment")) &&
+        !(argument.role === AdviceArgumentRole.Theme &&
           argument.conceptId === "product" && !argument.quantity && !argument.relation))) return undefined;
   const bridge = context.tokens.filter(token => frame.span.end <= token.sourceStart && token.sourceEnd <= use.span.start);
   if (!bridge.some(token => ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) ||
         coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") ||
-      bridge.some(token => token.original !== "," && token.original !== ";" &&
-        !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
-        coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction") ||
       program.opaqueSpans?.some(span => frame.span.end < span.end && span.start < use.span.start)) return undefined;
+  for (let cursor = 0; cursor < bridge.length; cursor++) {
+    const token = bridge[cursor], lower = normalizeTokenLower(token);
+    if (token.original === "," || token.original === ";" ||
+        token.original === "." && token.sourceStart === frame.span.end &&
+          dottedDoseUnitAt(context.tokens, token.index - 1) ||
+        ACTION_SEQUENCE_RELATION_SURFACES.has(lower) || coordinationConnectorKind(lower) === "conjunction") continue;
+    // A complete independent maximum is a bound on this dose, not a second
+    // medication or a break in the selected preparation/use sequence.
+    const head = maximumCountLeadAt(context, token.index);
+    const maximum = head && (maximumDosePerPeriodAt(context, token.index, head) ??
+      maximumOccurrenceAt(context, token.index, head));
+    const end = maximum?.tokens[maximum.tokens.length - 1]?.sourceEnd;
+    if (end === undefined || end > use.span.start) return undefined;
+    while (cursor + 1 < bridge.length && bridge[cursor + 1].sourceEnd <= end) cursor++;
+  }
   return { argument: amount, administration: use };
 }
 
@@ -351,9 +368,12 @@ function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
 export function localProcedureDurationSpan(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
 ) {
-  if (!definition?.procedural || definition.argumentParser !== "amount-duration" ||
-      definition.administrationDurationIntroducers?.length ||
-      frame.polarity === AdvicePolarity.Negate || frame.modality || !frameHasQuantifiedAmount(frame)) return undefined;
+  if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality) return undefined;
+  const quantifiedHead = definition.argumentParser === "amount-duration" && frameHasQuantifiedAmount(frame);
+  const siteHead = definition.argumentParser === "site-relation" &&
+    frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
+  if (!quantifiedHead && !siteHead) return undefined;
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
 
@@ -742,17 +762,18 @@ export function followingProcedureOwnsTemporalAdjunct(
   start: number,
   end: number,
   referencesAdministration = false
-): boolean {
+): AdviceFrame | undefined {
   const frames = getProceduralFrames(context);
-  if (frames.some(frame => frame.span.start <= start && end <= frame.span.end)) return false;
+  if (frames.some(frame => frame.span.start <= start && end <= frame.span.end)) return undefined;
   const following = frames.find(frame => frame.span.start >= end &&
     /^[\s,:]*$/u.test(context.state.input.slice(end, frame.span.start)));
-  if (!following) return false;
+  if (!following) return undefined;
   // A selected reference to the preceding administration licenses its undosed
   // procedural consequent even when that verb can otherwise be a dose head.
   if (referencesAdministration && !frameHasQuantifiedAmount(following) &&
-      frameActionDefinition(following, context.options)?.procedural) return true;
-  return sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure";
+      frameActionDefinition(following, context.options)?.procedural) return following;
+  return sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "procedure"
+    ? following : undefined;
 }
 
 /** A later unquantified meal directive describes the existing fixed doses.
@@ -822,7 +843,10 @@ function lexicalActionAttachment(
   let refinesAdministration: AdviceFrame | undefined;
   const selected = (attachmentClass: HpsgAttachmentClass) => ({ attachmentClass,
     ...(attachmentClass === "administration" && refinesAdministration ? { refinesAdministration } : {}) });
+  // A warning head keeps its own target even when modal grammar changes the
+  // frame force. Its Site is not an affirmative administration destination.
   if (frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
+      definition?.defaultForce === AdviceForce.Warning || definition?.defaultForce === AdviceForce.Caution ||
       hasMeasuredFirstAdministrationReference(frame)) return selected("procedure");
   if (definition?.semanticClass === "administration_pattern") return selected("administration");
   const counsel = isMedicationAdministrationAdvice(frame, context.options);
@@ -1139,8 +1163,13 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
         complement.argument.role === AdviceArgumentRole.Duration ? "schedule" : "nominal") : action.attachmentClass
     })) };
   }
-  for (const action of selected)
-    registerActionValenceDomain(action.frame, action.governorSpan, selection.opaque, action.dose);
+  for (const action of selected) {
+    const localDuration = action.definition?.procedural &&
+      (action.attachmentClass === "procedure" || localProcedureDurationSpan(action.frame, action.definition))
+      ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity)
+      : undefined;
+    registerActionValenceDomain(action.frame, action.governorSpan, selection.opaque, action.dose, localDuration);
+  }
   state.selection = selection;
   state.selected = true;
   return selection;

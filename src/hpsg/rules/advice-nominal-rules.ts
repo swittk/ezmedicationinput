@@ -1,0 +1,120 @@
+import { preserveSelectedActionOrigin } from "../action-binding";
+import { selectedActionValenceAt } from "../procedural-context";
+import { realizeSelectedInstructionAction } from "../../instruction-graph";
+import { selectAdditionalInstructionFromFrames, resolveAdviceEllipticalEffectAt,
+  resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
+  resolveCompoundAdviceNominalAt } from "../../advice";
+import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { localeKeys } from "../../localization";
+import { INSTRUCTION_LEADING_SEPARATORS } from "../lexical-classes";
+import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
+  tokensAvailable } from "../rule-context";
+import { HpsgLexicalRule, lexicalSign } from "../signature";
+import { combineSignFeatureStructures } from "../feature-structure";
+import { AdviceArgument, AdviceArgumentRole, AdviceForce, AdviceFrame, AdvicePolarity,
+  CanonicalAdditionalInstructionExpr } from "../../types";
+
+export function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
+}
+
+/** Elliptical advice is a lexical nominal construction. It neither reparses an
+ * action program nor manufactures an independent administration head. */
+export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.cx.advice-nominal", (context, start) => {
+    const first = context.tokens[start];
+    if (!first || context.state.consumed.has(first.index)) return [];
+    const effect = resolveAdviceEllipticalEffectAt(context.tokens, start);
+    const negative = !effect && isAdviceNegativeNominalLead(normalizeTokenLower(first));
+    const nominalStart = start + (negative || effect ? 1 : 0);
+    const nominalToken = context.tokens[nominalStart];
+    if (!nominalToken) return [];
+    const style = negative || effect ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
+    const compound = negative ? resolveCompoundAdviceNominalAt(context.tokens, nominalStart) : undefined;
+    const nominal = effect?.argument ?? (negative
+      ? compound?.argument ?? resolveAdviceNominalArgument(normalizeTokenLower(nominalToken)) : style?.argument);
+    if (!nominal || negative && nominal.role !== AdviceArgumentRole.Substance) return [];
+    const end = effect?.end ?? (negative ? compound?.end ?? nominalStart + 1 : style!.end);
+    const tokens = tokensAvailable(context, start, end - start);
+    if (!tokens) return [];
+    const range = rangeFromTokens(tokens)!;
+    const argumentSpan = { start: nominalToken.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+    if (effect && context.options?.instructionConceptMap) {
+      const text = context.state.input.slice(argumentSpan.start, argumentSpan.end);
+      const supplied = resolveMedicationInstructionConcept(text, context.options);
+      if (supplied && supplied !== resolveMedicationInstructionConcept(text)) return [];
+    }
+    const owner = negative || effect ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
+    // A complete object such as "water slowly" owns its internal style word.
+    if (owner?.complements.some(complement => complement.span &&
+        complement.span.start <= argumentSpan.start && argumentSpan.end <= complement.span.end &&
+        (complement.span.start !== argumentSpan.start || complement.span.end !== argumentSpan.end))) return [];
+    // A complete registered wording can supply an argument without a surface
+    // span (for example, the "thinly" alias of Thin Layer). The nominal daughter
+    // retains that unique selected lexical value; its frame owns the exact
+    // authored source range independently of the concept's display wording.
+    const lexicalArguments = nominal.conceptId ? owner?.frame.args.filter(argument =>
+      !argument.span && argument.role === nominal.role && argument.conceptId === nominal.conceptId &&
+      (argument.role === AdviceArgumentRole.Manner || argument.role === AdviceArgumentRole.Amount)) : undefined;
+    const selectedArgument = owner?.complements.find(complement =>
+      complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
+      (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument ??
+      (lexicalArguments?.length === 1 ? lexicalArguments[0] : undefined);
+    // A governor's open source domain does not extend its selected nominal
+    // valence across a detached instruction boundary. Within the same clause,
+    // a bare style can still modify the administration across its cadence.
+    if (owner && !selectedArgument && owner.frame.span.end <= argumentSpan.start &&
+        isInstructionSeparator(context, start - 1)) return [];
+    const argumentText = context.state.input.slice(argumentSpan.start, argumentSpan.end);
+    const actionStyle = owner && style && !selectedArgument && nominal.role === AdviceArgumentRole.Free
+      ? resolveAdviceActionStyleArgument(tokens.map(normalizeTokenLower).join(" "), argumentText) : undefined;
+    const argument: AdviceArgument = selectedArgument ?? {
+      ...(actionStyle ?? nominal), text: argumentText, span: argumentSpan };
+    const frame: AdviceFrame = {
+      ...(owner ? owner.frame : {}),
+      force: negative || effect ? AdviceForce.Warning : owner?.frame.force ?? AdviceForce.Instruction,
+      polarity: negative ? AdvicePolarity.Negate : owner?.frame.polarity ?? AdvicePolarity.Affirm,
+      ...(effect ? { modality: effect.modality } : {}),
+      predicate: effect ? { lemma: "cause", semanticClass: "effect" }
+        : negative ? { lemma: "drink", semanticClass: "ingest" }
+        : owner?.frame.predicate ?? { lemma: "take", semanticClass: "administration" },
+      args: [argument], span: range, sourceText: context.state.input.slice(range.start, range.end),
+      sequenceIndex: 0, origin: "grammar"
+    };
+    if (owner) preserveSelectedActionOrigin(owner.frame, frame);
+    // A style daughter on an independent command contributes a qualifier to
+    // that complete authored occurrence. Retain its selected head/source in
+    // the row; a bare administration style remains an adjunct only.
+    const independent = negative || Boolean(effect) || owner?.attachmentClass === "procedure";
+    const selectedFrame = independent && owner ? owner.frame : frame;
+    const row: CanonicalAdditionalInstructionExpr = {
+      ...selectAdditionalInstructionFromFrames(frame.sourceText, [selectedFrame]),
+      attachment: independent ? "independent" : "administration" };
+    if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner)
+      row.evidence = [{ rule: "hpsg.cx.advice-nominal", lexicalCategory: "instruction",
+        spans: [{ ...frame.span, text: frame.sourceText }] }];
+    if (independent && owner) {
+      row.text = realizeSelectedInstructionAction(selectedFrame, "en");
+      const labels: Record<string, string> = {};
+      for (const locale of localeKeys(selectedFrame.predicate.i18n, ...selectedFrame.args.map(argument => argument.i18n)))
+        labels[locale] = realizeSelectedInstructionAction(selectedFrame, locale);
+      if (Object.keys(labels).length) row.i18n = labels;
+    }
+    const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
+      synsem: { head: {}, valence: { instructions: [row] }, cont: { clauseKind: "administration" } },
+      score: 18 + tokens.length });
+    if (!negative && !effect) return [sign];
+    const head = lexicalSign({ type: "instruction-sign",
+      rule: effect ? "hpsg.lex.advice-modal-head" : "hpsg.lex.advice-negative-head", tokens: [first],
+      synsem: { head: {}, valence: {}, cont: {} } });
+    const daughter = lexicalSign({ type: "instruction-sign",
+      rule: effect ? "hpsg.lex.advice-effect" : "hpsg.lex.advice-substance", tokens: tokens.slice(1),
+      synsem: { head: {}, valence: {}, cont: {} } });
+    const fs = combineSignFeatureStructures(head.fs, daughter.fs, "head-complement-phrase", "left", sign.synsem);
+    return fs ? [{ ...sign, type: "head-complement-phrase", fs,
+      construction: { kind: "head-complement", operation: "unify", headSide: "left",
+        leftType: head.type, rightType: daughter.type }, evidence: [...head.evidence, ...daughter.evidence] }] : [];
+  });
+}
+

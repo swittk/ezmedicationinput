@@ -1,7 +1,7 @@
-import type { AdviceFrame } from "../types";
+import type { AdviceArgument, AdviceFrame } from "../types";
 import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents";
 import type { EventOffsetQuantity } from "./event-lexicon";
-import type { HpsgSynsem, HpsgType } from "./signature";
+import type { HpsgSynsem, HpsgType, HpsgInstructionRelation, HpsgInstructionRelationMarker, HpsgInstructionRelationEndpoint } from "./signature";
 import {
   HPSG_TYPE_SYSTEM,
   featureAtom,
@@ -24,26 +24,31 @@ const ACTION_CACHE = new WeakMap<AdviceFrame, HpsgFeatureNode>();
 const ACTION_SYNSEM_CACHE = new WeakMap<HpsgSynsem, HpsgFeatureNode>();
 const ACTION_SIGN_CACHE = new WeakMap<HpsgSynsem, Map<HpsgType, HpsgFeatureNode>>();
 
+function selectedActionArgumentFeature(argument: AdviceArgument): HpsgFeatureNode {
+  const values: Record<string, ReturnType<typeof featureAtom>> = {
+    ROLE: featureAtom(argument.role, "string"), VALUE: featureAtom(argument.normalized ?? argument.text, "string")
+  };
+  if (argument.relation) values.RELATION = featureAtom(argument.relation, "string");
+  if (argument.relationAlternatives?.length)
+    values.RELATION_ALTERNATIVES = featureAtom(argument.relationAlternatives, "json");
+  if (argument.conceptId) values.CONCEPT = featureAtom(argument.conceptId, "string");
+  if (argument.quantity) values.QUANTITY = featureAtom({
+    value: argument.quantity.value, range: argument.quantity.range,
+    unit: argument.quantity.unit, comparator: argument.quantity.comparator
+  }, "json");
+  if (argument.coding) values.CODING = featureAtom({
+    system: argument.coding.system, code: argument.coding.code, version: argument.coding.version
+  }, "json");
+  return featureNode("action-argument-feature", values);
+}
+
 function selectedActionFeature(frame: AdviceFrame): HpsgFeatureNode {
   const cached = ACTION_CACHE.get(frame);
   if (cached) return cached;
   let args = featureNode("action-argument-list-end");
   for (let index = frame.args.length - 1; index >= 0; index--) {
-    const argument = frame.args[index];
-    const values: Record<string, ReturnType<typeof featureAtom>> = {
-      ROLE: featureAtom(argument.role, "string"), VALUE: featureAtom(argument.normalized ?? argument.text, "string")
-    };
-    if (argument.relation) values.RELATION = featureAtom(argument.relation, "string");
-    if (argument.conceptId) values.CONCEPT = featureAtom(argument.conceptId, "string");
-    if (argument.quantity) values.QUANTITY = featureAtom({
-      value: argument.quantity.value, range: argument.quantity.range,
-      unit: argument.quantity.unit, comparator: argument.quantity.comparator
-    }, "json");
-    if (argument.coding) values.CODING = featureAtom({
-      system: argument.coding.system, code: argument.coding.code, version: argument.coding.version
-    }, "json");
     args = featureNode("action-argument-list-cell", {
-      FIRST: featureNode("action-argument-feature", values), REST: args
+      FIRST: selectedActionArgumentFeature(frame.args[index]), REST: args
     });
   }
   const values: Record<string, HpsgFeatureNode | ReturnType<typeof featureAtom>> = {
@@ -79,6 +84,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     KIND: featureAtom(nominal.kind), START: featureAtom(nominal.start, "number"),
     END: featureAtom(nominal.end, "number"),
     ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
+    ...(nominal.temporalActivity ? { ACTIVITY: featureAtom(nominal.temporalActivity, "json") } : {}),
     ...(nominal.adjuncts?.length ? { ADJUNCTS: eventHeadsFeature(nominal.adjuncts) } : {}),
     ...(nominal.locations?.length ? { LOCATIONS: featureAtom(nominal.locations.map(location => ({
       source: location.source, text: location.site.text, coding: location.site.coding,
@@ -175,6 +181,33 @@ function eventSelectionsFeature(selections: readonly HpsgEventSelection[]): Hpsg
   return members;
 }
 
+function instructionEndpointFeature(endpoint: HpsgInstructionRelationEndpoint): HpsgFeatureNode {
+  return featureNode("instruction-relation-endpoint", {
+    KIND: featureAtom(endpoint.action ? "action" : "administration", "string"),
+    SOURCE_START: featureAtom(endpoint.sourceRange.start, "number"),
+    SOURCE_END: featureAtom(endpoint.sourceRange.end, "number"),
+    ...(endpoint.action ? { ACTION: selectedActionFeature(endpoint.action) } : {})
+  });
+}
+
+function instructionRelationsFeature(
+  values: readonly (HpsgInstructionRelation | HpsgInstructionRelationMarker)[]
+): HpsgFeatureNode {
+  let members = featureNode("instruction-relation-list-end");
+  for (let index = values.length - 1; index >= 0; index--) {
+    const value = values[index];
+    const item = featureNode("from" in value ? "instruction-relation-feature" : "instruction-relation-marker-feature", {
+      KIND: featureAtom(value.kind, "string"),
+      SOURCE_START: featureAtom(value.sourceRange.start, "number"),
+      SOURCE_END: featureAtom(value.sourceRange.end, "number"),
+      ...(value.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
+      ...("from" in value ? { FROM: instructionEndpointFeature(value.from), TO: instructionEndpointFeature(value.to) } : {})
+    });
+    members = featureNode("instruction-relation-list-cell", { FIRST: item, REST: members });
+  }
+  return members;
+}
+
 function synsemShapeKey(synsem: HpsgSynsem): string {
   return [
     synsem.head.method ? "M" : "",
@@ -208,19 +241,28 @@ function optionalFeature(present: boolean, type: string): HpsgFeatureNode | unde
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length) {
+  if (synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
-    const base = synsemFeatureStructure({ ...synsem, valence: { ...synsem.valence, instructionActions: undefined,
+    const base = synsemFeatureStructure({ ...synsem, valence: { ...synsem.valence, instructionActions: undefined, instructionSiteEllipsis: undefined,
       site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
-      cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined } });
+      cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined,
+        instructionRelations: undefined, instructionRelationMarkers: undefined } });
     const valence = base.features.VALENCE as HpsgFeatureNode;
     const content = base.features.CONT as HpsgFeatureNode;
     const selected = featureNode("synsem", { ...base.features,
-      VALENCE: synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner ? featureNode("valence", {
+      VALENCE: synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner ? featureNode("valence", {
         ...valence.features,
         ...(synsem.valence.instructionActions?.length
           ? { ACTIONS: selectedActionValenceFeature(synsem.valence.instructionActions) } : {}),
+        ...(synsem.valence.instructionSiteEllipsis ? { INSTRUCTION_ELLIPSIS: featureNode("instruction-site-ellipsis-feature", {
+          GOVERNOR: selectedActionFeature(synsem.valence.instructionSiteEllipsis.governor),
+          ARGUMENT: selectedActionArgumentFeature(synsem.valence.instructionSiteEllipsis.argument),
+          POLARITY: featureAtom("negate", "string"),
+          SOURCE_START: featureAtom(synsem.valence.instructionSiteEllipsis.span.start, "number"),
+          SOURCE_END: featureAtom(synsem.valence.instructionSiteEllipsis.span.end, "number")
+        }) } : {}),
         ...(synsem.valence.site?.actionOwner ? { SITE: featureNode("site-feature", {
           ...(valence.features.SITE as HpsgFeatureNode).features,
           OWNER: selectedActionFeature(synsem.valence.site.actionOwner)
@@ -228,7 +270,11 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
       }) : valence,
       CONT: featureNode("content", { ...content.features,
         ...(synsem.cont.eventSyntax ? { EVENT_SYNTAX: eventSyntaxFeature(synsem.cont.eventSyntax) } : {}),
-        ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {})
+        ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {}),
+        ...(synsem.cont.instructionRelations?.length
+          ? { INSTRUCTION_RELATIONS: instructionRelationsFeature(synsem.cont.instructionRelations) } : {}),
+        ...(synsem.cont.instructionRelationMarkers?.length
+          ? { INSTRUCTION_LINKERS: instructionRelationsFeature(synsem.cont.instructionRelationMarkers) } : {})
       })
     });
     ACTION_SYNSEM_CACHE.set(synsem, selected);
@@ -303,7 +349,8 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 }
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.valence.instructionActions?.length || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length) {
+  if (synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
     const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
@@ -344,7 +391,7 @@ export function combineSignFeatureStructures(
   }
   const cacheType = `${motherType}|${headSide ?? "none"}|${synsemOverride ? synsemShapeKey(synsemOverride) : "unify"}`;
   const valueBearingOverride = Boolean(synsemOverride && (synsemOverride.valence.instructionActions?.length ||
-    synsemOverride.valence.site?.actionOwner || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length));
+    synsemOverride.valence.instructionSiteEllipsis || synsemOverride.valence.site?.actionOwner || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length));
   if (!valueBearingOverride && byType.has(cacheType)) return byType.get(cacheType) ?? undefined;
   const leftSynsem = left.features.SYNSEM;
   const rightSynsem = right.features.SYNSEM;

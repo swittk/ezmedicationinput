@@ -136,7 +136,7 @@ describe("Thai clinician free-text parsing", () => {
       const before = JSON.stringify(input);
       const course = importCanonicalCourse(input);
       const member = course.stages[0].administrations[0];
-      expect(course.instruction).toBe(COMPLEX_THAI_SIG);
+      expect(member.syntax?.instructionGraph?.sourceText).toBe(COMPLEX_THAI_SIG);
       expect(member.patientInstruction).toBe(preparation);
       const actions = member.syntax?.instructionGraph?.actions ?? [];
       expect(actions.map(action => action.predicate.lemma))

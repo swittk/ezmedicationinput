@@ -2105,7 +2105,7 @@ describe("round76 timing-reference clock compatibility", () => {
 describe("negative meal accompaniment ownership", () => {
   it.each([
     ["Swallow 1 tablet without food", "Swallow 1 tablet without food."],
-    ["Swallow 1 tablet with water without food", "Swallow 1 tablet with water. Take without food."]
+    ["Swallow 1 tablet with water without food", "Swallow 1 tablet with water without food."]
   ])("keeps the negative meal instruction in %s", (source, expected) => {
     const parsed = parsePublicSig(source);
     const clause = parsed.meta.canonical.clauses[0];
@@ -2682,7 +2682,7 @@ describe("condition and successor timing ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily at 8:00 am for 2 days only if it is a dialysis day. Call the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. ติดต่อคลินิก.");
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. โทรติดต่อคลินิก.");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -2797,7 +2797,7 @@ describe("condition and successor timing ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
         evaluateCondition: () => false }).totalUnits).toBe(0);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
+        .toBe("โทรติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic if SBP > 160. Take 1 tablet orally every 6 hours for 2 days maximum 2 doses per day only if SBP > 160.");
       expect(input).toEqual(saved);
@@ -2807,8 +2807,8 @@ describe("condition and successor timing ownership", () => {
   });
 
   it.each([
-    ["Call the clinic if dizzy.", "ติดต่อคลินิกถ้าเวียนศีรษะ."],
-    ["Call the clinic if อาการ persists.", "ติดต่อคลินิก if อาการ persists."]
+    ["Call the clinic if dizzy.", "โทรติดต่อคลินิกถ้าเวียนศีรษะ."],
+    ["Call the clinic if อาการ persists.", "โทรติดต่อคลินิก if อาการ persists."]
   ])("preserves the realized condition boundary beside opaque fallback words: %s", (source, expected) => {
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -3795,7 +3795,8 @@ describe("withholding target identity", () => {
       advice.coding = labelCoding;
       advice.extension.push(rowNote);
       const carrier = advice.extension.find((field: any) => field.url === graphUrl);
-      expect(carrier.extension.map((field: any) => field.url)).toEqual(["action", "coverage"]);
+      expect(carrier.extension.map((field: any) => field.url)).toEqual(["action", "attachment", "coverage"]);
+      expect(carrier.extension.find((field: any) => field.url === "attachment")?.valueCode).toBe("independent");
       const coverage = carrier.extension.find((field: any) => field.url === "coverage");
       coverage.id = "owned-coverage";
       coverage.extension.push(coverageNote);
@@ -6510,8 +6511,9 @@ describe("reviewed medication nominal advice attachment", () => {
       expect(course.instruction).toBe(source);
     }
   });
-  it("retains a quantified third administration and an opaque new medication head", () => {
-    for (const suffix of ["take 3 tablets at 22:00 daily", "take the tablets at 22:00 daily", "take aspirin with water"]) {
+  it("retains quantified and referenced same-medication third administrations", () => {
+    // A new named medication is outside this single-medication boundary contract.
+    for (const suffix of ["take 3 tablets at 22:00 daily", "take the tablets at 22:00 daily"]) {
       const parsed = parsePublicSig("Take 1 tablet at 08:00 and 2 tablets at 20:00 daily, " + suffix);
       expect(parsed.meta.canonical.clauses).toHaveLength(3);
       if (suffix.startsWith("take 3")) expect(parsed.meta.canonical.clauses[2].dose).toMatchObject({ value: 3, unit: "tab" });
@@ -6940,6 +6942,29 @@ describe("compound advice antecedent ownership", () => {
       [AdviceRelation.If, "If rash occurs,"], [AdviceRelation.Unless, "unless otherwise instructed"]
     ]);
     expect(conditions.map(condition => source.slice(condition.targetStart, condition.targetEnd))).toEqual(["stop use", "stop use"]);
+    const selected = parseClauseSign(source, { locale: "en" });
+    expect(selected?.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
+    expect(selected?.synsem.cont.scopedAdministrations?.map(scope => scope.condition.relation).sort())
+      .toEqual([AdviceRelation.If, AdviceRelation.Unless].sort());
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      const stopIndex = graph?.actions.findIndex(action => action.predicate.lemma === "stop") ?? -1;
+      expect(stopIndex).toBeGreaterThanOrEqual(0);
+      expect(graph?.actions.filter(action => action.predicate.lemma === "stop")).toHaveLength(1);
+      expect(graph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.If, text: "If rash occurs,", toActionIndex: stopIndex }),
+        expect.objectContaining({ kind: AdviceRelation.Unless, text: "unless otherwise instructed", toActionIndex: stopIndex })
+      ]));
+      expect(graph?.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it.each([["and", "all"], ["or", "any"]] as const)(

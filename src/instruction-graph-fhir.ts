@@ -142,7 +142,8 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
     for (let i = repeatedCoding ? codingIndex : 0; i < activeFields; i++) {
       if (parts[i].url !== source.url || source.url === "tokenIndex" &&
           parts[i].valueInteger !== source.valueInteger ||
-          translation && parseTranslationNode(parts[i]).locale !== locale) continue;
+          translation && parseTranslationNode(parts[i]).locale !== locale ||
+          source.url === "relationAlternative" && parts[i].valueCode !== source.valueCode) continue;
       index = i;
       break;
     }
@@ -171,6 +172,8 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   const nested: FhirExtension[] = [];
   add(nested, valueCode("role", argument.role));
   const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
+  for (const relation of argument.relationAlternatives ?? [])
+    add(nested, valueCode("relationAlternative", relation));
   add(nested, valueString("text", argument.text || undefined));
   add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
   add(nested, valueString("normalized", argument.normalized));
@@ -415,7 +418,8 @@ function appendGraphSourceSpans(
 export function buildInstructionGraphExtension(
   graph: CanonicalInstructionGraph | undefined
 ): FhirExtension | undefined {
-  if (!graph || (!graph.actions.length && !graph.opaqueSpans?.length)) return undefined;
+  if (!graph || (!graph.actions.length && !graph.opaqueSpans?.length &&
+      (graph.primaryAdministrationSpan?.start === undefined || graph.primaryAdministrationSpan.end === undefined))) return undefined;
   const nested: FhirExtension[] = [];
   if (graph.sourceText) add(nested, valueString("sourceText", graph.sourceText));
   add(nested, valueCode("sourceLocale", graph.sourceLocale));
@@ -464,6 +468,7 @@ export function buildInstructionGraphExtension(
     }
     add(relationNested, valueInteger("fromActionIndex", relation.fromActionIndex));
     add(relationNested, valueInteger("toActionIndex", relation.toActionIndex));
+    add(relationNested, valueBoolean("administrationTarget", relation.administrationTarget));
     add(relationNested, valueString("text", relation.text));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
@@ -551,6 +556,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
     quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined;
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
+  const relationAlternatives:AdviceRelation[]=[];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
   for(const entry of extension.extension??[])switch(entry.url){
@@ -570,6 +576,12 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       if(!relation)relation=entry;
       if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
       break;
+    case "relationAlternative": {
+      const selected=firstRelation(undefined,entry.valueCode);
+      if(selected)relationAlternatives.push(selected);
+      if(!selected||hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
+      break;
+    }
     case "relationCoding":
       if(!relationCoding)relationCoding=entry;
       if(hasFieldMetadata(entry,"valueCoding"))(sourceExtensions??=[]).push(entry);
@@ -658,6 +670,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     normalized:normalized?.valueString,conceptId:concept?.valueString,
     coding:readCoding(coding?.valueCoding),codings};
   if(authoredPhrase?.valueBoolean===true)result.authoredPhrase=true;
+  if(relationAlternatives.length)result.relationAlternatives=relationAlternatives;
   if(administrationTargetCount?.valueInteger!==undefined)
     result.administrationTargetCount=administrationTargetCount.valueInteger;
   if(extension.id!==undefined)result.sourceId=extension.id;
@@ -1027,6 +1040,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let condition: CanonicalInstructionCondition | undefined;
   let conditionTiming: AdviceArgument | undefined;
   let targetBindingComplete: FhirExtension | undefined;
+  let administrationTarget: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -1052,6 +1066,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     case "text":
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
+      break;
+    case "administrationTarget":
+      administrationTarget ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
       break;
     case "targetBindingComplete":
       targetBindingComplete ??= field;
@@ -1079,6 +1097,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     ...(condition ? { condition } : {}),
     ...(conditionTiming ? { conditionTiming } : {}),
     ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
+    ...(administrationTarget?.valueBoolean === true ? { administrationTarget: true as const } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
@@ -1242,7 +1261,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
       break;
     default:(sourceExtensions??=[]).push(field);
   }
-  if (!actions.length && !opaque) return undefined;
+  if (!actions.length && !opaque && (start?.valueInteger === undefined || end?.valueInteger === undefined)) return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
   const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;

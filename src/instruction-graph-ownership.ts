@@ -227,7 +227,8 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
     const args: AdviceArgument[] = [];
     for (const expected of selected.args) {
       const candidate = actual.args.find(argument => argument.role === expected.role && argument.span &&
-        argument.span.start === expected.span!.start && argument.span.end === expected.span!.end);
+        argument.span.start === expected.span!.start && argument.span.end === expected.span!.end &&
+        argument.relation === expected.relation);
       if (!candidate) return false;
       args.push(candidate);
     }
@@ -589,6 +590,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
           timing.relation === (arg.relation ?? frame.relation) &&
           (timing.activity.text.trim() === arg.text.trim() ||
+            timing.activity.text.trim() === arg.normalized?.trim() ||
             clause.instructionGraph?.sourceLocale !== undefined &&
               localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) &&
           timing.activity.coding?.code === arg.coding?.code &&

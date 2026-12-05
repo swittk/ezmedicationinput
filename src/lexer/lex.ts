@@ -5,7 +5,7 @@ import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, IN
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
-  INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS } from "../hpsg/lexical-classes";
+  INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
@@ -679,6 +679,12 @@ function localizedSlashDose(
     return hasSlashDoseRange(prefix, surfaces, unitIndex, input, locale, options)
       ? slashOperandSourceOffsets(prefix, -start) : undefined;
   }
+  // A provider can expose the range as separate numeric daughters. Reuse the
+  // measured-range owner for its unit and any fractional upper continuation.
+  const range = doseRangeNumberAt(tokens, 0, tokens.length);
+  if (range?.numericIndex === tokens.length - 1 && hasSlashDoseRange(
+    slashOperandSourceOffsets(tokens, start), surfaces, unitIndex, input, locale, options
+  )) return tokens;
   const amount = medicationAmountAt({ tokens, options }, 0);
   return amount?.unit && amount.end === tokens.length ? tokens : undefined;
 }

@@ -127,7 +127,7 @@ describe("compositional workflow and regimen scope", () => {
 
     for (const item of parsed.items) {
       expect(item.fhir.additionalInstruction).toEqual([
-        expect.objectContaining({ text: "do not touch dropper tip to eye" })
+        expect.objectContaining({ text: "Do not touch dropper tip to eye" })
       ]);
       expect(item.longText).toContain("Do not touch dropper tip to eye.");
     }

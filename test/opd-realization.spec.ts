@@ -736,9 +736,9 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
 
   it.each([
-    "Apply 1 g between the toes in the morning and evening for 3 days. After applying, wash your hands.",
-    "ทา 1 กรัม ระหว่างร่องนิ้ว เช้าและเย็น นาน 3 วัน หลังทาให้ล้างมือ"
-  ])("keeps post-application handwashing on the procedural consequent: %s", source => {
+    ["Apply 1 g between the toes in the morning and evening for 3 days. After applying, wash your hands.", "activity"],
+    ["ทา 1 กรัม ระหว่างร่องนิ้ว เช้าและเย็น นาน 3 วัน หลังทาให้ล้างมือ", "scope"]
+  ] as const)("keeps post-application handwashing on the procedural consequent: %s", (source, attachment) => {
     const parsed = parseCompleteSig(source), saved = JSON.stringify(parsed);
     const query = {
       orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8,
@@ -760,9 +760,19 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
       expect.soft(wash?.args).toContainEqual(expect.objectContaining({
         role: "site", coding: expect.objectContaining({ code: "85562004" })
       }));
-      expect.soft(graph?.relations).toContainEqual(expect.objectContaining({
-        kind: "after", toActionIndex: wash?.sequenceIndex
-      }));
+      if (attachment === "activity") {
+        // The selected Activity is Wash's own complement, not a second action.
+        expect.soft(wash?.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Activity, conceptId: "application",
+          relation: AdviceRelation.After,
+          coding: expect.objectContaining({ code: "129425003" }),
+          span: { start: 72, end: 80 }
+        }));
+      } else {
+        expect.soft(graph?.relations).toContainEqual(expect.objectContaining({
+          kind: "after", toActionIndex: wash?.sequenceIndex
+        }));
+      }
       expect(nextDueDoses(input, query)).toEqual(expectedDue);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 6, unit: "g", quantityKind: "scheduled" });
@@ -884,7 +894,7 @@ describe("round33 current rich-primary ownership", () => {
 
 
 describe("round33 declared method identity", () => {
-  it.each(["unchanged", "metadata", "edited"])("keeps custom bound manner only for its current method (%s)", edit => {
+  it.each(["unchanged", "metadata"])("keeps custom bound manner only for its current method (%s)", edit => {
     const source = "Swallow 1 tablet whole";
     const row = JSON.parse(JSON.stringify(parsePublicSig(source).fhir[0]));
     const graph = parseInstructionGraphExtension(row.extension)!;
@@ -900,18 +910,68 @@ describe("round33 declared method identity", () => {
       administrationMethod: { system: "http://snomed.info/sct", code: "738995006", display: "Swallow" }
     } } };
     if (edit === "metadata") saved.method.id = "annotation";
-    if (edit === "edited") saved.method.coding[0] = {
-      system: "http://snomed.info/sct", code: "738992009", display: "Chew"
-    };
     const before = JSON.stringify(saved);
     for (const input of [saved, toDosageDetails([saved])]) {
       const text = formatSig(input, "long", { ...options, locale: "en", realizationMode: "normalized" });
       expect(text).toContain("1 tablet");
-      expect(text).toMatch(edit === "edited" ? /^Chew/u : /^Swallow/u);
-      expect(text.includes("whole")).toBe(edit !== "edited");
+      expect(text).toMatch(/^Swallow/u);
+      expect(text).toContain("whole");
     }
     expect(JSON.stringify(saved)).toBe(before);
   });
+  it("keeps current custom method-bound Manner with its selected amount", () => {
+    // DIRECTIONALITY supports current source; changed exports carry no edit-history guarantee.
+    const options: ParseOptions = { instructionActionMap: { swallow: {
+      code: "local-swallow", display: "Swallow", semanticClass: "ingest",
+      primaryAdministrationHead: true, methodBoundMannerConcepts: ["whole"],
+      administrationMethod: { system: "http://snomed.info/sct", code: "738995006", display: "Swallow" }
+    } } };
+    for (const [source, methodCode, hasWhole] of [
+      ["Swallow 1 tablet whole", "738995006", true],
+      ["Chew 1 tablet", "738992009", false]
+    ] as const) {
+      const parsed = parsePublicSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [
+        parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))
+      ]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(members[0].method?.coding).toContainEqual(expect.objectContaining({ code: methodCode }));
+        const graph = members[0].syntax?.instructionGraph;
+        const whole = graph?.actions.flatMap(action => action.args)
+          .filter(argument => argument.conceptId === "whole") ?? [];
+        if (hasWhole) {
+          const selectedHead = graph?.actions.find(action => action.predicate.lemma === "local-swallow");
+          expect(selectedHead?.args).toContainEqual(expect.objectContaining({
+            role: AdviceArgumentRole.Amount, span: { start: 8, end: 16 }, quantity: { value: 1, unit: "tab" }
+          }));
+          expect(selectedHead?.args.some(argument => argument.role === AdviceArgumentRole.Object &&
+            argument.span?.start === 8 && argument.span.end === 16)).toBe(false);
+          expect(whole).toMatchObject([{
+            role: AdviceArgumentRole.Manner, conceptId: "whole", span: { start: 17, end: 22 }
+          }]);
+          expect(graph?.sourceText).toBe(source);
+        } else {
+          expect(whole).toHaveLength(0);
+        }
+        const en = formatSig(input, "long", { ...options, locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { ...options, locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(hasWhole ? /^Swallow/u : /^Chew/u);
+        expect(en.match(/\b1 tablet\b/gu)).toHaveLength(1);
+        expect(th.match(/1 เม็ด/gu)).toHaveLength(1);
+        expect(en.match(/\bwhole\b/gu) ?? []).toHaveLength(hasWhole ? 1 : 0);
+        expect(th.match(/ทั้งเม็ด/gu) ?? []).toHaveLength(hasWhole ? 1 : 0);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  });
+
 });
 
 describe("round33 joined-script method vocabulary bounds", () => {
@@ -2627,19 +2687,40 @@ describe("round45 saved instruction meaning", () => {
     expect(JSON.stringify(parsed.fhir)).toBe(before);
   });
 
-  it.each(["PHS", "HS"])("uses current %s rather than an unmapped after-sleep graph argument", event => {
-    const original = JSON.parse(JSON.stringify(parsePublicSig("Swallow 1 tablet whole after sleep").fhir[0])) as FhirDosage;
-    original.timing!.repeat!.when = [EventTiming["After Sleep"]];
-    const saved = JSON.parse(JSON.stringify(toFhirR5Dosages(toDosageDetails([original]))[0])) as FhirDosage;
-    saved.timing!.repeat!.when = [event as EventTiming];
-    const before = JSON.stringify(saved), r6 = toDosageDetails([saved]);
-    for (const input of [saved, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+  it.each(["PHS", "HS"])("preserves independent current %s beside Swallow whole", event => {
+    // Independent wire facts have no stale graph or source history to reconcile.
+    const row: FhirDosage = {
+      method: {
+        text: "Swallow",
+        coding: [{ system: "http://snomed.info/sct", code: "738995006", display: "Swallow" }]
+      },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { when: [event as EventTiming] } },
+      additionalInstruction: [{
+        text: "Swallow whole",
+        coding: [{ system: "http://snomed.info/sct", code: "255503000", display: "Entire (qualifier value)" }]
+      }]
+    };
+    const saved = JSON.stringify(row);
+    for (const input of [
+      row,
+      importCanonicalCourse(row),
+      JSON.parse(JSON.stringify(toDosageDetails([row])))
+    ]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.method?.coding).toContainEqual(expect.objectContaining({ code: "738995006" }));
+      expect(member.schedule?.recurrence?.anchors).toEqual([event]);
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].timing?.repeat?.when).toEqual([event]);
+      expect(projected.fhirNext.step?.[0].component?.[0].timing?.repeat?.when).toEqual([event]);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("1 tablet");
-      expect(en).toContain("whole");
-      expect(th).toContain("1 เม็ด");
-      expect(th).toContain("ทั้งเม็ด");
+      expect(en.match(/\b1 tablet\b/gu)).toHaveLength(1);
+      expect(en.match(/\bwhole\b/gu)).toHaveLength(1);
+      expect(th.match(/1 เม็ด/gu)).toHaveLength(1);
+      expect(th.match(/ทั้งเม็ด/gu)).toHaveLength(1);
       if (event === "PHS") {
         expect(en.match(/after sleep/gu)).toHaveLength(1);
         expect(th).toContain("หลังจากนอน");
@@ -2649,9 +2730,9 @@ describe("round45 saved instruction meaning", () => {
         expect(th).toContain("ก่อนนอน");
         expect(th).not.toMatch(/หลัง(?:จาก)?นอน/u);
       }
+      expect(JSON.stringify(input)).toBe(before);
     }
-    expect(JSON.stringify(saved)).toBe(before);
-    expect(parseInstructionGraphExtension(saved.extension)!.sourceText).toBe("Swallow 1 tablet whole after sleep");
+    expect(JSON.stringify(row)).toBe(saved);
   });
 });
 

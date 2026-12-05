@@ -8167,8 +8167,14 @@ describe("numeric additive fractions in guarded administrations", () => {
       expect(members.map(member => member.amounts?.[0].quantity?.unit)).toEqual(["tab", "tab"]);
       expect(members[0].predicate).toMatchObject({ kind: "state", name: "awake", expected: true });
       expect(members[1].predicate).toMatchObject({ kind: "state", name: "able to swallow", expected: true });
+      const graph = members[1].syntax?.instructionGraph;
+      const hold = graph?.actions.findIndex(action => action.predicate.lemma === "hold");
+      expect(hold).toBeGreaterThanOrEqual(0);
+      expect(graph!.actions[hold!].predicate.semanticClass).toBe("withhold-administration");
+      expect(graph!.relations?.some(relation => relation.toActionIndex === hold &&
+        relation.kind === "unless" && relation.condition !== undefined)).toBe(true);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toMatch(/otherwise hold/i);
+        .toMatch(/otherwise,? hold/i);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -8451,6 +8457,12 @@ describe("review e082 lexical constituent ownership", () => {
   it.each([["2.4 million", 2400000], ["two and a half million", 2500000], ["half a million", 500000]] as const)(
     "keeps a later guarded administration independent with %s IU", (quantity, value) => {
       const source = `Take 1 tablet only if SBP > 160 and swallow ${quantity} IU only if heart rate < 90`;
+      const laterSource = `swallow ${quantity} IU only if heart rate < 90`;
+      const selectedDose = parseClauseSign(laterSource)?.synsem.head.dose;
+      expect(selectedDose).toMatchObject({ value, unit: "IU" });
+      const selectedAmount = selectedDose?.actionBinding?.argument;
+      expect(selectedAmount?.quantity).toEqual({ value, unit: "IU" });
+      expect(laterSource.slice(selectedAmount?.span?.start, selectedAmount?.span?.end)).toBe(`${quantity} IU`);
       const parsed = parsePublicSig(source);
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
         const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
@@ -9586,5 +9598,28 @@ describe("FULL6201939459 Thai registered numeric units and caps", () => {
       expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 2, period: 1, periodUnit: "d" });
       expect(member.amounts).toBeUndefined();
     }
+  });
+});
+
+
+describe("Thai clock suffix between repeated administration heads", () => {
+  it.each([".", ".;"])("retains each amount and clock after the suffix %s", punctuation => {
+    const source = `รับประทานครั้งละ 1 เม็ด เวลา 8:00 น${punctuation} รับประทานครั้งละ 2 เม็ด เวลา 20:00 น.`;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations).map(member =>
+        [member.amounts?.[0].quantity?.value, member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, "tab", ["08:00:00"]], [2, "tab", ["20:00:00"]]]);
+      expect(nextDueDosesDetailed(input, query).map(due => [due.time, due.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["2027-01-01T08:00:00+00:00", 1], ["2027-01-01T20:00:00+00:00", 2],
+          ["2027-01-02T08:00:00+00:00", 1], ["2027-01-02T20:00:00+00:00", 2]]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

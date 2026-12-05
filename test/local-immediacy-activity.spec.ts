@@ -15,9 +15,13 @@ describe("local immediacy beside a governed procedural Activity", () => {
         const owner = selected.head.dose!.actionBinding!.frame;
         const refinement = selected.valence.temporal!.eventAnchors!.find(anchor => anchor.administration?.refines)!;
         expect(refinement.administration!.refines).toEqual(selectedActionOrigin(owner).span);
-        expect(selected.valence.instructionActions!.some(action =>
+        const referringHead = selected.valence.instructionActions!.find(action =>
           selectedActionOrigin(action).span.start === refinement.administration!.head.start &&
-          selectedActionOrigin(action).span.end === refinement.administration!.head.end)).toBe(true);
+          selectedActionOrigin(action).span.end === refinement.administration!.head.end)!;
+        expect(referringHead).toBeDefined();
+        expect(referringHead.args.some(argument => argument.role === AdviceArgumentRole.Time)).toBe(false);
+        expect(selectedActionOrigin(referringHead).args.filter(argument => argument.role === AdviceArgumentRole.Time)
+          .map(argument => argument.normalized)).toEqual(["C", "IMD"]);
         expect(selected.head.schedule).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
       }
       for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),

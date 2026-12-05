@@ -17,13 +17,13 @@ import {
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { closedInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
+import { closedInstructionPredicate, selectedGuardInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -817,6 +817,7 @@ function withholdingAdjunct(
   }
   return {
     condition,
+    withholding: { antecedent: guard.condition, frames: selectedFrames },
     ...(dayInvariant ? { calendarDayCondition: condition } : {}),
     conditionTarget: target,
     localRanges,
@@ -853,6 +854,30 @@ function guardAntecedentTokens(
     token.sourceEnd <= alternative.start || token.sourceStart >= alternative.end);
 }
 
+/** A later declared support head can refine the preceding measured action.
+ * Every provisional complement must belong wholly to this exact guard. */
+function guardEligibilityRefinement(context: HpsgClauseContext, guard: ParsedMedicationGuard):
+  NonNullable<HpsgClinicalAdjunctFeature["eligibilityRefinements"]>[number] | undefined {
+  if (guard.administrationStart !== undefined || guard.withholdingConsequent) return undefined;
+  const frames = getProceduralFrames(context);
+  for (let index = 1; index < frames.length; index++) {
+    const frame = frames[index], administration = frames[index - 1];
+    const valence = selectedActionValenceAt(context, frame.span.start, frame.span.end);
+    if (frame.span.start >= guard.start || frame.span.end > guard.end ||
+        frame.polarity === AdvicePolarity.Negate || frame.modality ||
+        !frameActionDefinition(frame, context.options)?.supportVerb || valence?.frame !== frame ||
+        !valence.complements.length || !valence.complements.every(({ argument, span }) =>
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          !argument.coding?.code && !argument.conceptId && span &&
+          guard.start <= span.start && span.end <= guard.end) ||
+        administration.polarity === AdvicePolarity.Negate ||
+        !frameActionDefinition(administration, context.options)?.administrationMethod ||
+        !administration.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) continue;
+    return { frame, administration, range: { start: guard.start, end: guard.end } };
+  }
+  return undefined;
+}
+
 /** Preserve the selected guard derivation and its independently typed scope. */
 function medicationGuardSign(
   context: HpsgClauseContext,
@@ -862,11 +887,12 @@ function medicationGuardSign(
 ): HpsgSign | undefined {
   const tokens = overlappingAvailableTokens(context, guard.start, guard.end);
   if (!tokens.length) return undefined;
-  let localRanges = withheld?.localRanges ?? [{ start: guard.start, end: guard.end }];
-  if (guard.otherwise) localRanges = [...localRanges, guard.otherwise];
+  const localRanges = withheld?.localRanges ?? [{ start: guard.start, end: guard.end }];
   const consumedTokens = guardAntecedentTokens(context, localRanges, guard);
+  const eligibilityRefinement = !withheld ? guardEligibilityRefinement(context, guard) : undefined;
   const scope = clinicalAdjunctSign("hpsg.lex.clinical.condition", context, tokens, {
     condition: withheld?.condition ?? guard.condition,
+    ...(eligibilityRefinement ? { eligibilityRefinements: [eligibilityRefinement] } : {}),
     ...(withheld ? { conditionTarget: withheld.conditionTarget } : {}),
     localRanges,
     evidence: [{
@@ -1322,10 +1348,53 @@ function postfixConditionEnd(
   return end;
 }
 
+/** The registered no-dose alternative owns an actual marker daughter and
+ * selects the authored withholding head. The earlier permission guard cannot
+ * reserve that branch's tokens or replace its action with opaque text. */
+function otherwiseWithholdingConditionAt(
+  context: HpsgClauseContext, start: number
+): HpsgSign | undefined {
+  const guard = medicationGuardForContext(context);
+  const alternative = guard?.alternative;
+  const lead = context.tokens[start];
+  if (!guard?.otherwiseHold || !guard.otherwise || !alternative || !lead ||
+      lead.sourceStart < alternative.start || lead.sourceStart >= alternative.end) return undefined;
+  const tokens = clinicalRangeTokens(context, [alternative]);
+  if (!tokens.length || tokens[0].index !== context.tokens[start]?.index) return undefined;
+  const frames = getProceduralFrames(context).filter(frame =>
+    alternative.end <= frame.span.start && frame.span.end <= guard.otherwise!.end);
+  if (!frames.length || frames.some(frame => !selectMedicationWithholdingFrame(context, frame))) return undefined;
+  const predicate = selectedGuardInstructionPredicate(context.state.input, guard);
+  if (!predicate) return undefined;
+  for (const frame of frames)
+    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
+  const targetStart = frames[0].span.start;
+  const targetEnd = frames[frames.length - 1].span.end;
+  let first = 0, last = tokens.length - 1;
+  while (first <= last && tokens[first].kind === LexKind.Separator) first++;
+  while (last >= first && tokens[last].kind === LexKind.Separator) last--;
+  if (first > last) return undefined;
+  const sourceStart = tokens[first].sourceStart, sourceEnd = tokens[last].sourceEnd;
+  const condition: HpsgConditionFeature = {
+    relation: AdviceRelation.Unless,
+    text: context.state.input.slice(sourceStart, sourceEnd),
+    fullText: context.state.input.slice(sourceStart, targetEnd).trim(),
+    predicate, sourceStart, sourceEnd,
+    targetStart, targetEnd, safety: true, frames
+  };
+  return lexicalSign({
+    type: "conditional-sign", rule: "hpsg.lex.condition.withholdingAlternative", tokens,
+    synsem: { head: {}, valence: {}, cont: { clauseKind: "administration", condition } },
+    score: 34 + tokens.length + frames.length * 3
+  });
+}
+
 export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const lead = context.tokens[start];
     if (!lead || context.state.consumed.has(lead.index)) return [];
+    const alternative = otherwiseWithholdingConditionAt(context, start);
+    if (alternative) return [alternative];
     const calendarWithholding = targetedWithholdingCalendarAt(context, start);
     if (calendarWithholding) return [calendarWithholding];
     if (actionEventRelationAt(context, start)) return [];

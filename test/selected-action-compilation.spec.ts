@@ -1,5 +1,6 @@
+import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
-import { parseSig, formatSig } from "../src/index";
+import { parseSig, formatSig, importCanonicalCourse } from "../src/index";
 import { parseClauseSign } from "../src/parser";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
@@ -18,10 +19,31 @@ function sourceClause(source: string, start = 0): CanonicalSigClause {
 describe("selected action compilation", () => {
   it("retains unselected source without interpreting familiar words as commands", () => {
     const source = "Do not crush or chew";
-    const graph = buildInstructionGraph(source, sourceClause(source), undefined, undefined, { frames: [] })!;
+    const graph = buildInstructionGraph(source, sourceClause(source), undefined, undefined, { frames: [] }, {})!;
     expect(graph.actions).toEqual([]);
     expect(graph.opaqueSpans?.map(span => span.text)).toEqual([source]);
     expect(graph.sourceText).toBe(source);
+  });
+
+  it("keeps dose selection in the grammar when lowering a complete action", () => {
+    const source = "Gargle 15 mL";
+    const selected = parseClauseSign(source)!;
+    expect(selected.synsem.head.dose).toMatchObject({ value: 15, unit: "mL" });
+    const parsed = parseSig(source);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 15, unit: "mL" });
+
+    // A graph input without the selected dose cannot manufacture one from
+    // the action's measured complement or reselect the primary owner.
+    const clause = sourceClause(source);
+    const program = parseInstructionActionProgram(source);
+    const before = JSON.stringify(program);
+    const graph = buildInstructionGraph(source, clause, undefined, undefined, program, {})!;
+    expect(clause.dose).toBeUndefined();
+    expect(graph.primaryAdministrationSpan).toBeUndefined();
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" }
+    }));
+    expect(JSON.stringify(program)).toBe(before);
   });
 
   it("keeps a selected complete route nominal from donating an embedded action head", () => {
@@ -39,7 +61,7 @@ describe("selected action compilation", () => {
     const source = "Do not crush or chew";
     const program = parseInstructionActionProgram(source);
     const graph = buildInstructionGraph(source, sourceClause(source, source.indexOf("chew")),
-      undefined, undefined, program)!;
+      undefined, undefined, program, {})!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew"]);
     expect(graph.actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
     expect(graph.actions[1].polaritySource).toBe("shared");
@@ -114,5 +136,58 @@ describe("selected administration and event daughters", () => {
       expect(text).not.toMatch(/Take 1 hour before or|Take[.]/u);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("selected action relation construction", () => {
+  it("selects THEN with two actual action daughters before graph compilation", () => {
+    const source = "Wash hands, then cover wound.";
+    const selected = parseClauseSign(source)!;
+    expect(selected.synsem.cont.instructionRelations).toContainEqual(expect.objectContaining({
+      kind: AdviceRelation.Then,
+      from: expect.objectContaining({ action: expect.objectContaining({ predicate: expect.objectContaining({ lemma: "wash" }) }) }),
+      to: expect.objectContaining({ action: expect.objectContaining({ predicate: expect.objectContaining({ lemma: "cover" }) }) })
+    }));
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const content = ((selected.fs.features.SYNSEM as HpsgFeatureNode).features.CONT as HpsgFeatureNode).features;
+    expect(content.INSTRUCTION_RELATIONS).toBeDefined();
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input)!;
+      const graph = course.stages[0].administrations[0].syntax.instructionGraph!;
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
+      }));
+      expect(formatSig(input, "long", { locale: "en" })).toMatch(/wash (?:the )?hands.*then cover/iu);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([AdviceRelation.Before, AdviceRelation.After])(
+    "selects %s to a dose-led administration without inventing an action", relation => {
+      const source = `Wash hands ${relation} 1 drop OD BID`;
+      const selected = parseClauseSign(source)!;
+      expect(selected.synsem.cont.instructionRelations).toContainEqual(expect.objectContaining({
+        kind: relation,
+        from: expect.objectContaining({ action: expect.objectContaining({ predicate: expect.objectContaining({ lemma: "wash" }) }) }),
+        to: expect.objectContaining({ administration: true })
+      }));
+      expect(selected.synsem.head.dose).toMatchObject({ value: 1, unit: "drop" });
+      const parsed = parseSig(source);
+      expect(parsed.meta.canonical.clauses[0].instructionGraph?.relations).toContainEqual(expect.objectContaining({
+        kind: relation, toActionIndex: 0
+      }));
+    }
+  );
+
+  it("does not interpret a source gap when no selected relation was supplied", () => {
+    const source = "Wash hands, then cover wound.";
+    const program = parseInstructionActionProgram(source);
+    const graph = buildInstructionGraph(source, sourceClause(source), undefined, undefined, program, {})!;
+    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["wash", "cover"]);
+    expect(graph.relations).toBeUndefined();
   });
 });

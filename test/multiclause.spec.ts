@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatParseBatch, formatSig, formatSigBatch, fromFhir, lintSig,
   parseSig as parsePublicSig, toFhirR5Dosages, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
-import { parseClauseState } from "../src/parser";
+import { parseClauseState, parseClauseSign } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { composeCoordinatedTimingAnchors } from "../src/regimen/coordination-scope";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
@@ -615,6 +615,18 @@ describe("round48 clinical quantity and delayed PRN ownership", () => {
     ["After 6 hours, take 1 tablet as needed for pain", undefined, true],
     ["After 6 hours, take 1 tablet", 1, undefined]
   ] as const)("keeps delay and authored PRN distinct from a one-time administration: %s", (input, count, prn) => {
+    const selected = parseClauseSign(input)!;
+    const original = selected.synsem.head.dose!.actionBinding!.frame;
+    expect(original.args).toEqual(expect.arrayContaining([expect.objectContaining({
+      role: AdviceArgumentRole.Activity, text: "6 hours", span: { start: 6, end: 13 }
+    })]));
+    const action = selected.synsem.valence.instructionActions![0];
+    expect(action.args.some(argument => argument.role === AdviceArgumentRole.Activity)).toBe(false);
+    expect(action.sourceText).toBe(original.sourceText);
+    expect(action.span).toEqual(original.span);
+    expect(selected.synsem.valence.temporal?.durations).toMatchObject([{
+      kind: "relative-interval", sourceRange: { start: 0, end: 13 }
+    }]);
     const parsed = parsePublicSig(input);
     expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBe(360);
     expect(parsed.meta.canonical.clauses[0].schedule?.count).toBe(count);
@@ -625,8 +637,11 @@ describe("round48 clinical quantity and delayed PRN ownership", () => {
     expect(parsed.meta.canonical.course?.stages[0].start).toMatchObject({
       anchor: "treatment-start", displacement: { value: 6, unit: "h" }
     });
-    for (const input of [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/(?:6 hours|360 minutes)/gu) ?? []).toHaveLength(1);
       const reopened = importCanonicalCourse(input);
       expect(reopened.stages).toHaveLength(1);
       expect(reopened.stages[0].start).toMatchObject({
@@ -1529,28 +1544,42 @@ describe("round 25: typed source owners survive independent clinical edits", () 
   });
 
   it.each([
-    ["Disperse 2 tablets in water, then drink slowly", "ช้าๆ"],
-    ["Disperse 2 tablets in water, then swallow slowly with water", "ช้าๆ"]
-  ])("replaces a custom preparation dose in normalized and roundtrip EN/TH: %s", (source, thaiManner) => {
+    ["Disperse 3 tablets in water, then drink slowly", "ช้าๆ"],
+    ["Disperse 3 tablets in water, then swallow slowly with water", "ช้าๆ"]
+  ])("preserves a current custom preparation dose and selected manner in EN/TH: %s", (source, thaiManner) => {
     const parsed = parseSig(source, options);
-    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions.flatMap(action => action.args))
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose).toMatchObject({ value: 3, unit: "tab" });
+    const selected = [...clause.instructionGraph!.actions,
+      ...(clause.additionalInstructions ?? []).flatMap(instruction => instruction.frames ?? [])];
+    expect(selected.flatMap(action => action.args))
       .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
         coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
-    const dosage: FhirDosage = JSON.parse(JSON.stringify(parsed.fhir[0]));
-    dosage.doseAndRate![0].doseQuantity!.value = 3;
-    const saved = JSON.stringify(dosage);
-    for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
-      const text = formatSig(dosage, "long", { ...options, locale, realizationMode });
-      expect(text.match(locale === "en" ? /(?:^|[^\d.])3 tablets\b/gu : /(?:^|[^\d.])3 เม็ด/gu)).toHaveLength(1);
-      expect(text).toMatch(locale === "en" ? /Disperse 3 tablets\b/u : /กระจาย[^.;]*\s3 เม็ด/u);
-      expect(text).not.toMatch(/2 tablets|2 เม็ด/);
-      expect(text).toContain(locale === "en" ? "water" : "น้ำ");
-      expect(text).toContain(locale === "en" ? "slowly" : thaiManner);
-      expect(text.toLowerCase()).toContain(locale === "en" ? "disperse" : "กระจาย");
-      const action = source.includes("drink") ? ["drink", "ดื่ม"] : ["swallow", "กลืน"];
-      expect(text.toLowerCase()).toContain(action[locale === "en" ? 0 : 1]);
+    const parsedBefore = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts)
+        .toMatchObject([{ quantity: { value: 3, unit: "tab" } }]);
+      for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { ...options, locale, realizationMode });
+        if (input === parsed.meta.canonical.course && realizationMode === "roundtrip") {
+          expect(text).toBe(source);
+          continue;
+        }
+        expect(text.match(locale === "en" ? /(?:^|[^\d.])3 tablets\b/gu : /(?:^|[^\d.])3 เม็ด/gu)).toHaveLength(1);
+        expect(text).toMatch(locale === "en" ? /Disperse 3 tablets\b/u : /กระจาย[^.;]*\s3 เม็ด/u);
+        expect(text).not.toMatch(/2 tablets|2 เม็ด/);
+        expect(text).toContain(locale === "en" ? "water" : "น้ำ");
+        expect(text).toContain(locale === "en" ? "slowly" : thaiManner);
+        const action = source.includes("drink") ? ["drink", "ดื่ม"] : ["swallow", "กลืน"];
+        expect(text.toLowerCase()).toContain(action[locale === "en" ? 0 : 1]);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
     }
-    expect(JSON.stringify(dosage)).toBe(saved);
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 
   it("retains an independent priming amount when the sole spanless dose definer is edited", () => {
@@ -5038,6 +5067,8 @@ describe("round62 active range beside a scalar infusion carrier", () => {
         expect(low + "-" + high + " " + activeUnitText + " / h").not.toMatch(completeRange);
         expect(short).toMatch(/50 mL(?: normal saline)? \/ 1 h/);
         if (material.includes("normal saline")) expect(short).toContain("normal saline");
+        if (material.includes("slowly")) expect(formatCanonicalCourse(course, "long", { locale,
+          realizationMode: "normalized" }).toLowerCase()).toContain(locale === "en" ? "slowly" : "ช้าๆ");
         expect(short).not.toMatch(/intranasal|ทางจมูก/);
       }
       expect(JSON.stringify(input)).toBe(before);

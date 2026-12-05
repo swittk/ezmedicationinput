@@ -1,4 +1,5 @@
-import { closeInstructionRowValence, doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
+import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
+import { closeInstructionEligibilityValence, closeInstructionEventValence, closeInstructionRowValence, doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { selectedActionValenceAt } from "./procedural-context";
@@ -35,7 +36,8 @@ import {
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
   instructionLexicalRule,
-  adviceNominalLexicalRule,
+  negativeSiteEllipsisLexicalRule,
+  NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   proceduralActionLexicalRule,
   workflowLexicalRule
 } from "./rules/instruction-rules";
@@ -199,6 +201,7 @@ const LEXICAL_RULES = [
   PROCEDURAL_RULE,
   workflowLexicalRule(),
   adviceNominalLexicalRule(),
+  negativeSiteEllipsisLexicalRule(),
   instructionLexicalRule(),
   siteLexicalRule(),
   bareSiteLexicalRule(),
@@ -210,7 +213,7 @@ const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
   combine: (context, left, right) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
-}, EVENT_CONSTITUENT_PHRASE_RULE];
+}, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
@@ -281,7 +284,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
   if (!sign || sign.synsem.nonlocal?.scopeRequirements?.length ||
-      hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) {
+      hasOpenActionDose(sign.synsem) || hasOpenConstituentValence(sign)) {
     return false;
   }
   const { head, valence } = sign.synsem;
@@ -317,12 +320,13 @@ function semanticFeatureCount(sign: HpsgSign): number {
   return count;
 }
 
-function hasOpenEventValence(sign: HpsgSign): boolean {
-  return Boolean(sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
+function hasOpenConstituentValence(sign: HpsgSign): boolean {
+  return Boolean(sign.synsem.valence.instructionSiteEllipsis ||
+    sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 
 function hasSelectedClinicalHead(sign: HpsgSign): boolean {
-  if (hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) return false;
+  if (hasOpenActionDose(sign.synsem) || hasOpenConstituentValence(sign)) return false;
   // A selected preparation may own its quantity through a procedure head.
   // Closed conditions likewise retain their whole selected target and scope.
   return Boolean(sign.synsem.head.method || sign.synsem.head.dose ||
@@ -334,7 +338,7 @@ function hasSelectedClinicalHead(sign: HpsgSign): boolean {
 }
 
 function isAdministrationSeed(sign: HpsgSign): boolean {
-  if (hasOpenActionDose(sign.synsem) || hasOpenEventValence(sign)) return false;
+  if (hasOpenActionDose(sign.synsem) || hasOpenConstituentValence(sign)) return false;
   const { method, dose } = sign.synsem.head;
   return Boolean(method && method.headClass !== "procedure" ||
     dose?.unit && dose.attachmentClass !== "procedure");
@@ -368,7 +372,7 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
         valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
         valence.temporal?.doseRanges?.length ||
         valence.temporal?.durations?.some(duration => !duration.selectedScope) ||
-        hasOpenEventValence(daughter) ||
+        hasOpenConstituentValence(daughter) ||
         cont.condition || cont.clinicalAdjunct || cont.guard || cont.regimenAdjustment ||
         cont.scopeClosed || cont.scopedAdministrations?.length || cont.coordinationMarker ||
         cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction ||
@@ -400,7 +404,7 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
     // source order. A token-disjoint but interleaved envelope is not a daughter.
     if (left.span.end > right.span.start || left.synsem.nonlocal?.scopeRequirements?.length ||
         right.synsem.nonlocal?.scopeRequirements?.length ||
-        hasOpenEventValence(left) || hasOpenEventValence(right)) return undefined;
+        hasOpenConstituentValence(left) || hasOpenConstituentValence(right)) return undefined;
     // A complete conditional instruction owns its target inside the closed
     // scope. Discourse adjunction retains that target without supplying a new
     // condition, amount or timing to the independent administration head.
@@ -457,7 +461,7 @@ function buildCompatibleSemanticCover(
   // Partial recovery cannot replace a complete, closed chart selection with
   // overlapping fragments of that same authored constituent.
   if (!best.synsem.nonlocal?.scopeRequirements?.length &&
-      !hasOpenActionDose(best.synsem) && !hasOpenEventValence(best)) {
+      !hasOpenActionDose(best.synsem) && !hasOpenConstituentValence(best)) {
     let availableCount = 0;
     for (let index = 0; index < context.limit; index++)
       if (!context.state.consumed.has(context.tokens[index].index)) availableCount++;
@@ -476,7 +480,7 @@ function buildCompatibleSemanticCover(
 
   const candidates = signs
     .filter((sign) => sign !== best && !sign.synsem.nonlocal?.scopeRequirements?.length &&
-      !hasOpenEventValence(sign) &&
+      !hasOpenConstituentValence(sign) &&
       (hasOpenActionDose(sign.synsem) || hasUsefulAnalysis(sign) || hasClinicalAdjunctAnalysis(sign)))
     .sort((left, right) => {
       const semanticDelta = semanticFeatureCount(right) - semanticFeatureCount(left);
@@ -504,7 +508,7 @@ function buildCompatibleSemanticCover(
       // The selected head's exact Amount dependency closes before unrelated
       // schedule extension. Ordinary gap/source-order constraints still apply.
       const combined = PARTIAL_CLAUSE_RULE.combine(context, left, right);
-      if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenEventValence(combined)) return combined;
+      if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenConstituentValence(combined)) return combined;
     }
     return owner;
   };
@@ -528,7 +532,7 @@ function buildCompatibleSemanticCover(
     }
     // An open Amount can be a daughter only when this composition retains
     // its actual selected governor. It never becomes a seed or final cover.
-    if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenEventValence(combined))
+    if (combined && !hasOpenActionDose(combined.synsem) && !hasOpenConstituentValence(combined))
       cover = dischargeSelectedAmount(combined);
   }
   return cover;
@@ -547,7 +551,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
     ? selectClauseDurationValence(buildCompatibleSemanticCover(context, result.signs, best)) : undefined;
   const defaults = selectHpsgClauseDefaults(selected, context.options);
   if (!defaults) return undefined;
-  const synsem = closeInstructionRowValence(defaults.synsem);
+  const synsem = closeInstructionRowValence(closeInstructionEventValence(closeInstructionEligibilityValence(defaults.synsem)));
   const cover = synsem === defaults.synsem ? defaults : { ...defaults, synsem, fs: {
     ...defaults.fs, features: { ...defaults.fs.features, SYNSEM: synsemFeatureStructure(synsem) }
   } };

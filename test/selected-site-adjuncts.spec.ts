@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole as Role, AdvicePolarity, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseClauseSign } from "../src/parser";
 
 describe("selected site adjunct daughters", () => {
   it.each(["Reapply 1 g to the skin gently", "Reapply 1 g gently to the skin"])(
@@ -110,6 +111,78 @@ describe("selected site adjunct daughters", () => {
     expect(site?.coding).toBeUndefined();
     expect(site?.conceptId).toBeUndefined();
     expect(action?.args.some(arg => arg.role === Role.Object || arg.role === Role.Manner)).toBe(false);
+  });
+});
+
+describe("selected warning target ownership", () => {
+  it.each([
+    { source: "Apply 1 g daily; avoid eyes", predicate: "avoid", negative: false },
+    { source: "Apply 1 g daily; หลีกเลี่ยงตา", predicate: "avoid", negative: false },
+    { source: "Apply 1 g daily; you should avoid eyes", predicate: "avoid", negative: false },
+    { source: "Apply 1 g daily; do not apply to the eyes", predicate: "apply", negative: true }
+  ])("keeps the warning site outside the administration: $source", ({ source, predicate, negative }) => {
+    const selected = parseClauseSign(source);
+    if (source === "Apply 1 g daily; avoid eyes") {
+      expect(selected?.synsem.valence.site).toMatchObject({
+        attachmentClass: "procedure",
+        coding: { code: "81745001" },
+        actionOwner: { force: "warning", predicate: { lemma: "avoid" } }
+      });
+    }
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.course?.instruction).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site).toBeUndefined();
+      expect(rows[0].route?.coding).toContainEqual(expect.objectContaining({ code: "6064005" }));
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const frame = course.stages[0].administrations[0].syntax.instructionGraph?.actions.find(action =>
+        action.predicate.lemma === predicate && (negative ? action.polarity === AdvicePolarity.Negate : true));
+      expect(frame?.args).toContainEqual(expect.objectContaining({
+        role: Role.Site, coding: expect.objectContaining({ code: "81745001" })
+      }));
+      expect(frame?.sourceText).toBe(source.slice(frame!.span.start, frame!.span.end));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/apply 1 g topically once daily/i);
+      expect(en.match(/eyes?/gi)).toHaveLength(1);
+      expect(th.match(/ตา/gu)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    { source: "Apply 1 g to the eye daily", code: "81745001" },
+    { source: "Wash hands daily", code: "85562004" },
+    { source: "Apply 1 g to the arm daily; avoid eyes", code: "53120007" }
+  ])("retains the selected affirmative administration site: $source", ({ source, code }) => {
+    expect(parseClauseSign(source)?.synsem.valence.site).toMatchObject({
+      attachmentClass: "administration", coding: { code }
+    });
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows[0].site?.coding).toContainEqual(expect.objectContaining({ code }));
+    }
+  });
+
+  it("keeps an independent warning free of an invented administration", () => {
+    const parsed = parseSig("Avoid eyes");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows[0].site).toBeUndefined();
+      expect(rows[0].route).toBeUndefined();
+      expect(rows[0].method).toBeUndefined();
+      expect(rows[0].doseAndRate).toBeUndefined();
+      expect(rows[0].timing).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Avoid the eye.");
+    }
   });
 });
 

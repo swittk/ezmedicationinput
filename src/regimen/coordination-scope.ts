@@ -1463,6 +1463,7 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
   selected.methodVerb = state.methodVerb;
   selected.selectedInstructionActions = state.selectedInstructionActions?.slice();
+  selected.selectedInstructionRelations = state.selectedInstructionRelations;
   selected.selectedAdministrationHeadRange = state.selectedAdministrationHeadRange;
   selected.selectedAdministrationHeadRanges = state.selectedAdministrationHeadRanges;
   selected.selectedInstructionDoseBinding = state.selectedInstructionDoseBinding;

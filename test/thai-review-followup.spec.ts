@@ -1,4 +1,5 @@
 import { lexInput } from "../src/lexer/lex";
+import { parseClauseSign } from "../src/parser";
 import { getCourseCycleCount, setCourseCycleCount } from "../src/dosage-course";
 import { toDosageDetails, toFhirR5Dosages, parseSig as reviewParseSig, parseSig as parsePublicSig, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, type CanonicalCourse, type FhirExtension, type FhirR6DosageInstruction, buildInstructionGraphExtension, parseInstructionGraphExtension, AdviceForce, AdviceArgumentRole, AdviceRelation, type CanonicalInstructionGraph } from "../src/index";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
@@ -14,15 +15,46 @@ const SNOMED = "http://snomed.info/sct";
 
 describe("Thai formatter human-review follow-up", () => {
   it("keeps mixed WHEN + negated IF safety scope out of PRN", () => {
-    const parsed = parseSig("เมื่อนอนไม่หลับ ไม่ควรรับประทานหากมีอาการป่วย", { locale: "th" });
-    const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    expect(parsed.fhir.asNeeded).not.toBe(true);
-    expect(graph?.actions[0]).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate", modality: "should" });
-    expect(graph?.relations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: "when", text: "เมื่อนอนไม่หลับ" }),
-      expect.objectContaining({ kind: "if", text: "หากมีอาการป่วย" })
-    ]));
-    expect(graph?.coverage).toMatchObject({ complete: true, ratio: 1, opaqueCharacters: 0 });
+    const source = "เมื่อนอนไม่หลับ ไม่ควรรับประทานหากมีอาการป่วย";
+    const parsed = parsePublicSig(source, { locale: "th" });
+    expect(parsed.fhir.some(row => row.asNeeded === true)).toBe(false);
+    const selected = parseClauseSign(source, { locale: "th" });
+    expect(selected?.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
+    const eligibility = selected?.synsem.cont.clinicalAdjunct?.condition;
+    expect(eligibility).toMatchObject({ kind: "not", condition: {
+      kind: "all", conditions: [
+        { kind: "state", name: "นอนไม่หลับ", expected: true },
+        { kind: "state", name: "ป่วย", expected: true }
+      ]
+    } });
+    for (const [insomnia, ill, eligible] of [
+      [true, true, false], [true, false, true], [false, true, true], [false, false, true]
+    ]) {
+      expect(evaluateMedicationCondition(eligibility!, { "นอนไม่หลับ": insomnia, "ป่วย": ill })).toBe(eligible);
+    }
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0]).toMatchObject({
+        predicate: { lemma: "take" }, polarity: "negate", modality: "should",
+        span: { start: source.indexOf("ไม่ควร"), end: source.indexOf("หาก") }
+      });
+      expect(graph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "when", text: "เมื่อนอนไม่หลับ", toActionIndex: 0 }),
+        expect.objectContaining({ kind: "if", text: "หากมีอาการป่วย", toActionIndex: 0 })
+      ]));
+      expect(graph?.sourceText).toBe(source);
+      expect(graph?.coverage).toMatchObject({ complete: true, ratio: 1, opaqueCharacters: 0 });
+      expect(graph?.relations?.find(relation => relation.kind === "when")?.condition)
+        .toMatchObject({ coding: { code: "193462001" } });
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toContain("When insomnia");
+      expect(english).not.toContain("When sleep");
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it.each([
@@ -1268,9 +1300,18 @@ describe("Thai selected action directive ownership", () => {
           expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: ["HS"] });
           expect(actions.map(action => action.predicate.lemma)).toEqual(["stop", "resume-insertion"]);
           expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
-          if (id === "A03-B-short") expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "when", toActionIndex: 1 }));
-          else expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", conceptId: "menstruation-end", relation: "after" }));
-          expect(en).toBe(`Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop; then resume insertion ${id === "A03-B-short" ? "when" : "after"} menstruation ends.`);
+          if (id === "A03-B-short") {
+            expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => ({
+              target: relation.toActionIndex, span: relation.span
+            }))).toEqual([
+              { target: 0, span: { start: 40, end: 55 } },
+              { target: 1, span: { start: 40, end: 55 } }
+            ]);
+            expect(graph?.relations?.filter(relation => relation.kind === "when")).toEqual([
+              expect.objectContaining({ toActionIndex: 1, span: { start: 77, end: 95 } })
+            ]);
+          } else expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", conceptId: "menstruation-end", relation: "after" }));
+          expect(en).toBe(`Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop${id === "A03-B-short" ? "," : ";"} then resume insertion ${id === "A03-B-short" ? "when" : "after"} menstruation ends.`);
           expect(th.match(/เหน็บยาต่อ/g)).toHaveLength(1);
         }
       } else if (id.startsWith("missed-")) {

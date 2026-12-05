@@ -1,4 +1,5 @@
-import { bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
+import { bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1018,6 +1019,9 @@ function mergeClinicalAdjunct(
     courseEnd: left.courseEnd ?? right.courseEnd,
     treatmentPause: left.treatmentPause ?? right.treatmentPause,
     condition: left.condition ?? right.condition,
+    withholding: left.withholding === right.withholding ? left.withholding
+      : !left.condition ? right.withholding : !right.condition ? left.withholding : undefined,
+    eligibilityRefinements: appendUnique(left.eligibilityRefinements, right.eligibilityRefinements),
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,
     conditionTarget,
     excludedDates: appendUnique(left.excludedDates, right.excludedDates),
@@ -1079,15 +1083,68 @@ function scopedInstruction(
   );
 }
 
+/** The same selected withholding action can have independently closed guards.
+ * Compose their antecedents before applying its eligibility complement once. */
+function mergeScopedWithholdingAdjunct(
+  incoming: HpsgClinicalAdjunctFeature | undefined,
+  target: HpsgSynsem,
+  condition: HpsgConditionFeature,
+  actions: readonly AdviceFrame[]
+): HpsgClinicalAdjunctFeature | undefined {
+  const previous = target.cont.clinicalAdjunct;
+  if (!incoming?.withholding || !previous?.withholding)
+    return mergeClinicalAdjunct(incoming, previous);
+  const selected = incoming.withholding.frames;
+  const sameOrigins = (frames: readonly AdviceFrame[]) => selected.length === frames.length &&
+    selected.every((frame, index) => selectedActionOrigin(frame) === selectedActionOrigin(frames[index]));
+  const priorScope = target.cont.scopedAdministrations?.find(scope =>
+    scope.condition.targetStart === condition.targetStart &&
+    scope.condition.targetEnd === condition.targetEnd && sameOrigins(scope.condition.frames));
+  if (!selected.length || !priorScope || !sameOrigins(previous.withholding.frames) ||
+      !sameOrigins(condition.frames) || !selected.every(frame =>
+        actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame))))
+    return mergeClinicalAdjunct(incoming, previous);
+
+  const antecedent = {
+    kind: "all" as const,
+    conditions: condition.sourceStart < priorScope.condition.sourceStart
+      ? [incoming.withholding.antecedent, previous.withholding.antecedent]
+      : [previous.withholding.antecedent, incoming.withholding.antecedent]
+  };
+  const eligibility = { kind: "not" as const, condition: antecedent };
+  // A conjunction is wholly day-domain only when both selected operands are.
+  const calendarDayCondition = incoming.calendarDayCondition && previous.calendarDayCondition
+    ? eligibility : undefined;
+  const merged = mergeClinicalAdjunct(
+    { ...incoming, condition: eligibility, calendarDayCondition },
+    { ...previous, condition: eligibility, calendarDayCondition }
+  );
+  if (merged) merged.withholding = { antecedent, frames: condition.frames };
+  return merged;
+}
+
 function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem | undefined {
   let condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
   const target = targetSign.synsem;
   const targetRequirements = target.nonlocal?.scopeRequirements;
-  if (!targetRequirements?.length) return undefined;
-  let closedScope = false;
+  // A main-chart event phrase selects its procedural target after lexical
+  // condition discovery. Its actual head/Activity daughters and identical
+  // selected target actions discharge the same scope obligation at composition.
+  // Other condition signs still require their discovered nonlocal requirement.
+  const event = conditionSign.synsem.cont.eventSyntax;
+  let closedScope = Boolean(event?.kind === "phrase" &&
+    event.selection.source.start === condition.sourceStart &&
+    event.selection.source.end === condition.sourceEnd &&
+    event.selection.daughters.length === 1 &&
+    event.selection.daughters[0].nominal.temporalActivity &&
+    event.selection.daughters[0].relation === condition.relation &&
+    condition.frames.length && condition.frames.every(frame =>
+      target.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === selectedActionOrigin(frame))));
+  if (!targetRequirements?.length && !closedScope) return undefined;
   let remainingRequirements: HpsgConditionFeature[] | undefined;
-  for (const requirement of targetRequirements) {
+  for (const requirement of targetRequirements ?? []) {
     if (sameCondition(requirement, condition)) closedScope = true;
     else (remainingRequirements ??= []).push(requirement);
   }
@@ -1121,9 +1178,8 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     sameScopedAdministration
   );
   const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
-  const clinicalAdjunct = mergeClinicalAdjunct(
-    conditionSign.synsem.cont.clinicalAdjunct,
-    target.cont.clinicalAdjunct
+  const clinicalAdjunct = mergeScopedWithholdingAdjunct(
+    conditionSign.synsem.cont.clinicalAdjunct, target, condition, instructionActions
   );
   if (clinicalAdjunct === undefined &&
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
@@ -1190,6 +1246,7 @@ export function unifySynsem(
   }
   dose = bindReferencedActionDose(dose, method, instructionActions);
   if (!doseBindingAcceptsMethod(dose, method)) return undefined;
+  instructionActions = bindSelectedDoseArgument(instructionActions, dose, method);
   const doseRanges: TextRange[] = [];
   for (const selected of bound.doses ?? [])
     if (selected.actionBinding?.argument.span) doseRanges.push(selected.actionBinding.argument.span);
@@ -1379,7 +1436,8 @@ export function unifySynsem(
         sameScopedAdministration
       ),
       scopeClosed: left.cont.scopeClosed || right.cont.scopeClosed ? true : undefined,
-      coordinationMarker
+      coordinationMarker,
+      ...mergeInstructionRelationContent(left, right)
     },
     nonlocal: {
       scopeRequirements: mergeScopeLists(
@@ -1831,7 +1889,7 @@ export function combineSigns(
   const target = leftHeads ? left : right;
   const nonHead = leftHeads ? right : left;
   const refinement = scheduleRefinementSynsems(left, right, context);
-  const synsem = selectedConstruction.construction.operation === "scope"
+  let synsem = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
       ? siteRelativeSynsem(left, right, context)
@@ -1843,6 +1901,7 @@ export function combineSigns(
       ? actionCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
   if (!synsem) return undefined;
+  synsem = composeInstructionRelations(left, right, synsem);
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
@@ -1855,6 +1914,7 @@ export function combineSigns(
       // The construction appends disjoint selected action daughters. Ordinary
       // feature equality cannot unify two different list heads into a sequence.
       synsem.valence.instructionActions?.length || synsem.cont.eventSelections?.length ||
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length ||
       refinement.refined
       ? synsem
       : undefined

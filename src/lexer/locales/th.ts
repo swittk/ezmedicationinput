@@ -916,7 +916,8 @@ function splitThaiCompactNumericToken(
     !/[\u0E00-\u0E7F]/u.test(token.original) ||
     !/[0-9๐-๙]/u.test(token.original) ||
     (medicationNumberValue(token.original) === undefined &&
-     !hasClinicalCompactNumericNeighbor(token.original))
+     !hasClinicalCompactNumericNeighbor(token.original) &&
+     !/^[0-9๐-๙]+(?:\.[0-9๐-๙]+)?[-–—][0-9๐-๙]+(?:\.[0-9๐-๙]+)?$/u.test(token.original))
   ) {
     return undefined;
   }

@@ -1931,6 +1931,18 @@ function siteWithTerminalAdjuncts(
   return undefined;
 }
 
+/** The declared quantified workflow noun is one Activity daughter. Its
+ * complete bounds are shared by command-boundary and argument selection. */
+function quantifiedWorkflowActivityAt(
+  parts: Lexeme[], relationStart: number, endExclusive: number, options?: ParseOptions
+): { start: number; end: number } | undefined {
+  const quantifier = key(parts[relationStart + 1]);
+  if (!EVERY_INTERVAL_TOKENS.has(quantifier) ||
+      !WORKFLOW_CONTINUATION_LICENSES.has(`${key(parts[relationStart])} ${quantifier}`)) return undefined;
+  const nominal = activityEventNominalAt({ tokens: parts, options, limit: endExclusive }, relationStart + 2);
+  return nominal ? { start: relationStart + 1, end: nominal.end } : undefined;
+}
+
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
@@ -2149,8 +2161,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const relationDuration = relationHasGrammarFeature(relation, "durationComplement")
       ? parseAnyDurationArgument(parts, relIndex + 1, relationTargetEnd, input, offset)
       : undefined;
+    const workflowActivity = quantifiedWorkflowActivityAt(parts, relIndex, relationTargetEnd, options);
     const fallbackRole = relation === AdviceRelation.Until ? AdviceArgumentRole.Result
-      : relationHasGrammarFeature(relation, "activityFallback") ? AdviceArgumentRole.Activity : undefined;
+      : relationHasGrammarFeature(relation, "activityFallback") || workflowActivity?.end === relationTargetEnd
+        ? AdviceArgumentRole.Activity : undefined;
     const complement = relationDuration ??
       (relationHasSemanticClass(relation, "temporal")
         ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
@@ -3972,9 +3986,8 @@ function actionCandidateBelongsToCurrentFrame(
     // The declared relation/quantifier selects one complete activity nominal.
     // An internal noun with an imperative spelling (dressing change) cannot
     // become a second command. This licenses source extent, not a schedule.
-    if (!directiveLicense && EVERY_INTERVAL_TOKENS.has(key(parts[cursor + 1])) &&
-        WORKFLOW_CONTINUATION_LICENSES.has(`${token} ${key(parts[cursor + 1])}`)) {
-      const nominal = activityEventNominalAt({ tokens: parts, options }, cursor + 2);
+    if (!directiveLicense) {
+      const nominal = quantifiedWorkflowActivityAt(parts, cursor, parts.length, options);
       if (nominal && nominal.start <= index && index < nominal.end) return true;
     }
     // An unrecognized locative head keeps a contiguous source compound.
@@ -4148,8 +4161,12 @@ function preposedActionRelation(
     key(parts[cursor]),
     "preposedAction"
   );
-  if (relation && cursor + 1 < actionStart)
-    return { relation, relationIndex: cursor, targetStart: cursor + 1, targetEnd: actionStart };
+  if (relation && cursor + 1 < actionStart) {
+    const bounds = semanticArgumentBounds(parts, cursor + 1, actionStart);
+    if (bounds.start < bounds.endExclusive) return {
+      relation, relationIndex: cursor, targetStart: bounds.start, targetEnd: bounds.endExclusive
+    };
+  }
   if (!withholding) return undefined;
   const bounds = semanticArgumentBounds(parts, cursor, actionStart);
   // The intervening unowned gap can contain the standing dose's course bound.
@@ -4567,8 +4584,27 @@ function actionTailIsRegimenModifier(
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
     const complement = nominalAccompanimentArgument(parts, cursor + 1, index, input, 0, relation, options)
       ?? argumentFromParts(parts, cursor + 1, index, input, undefined, options);
-    if (complement?.role === AdviceArgumentRole.Substance && (complement.conceptId || complement.quantity)) {
-      return true;
+    if (complement?.role === AdviceArgumentRole.Substance) {
+      if (complement.conceptId || complement.quantity) return true;
+      if (!negatedAction) {
+        // The ingest valence already recognizes qualified fluid nominals while
+        // retaining their source and unmeasured container. The same complete
+        // companion ends before an independently authored cadence here.
+        const start = cursor + 1;
+        const coordinated = argumentCoordinationMembers(parts, start, index).length > 1;
+        const nominal = classifyArgument(canonicalTokenRange(parts, start, index), coordinated);
+        if (nominal.role === AdviceArgumentRole.Substance && nominal.conceptId) {
+          // A complete registered nominal owns a contained timing word before
+          // a qualified prefix can license this boundary.
+          const limit = Math.min(parts.length,
+            start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+          for (let end = index + 1; end <= limit; end++) {
+            if (resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options) ||
+                resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options)) return false;
+          }
+          return true;
+        }
+      }
     }
   }
   // A recognized material/object complement is complete before the next

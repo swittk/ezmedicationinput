@@ -1,3 +1,4 @@
+import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { selectedActionValenceAt } from "../procedural-context";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
@@ -14,7 +15,7 @@ import { selectAdditionalInstructionFromFrames } from "../../advice";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -31,6 +32,7 @@ import {
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  ACTION_SEQUENCE_MARKERS,
   ACTION_DIRECTIVE_PREFIXES,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
@@ -121,6 +123,11 @@ function looksLikeLocaleMethodAuxiliary(context: HpsgClauseContext, start: numbe
   if (!methodAuxiliaryVerbsForLocale(locale).has(verb)) return false;
   const next = context.tokens[start + 1];
   if (!next) return false;
+  const selected = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+  // A separately selected administration head is an actual method daughter.
+  // A registered compound still owns its internal auxiliary as one head.
+  if (selected?.attachmentClass === "administration" && selected.frame.span.start === token.sourceStart &&
+      selected.frame.span.end <= next.sourceStart) return false;
   return Boolean(resolveMedicationInstructionAction(normalizeTokenLower(next), context.options));
 }
 
@@ -1213,6 +1220,12 @@ function numericTokenIsProcedureLocalQuantity(
   token: Token,
   selectedPhaseHead?: HpsgSign
 ): boolean {
+  // The exact selected Amount owns its numeric tokens even when the lexical
+  // action also retained a wider product/opaque nominal containing that amount.
+  // Local material and duration quantities cannot displace this licensed daughter.
+  const amount = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd)?.dose?.actionBinding?.argument;
+  if (amount?.role === AdviceArgumentRole.Amount && amount.span &&
+      amount.span.start <= token.sourceStart && token.sourceEnd <= amount.span.end) return false;
   for (const frame of getProceduralFrames(context)) {
     if (token.sourceStart < frame.span.start || token.sourceEnd > frame.span.end) continue;
     const definition = frameActionDefinition(frame, context.options);
@@ -1330,9 +1343,27 @@ export function selectedDoseArgumentBinding(
   const complement = action?.complements.find(candidate =>
     candidate.attachmentClass === "administration" && candidate.argument.role === AdviceArgumentRole.Amount &&
     candidate.argument.quantity && candidate.span?.start === sourceStart && candidate.span.end === sourceEnd);
-  if (!action || !complement) return dose;
+  if (!action) return dose;
   const binding = action.dose?.actionBinding;
-  return binding?.argument === complement.argument ? { ...dose, actionBinding: binding } : dose;
+  if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
+  // A caller may declare an exact primary method without a lexical amount
+  // parser. The real dose daughter can fill that head's still-untyped nominal;
+  // no registered material or independently owned noun is replaced.
+  if (!action.definition?.primaryAdministrationHead || !action.definition.administrationMethod ||
+      action.attachmentClass !== "administration" || !dose.unit ||
+      dose.value === undefined && !dose.range) return dose;
+  const nominal = action.complements.find(candidate => candidate.span?.start === sourceStart &&
+    candidate.span.end === sourceEnd &&
+    (candidate.argument.role === AdviceArgumentRole.Object || candidate.argument.role === AdviceArgumentRole.Theme) &&
+    !candidate.argument.conceptId && !candidate.argument.coding && !candidate.argument.codings?.length &&
+    !candidate.argument.components?.length && !candidate.argument.relation);
+  if (!nominal) return dose;
+  const argument: AdviceArgument = {
+    ...nominal.argument, role: AdviceArgumentRole.Amount, normalized: dose.unit,
+    quantity: { value: dose.value, range: dose.range, unit: dose.unit,
+      ...(dose.comparator ? { comparator: dose.comparator } : {}) }
+  };
+  return { ...dose, actionBinding: { frame: action.frame, argument } };
 }
 
 export function doseLexicalRule(selectedPhaseHead?: HpsgSign): HpsgLexicalRule<HpsgClauseContext> {
@@ -1820,28 +1851,33 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const followingCoordination = following
       ? coordinationConnectorKind(normalizeTokenLower(following))
       : "unknown";
-    const tokens = following && followingCoordination !== "unknown"
+    const followingSequence = following && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following));
+    const tokens = following && (followingCoordination !== "unknown" || followingSequence)
       ? [token, following]
       : [token];
-    const coordination = followingCoordination !== "unknown"
+    const coordination = followingSequence ? "unknown" : followingCoordination !== "unknown"
       ? followingCoordination
       : token.original === ","
         ? "conjunction"
         : coordinationConnectorKind(lower);
+    const declared = resolveActionRelationSurfaceByGrammarFeature(lower, "detectInActionGap");
+    const sequence = followingSequence || ACTION_SEQUENCE_MARKERS.has(lower) ||
+      declared && relationHasSemanticClass(declared, "sequence");
+    const punctuation = tokens.length === 1 && /^[,;:.]$/u.test(token.original);
+    const relation = eventRelation ?? (sequence || punctuation
+      ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
+    const synsem = emptySynsem();
+    if (coordination !== "unknown") synsem.cont.coordinationMarker = { coordination,
+      sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd } };
+    if (relation) synsem.cont.instructionRelationMarkers = [{ kind: relation,
+      sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
+      ...(punctuation && !sequence ? { implicit: true as const } : {}) }];
     return [
       lexicalSign({
         type: "connector-sign",
         rule: "hpsg.lex.connector",
         tokens,
-        synsem: coordination === "unknown"
-          ? emptySynsem()
-          : {
-            head: {},
-            valence: {},
-            cont: { coordinationMarker: { coordination,
-              sourceRange: { start: token.sourceStart, end: token.sourceEnd } } },
-            nonlocal: {}
-          },
+        synsem,
         score: 0
       })
     ];

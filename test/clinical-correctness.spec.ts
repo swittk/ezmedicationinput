@@ -231,6 +231,27 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
     expect(parsed.fhir.text).toBe(input);
     expect(parsed.fhir.text).toContain("otherwise hold");
+    expect(holdAction!.predicate.semanticClass).toBe("withhold-administration");
+    const batch = parseBatch(input);
+    for (const view of [batch.meta.canonical.course!,
+      JSON.parse(JSON.stringify(batch.fhir)), JSON.parse(JSON.stringify(batch.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view)!;
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const index = graph.actions.findIndex(action => action.predicate.lemma === "hold");
+      expect(input.slice(graph.actions[index].span.start, graph.actions[index].span.end)).toBe("hold");
+      expect(graph.actions[index].predicate.semanticClass).toBe("withhold-administration");
+      expect(graph.relations?.find(relation => relation.toActionIndex === index &&
+        relation.kind === AdviceRelation.Unless)?.condition).toMatchObject({
+          role: AdviceArgumentRole.Condition,
+          measurement: { kind: "measurement", name: "sbp", operation: "gt", value: 100 }
+        });
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/otherwise,? hold/i);
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("งดการให้ยา");
+      expect(JSON.stringify(view)).toBe(before);
+    }
   });
 
   it.each([
@@ -2086,7 +2107,7 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
           JSON.parse(JSON.stringify([parsed.fhir])), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
           const before = JSON.stringify(input);
           expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-            .toBe("Clean the wound; then apply 1 g to the wound and cover with sterile gauze. Apply thinly.");
+            .toBe("Clean the wound; then apply 1 g to the wound. Apply thinly. Cover with sterile gauze.");
           expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
             .toBe("ทำความสะอาดแผล จากนั้นทาบางๆ ครั้งละ 1 g บริเวณแผล และปิดคลุมด้วย sterile gauze.");
           const administration = importCanonicalCourse(input).stages[0].administrations[0];
@@ -9761,7 +9782,7 @@ describe("single-source withholding on partitioned timing", () => {
           ? "at bedtime on monday and wednesday unless pulse < 60"
           : "ก่อนนอน ในวันจันทร์ และ วันพุธ เว้นแต่ ชีพจร < 60");
         if (sharedCondition) expect(preview).toContain(locale === "en"
-          ? "if pulse < 60, call the clinic" : "ถ้าชีพจร < 60 ให้ติดต่อคลินิก");
+          ? "if pulse < 60, call the clinic" : "ถ้าชีพจร < 60 ให้โทรติดต่อคลินิก");
         if (call) expect(preview.split(clinic)).toHaveLength(2);
         if (locale === "th") expect(preview).not.toMatch(/pulse|call the clinic/iu);
         if (opaque) expect(preview.split("follow clinic protocol")).toHaveLength(2);
@@ -9922,6 +9943,17 @@ describe("governed preparation boundaries and container nominals", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const frames = course.stages.flatMap(stage => stage.administrations.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
       expect(frames.some(frame => frame.predicate.lemma === "warm")).toBe(false);
+      if (source.includes("swallow whole") || source.includes("BID with a glass")) {
+        const argumentsWithSources: Array<{ text: string; span?: { start: number; end: number } }> = [];
+        for (const stage of course.stages) for (const member of stage.administrations) {
+          for (const frame of member.syntax?.instructionGraph?.actions ?? [])
+            argumentsWithSources.push(...frame.args);
+          for (const instruction of member.syntax?.additionalInstructions ?? [])
+            for (const frame of instruction.frames ?? []) argumentsWithSources.push(...frame.args);
+        }
+        expect(argumentsWithSources.some(argument => argument.text === expectedNominal && argument.span &&
+          source.slice(argument.span.start, argument.span.end) === expectedNominal)).toBe(true);
+      }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain(expectedNominal);

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, AdviceForce, EventTiming, type ParseOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type AdviceArgument, type ParseOptions } from "../src/types";
 import { lexInput } from "../src/lexer/lex";
 import { parseClauseSign } from "../src/parser";
-import { parseSig, formatSig } from "../src/index";
+import { parseSig, formatSig, importCanonicalCourse } from "../src/index";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { realizeSelectedInstructionAction } from "../src/instruction-graph";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { eventChart } from "./helpers/event-chart";
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 function content(sign: NonNullable<ReturnType<typeof parseClauseSign>>) {
   return ((sign.fs.features.SYNSEM as HpsgFeatureNode).features.CONT as HpsgFeatureNode).features;
@@ -42,6 +43,29 @@ describe("main-chart event candidate selection", () => {
     const main = parseClauseSign("Take 1 tablet " + source + " daily", options)!;
     expect(main.synsem.head.schedule?.when ?? []).toEqual([]);
     expect(main.synsem.cont.eventSelections?.[0].arguments?.[0].conceptId).toBe("clinic-breakfast");
+  });
+
+  it.each([
+    ["Take 1 tablet after peritoneal dialysis", "after peritoneal dialysis"],
+    ["รับประทาน 1 เม็ดหลังล้างไตทางช่องท้อง", "หลังล้างไตทางช่องท้อง"]
+  ])("closes the registered Activity daughter before scheduling: %s", (source, phrase) => {
+    const selected = parseClauseSign(source)!;
+    const expected = { relation: "after", activity: { coding: { code: "71192002" } } };
+    expect(selected.synsem.head.schedule?.activityTiming).toMatchObject([expected]);
+    const event = selected.synsem.cont.eventSelections?.find(selection =>
+      selection.source.start === source.indexOf(phrase));
+    expect(event).toMatchObject({ representation: "schedule",
+      source: { start: source.indexOf(phrase), end: source.length },
+      daughters: [{ relation: "after", nominal: { kind: "activity",
+        temporalActivity: { coding: { code: "71192002" } } } }] });
+    expect(event?.arguments).toBeUndefined();
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const chart = eventChart(lexInput(source), undefined, undefined, source);
+    const composed = chart.signs.find(sign => sign.type === "event-complement-phrase" &&
+      sign.synsem.head.schedule?.activityTiming?.[0]?.activity.coding?.code === "71192002");
+    expect(composed?.fs.features.HEAD_DTR).toBe(composed?.fs.features.LEFT_DTR);
+    expect(composed?.fs.features.RIGHT_DTR).toBeDefined();
+    expect(selected.evidence.some(item => item.rule === "hpsg.lex.schedule.activityTiming.registeredNoun")).toBe(false);
   });
 
   it("selects the complete unresolved nominal and alternative while keeping each exact candidate visible", () => {
@@ -181,6 +205,28 @@ describe("main-chart event candidate selection", () => {
     expect(parseClauseSign("PCV")?.synsem.valence.temporal?.eventAnchors?.[0].bare).toBeUndefined();
   });
 
+  it.each([
+    ["ทาระหว่างร่องนิ้ว วันละ 2 ครั้ง เช้า เย็น หลังทาไม่ควรทานอาหาร", "ไม่ควรทานอาหาร", "eat-food"],
+    ["ทา 1 กรัม ระหว่างร่องนิ้ว เช้าและเย็น นาน 3 วัน หลังทาให้ล้างมือ", "ให้ล้างมือ", "wash"]
+  ])("closes a selected post-application Activity over its actual following head: %s", (source, target, predicate) => {
+    const selected = parseClauseSign(source, { locale: "th" })!;
+    const scope = selected.synsem.cont.scopedAdministrations?.find(candidate =>
+      candidate.condition.sourceStart === source.indexOf("หลังทา"));
+    expect(scope?.condition).toMatchObject({
+      relation: "after", text: "หลังทา",
+      sourceStart: source.indexOf("หลังทา"), sourceEnd: source.indexOf(target),
+      targetStart: source.indexOf(target), targetEnd: source.length,
+      predicateTiming: { role: AdviceArgumentRole.Activity, coding: { code: "129425003" } }
+    });
+    const action = selected.synsem.valence.instructionActions?.find(frame => frame.predicate.lemma === predicate);
+    expect(action).toBeDefined();
+    expect(selectedActionOrigin(scope!.condition.frames[0])).toBe(selectedActionOrigin(action!));
+    expect(action!.args.some(argument => argument.role === AdviceArgumentRole.Activity)).toBe(false);
+    expect(selected.synsem.head.schedule?.activityTiming).toBeUndefined();
+    expect(selected.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
   it("selects an unresolved activity and its internal material as one complete temporal daughter", () => {
     const phrase = "after cleansing skin with water";
     const selected = eventChart(lexInput(phrase), undefined, undefined, phrase).best!;
@@ -229,5 +275,80 @@ describe("main-chart event candidate selection", () => {
     expect(selected.synsem.cont.eventSelections).toBeUndefined();
     expect(selected.synsem.head.schedule?.when ?? []).toEqual([]);
     expect(selected.synsem.head.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+});
+
+
+describe("selected shared-nominal relation alternatives", () => {
+  it.each([
+    ["with or without food", [AdviceRelation.With, AdviceRelation.Without]],
+    ["without or with food", [AdviceRelation.Without, AdviceRelation.With]],
+    ["with or without meals", [AdviceRelation.With, AdviceRelation.Without]],
+    ["without or with meals", [AdviceRelation.Without, AdviceRelation.With]]
+  ] as const)("retains OR as one selected argument through fresh wire input: %s", (phrase, alternatives) => {
+    const source = "Take 1 tablet " + phrase + " daily";
+    const sign = parseClauseSign(source)!;
+    const selected = sign.synsem.cont.eventSelections?.find(selection => selection.kind === "relation-coordination");
+    expect(selected?.coordination).toBe("disjunction");
+    expect(selected?.arguments).toHaveLength(1);
+    expect(selected?.arguments?.[0]).toMatchObject({ role: AdviceArgumentRole.Substance,
+      conceptId: "food", relationAlternatives: alternatives });
+    expect(selected?.arguments?.[0].relation).toBeUndefined();
+    expect(selected?.daughters[0].nominal).toBe(selected?.daughters[1].nominal);
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input)!;
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      const syntax = member.syntax!;
+      const arguments_: AdviceArgument[] = [];
+      for (const action of syntax.instructionGraph?.actions ?? []) arguments_.push(...action.args);
+      for (const row of syntax.additionalInstructions ?? [])
+        for (const frame of row.frames ?? []) arguments_.push(...frame.args);
+      const argument = arguments_.find(argument => argument.relationAlternatives?.length);
+      expect(argument?.relationAlternatives).toEqual(alternatives);
+      expect(argument?.conceptId).toBe("food");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(alternatives[0] + " or " + alternatives[1] + " food");
+      expect((en.match(/\bor\b/gi) ?? []).length).toBe(1);
+      expect(th).toContain("หรือ");
+      expect(th).toContain("อาหาร");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps conjunctive different relations and nominal OR distinct", () => {
+    const conjunction = parseClauseSign("Take 1 tablet with food and without alcohol daily")!;
+    expect(conjunction.synsem.cont.eventSelections?.some(selection =>
+      selection.arguments?.some(argument => argument.relationAlternatives?.length))).toBe(false);
+    const nominal = parseSig("Take 1 tablet daily with food or milk");
+    for (const input of [nominal.meta.canonical.course!, JSON.parse(JSON.stringify(nominal.fhir)),
+      JSON.parse(JSON.stringify(nominal.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with food or milk");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("หรือ");
+    }
+  });
+
+  it("retains the selected provider nominal inside a relational choice", () => {
+    const source = "Take 1 tablet with or without clinic food daily";
+    const options: ParseOptions = { instructionConceptMap: { "clinic food": {
+      code: "clinic-food", role: AdviceArgumentRole.Substance, display: "clinic food",
+      i18n: { th: "อาหารของคลินิก" }
+    } } };
+    const sign = parseClauseSign(source, options)!;
+    expect(sign.synsem.cont.eventSelections?.find(selection => selection.kind === "relation-coordination")
+      ?.arguments?.[0]).toMatchObject({ conceptId: "clinic-food",
+        relationAlternatives: [AdviceRelation.With, AdviceRelation.Without] });
+    const parsed = parseSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with or without clinic food");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาหารของคลินิก");
+    }
   });
 });

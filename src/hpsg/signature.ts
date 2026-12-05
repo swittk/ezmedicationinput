@@ -230,6 +230,29 @@ export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
   coordination?: HpsgSiteCoordinationFeature;
 }
 
+/** A selected event endpoint, carried by an actual action or dose daughter. */
+export interface HpsgInstructionRelationEndpoint {
+  sourceRange: TextRange;
+  action?: AdviceFrame;
+  administration?: true;
+}
+
+/** A connective daughter awaiting its two selected event daughters. */
+export interface HpsgInstructionRelationMarker {
+  kind: AdviceRelation;
+  sourceRange: TextRange;
+  implicit?: true;
+}
+
+/** A completed main-chart relation. The graph compiler only indexes its endpoints. */
+export interface HpsgInstructionRelation {
+  kind: AdviceRelation;
+  from: HpsgInstructionRelationEndpoint;
+  to: HpsgInstructionRelationEndpoint;
+  sourceRange: TextRange;
+  implicit?: true;
+}
+
 export interface HpsgCoordinationMarkerFeature {
   coordination: Exclude<AdministrationTargetCoordinationKind, "mixed">;
   sourceRange?: TextRange;
@@ -316,6 +339,10 @@ export interface HpsgClinicalAdjunctFeature {
   courseEnd?: CanonicalClinicalAdjuncts["courseEnd"];
   treatmentPause?: CanonicalClinicalAdjuncts["treatmentPause"];
   condition?: MedicationCondition;
+  /** Parse-only proof of the antecedent and selected actions before withholding inversion. */
+  withholding?: { antecedent: MedicationCondition; frames: readonly AdviceFrame[] };
+  /** Selected support heads whose complete eligibility is carried by this condition. */
+  eligibilityRefinements?: Array<{ frame: AdviceFrame; administration: AdviceFrame; range: TextRange }>;
   /** Day-domain meaning retained separately for typed anaphoric complements. */
   calendarDayCondition?: MedicationCondition;
   conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
@@ -499,6 +526,15 @@ export interface HpsgScheduleFeature {
   maxDosePerAdministration?: CanonicalScheduleExpr["maxDosePerAdministration"];
 }
 
+/** An authored negative Site complement whose omitted action must be supplied
+ * by the same selected affirmative governor and its positive Site daughter. */
+export interface HpsgInstructionSiteEllipsis {
+  governor: AdviceFrame;
+  argument: AdviceArgument;
+  span: TextRange;
+  text: string;
+}
+
 export interface HpsgSynsem {
   head: {
     method?: HpsgMethodFeature;
@@ -512,6 +548,7 @@ export interface HpsgSynsem {
     temporal?: HpsgTemporalValence;
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
     instructionActions?: AdviceFrame[];
+    instructionSiteEllipsis?: HpsgInstructionSiteEllipsis;
     instructions?: HpsgInstructionFeature[];
     patientInstruction?: HpsgPatientInstructionFeature;
   };
@@ -529,6 +566,8 @@ export interface HpsgSynsem {
     scopedAdministrations?: HpsgScopedAdministrationFeature[];
     scopeClosed?: true;
     coordinationMarker?: HpsgCoordinationMarkerFeature;
+    instructionRelationMarkers?: readonly HpsgInstructionRelationMarker[];
+    instructionRelations?: readonly HpsgInstructionRelation[];
     siteRelativeMarker?: HpsgSiteRelativeMarkerFeature;
     sitePredicate?: HpsgSitePredicateFeature;
     siteRestriction?: BodySiteRestriction;

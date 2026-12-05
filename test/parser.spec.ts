@@ -4991,7 +4991,9 @@ describe("topical workflow and timing", () => {
     for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
       JSON.parse(JSON.stringify(result.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const [member] = course.stages.flatMap(stage => stage.administrations);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
       expect(member.target?.text).toBe("scalp");
       expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Night]);
       const graph = member.syntax?.instructionGraph;
@@ -5528,7 +5530,7 @@ describe("topical product forms and workflow", () => {
 
     for (const fixture of [
       { source: "apply with each dressing change", nominal: "each dressing change", relation: AdviceRelation.With,
-        role: AdviceArgumentRole.Object },
+        role: AdviceArgumentRole.Activity },
       { source: "apply after each bowel movement", nominal: "each bowel movement", relation: AdviceRelation.After,
         role: AdviceArgumentRole.Activity }
     ]) {
@@ -5536,7 +5538,8 @@ describe("topical product forms and workflow", () => {
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const before = JSON.stringify(input), course = importCanonicalCourse(input);
-        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(course.stages).toHaveLength(1);
+        const members = course.stages[0].administrations;
         expect(members).toHaveLength(1);
         expect(members[0].amounts).toBeUndefined();
         expect(members[0].schedule).toBeUndefined();

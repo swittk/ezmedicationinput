@@ -380,6 +380,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       PRN: { valueType: "prn-feature" },
       TEMPORAL: { valueType: "temporal-valence-feature" },
       ACTIONS: { valueType: "action-valence-feature" },
+      INSTRUCTION_ELLIPSIS: { valueType: "instruction-site-ellipsis-feature" },
       INSTRUCTIONS: { valueType: "instruction-feature" },
       PATIENT_INSTRUCTION: { valueType: "patient-instruction-feature" }
     }
@@ -390,6 +391,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     features: {
       EVENT_SYNTAX: { valueType: "event-syntax-feature" },
       EVENTS: { valueType: "event-selection-list" },
+      INSTRUCTION_RELATIONS: { valueType: "instruction-relation-list" },
+      INSTRUCTION_LINKERS: { valueType: "instruction-relation-list" },
       CLAUSE_KIND: { valueType: "string" },
       REGIMEN_ADJUSTMENT: { valueType: "string" },
       CONDITION: { valueType: "condition-feature" },
@@ -413,6 +416,32 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "prn-feature", parents: ["top"] },
   { name: "temporal-valence-feature", parents: ["top"] },
   { name: "action-valence-feature", parents: ["top"], features: { MEMBERS: { valueType: "action-list", required: true } } },
+  { name: "instruction-site-ellipsis-feature", parents: ["top"], features: {
+    GOVERNOR: { valueType: "selected-action-feature", required: true },
+    ARGUMENT: { valueType: "action-argument-feature", required: true },
+    POLARITY: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true }
+  } },
+  { name: "instruction-relation-endpoint", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    ACTION: { valueType: "selected-action-feature" }
+  } },
+  { name: "instruction-relation-marker-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    IMPLICIT: { valueType: "boolean" }
+  } },
+  { name: "instruction-relation-feature", parents: ["instruction-relation-marker-feature"], features: {
+    FROM: { valueType: "instruction-relation-endpoint", required: true },
+    TO: { valueType: "instruction-relation-endpoint", required: true }
+  } },
+  { name: "instruction-relation-list", parents: ["top"] },
+  { name: "instruction-relation-list-end", parents: ["instruction-relation-list"] },
+  { name: "instruction-relation-list-cell", parents: ["instruction-relation-list"], features: {
+    FIRST: { valueType: "instruction-relation-marker-feature", required: true },
+    REST: { valueType: "instruction-relation-list", required: true }
+  } },
   { name: "action-list", parents: ["top"] },
   { name: "action-list-end", parents: ["action-list"] },
   { name: "action-list-cell", parents: ["action-list"], features: {
@@ -432,6 +461,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "action-argument-feature", parents: ["top"], features: {
     ROLE: { valueType: "string", required: true }, RELATION: { valueType: "string" },
+    RELATION_ALTERNATIVES: { valueType: "json" },
     CONCEPT: { valueType: "string" }, VALUE: { valueType: "string", required: true },
     QUANTITY: { valueType: "json" }, CODING: { valueType: "json" }
   } },
@@ -445,7 +475,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "event-nominal-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
-    END: { valueType: "number", required: true }, EVENT: { valueType: "string" },
+    END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
     ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
   } },

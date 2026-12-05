@@ -3,7 +3,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
@@ -150,7 +150,12 @@ function isRegisteredTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition
 ): boolean {
   const exact = resolveMedicationInstructionConcept(text);
-  if (exact) return exact === concept;
+  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept);
+}
+
+function isGovernedTemporalInstructionText(
+  text: string, concept: MedicationInstructionConceptDefinition
+): boolean {
   const source = text.trim(), boundary = source.search(/\s/u);
   if (boundary < 0) return false;
   const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
@@ -182,7 +187,8 @@ export function localizedTemporalInstruction(
     return { text: instruction.text, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  const text = time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
+  const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
+    : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
   return text ? { text, placement: "inline" } : undefined;
 }
 
@@ -388,6 +394,21 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
   selectedTime?: AdviceArgument;
   frame?: AdviceFrame;
 };
+
+/** Realize the explicit OR selected by shared-nominal relation coordination.
+ * The action owner supplies the alternatives; wording never chooses a relation. */
+export function realizeArgumentRelationAlternatives(
+  argument: AdviceArgument, locale: string, nominal: string
+): string | undefined {
+  const alternatives = argument.relationAlternatives;
+  if (!alternatives?.length) return undefined;
+  const connector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+  let heads = localizeAdviceRelation(alternatives[0], locale, "complement") ?? alternatives[0];
+  for (let index = 1; index < alternatives.length; index++)
+    heads = joinLocalizedTokens(locale, [heads, connector,
+      localizeAdviceRelation(alternatives[index], locale, "complement") ?? alternatives[index]]);
+  return joinLocalizedTokens(locale, [heads, nominal]);
+}
 
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
@@ -733,7 +754,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "prime": {
       const object = c.theme ?? c.container;
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;
@@ -909,8 +931,9 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "prime": {
       const object = c.theme ?? c.container;
+      const time = realizeTimeArgument(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
-      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}`;
+      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;

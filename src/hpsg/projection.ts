@@ -539,6 +539,7 @@ export function projectHpsgSignToState(
       else selected.push(action);
     }
   }
+  state.selectedInstructionRelations = sign.synsem.cont.instructionRelations;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;

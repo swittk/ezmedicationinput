@@ -963,7 +963,7 @@ it.each(["limit", "action"] as const)("round27 reconciles a live lifted safety %
 it.each([
   ["Do not double your next dose", ["Do not double your next dose"]],
   ["Take 1 tablet daily. Do not double your next dose", ["Do not double your next dose"]],
-  ["Take 1 tablet daily; do not double your next dose", ["do not double your next dose"]],
+  ["Take 1 tablet daily; do not double your next dose", ["Do not double your next dose"]],
   ["Dissolve 1 tablet in water, do not mix with milk", ["Do not mix with milk"]],
   ["Take 1 tablet after meals. Do not crush the tablet", ["Do not crush the tablet"]],
   ["Take 1 tablet daily with water, do not chew.", ["Take with water", "Do not chew"]],

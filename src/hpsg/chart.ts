@@ -66,8 +66,10 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
+  const candidateOpenEvent = candidate.synsem.valence.instructionSiteEllipsis ||
+    candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
+  const bestOpenEvent = best.synsem.valence.instructionSiteEllipsis ||
+    best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
   if (candidateOpenDose !== bestOpenDose) return !candidateOpenDose;

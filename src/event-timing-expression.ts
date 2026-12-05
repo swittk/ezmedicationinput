@@ -211,7 +211,8 @@ export function isExplicitPrnClauseLead(
 /** Registered independent clauses end an accompaniment nominal. Reuse this
  * boundary in the nominal reader and the free-advice body owner. */
 export function isAccompanimentClauseBoundary(
-  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
+  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>,
+  selectedActionHead?: boolean
 ): boolean {
   const token = tokens[index];
   if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
@@ -220,8 +221,11 @@ export function isAccompanimentClauseBoundary(
       MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) || isAdviceConditionCue(word) ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
-      resolveMedicationInstructionAction(word) ||
       ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return true;
+  // Native chart callers supply the contextual lexical head decision. A word
+  // such as warm inside a partitive material nominal is not an imperative.
+  if (selectedActionHead !== undefined) return selectedActionHead;
+  if (resolveMedicationInstructionAction(word)) return true;
   // Complete registered multiword actions are lexical boundaries.
   // Bound the vocabulary lookup; never parse the trailing clause.
   const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));
