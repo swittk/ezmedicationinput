@@ -34,7 +34,7 @@ import { resolveMedicationInstructionActionForMethod } from "../instruction-acti
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
-import { resolveWholePrnSymptom } from "../prn";
+import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
@@ -552,8 +552,9 @@ function symptomTextCoding(text: string | undefined) {
 
 /** A broad finding code does not account for an independently authored qualifier. */
 export function prnUsesStockWording(row: CanonicalConcept, registered = symptomTextCoding(row.text)): boolean {
-  return Boolean(row.coding?.some(coding => coding.code && (!row.text?.trim() || registered?.code === coding.code &&
-    codingSystemWithSnomedDefault(registered) === codingSystemWithSnomedDefault(coding))));
+  return Boolean(row.coding?.some(coding => coding.code && (!row.text?.trim() ||
+    registered?.code === coding.code && codingSystemWithSnomedDefault(registered) === codingSystemWithSnomedDefault(coding) ||
+    resolveCompletePrnWording({ text: row.text, coding }))));
 }
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,

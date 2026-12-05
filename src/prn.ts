@@ -277,3 +277,22 @@ export function resolveLocatedPrnWording(
   }
   return undefined;
 }
+
+/** Complete registered symptom and anatomy, without an independent qualifier. */
+export function resolveCompletePrnWording(
+  reason: CanonicalPrnReasonExpr
+): { symptom: SymptomDefinition; site?: ResolvedBodySitePhrase } | undefined {
+  const registered = resolveWholePrnSymptom(reason.text);
+  const coding = reason.coding;
+  if (registered && (!coding?.code || registered.coding?.code === coding.code &&
+      codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)))
+    return { symptom: registered };
+  const located = resolveLocatedPrnWording(reason, reason.text);
+  if (!located?.symptom || !located.coversSpatialRelation || located.spatialRelation || reason.spatialRelation)
+    return undefined;
+  const finding = codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  // Broader/finer anatomy cannot silently make separately authored sides equal.
+  if (!finding || located.site.coding?.code !== finding.siteCode) return undefined;
+  return { symptom: located.symptom, site: located.site };
+}
