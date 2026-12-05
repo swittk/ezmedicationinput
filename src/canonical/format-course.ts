@@ -615,14 +615,15 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
           }
         }
       }
-      if (!choice) continue;
-      let group = groups.get(choice.groupId);
-      if (!group) groups.set(choice.groupId, group = {
-        branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
-      });
-      else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
-      group.branches.add(choice.branchId);
-      group.stages.add(index);
+      for (let selected = choice; selected; selected = selected.nested) {
+        let group = groups.get(selected.groupId);
+        if (!group) groups.set(selected.groupId, group = {
+          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
+        });
+        else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+        group.branches.add(selected.branchId);
+        group.stages.add(index);
+      }
     }
   }
   return groups;
