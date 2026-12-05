@@ -2500,7 +2500,7 @@ describe("selected optional action meaning", () => {
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
     { name: "authored qualifier", text: "at the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
-      en: "at the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
+      en: "At the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
     { name: "supplied governed head label", text: "At the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, translation: "At the usual time",
       en: "At the usual time on non-dialysis days", th: "At the usual time on non-dialysis days" }

@@ -2312,11 +2312,16 @@ function formatLongThai(
     string
   >();
   let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
+  let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+      if (temporal?.placement === "independent") {
+        (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
+        continue;
+      }
       if (temporal && hasCanonicalAdministration) {
-        (temporalQualifiers ??= new Map()).set(instruction, temporal);
+        (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
         continue;
       }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
@@ -2522,7 +2527,11 @@ function formatLongThai(
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction
-  }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
     [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;

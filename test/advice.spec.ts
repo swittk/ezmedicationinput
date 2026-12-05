@@ -30,6 +30,7 @@ import {
 import type { CanonicalCourse } from "../src/canonical/course";
 import { administrationHasAmountFacts } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { conditionToR6 } from "../src/dosage-course";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -3417,4 +3418,152 @@ describe("review16 full prospective boundaries", () => {
     expect.soft(parsed.meta.canonical.course!.instruction).toBe(source);
     expect.soft(parsed).toEqual(saved);
   });
+});
+
+
+describe("FULL f2 complete adjunct ownership", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const sourceViews = (source: string, options?: ParseOptions) => {
+    const parsed = parsePublicSig(source, options);
+    return [parsed.meta.canonical.course!, persist(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      persist(parsed.fhirNext)];
+  };
+
+  it("retains shared closing persistence beside an exact configured finding", () => {
+    const source = "Call your doctor if rash or itching persists";
+    const coding = { system: "urn:clinic:findings", code: "persistent-itching" };
+    const options: ParseOptions = { symptomMap: { "itching persists": {
+      text: "itching persists", coding, i18n: { en: "itching persists", th: "ยังคัน" }
+    } } };
+    for (const input of sourceViews(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const condition = course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition;
+      expect(condition).toMatchObject({ operator: "any", operands: [
+        { text: "rash", aspect: "persists", coding: { code: "271807003" } },
+        { text: "itching persists", coding }
+      ] });
+      if (!condition || !("operator" in condition)) throw new Error("Expected the selected disjunction");
+      expect(condition.operands[1]).not.toHaveProperty("aspect");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ยังมีผื่น"); expect(th).toContain("ยังคัน");
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps an independent conditional Time instruction outside the standing schedule", () => {
+    const text = "If you miss a dose, resume at the usual time the next day.";
+    const rows: import("../src/types").FhirDosage[] = [{
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      additionalInstruction: [{ text, coding: [{
+        system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "usual-regimen-time"
+      }] }]
+    }];
+    const original = JSON.stringify(rows), native = importCanonicalCourse(rows), projected = projectCanonicalCourse(native);
+    for (const input of [native, persist(projected.fhir), persist(projected.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tablet" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use 1 tablet once daily. " + text);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง. " + text);
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction)
+        .toContainEqual(expect.objectContaining({ text }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(rows)).toBe(original);
+  });
+
+  it("keeps a preparation vehicle after a complete Time complement", () => {
+    const source = "Sprinkle the granules with breakfast, in applesauce";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ predicate: { lemma: "sprinkle" }, args: expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With }),
+        expect.objectContaining({ role: AdviceArgumentRole.Material, text: "applesauce", relation: AdviceRelation.In })
+      ]) });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("applesauce");
+        if (locale === "en") { expect(text).toContain("with breakfast"); expect(text).toContain("in applesauce"); }
+      }
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains authored directions beyond the canonical withholding decision", () => {
+    const source = "Take 1 tablet daily. If you feel dizzy, skip this dose and sit down.";
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "you feel dizzy" } });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text).toContain("sit down"); expect(text).toContain("you feel dizzy");
+      }
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains a supplied withholding-row translation beyond the matched guard", () => {
+    const source = "Take 1 tablet daily. If dizzy, skip this dose.";
+    const selected = parsePublicSig(source).meta.canonical.course!.stages[0].administrations[0];
+    const graph = selected.syntax!.instructionGraph!;
+    const text = "If dizzy, skip this dose";
+    const translated = "ถ้าเวียนศีรษะให้งดยามื้อนี้และนั่งลง";
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: translated }
+    ] };
+    const current: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{
+      text: source,
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [conditionToR6(selected.predicate!)],
+      extension: [buildInstructionGraphExtension(graph)!],
+      additionalInstruction: [{ text, _text: { extension: [translation] } }]
+    }] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), initial = projectCanonicalCourse(native);
+    for (const input of [native, persist(initial.fhir), persist(initial.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages[0].administrations[0].predicate).toEqual(selected.predicate);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split(translated)).toHaveLength(2);
+      expect(projected.fhir[0].additionalInstruction).toContainEqual(expect.objectContaining({
+        text, _text: { extension: [translation] }
+      }));
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(saved);
+  });
+
+  it("keeps a complete configured vehicle ahead of its contained relation", () => {
+    const source = "Sprinkle the granules with breakfast, in applesauce with thickener";
+    const text = "applesauce with thickener", th = "แอปเปิลบดผสมสารเพิ่มความข้น";
+    const coding = { system: "urn:clinic:vehicle", code: "apple-thickener" };
+    const options: ParseOptions = { instructionConceptMap: { [text]: {
+      code: "apple-thickener", role: AdviceArgumentRole.Material, display: text,
+      coding, i18n: { en: text, th }
+    } } };
+    const originalOptions = JSON.stringify(options);
+    for (const input of sourceViews(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Material))
+        .toMatchObject([{ text, coding, relation: AdviceRelation.In, i18n: { en: text, th } }]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "CM", relation: AdviceRelation.With
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(text);
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(originalOptions);
+  });
+
 });

@@ -3574,6 +3574,7 @@ function realizeInstructionGraphInternal(
   const coveredActions = preview ? new Set<number>() : undefined;
   const representedActions = preview ? new Set<number>() : undefined;
   const renderedRows = preview ? new Set<number>() : undefined;
+  let independentWithholdingRows: Set<number> | undefined;
   let rowByAction: Map<number, InstructionAdviceBinding[]> | undefined;
   let coveredConditions: Set<CanonicalInstructionRelation> | undefined;
   for (const binding of preview?.bindings ?? []) {
@@ -3657,6 +3658,13 @@ function realizeInstructionGraphInternal(
     const withholding = options?.omitCanonicalAdministration?.clinicalAdjuncts
       ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
     if (withholding) {
+      // The guard represents the selected withholding decision, not extra
+      // clinician wording supplied on an independently authored row.
+      for (const binding of rowByAction?.get(actionIndex) ?? []) {
+        if (!binding.stockWording && (!binding.completeRow ||
+            localizedValue(binding.instruction.i18n, locale)))
+          (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
+      }
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
       representedActions?.add(actionIndex);
@@ -4021,6 +4029,7 @@ function realizeInstructionGraphInternal(
           (graph.relations ?? []).every(relation => relation.fromActionIndex !== undefined ||
             binding.actionIndices.indexOf(relation.toActionIndex) < 0 || coveredConditions!.has(relation))) continue;
       if (binding.alreadyRendered || renderedRows!.has(binding.rowIndex) ||
+          !independentWithholdingRows?.has(binding.rowIndex) &&
           !binding.stockComposite && (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
             coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0) &&
           binding.actionIndices.every(index => coveredActions!.has(index))) continue;

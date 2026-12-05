@@ -24,7 +24,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
@@ -515,7 +515,7 @@ function withholdingDoseTarget(
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
-  const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean }> = [];
+  const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean; selectedNominal: boolean }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
@@ -536,13 +536,15 @@ function withholdingDoseTarget(
         argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time });
+    if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
+      selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n) });
   }
   // Wider, earlier nominals own their complete event phrase before overlapping
   // Time arguments can contribute a less-specific token from the same source.
   nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
   const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
+  let targetLexicon: MedicationConditionLexicalFeatures | undefined;
   for (const span of nominalSpans) {
     let selector: typeof target | undefined;
     const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
@@ -589,10 +591,12 @@ function withholdingDoseTarget(
         while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
         // The registered anatomy inside this medication-dose noun phrase
         // qualifies its target just as the event/clock modifiers below do.
-        const site = withholdingSiteAt(context, frame, context.tokens, index, end)?.site;
-        if (site) {
+        const selectedSite = withholdingSiteAt(context, frame, context.tokens, index, end);
+        if (selectedSite) {
           if (!selector) selectors.push(selector = {});
-          selector.site = site;
+          selector.site = selectedSite.site;
+          for (let cursor = index; cursor < selectedSite.end; cursor++) qualifierTokens.add(cursor);
+          continue;
         }
       }
       const following = context.tokens[index + 1];
@@ -619,7 +623,22 @@ function withholdingDoseTarget(
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
       const event = resolveEventTimingExpression(words, index, eventEnd);
-      if (!event) continue;
+      if (!event) {
+        // Keep every recognized target fact, but do not let a partial match
+        // cover unrelated authored directions inside the same opaque nominal.
+        if (!target.hasUnconsumedSource && !span.selectedNominal && !meridiemRange && !quantifier &&
+            !DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !DOSE_TARGET_SLOT_HEADS.has(word) &&
+            !MEDICATION_OBJECT_MODIFIERS.has(word) && !INSTRUCTION_NOMINAL_ARTICLES.has(word) &&
+            !relationHasGrammarFeature(resolveActionRelationSurface(word), "timeComplement")) {
+          const concept = resolveMedicationInstructionConcept(word, context.options);
+          if (concept?.code !== "medication-dose" && concept?.code !== "product") {
+            targetLexicon ??= medicationConditionLexicalFeatures(context.options?.locale ??
+              inferMedicationLocale(context.state.input));
+            if (!targetLexicon.medicationTargetReferences?.has(word)) target.hasUnconsumedSource = true;
+          }
+        }
+        continue;
+      }
       if (!selector) selectors.push(selector = {});
       for (let offset = 0; offset < event.length; offset++) qualifierTokens.add(index + offset);
       // The lexical governor may sit just outside the Time nominal's span.
@@ -701,6 +720,7 @@ function withholdingDoseTarget(
     for (const selector of selectors) {
       selector.site ??= target.site;
       selector.dose ??= target.dose;
+      if (target.hasUnconsumedSource) selector.hasUnconsumedSource = true;
     }
     // Shared anatomy has been donated to missing members. It must not also
     // prefilter independently named sites carried by the member selectors.

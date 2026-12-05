@@ -2303,8 +2303,40 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
       ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
-    if (times) for (const time of times) pushArgument(args, time);
-    else if (relation === AdviceRelation.Until) {
+    if (times) {
+      for (const time of times) pushArgument(args, time);
+      // A complete Time daughter ends at its own relation boundary. A later
+      // vehicle still fills this preparation's Material valence.
+      let materialIndex = targetEnd;
+      while (materialIndex < segmentEnd) {
+        const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
+        if (!relationHasSemanticClass(materialRelation, "locative") &&
+            !relationHasGrammarFeature(materialRelation, "accompanimentComplement")) break;
+        const next = relationIndex(parts, materialIndex + 1, segmentEnd, options);
+        // Only an apparent internal relation needs this whole-nominal probe.
+        // The complete selected provider retains priority over decomposition.
+        const selected = next >= 0
+          ? argumentFromParts(parts, materialIndex + 1, segmentEnd, input, AdviceArgumentRole.Material, options)
+          : undefined;
+        const complete = selected?.conceptId ? selected : undefined;
+        const materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
+        const materialTimes = !complete && relationHasGrammarFeature(materialRelation, "timeComplement")
+          ? timeArgumentsFromParts(parts, materialIndex + 1, materialEnd, input, offset,
+              materialRelation, materialEnd, options, false, true) : undefined;
+        if (materialTimes) for (const time of materialTimes) pushArgument(args, time);
+        else {
+          const material = complete ?? argumentFromParts(parts, materialIndex + 1, materialEnd,
+            input, AdviceArgumentRole.Material, options);
+          if (!material) break;
+          const bounds = semanticArgumentBounds(parts, materialIndex + 1, materialEnd);
+          pushArgument(args, { ...material, relation: materialRelation,
+            span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+        }
+        materialIndex = materialEnd;
+      }
+      if (materialIndex > targetEnd)
+        return { args, tailRelationIndex: materialIndex < segmentEnd ? materialIndex : -1 };
+    } else if (relation === AdviceRelation.Until) {
       const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {

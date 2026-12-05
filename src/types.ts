@@ -2349,6 +2349,9 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** Parse-only source coverage: recognized target facts do not cover an
+     * additional authored nominal remainder. Never serialized as wire state. */
+    hasUnconsumedSource?: true;
     /** A selective condition has no authored share of a common metric total. */
     allocationUnresolved?: true;
     /** A recognized guard retained on an unresolved nominal reference, never

@@ -1146,14 +1146,19 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     }
   }
   if (!leaf) return undefined;
-  const aspect = completeFinding ? undefined : persistence.persists ? "persists" : worsening ? "worsens" : undefined;
+  const selectedAspect = persistence.persists ? "persists" : worsening ? "worsens" : undefined;
+  const aspect = completeFinding ? undefined : selectedAspect;
   if (selection) {
     selection.bareNominal = !persistence.persists && !worsening &&
       (completeFinding ? normalizeMedicationConditionStateText(body, lexicon, true) : surface) === body;
     // The locale provider already selected the nominal and aspect. A leading
     // qualifier (for example Thai ยัง) cannot govern earlier conjuncts.
-    if (aspect && authoredSurface === surface && body.length > authoredSurface.length && body.startsWith(authoredSurface))
-      selection.closingAspect = aspect;
+    const selectedNominal = worsening || persistence.body;
+    if (selectedAspect && body.length > selectedNominal.length && body.startsWith(selectedNominal) &&
+        (completeFinding
+          ? normalizeMedicationConditionStateText(selectedNominal, lexicon, true) === selectedNominal
+          : authoredSurface === surface))
+      selection.closingAspect = selectedAspect;
   }
   return aspect ? withInstructionConditionAspect(leaf, aspect) : leaf;
 }

@@ -161,7 +161,7 @@ function isRegisteredTemporalInstructionText(
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
   instruction: CanonicalAdditionalInstructionExpr, locale: string
-): string | undefined {
+): { text: string; placement: "inline" | "independent" } | undefined {
   const coding = instruction.coding;
   if (!coding?.code || !coding.system) return undefined;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
@@ -172,13 +172,17 @@ export function localizedTemporalInstruction(
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
     // An already governed head is complete wording only when the source has
     // no further qualification; keep its governor without realizing it twice.
-    return instruction.text && isRegisteredTemporalInstructionText(selectedWording, concept) &&
-      !isRegisteredTemporalInstructionText(instruction.text, concept) ? instruction.text : selectedWording;
+    const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept);
+    if (instruction.text && selectedHead && !isRegisteredTemporalInstructionText(instruction.text, concept))
+      return { text: instruction.text, placement: "independent" };
+    return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
   }
-  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept)) return instruction.text;
+  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept))
+    return { text: instruction.text, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  return time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
+  const text = time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
+  return text ? { text, placement: "inline" } : undefined;
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();

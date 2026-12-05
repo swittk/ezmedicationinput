@@ -1247,10 +1247,15 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+    if (temporal?.placement === "independent") {
+      (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
+      continue;
+    }
     if (temporal && hasCanonicalAdministration) {
-      (temporalQualifiers ??= new Map()).set(instruction, temporal);
+      (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
       continue;
     }
     if (explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
@@ -1429,7 +1434,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     roundtripSafe: roundTrip,
     omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
     primaryConditions
-  }, instruction => formatAdditionalInstruction(instruction, baseVerb, adviceLocale),
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
     [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
