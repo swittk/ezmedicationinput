@@ -127,6 +127,27 @@ function inheritEllipticEventAnchor(
   return [];
 }
 
+/** Lower the selected event options without transferring their offsets to
+ * independently authored clocks or events. The source alternatives stay immutable. */
+export function eventAlternativeScheduleProjections(
+  schedule: CanonicalScheduleExpr
+): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
+  const alternatives = schedule.eventAlternatives;
+  if (!alternatives?.length) return undefined;
+  const base = { ...schedule, eventAlternatives: undefined };
+  const projections: Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> = [];
+  if (base.when?.length || base.timeOfDay?.length) projections.push({ schedule: base });
+  for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
+    projections.push({
+      schedule: { ...base, when: undefined, timeOfDay: undefined,
+        offset: undefined, offsetMin: undefined, offsetMax: undefined,
+        ...alternatives[alternativeIndex] },
+      alternativeIndex
+    });
+  }
+  return projections;
+}
+
 export interface CoordinatedClauseState {
   state: ParserState;
   start: number;
@@ -1492,6 +1513,7 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.methodVerb = state.methodVerb;
   selected.productFormKey = state.productFormKey;
   selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
+  selected.eventAlternativeProjection = state.eventAlternativeProjection;
   selected.warnings = [...state.warnings];
   return selected;
 }
