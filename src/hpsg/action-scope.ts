@@ -1,6 +1,6 @@
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import type { HpsgConditionFeature, HpsgActivityDaughter, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
+import type { HpsgConditionFeature, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment } from "./action-binding";
@@ -129,14 +129,14 @@ export function referencedAdministrationDaughter(
   for (const source of [left, right]) {
     for (const reference of source.valence.instructionReferences ?? [])
       references.push({ source: reference.sourceRange, owner: reference.frame });
-    for (const activity of source.valence.temporal?.activities ?? [])
-      if (activity.value.relation === "after" && activity.value.activity.coding?.code === "18629005" &&
-          activity.value.activity.coding.system === "http://snomed.info/sct") references.push({ source: activity.sourceRange });
-    for (const event of source.cont.eventSelections ?? []) for (const daughter of event.daughters) {
-      const nominal = daughter.nominal.argument;
-      if (daughter.relation === "after" && nominal?.conceptId === "medication-administration" && nominal.span)
-        references.push({ source: nominal.span });
-    }
+    for (const event of source.cont.eventSelections ?? [])
+      for (const argument of event.arguments ?? event.timing?.arguments ?? []) {
+        const coding = argument.coding;
+        if (argument.role === AdviceArgumentRole.Activity && argument.relation === "after" && argument.span &&
+            (argument.conceptId === "medication-administration" ||
+              coding?.system === "http://snomed.info/sct" && coding.code === "18629005"))
+          references.push({ source: argument.span, owner: event.owner });
+      }
   }
   for (const reference of references) {
     const source = reference.source;
@@ -414,7 +414,12 @@ export function selectEventDaughters(
     const selectedCondition = condition ?? event.condition;
     const conditional = scope.owner && selectedCondition?.frames.some(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(scope.owner!));
-    const representation = conditional || scope.attachmentClass === "procedure" ? "instruction" : "schedule";
+    const binding = dose?.actionBinding;
+    const preparedActivity = scope.owner && binding?.preparation && binding.administration &&
+      selectedActionOrigin(scope.owner) === selectedActionOrigin(binding.administration) &&
+      event.daughters.some(daughter => daughter.quantity && daughter.nominal.temporalActivity);
+    const representation = conditional || preparedActivity || scope.attachmentClass === "procedure"
+      ? "instruction" : "schedule";
     const owner = scope.owner;
     if (event.representation === representation && (!conditional || event.condition === selectedCondition) &&
         (!owner && !event.owner || owner && event.owner &&
@@ -499,32 +504,6 @@ export function selectedSiteAcceptsDose(
   const source = route?.sourceRange, nominal = site.range;
   const explicitRoute = source && nominal && (source.end <= nominal.start || nominal.end <= source.start);
   return Boolean(route && OCULAR_ROUTE_CODES.has(route.code) && explicitRoute);
-}
-
-export function selectActivityDaughters(
-  activities: HpsgActivityDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
-): HpsgActivityDaughter[] | undefined {
-  return activities?.map(activity => {
-    const scope = selectedActionScope(activity.sourceRange, actions, dose, method, activity.owner, AdviceArgumentRole.Activity);
-    return activity.owner === scope.owner && activity.selectedScope === scope.attachmentClass
-      ? activity : { ...activity, owner: scope.owner, selectedScope: scope.attachmentClass };
-  });
-}
-
-export function scopeActivitySchedule(
-  schedule: HpsgScheduleFeature | undefined, activities: readonly HpsgActivityDaughter[] | undefined
-): HpsgScheduleFeature | undefined {
-  if (!schedule?.activityTiming?.length || !activities?.length) return schedule;
-  const values = schedule.activityTiming.filter(value =>
-    !activities.some(activity => activity.value === value) ||
-    activities.some(activity => activity.value === value && activity.selectedScope !== "procedure"));
-  if (values.length === schedule.activityTiming.length) return schedule;
-  const other = Object.keys(schedule).some(key =>
-    ["activityTiming", "sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
-    schedule[key as keyof HpsgScheduleFeature] !== undefined);
-  return !values.length && !other ? undefined
-    : { ...schedule, activityTiming: values.length ? values : undefined };
 }
 
 type EventAnchor = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number];

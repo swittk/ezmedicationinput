@@ -810,7 +810,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         if (boundary.start < windowEnd) windowEnd = boundary.start;
         continue;
       }
-      if (!strongBoundary(boundary)) continue;
+      // A sequence marker can join a preparation to its consuming head.
+      // The containing clause selects that dependency before its event list
+      // can be assigned an owner; punctuation still bounds this one probe.
+      if (!strongBoundary(boundary) || boundary.kind === 'sequence') continue;
       if (boundary.end <= site.start && boundary.end > windowStart) windowStart = boundary.end;
       if (boundary.start >= site.end && boundary.start < windowEnd) windowEnd = boundary.start;
     }
@@ -830,7 +833,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     // postfix measure or Immediate nominal. Lexical candidates only admit
     // the bounded probe; its complete selected event extent decides ownership.
     const followingIndex = tokens.findIndex(token => token.sourceStart >= end);
-    if (followingIndex >= 0 && tokens[followingIndex].sourceStart < windowEnd &&
+    const selectedLocalFollowing = followingIndex >= 0 && anchors?.some(anchor =>
+      anchor.selectedScope === "procedure" &&
+      summary.start + anchor.sourceRange.start === tokens[followingIndex].sourceStart);
+    if (!selectedLocalFollowing && followingIndex >= 0 && tokens[followingIndex].sourceStart < windowEnd &&
         (eventOffsetQuantityAt({ tokens, options }, followingIndex) ||
           getEventTimingMeaning(tokens[followingIndex]) === EventTiming.Immediate)) {
       const right = evidence.probe(tokens[site.rightIndex].sourceStart, windowEnd);

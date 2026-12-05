@@ -1,7 +1,8 @@
+import { actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectActivityDaughters, scopeActivitySchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, preparedUseSchedule, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -27,13 +28,14 @@ import {
   HpsgInstructionFeature,
   HpsgConditionFeature,
   HpsgClosedInstructionCondition,
+  HpsgInstructionWithholdingDaughter,
   HpsgClinicalAdjunctFeature,
   HpsgScopedAdministrationFeature,
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { selectHpsgConstruction } from "./constructions";
-import { AdviceArgumentRole, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
+import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 
 export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
@@ -505,7 +507,6 @@ function mergeTemporalValence(
   return {
     constraints: appendUniqueStructured(left.constraints, right.constraints),
     clocks: appendUniqueStructured(left.clocks, right.clocks),
-    activities: appendUniqueStructured(left.activities, right.activities),
     eventAnchors: appendUniqueStructured(left.eventAnchors, right.eventAnchors),
     dayOnset: left.dayOnset ?? right.dayOnset,
     durations: appendUniqueStructured(left.durations, right.durations),
@@ -1230,15 +1231,39 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
       localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.administration", kind: "condition", ranges: [range] }]
     };
-    const clinicalAdjunct = mergeClinicalAdjunct(target.cont.clinicalAdjunct, adjunct);
+    let clinicalAdjunct = mergeClinicalAdjunct(target.cont.clinicalAdjunct, adjunct);
     if (!clinicalAdjunct) return undefined;
-    return { ...target, valence: { ...target.valence, instructionCondition: undefined,
-      instructionConditionAntecedents: conditionAntecedents },
-      cont: { ...target.cont, clinicalAdjunct, scopeClosed: true } };
+    const outside = predicateDaughter.alternative ? conditionSign.synsem : undefined;
+    const prior = outside?.cont.clinicalAdjunct;
+    // The completed antecedent can withhold an earlier authored dose while
+    // this alternative supplies its own administration. The existing target
+    // operation carries that eligibility separately from the fallback's guard.
+    if (prior?.withholding?.frames.length && prior.conditionTarget && prior.condition) {
+      clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, { ...prior,
+        condition: undefined, calendarDayCondition: undefined,
+        conditionTarget: { ...prior.conditionTarget, condition: prior.condition } });
+      if (!clinicalAdjunct) return undefined;
+      clinicalAdjunct = { ...clinicalAdjunct, withholding: prior.withholding };
+    }
+    const instructionActions = mergeInstructionActions(outside?.valence.instructionActions,
+      target.valence.instructionActions);
+    if (instructionActions === null) return undefined;
+    return { ...target, valence: { ...outside?.valence, ...target.valence,
+      instructionCondition: undefined, instructionActions,
+      instructionConditionAntecedents: conditionAntecedents,
+      instructions: mergeInstructions(outside?.valence.instructions, target.valence.instructions),
+      patientInstruction: mergePatientInstruction(outside?.valence.patientInstruction, target.valence.patientInstruction) },
+      cont: { ...outside?.cont, ...target.cont, clinicalAdjunct,
+        scopedAdministrations: mergeScopeLists(outside?.cont.scopedAdministrations,
+          target.cont.scopedAdministrations, sameScopedAdministration),
+        eventSelections: outside?.cont.eventSelections?.length
+          ? [...outside.cont.eventSelections, ...target.cont.eventSelections ?? []] : target.cont.eventSelections,
+        scopeClosed: true } };
   }
   if (predicateDaughter?.clinicalCondition && target.valence.instructionWithholding?.length) {
-    const selected = target.valence.instructionWithholding.filter(member => condition!.frames.some(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(member.frame)));
+    const selected = target.valence.instructionWithholding
+      .map(member => selectWithholdingTarget(member, condition!.frames))
+      .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
     if (selected.length) {
       condition = { ...condition, frames: condition.frames.map(frame => selected.find(member =>
         selectedActionOrigin(member.frame) === selectedActionOrigin(frame))?.frame ?? frame) };
@@ -1246,7 +1271,8 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
         condition!.frames.find(frame => selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action) } };
       const antecedent = predicateDaughter.clinicalCondition;
       const value = antecedent.kind === "not" ? antecedent.condition : { kind: "not" as const, condition: antecedent };
-      const range = { start: condition.sourceStart, end: condition.sourceEnd };
+      const range = { start: Math.min(condition.sourceStart, condition.targetStart),
+        end: Math.max(condition.sourceEnd, condition.targetEnd) };
       const adjunct: HpsgClinicalAdjunctFeature = {
         condition: value, withholding: { antecedent, frames: selected.map(member => member.frame) },
         conditionTarget: selected.length === 1 ? selected[0].target : { members: selected.map(member => member.target) },
@@ -1356,11 +1382,98 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   };
 }
 
+/** A pending lexical target becomes withholding only under the actual negative
+ * selected action and after its complete nominal daughter has composed. */
+function selectWithholdingTarget(
+  member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined
+): HpsgInstructionWithholdingDaughter | undefined {
+  const selected = actions?.find(action => selectedActionOrigin(action) === selectedActionOrigin(member.frame));
+  if (!selected) return undefined;
+  if (member.requiresNegation && (!member.targetComplete ||
+      selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
+  return member.requiresNegation ? { ...member, frame: selected } : member;
+}
+
+/** Completion uses the exact intrinsic target tokens and actual daughter tokens.
+ * It contributes no clinical operation or administration by itself. */
+function completeWithholdingTargets(sign: HpsgSign, other: HpsgSign): HpsgSign {
+  const members = sign.synsem.valence.instructionWithholding;
+  if (!members?.some(member => member.requiresNegation && !member.targetComplete)) return sign;
+  const tokens = sign.tokens.concat(other.tokens);
+  let changed = false;
+  const selected = members.map(member => {
+    if (member.targetComplete || !member.targetSource?.length || !member.targetSource.every(range =>
+        tokens.some(token => token.sourceStart === range.start && token.sourceEnd === range.end))) return member;
+    changed = true;
+    return { ...member, targetComplete: true as const };
+  });
+  return changed ? { ...sign, synsem: { ...sign.synsem,
+    valence: { ...sign.synsem.valence, instructionWithholding: selected } } } : sign;
+}
+
+function selectedWithholdingCalendar(
+  members: HpsgSynsem["valence"]["instructionWithholding"],
+  constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
+  actions: readonly AdviceFrame[] | undefined
+): { adjunct: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
+  let adjunct: HpsgClinicalAdjunctFeature | undefined;
+  const frames: AdviceFrame[] = [];
+  for (const candidate of members ?? []) {
+    const member = selectWithholdingTarget(candidate, actions);
+    if (!member) continue;
+    const selected = constraints?.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
+      constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === selectedActionOrigin(member.frame));
+    if (!selected?.length) continue;
+    const first = Math.min(...selected.map(value => value.sourceRange.start));
+    const last = Math.max(...selected.map(value => value.sourceRange.end));
+    // A list's first weekday cannot discharge its whole Time complement.
+    if (!member.frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+        first <= argument.span.start && argument.span.end <= last)) continue;
+    const days = Array.from(new Set(selected.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
+      (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
+    const ranges = selected.map(constraint => constraint.sourceRange);
+    const value: HpsgClinicalAdjunctFeature = {
+      conditionTarget: { ...member.target, excludedWeekdays: days }, localRanges: ranges,
+      evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
+    };
+    adjunct = mergeClinicalAdjunct(adjunct, value);
+    if (!adjunct) return undefined;
+    frames.push(member.frame);
+  }
+  return adjunct && { adjunct, frames };
+}
+
+function selectedWithholdingActivityDay(
+  target: HpsgSynsem, day: HpsgSynsem
+): HpsgSynsem | undefined {
+  const adjunct = day.cont.clinicalAdjunct;
+  const predicate = adjunct?.calendarDayCondition;
+  if (!predicate || !adjunct || adjunct.conditionTarget) return undefined;
+  const selected = target.valence.instructionWithholding
+    ?.map(member => selectWithholdingTarget(member, target.valence.instructionActions))
+    .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member))
+    .filter(member => member.frame.args.some(argument =>
+      argument.role === AdviceArgumentRole.Time && argument.span && adjunct.localRanges.some(range =>
+        argument.span!.start <= range.start && range.end <= argument.span!.end ||
+        range.start <= argument.span!.start && argument.span!.end <= range.end)));
+  if (!selected?.length) return undefined;
+  const inverse = predicate.kind === "not" ? predicate.condition : { kind: "not" as const, condition: predicate };
+  return { ...day, cont: { ...day.cont, clinicalAdjunct: { ...adjunct,
+    condition: inverse, calendarDayCondition: inverse,
+    withholding: { antecedent: predicate, frames: selected.map(member => member.frame) },
+    conditionTarget: selected.length === 1 ? selected[0].target : { members: selected.map(member => member.target) }
+  } } };
+}
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
+  const leftDay = selectedWithholdingActivityDay(right, left);
+  const rightDay = selectedWithholdingActivityDay(left, right);
+  left = leftDay ?? left;
+  right = rightDay ?? right;
   if (left.valence.opaqueInstruction && right.valence.opaqueInstruction &&
       left.valence.opaqueInstruction !== right.valence.opaqueInstruction) return undefined;
   if (!selectedPrnTargetCompatible(left.valence.prn, right) || !selectedPrnTargetCompatible(right.valence.prn, left))
@@ -1393,6 +1506,10 @@ export function unifySynsem(
         predicate: antecedent.predicate, clinicalCondition: inverse, clinicalGuard: true,
         ...(antecedent.calendarDayCondition ? { calendarDayCondition: inverse } : {}) };
       instructionConditionAntecedents = instructionConditionAntecedents?.filter(value => value !== antecedent);
+    } else if (opposite.valence.instructionActions?.length || opposite.head.dose || opposite.head.method) {
+      // Otherwise first selects its already completed antecedent. An action
+      // cannot be swallowed into that still-open marker and escape its target.
+      return undefined;
     }
   }
   const instructionWithholding = left.valence.instructionWithholding?.length && right.valence.instructionWithholding?.length
@@ -1457,12 +1574,11 @@ export function unifySynsem(
   // slots unify. Thus a later independent course bound retains its own slot.
   const constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
   const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
-  const activities = selectActivityDaughters(temporalContext?.activities, instructionActions, dose, method);
-  const eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
+  let eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
     instructionActions, dose, method);
   const leftDurationSchedule = bindDuration(left), rightDurationSchedule = bindDuration(right);
   const scopedSchedule = (schedule: HpsgScheduleFeature | undefined) =>
-    scopeScheduleConstraints(scopeDirectEventSchedule(scopeActivitySchedule(scopeClockSchedule(schedule, clocks), activities), eventAnchors), constraints);
+    scopeScheduleConstraints(scopeDirectEventSchedule(scopeClockSchedule(schedule, clocks), eventAnchors), constraints);
   let leftSchedule = scopedSchedule(leftDurationSchedule);
   let rightSchedule = scopedSchedule(rightDurationSchedule);
   if (leftDurationSchedule !== left.head.schedule && leftTemporal)
@@ -1474,8 +1590,12 @@ export function unifySynsem(
   // The actual consuming head owns local Immediate before incompatible
   // occurrence slots unify with the opposing selected trigger daughter.
   const preparedPrn = Boolean(left.valence.prn?.enabled || right.valence.prn?.enabled);
-  leftSchedule = preparedUseSchedule(dose, leftSchedule, preparedPrn, rightSchedule);
-  rightSchedule = preparedUseSchedule(dose, rightSchedule, preparedPrn, leftSchedule);
+  const preparedAnchors = selectPreparedUseTimeDaughters(dose, eventAnchors, preparedPrn, leftSchedule, rightSchedule);
+  if (preparedAnchors !== eventAnchors) {
+    eventAnchors = preparedAnchors;
+    leftSchedule = scopeDirectEventSchedule(leftSchedule, eventAnchors);
+    rightSchedule = scopeDirectEventSchedule(rightSchedule, eventAnchors);
+  }
   const eventRefinement = refinedAdministrationSchedule(leftSchedule, rightSchedule, leftTemporal, rightTemporal,
     instructionActions, dose, right.cont.eventSelections) ??
     refinedAdministrationSchedule(rightSchedule, leftSchedule, rightTemporal, leftTemporal,
@@ -1599,12 +1719,20 @@ export function unifySynsem(
   const regimenAdjustment = mergeOptionalScalar(left.cont.regimenAdjustment, right.cont.regimenAdjustment);
   const condition = mergeCondition(left.cont.condition, right.cont.condition);
   if (condition === undefined && left.cont.condition && right.cont.condition) return undefined;
-  const clinicalAdjunct = mergeClinicalAdjunct(
+  let clinicalAdjunct = mergeClinicalAdjunct(
     left.cont.clinicalAdjunct,
     right.cont.clinicalAdjunct
   );
   if (clinicalAdjunct === undefined &&
       left.cont.clinicalAdjunct && right.cont.clinicalAdjunct) return undefined;
+  const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions);
+  if (calendarWithholding) {
+    clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
+    if (!clinicalAdjunct) return undefined;
+  }
+  const selectedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
+  if (selectedWithholding?.length) instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>
+    selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
   const coordinationMarker = mergeCoordinationMarker(
     left.cont.coordinationMarker,
     right.cont.coordinationMarker
@@ -1642,11 +1770,13 @@ export function unifySynsem(
     valence: {
       site,
       prn,
-      temporal: constraints?.length || clocks?.length || activities?.length || eventAnchors?.length
+      temporal: constraints?.length || clocks?.length || eventAnchors?.length
         ? { ...mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
-          constraints, clocks, activities, eventAnchors }
+          constraints, clocks, eventAnchors }
         : mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
       instructionActions,
+      instructionDirectives: mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives),
+      instructionCoordinations: mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations),
       instructionAmounts,
       instructionReferences,
       instructionCondition,
@@ -2121,6 +2251,8 @@ export function combineSigns(
   context: HpsgUnificationContext,
   rule: string
 ): HpsgSign | undefined {
+  left = completeWithholdingTargets(left, right);
+  right = completeWithholdingTargets(right, left);
   for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
     const prn = prnSign.synsem.valence.prn;
     if (!prn?.conditional || !prn.sourceRange) continue;
@@ -2148,19 +2280,21 @@ export function combineSigns(
   const opaque = opaqueInstructionDaughters(left, right, context.sourceText);
   const refinement = opaque ? { ...opaque, refined: false, qualifiedDaypartTokens: undefined }
     : scheduleRefinementSynsems(left, right, context);
-  const preparation = preparationUseDaughters(left, right, refinement.left, refinement.right);
+  const directives = actionDirectiveDaughters(left, right, refinement.left, refinement.right,
+    selectedConstruction.construction.operation === "coordinate-actions");
+  const preparation = preparationUseDaughters(left, right, directives?.left ?? refinement.left, directives?.right ?? refinement.right);
   const treatment = bindTreatmentSiteDaughters(left, right,
-    preparation?.left ?? refinement.left, preparation?.right ?? refinement.right);
+    preparation?.left ?? directives?.left ?? refinement.left, preparation?.right ?? directives?.right ?? refinement.right);
   const eventHead = selectedConstruction.construction.operation === "unify" && selectedConstruction.construction.headSide
     ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide,
-      treatment?.left ?? preparation?.left ?? refinement.left,
-      treatment?.right ?? preparation?.right ?? refinement.right) : undefined;
+      treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
+      treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right) : undefined;
   const recurringProcedure = selectedConstruction.construction.operation === "unify"
     ? recurringProcedureDaughters(left, right,
-      eventHead?.left ?? treatment?.left ?? preparation?.left ?? refinement.left,
-      eventHead?.right ?? treatment?.right ?? preparation?.right ?? refinement.right) : undefined;
-  const selectedLeft = recurringProcedure?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? refinement.left;
-  const selectedRight = recurringProcedure?.right ?? eventHead?.right ?? treatment?.right ?? preparation?.right ?? refinement.right;
+      eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
+      eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right) : undefined;
+  const selectedLeft = recurringProcedure?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left;
+  const selectedRight = recurringProcedure?.right ?? eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right;
   let synsem = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
@@ -2191,7 +2325,7 @@ export function combineSigns(
       synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length ||
       // The mother concatenates actual temporal daughters. Their distinct
       // source/value list heads are not equality constraints on one daughter.
-      synsem.valence.temporal?.constraints?.length || synsem.valence.temporal?.clocks?.length || synsem.valence.temporal?.activities?.length ||
+      synsem.valence.temporal?.constraints?.length || synsem.valence.temporal?.clocks?.length ||
       synsem.valence.temporal?.eventAnchors?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length ||
       refinement.refined

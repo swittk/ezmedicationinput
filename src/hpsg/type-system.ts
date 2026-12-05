@@ -444,7 +444,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "temporal-valence-feature", parents: ["top"], features: {
     CONSTRAINTS: { valueType: "temporal-source-list" },
     CLOCKS: { valueType: "clock-daughter-list" },
-    ACTIVITIES: { valueType: "temporal-source-list" }, EVENTS: { valueType: "temporal-source-list" }
+    EVENTS: { valueType: "temporal-source-list" }
   } },
   { name: "temporal-source-list", parents: ["top"] },
   { name: "temporal-source-list-end", parents: ["temporal-source-list"] },
@@ -482,7 +482,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     OWNER: { valueType: "selected-action-feature" }, ADMINISTRATION: { valueType: "selected-action-feature" },
-    ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" }
+    ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" },
+    EXPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" },
+    COORDINATE: { valueType: "selected-action-feature" }, COORDINATION: { valueType: "string" }
   } },
   { name: "instruction-site-ellipsis-feature", parents: ["top"], features: {
     GOVERNOR: { valueType: "selected-action-feature", required: true },
@@ -545,6 +547,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
+    ACTION: { valueType: "selected-action-feature" },
     ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
   } },
   { name: "event-quantity-feature", parents: ["top"], features: {
@@ -604,7 +607,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     REST: { valueType: "instruction-withholding-list", required: true }
   } },
   { name: "instruction-withholding-daughter-feature", parents: ["top"], features: {
-    OWNER: { valueType: "selected-action-feature", required: true }, TARGET: { valueType: "json", required: true }
+    OWNER: { valueType: "selected-action-feature", required: true }, TARGET: { valueType: "json", required: true },
+    NEGATIVE_REQUIRED: { valueType: "boolean" }, TARGET_SOURCE: { valueType: "json" },
+    TARGET_COMPLETE: { valueType: "boolean" }
   } },
   { name: "condition-feature", parents: ["top"] },
   { name: "clinical-adjunct-feature", parents: ["top"] },

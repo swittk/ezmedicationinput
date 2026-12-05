@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseClauseSign } from "../src/parser";
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import {
   calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
 } from "../src/index";
@@ -16,6 +18,14 @@ describe("prepared use beside a measured Activity offset", () => {
     { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที 30 นาทีก่อนฟอกไต วันละ 2 ครั้ง", paired: false }
   ])("preserves the local offset without an extra administration: $source", ({ source, paired }) => {
     const parsed = parseSig(source), original = JSON.stringify(parsed), native = parsed.meta.canonical.course!;
+    const selected = parseClauseSign(source)!.synsem;
+    const event = selected.cont.eventSelections?.find(value =>
+      value.daughters.some(daughter => daughter.nominal.temporalActivity));
+    expect(event?.representation).toBe("instruction");
+    expect(event?.daughters[0].quantity).toMatchObject({ value: 30, unit: "min" });
+    expect(event?.daughters[0].nominal.temporalActivity?.coding?.code).toBe("108241001");
+    expect(selectedActionOrigin(event!.owner!)).toBe(
+      selectedActionOrigin(selected.head.dose!.actionBinding!.administration!));
     const normalized = (input: Parameters<typeof formatSig>[0], locale: "en" | "th") =>
       formatSig(input, "long", { locale, realizationMode: "normalized" });
     for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

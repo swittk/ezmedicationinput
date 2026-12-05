@@ -1,3 +1,4 @@
+import { intrinsicActionDirective } from "./action-binding";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
 import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
@@ -157,13 +158,6 @@ export interface HpsgClockDaughter {
 }
 
 /** A measured Activity keeps its exact lexical timing contribution through composition. */
-export interface HpsgActivityDaughter {
-  sourceRange: TextRange;
-  value: CanonicalActivityTimingExpr;
-  owner?: AdviceFrame;
-  selectedScope?: "administration" | "procedure";
-}
-
 /** A selected bound/calendar daughter retains its existing schedule value. */
 export interface HpsgScheduleConstraintDaughter {
   sourceRange: TextRange;
@@ -175,7 +169,6 @@ export interface HpsgScheduleConstraintDaughter {
 export interface HpsgTemporalValence {
   constraints?: HpsgScheduleConstraintDaughter[];
   clocks?: HpsgClockDaughter[];
-  activities?: HpsgActivityDaughter[];
   weeklySelectorFrequency?: true;
   independentFrequency?: true;
   /** Exact event values selected by lexical or phrase daughters, with their source owner. */
@@ -297,6 +290,21 @@ export interface HpsgInstructionRelation {
   implicit?: true;
 }
 
+export interface HpsgInstructionDirective {
+  frame: AdviceFrame;
+  head: TextRange;
+  explicit?: true;
+  requiredPolarity?: import("../types").AdvicePolarity;
+}
+
+/** Two actual head daughters selected by one overt coordination marker. */
+export interface HpsgInstructionCoordination {
+  left: AdviceFrame;
+  right: AdviceFrame;
+  coordination: "conjunction" | "disjunction";
+  sourceRange: TextRange;
+}
+
 export interface HpsgCoordinationMarkerFeature {
   coordination: Exclude<AdministrationTargetCoordinationKind, "mixed">;
   sourceRange?: TextRange;
@@ -373,6 +381,11 @@ export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
 export interface HpsgInstructionWithholdingDaughter {
   frame: AdviceFrame;
   target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
+  /** A positive lexical head supplies only a possible medication target. */
+  requiresNegation?: true;
+  /** Exact intrinsic target tokens must be selected at the governing mother. */
+  targetSource?: readonly TextRange[];
+  targetComplete?: true;
 }
 
 export interface HpsgConditionFeature {
@@ -660,6 +673,8 @@ export interface HpsgSynsem {
     opaqueInstruction?: { sourceRange: TextRange; instruction: HpsgInstructionFeature };
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
     instructionActions?: AdviceFrame[];
+    instructionDirectives?: readonly HpsgInstructionDirective[];
+    instructionCoordinations?: readonly HpsgInstructionCoordination[];
     /** Selected bound Amount daughters remain available until reference valence closes. */
     instructionAmounts?: readonly HpsgInstructionAmount[];
     instructionReferences?: readonly HpsgInstructionReference[];
@@ -838,6 +853,13 @@ export function lexicalSign(args: {
       if (!actions) args.synsem.valence.instructionActions = [frame];
       else if (actions.indexOf(frame) < 0) args.synsem.valence.instructionActions = [...actions, frame];
     }
+  }
+  for (const frame of args.synsem.valence.instructionActions ?? []) {
+    const directive = intrinsicActionDirective(frame);
+    if (!directive || args.tokens[0].sourceStart > directive.head.start ||
+        directive.head.end > args.tokens[args.tokens.length - 1].sourceEnd) continue;
+    if (!args.synsem.valence.instructionDirectives?.some(value => value === directive))
+      args.synsem.valence.instructionDirectives = [...(args.synsem.valence.instructionDirectives ?? []), directive];
   }
   // A head-only sign cannot activate a future Time. The complete selected
   // constituent must contain the reference nominal before its mother binds it.

@@ -1,4 +1,5 @@
 import { AdviceForce, AdviceRelation, type TextRange } from "../types";
+import { relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin } from "./action-binding";
 import type {
   HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
@@ -59,6 +60,13 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
   return true;
 }
 
+/** An intrinsic temporal linker is complete only after its actual event
+ * endpoints discharge it. Sequence punctuation can also delimit a phase. */
+export function hasOpenInstructionRelation(synsem: HpsgSynsem): boolean {
+  return Boolean(synsem.cont.instructionRelationMarkers?.some(marker =>
+    !marker.implicit && relationHasSemanticClass(marker.kind, "temporal")));
+}
+
 /** Merge only already selected constituents. No source lookup or lexical recognition. */
 export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSynsem):
   Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> {
@@ -80,7 +88,9 @@ export function composeInstructionRelations(
   left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
 ): HpsgSynsem {
   const inherited = mergeInstructionRelationContent(left.synsem, right.synsem);
-  if (!inherited.instructionRelationMarkers?.length && !inherited.instructionRelations?.length)
+  const nestedEvents = synsem.cont.eventSelections?.filter(event => event.owner &&
+    event.daughters.some(daughter => daughter.nominal.action));
+  if (!inherited.instructionRelationMarkers?.length && !inherited.instructionRelations?.length && !nestedEvents?.length)
     return synsem;
   const relations = inherited.instructionRelations?.slice() ?? [];
   const remaining: HpsgInstructionRelationMarker[] = [];
@@ -101,9 +111,32 @@ export function composeInstructionRelations(
     appendRelation(relations, { kind: marker.kind, from, to,
       sourceRange: marker.sourceRange, ...(marker.implicit ? { implicit: true } : {}) });
   }
+  for (const event of nestedEvents ?? []) for (const daughter of event.daughters) {
+    const action = daughter.nominal.action;
+    if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
+    const owner = synsem.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(event.owner!));
+    if (!owner) continue;
+    appendRelation(relations, { kind: daughter.relation as AdviceRelation,
+      from: { action: owner, sourceRange: selectedActionOrigin(owner).span },
+      to: { action, sourceRange: selectedActionOrigin(action).span },
+      sourceRange: { start: event.source.start, end: action.span.start } });
+  }
   const selected = relations.filter(relation => permitted(relation, synsem));
   return { ...synsem, cont: { ...synsem.cont,
     instructionRelations: selected.length ? selected : undefined,
     instructionRelationMarkers: remaining.length ? remaining : undefined
   } };
+}
+
+/** Lower only actions selected by the chart, including event daughters. */
+export function selectedInstructionActions(synsem: HpsgSynsem) {
+  const actions = [...(synsem.valence.instructionActions ?? [])];
+  for (const relation of synsem.cont.instructionRelations ?? [])
+    for (const endpoint of [relation.from, relation.to]) {
+      const action = endpoint.action;
+      if (action && !actions.some(selected => selectedActionOrigin(selected) === selectedActionOrigin(action)))
+        actions.push(action);
+    }
+  return actions.sort((left, right) => selectedActionOrigin(left).span.start - selectedActionOrigin(right).span.start);
 }

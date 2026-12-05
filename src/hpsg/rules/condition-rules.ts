@@ -2,7 +2,6 @@ import { argumentEventTiming } from "../../instruction-graph-ownership";
 import { preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -433,9 +432,7 @@ function selectMedicationWithholdingFrame(
       const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
       return calendar && !calendar.alternative && calendar.end === tokens.length;
     })) {
-      const head = context.tokens.findIndex(token => token.sourceStart === frame.span.start);
-      if (head > 0 && hasPrecedingMedicationAmount({ tokens: context.tokens, options: context.options, limit: head }, head))
-        return frame;
+      return frame;
     }
     return effect === "withhold" && (!prohibitedAdministration ||
       action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) ? frame : undefined;
@@ -563,6 +560,13 @@ function withholdingDoseTarget(
         argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context.state.input, frame, argument);
+    if (span && argument.role === AdviceArgumentRole.Time) {
+      const tokens = context.tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
+      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
+      // A complete lexical weekday complement is not a medication-target noun.
+      // Its actual schedule daughter must still select this head at composition.
+      if (calendar && !calendar.alternative && calendar.end === tokens.length) continue;
+    }
     if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
       selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n) });
   }
@@ -763,13 +767,26 @@ function withholdingDoseTarget(
 /** The registered head and its own complete nominal provide a target candidate.
  * The condition mother decides whether that selected candidate withholds a dose. */
 export function selectedWithholdingDaughter(
-  context: HpsgClauseContext, frame: AdviceFrame
+  context: HpsgClauseContext, frame: AdviceFrame, includePositiveAdministration = false
 ): HpsgInstructionWithholdingDaughter | undefined {
-  const selected = selectMedicationWithholdingFrame(context, frame);
+  const definition = frameActionDefinition(frame, context.options);
+  const pendingNegation = includePositiveAdministration && frame.polarity !== AdvicePolarity.Negate &&
+    (definition?.semanticClass === "administration" || definition?.semanticClass === "ingest") &&
+    Boolean(definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod);
+  // This hypothetical polarity is used only to recognize the head's own
+  // medication nominal. It never becomes an executable selected action.
+  const reading = pendingNegation ? preserveSelectedActionOrigin(frame,
+    { ...frame, polarity: AdvicePolarity.Negate }) : frame;
+  const selected = selectMedicationWithholdingFrame(context, reading);
   if (!selected) return undefined;
-  const candidate = preserveSelectedActionOrigin(selected, { ...selected, predicate: { ...selected.predicate } });
-  refineMedicationInstructionWithholdingSense(candidate, frameActionDefinition(selected, context.options));
-  return { frame: candidate, target: withholdingDoseTarget(context, selected) };
+  const candidate = preserveSelectedActionOrigin(frame, { ...selected,
+    polarity: frame.polarity, predicate: { ...selected.predicate } });
+  if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
+  return { frame: candidate, target: withholdingDoseTarget(context, selected),
+    ...(pendingNegation ? { requiresNegation: true as const,
+      targetSource: context.tokens.filter(token =>
+        frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end)
+        .map(token => ({ start: token.sourceStart, end: token.sourceEnd })) } : {}) };
 }
 
 /** Consume only the exact discontinuous ranges owned by the clinical sign. */
@@ -845,137 +862,6 @@ export function weekdayComplementReferenceLexicalRule(): HpsgLexicalRule<HpsgCla
  * @param context Shared source action frames and lexical tokens.
  * @param start Explicit calendar-exclusion marker token.
  */
-function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number) {
-  const lead = context.tokens[start];
-  if (!lead) return undefined;
-  const word = normalizeTokenLower(lead);
-  const action = resolveMedicationInstructionAction(word, context.options);
-  const relation = resolveActionRelationSurface(word);
-  const isExclusion = CALENDAR_EXCLUSION_TOKENS.has(word) || calendarExclusionPattern(medicationConditionLexicalFeatures(context.options?.locale).calendar).test(lead.original);
-  const negativeLead = NEGATIVE_ACTION_DIRECTIVE_LEADS.has(word);
-  if (!isExclusion && !action?.argumentParserConfig?.medicationConditionEffect &&
-      !action?.primaryAdministrationHead && relation !== AdviceRelation.On && !negativeLead &&
-      !weekdayNominalAt({ tokens: context.tokens, state: context.state, limit: context.limit }, start)) return undefined;
-  const weekdayAt = (index: number, limit = context.limit) => {
-    const on = context.tokens[index] && resolveActionRelationSurface(normalizeTokenLower(context.tokens[index])) === AdviceRelation.On;
-    const head = index + (on ? 1 : 0);
-    const nominal = weekdayNominalAt({ tokens: context.tokens, state: context.state, limit }, head);
-    return nominal && !nominal.alternative ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
-  };
-  for (const candidate of getProceduralFrames(context)) {
-    const frame = selectMedicationWithholdingFrame(context, candidate);
-    if (!frame) continue;
-    if (frame.span.start === lead.sourceStart) {
-      // The very same registered activity-day constituent can modify a
-      // withholding head. Its inverse belongs to administration, with the
-      // day-domain certificate retained; physical HOLD objects cannot enter
-      // this construction because their valence was rejected above.
-      for (const token of context.tokens) {
-        if (token.sourceStart < frame.span.start || token.sourceEnd > frame.span.end) continue;
-        const day = registeredActivityDayAt(context, token.index, true);
-        const predicate = day?.synsem.cont.clinicalAdjunct?.condition;
-        if (!day || !predicate) continue;
-        const condition: MedicationCondition = predicate.kind === "not"
-          ? predicate.condition : { kind: "not", condition: predicate };
-        const range = { start: frame.span.start, end: frame.span.end };
-        const members = overlappingAvailableTokens(context, range.start, range.end);
-        refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-        return clinicalAdjunctSign("hpsg.cx.medication-withholding-activity-day", context, members, {
-          condition, calendarDayCondition: condition, conditionTarget: withholdingDoseTarget(context, frame), localRanges: [range],
-          evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", kind: "condition", ranges: [range] }]
-        }, members, undefined, [{
-          text: frame.sourceText!, frames: [frame], attachment: "independent",
-          evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", lexicalCategory: "instruction",
-            spans: [{ ...range, text: frame.sourceText! }] }]
-        }]);
-      }
-    }
-    let rangeStart = frame.span.start, rangeEnd = frame.span.end;
-    let calendarSpan: { start: number; end: number } | undefined;
-    let hasSelectedCalendar = false;
-    let excluded: FhirDayOfWeek[] = [];
-    for (const argument of frame.args) {
-      if (argument.role !== AdviceArgumentRole.Time &&
-          !(frame.relation === AdviceRelation.On && argument.role === AdviceArgumentRole.Object)) continue;
-      const argumentSpan = actionArgumentSpan(context.state.input, frame, argument);
-      if (!argumentSpan) continue;
-      const members = context.tokens.filter(token =>
-        token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end);
-      if (!members.length) continue;
-      const days = weekdayAt(members[0].index, members[members.length - 1].index + 1);
-      if (!days || !days.tokens.every(token =>
-        token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end)) continue;
-      const calendarRelation = argument.relation ?? frame.relation;
-      if (relationHasSemanticClass(calendarRelation, "temporal")) {
-        // The selected calendar still proves the omitted medication target.
-        // Its directional boundary is local advice, not a recurring exclusion.
-        refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-        continue;
-      }
-      for (const day of days.dayOfWeek) {
-        if (excluded.indexOf(day) < 0) excluded.push(day);
-      }
-      const span = rangeFromTokens(days.tokens)!;
-      calendarSpan = calendarSpan
-        ? { start: Math.min(calendarSpan.start, span.start), end: Math.max(calendarSpan.end, span.end) }
-        : span;
-      hasSelectedCalendar = true;
-    }
-    if (isExclusion && frame.span.start >= lead.sourceEnd &&
-        !context.state.input.slice(lead.sourceEnd, frame.span.start).trim()) rangeStart = lead.sourceStart;
-    else if (relation === AdviceRelation.On && frame.span.start > lead.sourceStart) {
-      const days = weekdayAt(start);
-      const end = days?.tokens[days.tokens.length - 1]?.sourceEnd;
-      if (!days || end === undefined || end > frame.span.start ||
-          context.state.input.slice(end, frame.span.start).replace(/[,]/gu, '').trim()) continue;
-      excluded = days.dayOfWeek;
-      calendarSpan = rangeFromTokens(days.tokens);
-      // This lexical constituent starts at its ON head. The preceding
-      // sentence delimiter remains a separate connector daughter, not an
-      // overlapping token silently consumed by a later lexical rule.
-      rangeStart = lead.sourceStart;
-    } else if (frame.span.start !== lead.sourceStart) continue;
-    if (!excluded.length) {
-      const next = context.tokens.findIndex(token => token.sourceStart >= frame.span.end);
-      if (next < 0 || context.state.input.slice(frame.span.end, context.tokens[next].sourceStart).trim()) continue;
-      const days = weekdayAt(next);
-      if (!days) continue;
-      excluded = days.dayOfWeek;
-      calendarSpan = rangeFromTokens(days.tokens);
-      rangeEnd = days.tokens[days.tokens.length - 1].sourceEnd;
-    }
-    // Medication target proof above also licenses whole-medication ellipsis.
-    // The existing regimen binder supplies the connected standing dose scope.
-    const target = withholdingDoseTarget(context, frame);
-    const range = { start: rangeStart, end: rangeEnd };
-    const members = overlappingAvailableTokens(context, range.start, range.end);
-    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-    const selectedFrame = calendarSpan ? {
-      ...frame,
-      // Existing selected daughters retain their individual weekday meanings,
-      // optional metadata and source spans. Only a newly attached calendar
-      // supplies another Time argument; the binder does not rewrite its valence.
-      args: hasSelectedCalendar ? frame.args : [...frame.args, {
-        role: AdviceArgumentRole.Time,
-        relation: AdviceRelation.On,
-        text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
-        span: calendarSpan
-      }],
-      span: range,
-      sourceText: context.state.input.slice(range.start, range.end)
-    } : frame;
-    return clinicalAdjunctSign("hpsg.cx.medication-withholding-calendar-target", context, members, {
-      conditionTarget: { ...target, excludedWeekdays: excluded }, localRanges: [range],
-      evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges: [range] }]
-    }, members, undefined, calendarSpan ? [{
-      text: selectedFrame.sourceText!, frames: [selectedFrame], attachment: "independent",
-      evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", lexicalCategory: "instruction",
-        spans: [{ ...range, text: selectedFrame.sourceText! }] }]
-    }] : undefined);
-  }
-  return undefined;
-}
-
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
@@ -1025,8 +911,6 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       cue
     );
     if (!exclusion) {
-      const targeted = targetedWithholdingCalendarAt(context, start);
-      if (targeted) return [targeted];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
       // falling back to source-only unknown-calendar preservation.
@@ -1089,7 +973,7 @@ function conditionTokens(
 function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
   if (!lead || /^[,;.!?:]$/u.test(lead.original)) return undefined;
-  const lexicon = medicationConditionLexicalFeatures(context.options?.locale);
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   // Token boundaries license the provider's lexical alternative cue in isolation.
   const cue = lexicon.boundaries.alternative.exec(" " + context.state.input.slice(lead.sourceStart));
   if (!cue || cue.index > 1) return undefined;
@@ -1167,9 +1051,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!lead || context.state.consumed.has(lead.index)) return [];
     const alternative = otherwiseConditionMarkerAt(context, start);
     if (alternative) return [alternative];
-    const calendarWithholding = targetedWithholdingCalendarAt(context, start);
-    if (calendarWithholding) return [calendarWithholding];
-    const lexicon = medicationConditionLexicalFeatures(context.options?.locale);
+    const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
     const lower = normalizeTokenLower(lead);
     const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
     const relation = lexical?.start === 0 && lexical.circumstantial ? AdviceRelation.If

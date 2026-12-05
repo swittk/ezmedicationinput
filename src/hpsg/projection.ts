@@ -1,3 +1,4 @@
+import { selectedInstructionActions } from "./instruction-relations";
 import { mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
 import { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
@@ -307,7 +308,8 @@ function appendRange(target: TextRange[], value: TextRange): void {
 
 function applyClinicalAdjunct(
   state: ParserState,
-  adjunct: HpsgClinicalAdjunctFeature
+  adjunct: HpsgClinicalAdjunctFeature,
+  selectedCalendarTarget = false
 ): TextRange[] {
   const clause = state.primaryClause;
   const clinical = clause.clinicalAdjuncts ?? {};
@@ -319,7 +321,11 @@ function applyClinicalAdjunct(
     clause.dose || clause.method || clause.route || clause.site ||
     hasRecurringSchedule(clause.schedule)
   );
-  if (hasAdministration && adjunct.conditionTarget) {
+  // A closed withholding target is an operation on an existing administration.
+  // Retaining its selected proof does not introduce an administration of its own.
+  const hasSelectedTarget = Boolean(adjunct.conditionTarget &&
+    (adjunct.withholding?.frames.length || selectedCalendarTarget));
+  if ((hasAdministration || hasSelectedTarget) && adjunct.conditionTarget) {
     clinical.conditionTarget = adjunct.conditionTarget;
     if (adjunct.conditionTarget.excludedWeekdays?.length || adjunct.conditionTarget.excludedDates?.length ||
         adjunct.conditionTarget.members?.some(target =>
@@ -335,7 +341,7 @@ function applyClinicalAdjunct(
     clinical.treatmentPause = { ...adjunct.treatmentPause, range: { ...adjunct.treatmentPause.range } };
     acceptedKinds.add("treatment-pause");
   }
-  if (adjunct.condition && hasAdministration) {
+  if (adjunct.condition && (hasAdministration || hasSelectedTarget)) {
     clinical.condition = adjunct.condition;
     if (adjunct.calendarDayCondition) clinical.calendarDayCondition = adjunct.calendarDayCondition;
     acceptedKinds.add("condition");
@@ -530,9 +536,10 @@ export function projectHpsgSignToState(
   const dose = sign.synsem.head.dose;
   const unresolvedDivision = dose && dose.attachmentClass !== "procedure" && dose.divisionCount !== undefined &&
     dose.clinicalQuantity?.dividedDoseCount !== dose.divisionCount ? dose.divisionInstruction : undefined;
-  if (sign.synsem.valence.instructionActions?.length) {
+  const selectedActions = selectedInstructionActions(sign.synsem);
+  if (selectedActions.length) {
     const selected = state.selectedInstructionActions ??= [];
-    for (const action of sign.synsem.valence.instructionActions) {
+    for (const action of selectedActions) {
       if (selected.indexOf(action) >= 0) continue;
       const sameHead = selected.findIndex(prior => selectedActionOrigin(prior) === selectedActionOrigin(action));
       if (sameHead >= 0) selected[sameHead] = mergeSelectedActionReadings(selected[sameHead], action)!;
@@ -651,7 +658,11 @@ export function projectHpsgSignToState(
   }
 
   const rejectedClinicalRanges = sign.synsem.cont.clinicalAdjunct
-    ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct)
+    ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct,
+      Boolean(sign.synsem.valence.instructionWithholding?.some(member =>
+        sign.synsem.valence.temporal?.constraints?.some(constraint => constraint.owner &&
+          constraint.value.dayOfWeek?.length && constraint.selectedScope === "procedure" &&
+          selectedActionOrigin(constraint.owner) === selectedActionOrigin(member.frame)))))
     : [];
 
   if (sign.warnings?.length) {

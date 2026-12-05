@@ -5474,7 +5474,7 @@ describe("round40 current R6 generation and localized previews", () => {
     expect(raw).toEqual(before);
   });
 
-  it("localizes a labelled scalar independently of a per-target scope", () => {
+  it("localizes a single ordered scalar as the primary dose without a per-target scope", () => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       route: { text: "oral" },
       doseAndRate: [{ type: { coding: [{
@@ -5484,11 +5484,12 @@ describe("round40 current R6 generation and localized previews", () => {
     const original = JSON.stringify(raw);
     for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th).toContain("ขนาดยาที่สั่ง:");
+      expect(th).not.toContain("ขนาดยาที่สั่ง:");
       expect(th).toContain("1 เม็ด");
       expect(th).not.toMatch(/1 tab|แต่ละจุด/u);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toContain("Ordered dose: 1 tablet");
+      expect(en).toContain("Take 1 tablet orally");
+      expect(en).not.toContain("Ordered dose:");
     }
     expect(JSON.stringify(raw)).toBe(original);
   });

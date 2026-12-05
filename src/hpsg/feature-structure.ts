@@ -75,12 +75,25 @@ function selectedActionValenceFeature(frames: readonly AdviceFrame[]): HpsgFeatu
 
 
 function hasInstructionComplements(synsem: HpsgSynsem): boolean {
-  return Boolean(synsem.valence.opaqueInstruction || synsem.valence.instructionSupports?.length ||
+  return Boolean(synsem.valence.instructionDirectives?.length || synsem.valence.instructionCoordinations?.length ||
+    synsem.valence.opaqueInstruction || synsem.valence.instructionSupports?.length ||
     synsem.valence.instructionManners?.length || synsem.valence.instructionReferences?.length || synsem.valence.relativeInterval);
 }
 
 function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   const members: HpsgFeatureNode[] = [];
+  for (const directive of synsem.valence.instructionDirectives ?? []) members.push(featureNode("instruction-complement-feature", {
+    KIND: featureAtom("directive-head", "string"), OWNER: selectedActionFeature(directive.frame),
+    SOURCE_START: featureAtom(directive.head.start, "number"), SOURCE_END: featureAtom(directive.head.end, "number"),
+    ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
+    ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
+  }));
+  for (const coordination of synsem.valence.instructionCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {
+    KIND: featureAtom("action-coordination", "string"), OWNER: selectedActionFeature(coordination.left),
+    COORDINATE: selectedActionFeature(coordination.right), COORDINATION: featureAtom(coordination.coordination, "string"),
+    SOURCE_START: featureAtom(coordination.sourceRange.start, "number"),
+    SOURCE_END: featureAtom(coordination.sourceRange.end, "number")
+  }));
   for (const support of synsem.valence.instructionSupports ?? []) members.push(featureNode("instruction-complement-feature", {
     KIND: featureAtom("support", "string"), OWNER: selectedActionFeature(support.frame),
     SOURCE_START: featureAtom(support.sourceRange.start, "number"),
@@ -133,6 +146,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     END: featureAtom(nominal.end, "number"),
     ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
     ...(nominal.temporalActivity ? { ACTIVITY: featureAtom(nominal.temporalActivity, "json") } : {}),
+    ...(nominal.action ? { ACTION: selectedActionFeature(nominal.action) } : {}),
     ...(nominal.adjuncts?.length ? { ADJUNCTS: eventHeadsFeature(nominal.adjuncts) } : {}),
     ...(nominal.locations?.length ? { LOCATIONS: featureAtom(nominal.locations.map(location => ({
       source: location.source, text: location.site.text, coding: location.site.coding,
@@ -271,7 +285,7 @@ function instructionRelationsFeature(
 
 function hasTemporalDaughters(synsem: HpsgSynsem): boolean {
   const temporal = synsem.valence.temporal;
-  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.activities?.length || temporal?.eventAnchors?.length);
+  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length);
 }
 
 function temporalSourceDaughtersFeature(
@@ -296,7 +310,6 @@ function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   return featureNode("temporal-valence-feature", {
     ...(temporal.constraints?.length ? { CONSTRAINTS: temporalSourceDaughtersFeature(temporal.constraints) } : {}),
     ...(temporal.clocks?.length ? { CLOCKS: clockDaughtersFeature(temporal.clocks) } : {}),
-    ...(temporal.activities?.length ? { ACTIVITIES: temporalSourceDaughtersFeature(temporal.activities) } : {}),
     ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {})
   });
 }
@@ -409,7 +422,10 @@ function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]
   let result = featureNode("instruction-withholding-list-end");
   for (let index = values.length - 1; index >= 0; index--) result = featureNode("instruction-withholding-list-cell", {
     FIRST: featureNode("instruction-withholding-daughter-feature", {
-      OWNER: selectedActionFeature(values[index].frame), TARGET: featureAtom(values[index].target, "json")
+      OWNER: selectedActionFeature(values[index].frame), TARGET: featureAtom(values[index].target, "json"),
+      ...(values[index].requiresNegation ? { NEGATIVE_REQUIRED: featureAtom(true, "boolean") } : {}),
+      ...(values[index].targetSource ? { TARGET_SOURCE: featureAtom(values[index].targetSource, "json") } : {}),
+      ...(values[index].targetComplete ? { TARGET_COMPLETE: featureAtom(true, "boolean") } : {})
     }), REST: result
   });
   return result;
@@ -425,8 +441,9 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
         method: synsem.head.method ? { ...synsem.head.method, procedureHead: undefined } : undefined,
         dose: synsem.head.dose ? { ...synsem.head.dose, actionBinding: undefined, allocation: undefined } : undefined },
       valence: { ...synsem.valence, instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
-      instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
-      temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, activities: undefined, eventAnchors: undefined } : undefined,
+      instructionDirectives: undefined, instructionCoordinations: undefined,
+       instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
+      temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined } : undefined,
       site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
       cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined,
         instructionRelations: undefined, instructionRelationMarkers: undefined } });

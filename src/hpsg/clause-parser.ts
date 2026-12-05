@@ -1,4 +1,6 @@
+import { hasOpenInstructionDirective } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
+import { hasOpenInstructionRelation } from "./instruction-relations";
 import { doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -24,13 +26,13 @@ import {
   dayRangeLexicalRule,
   monthlyDayOfMonthLexicalRule,
   alternateEventCadenceRule,
-  quantityFirstActivityTimingRule,
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
   multiplicativeDoseFrequencyRule,
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
+  weekdayNominalAt,
   timingLexicalRule
 } from "./rules/timing-rules";
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
@@ -46,7 +48,8 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule,
-  medicationGuardLexicalRule
+  medicationGuardLexicalRule,
+  selectedWithholdingDaughter
 } from "./rules/condition-rules";
 import { resolveOpaquePrnNominals, prepareInstructionCandidates } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
@@ -67,7 +70,7 @@ import {
   ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
   HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, normalizeTokenLower
 } from "./lexical-classes";
-import { resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
+import { resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
@@ -95,6 +98,42 @@ function withLexicalArguments(
         const head = Object.assign({}, sign.synsem.head);
         head.dose = selectedDoseArgumentBinding(context, head.dose, sourceStart, sourceEnd);
         const valence = Object.assign({}, sign.synsem.valence);
+        if (valence.instructionActions?.length && !valence.instructionWithholding?.length) {
+          const candidates = valence.instructionActions.map(frame => selectedWithholdingDaughter(context, frame, Boolean(head.method)))
+            .filter((value): value is NonNullable<typeof value> => Boolean(value));
+          if (candidates.length) valence.instructionWithholding = candidates.map(value =>
+            value.targetSource?.every(range => sign.tokens.some(token =>
+              token.sourceStart === range.start && token.sourceEnd === range.end))
+              ? { ...value, targetComplete: true } : value);
+        }
+        // Every lexical carrier of this same selected action exposes its complete
+        // weekday Time as an actual schedule daughter. A full advice row cannot
+        // hide that complement merely by carrying the identical frame.
+        if (valence.instructionWithholding?.length && !sign.fs.features.LEFT_DTR) {
+          const omitted = new Set<number>();
+          const slots = [...sign.selectedScheduleDaughters ?? []];
+          for (const member of valence.instructionWithholding) for (const argument of member.frame.args) {
+            if (argument.role !== AdviceArgumentRole.Time || !argument.span) continue;
+            const temporal = sign.tokens.filter(token =>
+              argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end);
+            const calendar = weekdayNominalAt({ tokens: temporal, options: context.options }, 0);
+            if (!calendar || calendar.alternative || calendar.end !== temporal.length || !temporal.length) continue;
+            const first = sign.tokens.indexOf(temporal[0]);
+            const marker = sign.tokens[first - 1];
+            if (marker && argument.relation && resolveActionRelationSurface(normalizeTokenLower(marker)) === argument.relation)
+              temporal.unshift(marker);
+            for (const token of temporal) omitted.add(token.index);
+            slots.push({ role: "administration-schedule",
+              span: { start: temporal[0].index, end: temporal[temporal.length - 1].index + 1 },
+              sourceRange: { start: temporal[0].sourceStart, end: temporal[temporal.length - 1].sourceEnd },
+              tokenIndices: temporal.map(token => token.index) });
+          }
+          if (omitted.size) sign = { ...sign, tokens: sign.tokens.filter(token => !omitted.has(token.index)),
+            consumedTokenIndices: sign.consumedTokenIndices.filter(index => !omitted.has(index)),
+            selectedScheduleDaughters: slots,
+            evidence: sign.evidence.map(value => ({ ...value,
+              tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) };
+        }
         if (valence.site && !valence.site.actionOwner) {
           const candidate = selectedActionValenceAt(context, sourceStart, sourceEnd);
           const recipient = candidate?.complements.find(complement =>
@@ -152,7 +191,6 @@ const LEXICAL_RULES = [
   singleOccurrencePhraseRule(),
   countFrequencyRule(),
   alternateEventCadenceRule(),
-  quantityFirstActivityTimingRule(),
   eventConstituentLexicalRule(),
   eventTimingPhraseRule(),
   monthlyDayOfMonthLexicalRule(),
@@ -263,7 +301,7 @@ function hasClinicalAdjunctAnalysis(sign: HpsgSign): boolean {
 
 
 function hasOpenConstituentValence(sign: HpsgSign): boolean {
-  return Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionSiteEllipsis ||
+  return hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionSiteEllipsis ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 

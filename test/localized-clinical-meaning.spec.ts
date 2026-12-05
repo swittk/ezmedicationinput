@@ -101,7 +101,7 @@ describe("typed dose and timing localization", () => {
   it("dispatches a labelled same-unit range without a target scope to the registered formatter", () => {
     const range = { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } };
     const source = wire({ doseAndRate: [{
-      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
       doseRange: range
     }] });
     const original = resolveSigLocalization("en")!;
@@ -112,7 +112,7 @@ describe("typed dose and timing localization", () => {
         return "REGISTERED[" + original.formatDose!(dose, style, scope) + "]";
       } });
       for (const input of views(source)) {
-        expect(normalized(input)).toContain("Ordered dose: REGISTERED[1 to 2 tablets]");
+        expect(normalized(input)).toContain("Calculated dose: REGISTERED[1 to 2 tablets]");
         expect(normalized(input, "th")).toContain("1 ถึง 2 เม็ด");
       }
       expect(calls).toEqual(Array.from({ length: 4 }, () => ({
@@ -133,7 +133,7 @@ describe("typed dose and timing localization", () => {
       short: "1 mg", long: "1 mg", perTarget: false }
   ])("retains native dose scope when the override declines a labelled $name", fixture => {
     const doseAndRate = [{
-      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
       ...fixture.amount
     }];
     const source = wire({ doseAndRate, site: { concept: { text: "both nostrils" } },
@@ -148,7 +148,7 @@ describe("typed dose and timing localization", () => {
         const text = formatSig(input, style, { locale: "en", realizationMode: "normalized", i18n: {
           formatDose: (dose, _style, scope) => { calls.push({ dose, scope }); return undefined; }
         } });
-        expect(text).toContain("Ordered dose: " + fixture[style]);
+        expect(text).toContain("Calculated dose: " + fixture[style]);
         expect(text.includes("each nostril")).toBe(fixture.perTarget);
       }
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].doseAndRate)

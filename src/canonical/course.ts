@@ -73,6 +73,15 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
   if (role.coding) for (const coding of role.coding) if (coding.code || coding.display?.trim()) return true;
   return false;
 }
+/** A single ordered amount is the prescribed administration amount. Multiple
+ * amounts and other roles retain their independent labelled presentation. */
+export function primaryAdministrationAmount(administration: CanonicalAdministration): CanonicalAmount | undefined {
+  if (administration.amounts?.length !== 1) return undefined;
+  const amount = administration.amounts[0], role = amount.role;
+  return !hasAmountRole(role) || role?.coding?.some(coding =>
+    coding.system === "http://terminology.hl7.org/CodeSystem/dose-rate-type" && coding.code === "ordered")
+    ? amount : undefined;
+}
 /** One clinical quantity limit retains its scope, independent value choice,
  * period and source identity. Unlike R5's three maximum fields, this list can
  * represent several differently qualified or expression-based limits without

@@ -89,6 +89,7 @@ type SignTrait =
   | "site-head"
   | "procedure"
   | "instruction-action"
+  | "event-adjunct"
   | "marked-action"
   | "scope-target"
   | "marked"
@@ -118,6 +119,7 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
     traits.add("instruction-action");
     if (sign.synsem.cont.coordinationMarker) traits.add("marked-action");
   }
+  if (sign.synsem.cont.eventSelections?.length && !sign.synsem.valence.instructionActions?.length) traits.add("event-adjunct");
   if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits.add("regimen-adjustment-head");
   if (sign.synsem.cont.siteRelativeMarker) traits.add("site-relative-marker");
   if (sign.synsem.cont.sitePredicate) {
@@ -211,6 +213,16 @@ const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
     symmetric: true,
     headFrom: "none",
     operation: "coordinate-actions",
+    forbidLeft: ["condition"],
+    forbidRight: ["condition"]
+  },
+  {
+    motherType: "head-adjunct-phrase",
+    kind: "head-adjunct",
+    left: ["instruction-action"],
+    right: ["event-adjunct"],
+    symmetric: true,
+    headFrom: "left",
     forbidLeft: ["condition"],
     forbidRight: ["condition"]
   },
@@ -600,49 +612,6 @@ export function sharedNegativeActionGroupStart(
   while (start > 0 && frames[start].polaritySource === "shared" &&
       frames[start - 1].polarity === AdvicePolarity.Negate) start--;
   return start;
-}
-
-function directiveTemporalArgument(argument: AdviceArgument, frame: AdviceFrame): boolean {
-  return argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
-    (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
-      relationHasSemanticClass(argument.relation ?? frame.relation, "temporal");
-}
-
-/**
- * The existing typed coordination owns one directive's polarity and modality.
- * A trailing temporal qualification applies to every daughter of that selected
- * group. Explicit local temporal scope remains local; material
- * and Amount arguments never become shared temporal qualifications.
- */
-export function composeCoordinatedActionDirective(
-  frames: AdviceFrame[],
-  right: AdviceFrame,
-  coordination: "conjunction" | "disjunction" | "unknown",
-  explicitRightDirective: boolean
-): AdviceFrame {
-  const left = frames[frames.length - 1];
-  if (coordination === "unknown" || explicitRightDirective || left?.polarity !== AdvicePolarity.Negate)
-    return right;
-  const scopedRight: AdviceFrame = { ...right, polarity: AdvicePolarity.Negate,
-    polaritySource: "shared", force: AdviceForce.Warning, modality: right.modality ?? left.modality };
-  const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right))
-    .map(argument => {
-      // A copied temporal target keeps the governor owned by its source frame.
-      // A bare Duration has its own default, not the following event's relation.
-      const inherited = !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
-        (relationHasSemanticClass(right.relation, "temporal") ||
-          argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(right.relation, "timeComplement"));
-      return inherited ? { ...argument, relation: right.relation } : argument;
-    });
-  if (qualification.length) {
-    const groupStart = sharedNegativeActionGroupStart(frames)!;
-    for (let index = groupStart; index < frames.length; index++) {
-      const daughter = frames[index];
-      if (!daughter.args.some(argument => directiveTemporalArgument(argument, daughter)))
-        frames[index] = { ...daughter, args: [...daughter.args, ...qualification] };
-    }
-  }
-  return scopedRight;
 }
 
 /** A contact clause licenses a preposed physical theme, as in a directive

@@ -55,6 +55,8 @@ export interface HpsgEventNominal {
   adjuncts?: readonly HpsgEventComplement[];
   /** A selected procedural location remains inside this activity nominal. */
   locations?: readonly { site: HpsgSiteFeature; source: TextRange }[];
+  /** A complete selected action is an event daughter, not an outer administration. */
+  action?: AdviceFrame;
 }
 export interface HpsgEventHead {
   start: number;
@@ -410,6 +412,22 @@ function registeredRelationInstruction(context: HpsgClauseContext, selection: Hp
 }
 function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEventSelection): AdviceArgument[] | undefined {
   const daughters = selection.daughters;
+  const single = daughters.length === 1 ? daughters[0] : undefined;
+  const quantity = single?.quantity;
+  if (single?.nominal.temporalActivity && single.nominal.argument && quantity?.minutes !== undefined &&
+      !single.immediateSource && (single.relation === "before" || single.relation === "after")) {
+    // The actual measure daughter and registered nominal retain their separate
+    // argument identities when the governing action selects local timing.
+    const measureStart = quantity.next <= single.nominal.start ? single.start : single.nominal.end;
+    const measureEnd = quantity.next;
+    return [{ role: AdviceArgumentRole.Duration, text: source(context, measureStart, measureEnd),
+      quantity: { value: quantity.value, unit: quantity.unit,
+        ...(quantity.comparator ? { comparator: quantity.comparator } : {}) },
+      normalized: `${quantity.value} ${quantity.unit}`, relation: single.relation as AdviceRelation,
+      span: sourceRange(context, measureStart, measureEnd) },
+      { ...single.nominal.argument, relation: single.relation as AdviceRelation,
+        span: sourceRange(context, single.nominal.start, single.nominal.end) }];
+  }
   if (daughters.some(daughter => daughter.quantity ||
       (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
           daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length) ||
@@ -518,9 +536,13 @@ function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivit
   if (selection.daughters.length !== 1) return undefined;
   const daughter = selection.daughters[0], activity = daughter.nominal.temporalActivity;
   const relation = daughter.relation;
-  return activity && !daughter.quantity && !daughter.unresolved &&
-    !daughter.nominal.adjuncts?.length && !daughter.nominal.locations?.length &&
-    (relation === "before" || relation === "after") ? { relation, activity } : undefined;
+  const quantity = daughter.quantity;
+  if (!activity || daughter.unresolved || quantity && quantity.minutes === undefined ||
+      daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length ||
+      relation !== "before" && relation !== "after") return undefined;
+  return { relation, activity, ...(quantity ? quantity.bound === "minimum"
+    ? { offsetMin: quantity.minutes } : quantity.bound === "maximum"
+      ? { offsetMax: quantity.minutes } : { offset: quantity.minutes } : {}) };
 }
 
 function localTimingArguments(context: HpsgClauseContext, selection: HpsgEventSelection): AdviceArgument[] {
@@ -624,11 +646,6 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   if (syntax.kind === "phrase" && syntax.selection.kind === "coordination" &&
       syntax.selection.coordination === "disjunction" &&
       syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity)) return undefined;
-  // Executable scalar Activity offsets have their own measured lexical
-  // daughter. An unresolved range still closes over the complete registered
-  // nominal here and retains the authored phrase without inventing a time.
-  if (syntax.kind === "phrase" && syntax.selection.daughters.some(daughter =>
-      daughter.nominal.temporalActivity && daughter.quantity?.minutes !== undefined)) return undefined;
   if (syntax.kind === "phrase" && syntax.selection.coordination === "conjunction") {
     const daughters = syntax.selection.daughters, first = daughters[0].quantity;
     // Different overt timing measures require the existing regimen conjunction
@@ -717,6 +734,28 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
             selection: selection(context, left.span.start, right.span.end,
               [{ ...l.selection.daughters[0], end: right.span.end, nominal }], l.selection.kind, l.selection.coordination) });
+      }
+    }
+    // BEFORE/AFTER can select an already completed action constituent. Its
+    // method, Amount, Site and Time remain inside that actual event daughter;
+    // only the governing event phrase participates in the outer administration.
+    if (l?.kind === "head" && !r && l.heads.length === 1 &&
+        (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+        right.synsem.valence.instructionActions?.length === 1 &&
+        !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
+        !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length &&
+        new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
+      const action = right.synsem.valence.instructionActions[0];
+      const range = sourceRange(context, right.span.start, right.span.end);
+      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
+          action.span.end === range.end) {
+        const text = source(context, right.span.start, right.span.end);
+        const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
+          kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
+          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action, specificity: 1 };
+        return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+          selection: selection(context, left.span.start, right.span.end,
+            [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });
       }
     }
     if (!l || !r) return undefined;

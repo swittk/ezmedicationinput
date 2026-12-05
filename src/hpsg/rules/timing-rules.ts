@@ -972,8 +972,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   const value = simple ?? FREQUENCY_NUMBER_WORDS[lower] ??
     (token.kind === LexKind.Number ? token.value : frequencyRange?.low);
   const valueMax = frequencyRange?.high;
-  if (value === undefined || value < 0 ||
-      (valueMax !== undefined && (valueMax <= 0 || valueMax < value))) return undefined;
+  // Recurrence counts are integral cardinals. A decimal clock or dose
+  // quantity is a separate lexical daughter, not a fractional occurrence.
+  if (value === undefined || !Number.isInteger(value) || value < 0 ||
+      (valueMax !== undefined && (!Number.isInteger(valueMax) || valueMax <= 0 || valueMax < value))) return undefined;
 
   if (valueMax === undefined && frequencyRangeConnector(following)) {
     const range = separatedFrequencyRangeAt(context, start, value, simple !== undefined);
@@ -1521,58 +1523,6 @@ export function semanticActivityWindowAt(
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
     activity: nominal.hasEventPhase ? undefined : nominal.activity } : undefined;
-}
-
-function measuredActivityOffsetSign(
-  context: HpsgClauseContext, start: number, leading: EventOffsetQuantity | undefined
-): HpsgSign | undefined {
-  if (!leading && (!quantityTokenAvailable(context, start) ||
-      !MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(context.tokens[start])))) return undefined;
-  const relationIndex = leading?.next ?? start;
-  const window = semanticActivityWindowAt(context, relationIndex, true);
-  if (!window) return undefined;
-  const windowEnd = relationIndex + window.tokens.length;
-  const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
-  if (!quantity) return undefined;
-  // Keep the established whole-day course reading after an event.
-  if (!leading && !quantity.bound && quantity.unit === FhirPeriodUnit.Day &&
-      Number.isInteger(quantity.value) && quantity.value >= 1) return undefined;
-  const tokens = tokensAvailable(context, start, (leading ? windowEnd : quantity.next) - start);
-  if (!tokens) return undefined;
-  const range = rangeFromTokens(tokens)!;
-  const template = window.definition?.activity &&
-    resolveMedicationInstructionConcept(window.definition.activity, context.options);
-  const activity = window.activity ?? (template ? {
-    display: template.display, i18n: template.i18n,
-    coding: medicationInstructionConceptCodings(template)[0]
-  } : undefined);
-  if (quantity.minutes === undefined || !activity) return authoredEventOffset(context, tokens,
-    quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
-      ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity");
-  const { minutes, bound } = quantity;
-  const activityTiming = {
-    relation: window.relation,
-    activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
-    ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
-  };
-  return lexicalSign({
-    type: "schedule-sign",
-    rule: leading ? "hpsg.lex.schedule.activityTiming.quantityFirst" : "hpsg.lex.schedule.activityTiming.relationFirst",
-    tokens,
-    synsem: {
-      head: { schedule: { sourceRanges: [range], activityTiming: [activityTiming] } },
-      valence: { temporal: { activities: [{ sourceRange: range, value: activityTiming }] } },
-      cont: { clauseKind: "administration" }
-    },
-    score: 52 + tokens.length
-  });
-}
-
-export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
-    const sign = measuredActivityOffsetSign(context, start, eventOffsetQuantityAt(context, start));
-    return sign ? [sign] : [];
-  });
 }
 
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -2624,6 +2574,14 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (CLOCK_LEAD_TOKENS.has(leadLower)) {
       consumed.push(lead);
       cursor += 1;
+    } else {
+      // The shared approximation lexeme selects a complete clock daughter;
+      // a medication quantity still retains its independently typed source.
+      const approximation = doseComparatorPrefixAt(context.tokens, cursor, context.limit, leadLower);
+      if (approximation?.comparator === "~") {
+        consumed.push(...context.tokens.slice(cursor, approximation.numericIndex));
+        cursor = approximation.numericIndex;
+      }
     }
 
     const timeOfDay: string[] = [];
@@ -2712,8 +2670,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     const quantity = eventOffsetQuantityAt(context, index);
     const relationToken = quantity && context.tokens[quantity.next];
     const relation = relationToken && mealRelationFromToken(normalizeTokenLower(relationToken));
-    if (quantity && (relation === "before" || relation === "after") ||
-        measuredActivityOffsetSign(context, index, quantity)) return true;
+    if (quantity && (relation === "before" || relation === "after")) return true;
   }
   // A licensed leading relative interval locates the administration.
   // The existing timing sign still excludes procedure-owned durations.

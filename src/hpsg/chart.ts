@@ -1,4 +1,6 @@
+import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
+import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { Token } from "../parser-state";
 import {
@@ -109,9 +111,9 @@ function isBetterSign(
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
+  const candidateOpenEvent = hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
+  const bestOpenEvent = hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);

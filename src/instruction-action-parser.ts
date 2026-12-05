@@ -1,10 +1,11 @@
+import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import { governedActionComplement } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
-import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
+import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
@@ -5710,10 +5711,7 @@ export function parseInstructionActionProgram(
         if (pendingOpaque?.unresolvedLink && (independentFollowUp ||
             !independentOpaqueCommand && typeof coordination === "string" && coordination !== "unknown" &&
             frame.args.some(arg => actionComplementHasSelectedMeaning(arg)))) pendingOpaque = undefined;
-        frame = composeCoordinatedActionDirective(
-          frames, frame, typeof coordination === "string" ? coordination : "unknown",
-          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp) || independentOpaqueCommand
-        );
+
       }
       // An unresolved direct-object tail supplies no connective or argument
       // proof for promoting the next bare action out of this prohibition.
@@ -5746,11 +5744,10 @@ export function parseInstructionActionProgram(
       if (preposed) {
         attachPreposedActionRelation(frame, preposed, parts, sourceText, baseOffset, options);
       }
-      // Nonvolitional event predicates can have a prohibitive directive sense.
-      // Apply the lexical license after shared negation has composed, so a
-      // positive antecedent predicate is not emitted as a commanded action.
+      // A lexical directive requirement remains open until the actual selected
+      // prefix or coordination mother discharges it.
       const requiredPolarity = startingMatch?.definition.argumentParserConfig?.requiredDirectivePolarity;
-      if (!requiredPolarity || (frame.polarity ?? AdvicePolarity.Affirm) === requiredPolarity) {
+      {
         const defaultValence = !startingMatch?.definition.argumentParser ||
           startingMatch.definition.argumentParser === "default";
         const unresolvedLocative = defaultValence && startingMatch?.definition.procedural &&
@@ -5773,6 +5770,13 @@ export function parseInstructionActionProgram(
           pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
             tailStart: unresolvedLocative.span.start };
         }
+        registerIntrinsicActionDirective(frame, {
+          head: { start: baseOffset + parts[actionStart].sourceStart,
+            end: baseOffset + parts[Math.max(actionStart, argumentStart - 1)].sourceEnd },
+          ...(prefixed?.explicitDirective || startingMatch?.definition.semanticClass === "avoidance"
+            ? { explicit: true as const } : {}),
+          ...(requiredPolarity ? { requiredPolarity } : {})
+        });
         frames.push(frame);
         if (interleaved && frame.args.indexOf(interleaved.duration) >= 0)
           (interleavedCadences ??= new Map()).set(frame, interleaved.cadence);
@@ -5825,13 +5829,7 @@ export function parseInstructionActionProgram(
   return { frames, opaqueSpans, interleavedCadences };
 }
 
-export function parseInstructionActions(
-  sourceText: string,
-  baseOffset = 0,
-  options?: ParseOptions
-): AdviceFrame[] {
-  return parseInstructionActionProgram(sourceText, baseOffset, options).frames;
-}
+export { parseInstructionActions } from "./parser";
 
 export function definitionCanRepresentPrimaryAdministration(
   definition: ActionDefinition | undefined

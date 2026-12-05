@@ -1,3 +1,4 @@
+import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram } from "./hpsg/procedural-context";
@@ -25,6 +26,7 @@ export {
 } from "./site-coding";
 import {
   AdviceForce,
+  AdviceFrame,
   AdvicePolarity,
   BodySiteDefinition,
   CanonicalScheduleSemanticField,
@@ -528,6 +530,21 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
   const rawTokens = lexInput(input, options);
   const state = new ParserState(input, annotateLexTokens(rawTokens), buildCustomSiteHints(options?.siteCodeMap));
   return parseTypedClauseSign(state, rawTokens, options, false);
+}
+
+/** Public action extraction is a lowering of the same selected native grammar. */
+export function parseInstructionActions(input: string, baseOffset = 0, options?: ParseOptions): AdviceFrame[] {
+  const sign = parseClauseSign(input, options);
+  if (!sign) return [];
+  return selectedInstructionActions(sign.synsem).map((frame, sequenceIndex) => ({
+    ...frame, sequenceIndex, span: { start: frame.span.start + baseOffset, end: frame.span.end + baseOffset },
+    args: frame.args.map(argument => ({ ...argument,
+      ...(argument.span ? { span: { start: argument.span.start + baseOffset, end: argument.span.end + baseOffset } } : {}),
+      ...(argument.quantity ? { quantity: { ...argument.quantity,
+        ...(argument.quantity.range ? { range: { ...argument.quantity.range } } : {}) } } : {}),
+      ...(argument.components ? { components: argument.components.map(component => ({ ...component })) } : {})
+    }))
+  }));
 }
 
 export function parseClauseState(

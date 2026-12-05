@@ -423,6 +423,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           directiveFrames.push(next);
         }
       }
+      const withholdingDaughters = directiveFrames.map(selected => selectedWithholdingDaughter(context, selected))
+        .filter((selected): selected is NonNullable<typeof selected> => Boolean(selected));
       const directiveRange = { start: frame.span.start, end: directiveFrames[directiveFrames.length - 1].span.end };
       let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
@@ -451,11 +453,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
-      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare") for (const argument of frame.args) {
+      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
+          withholdingDaughters.length) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {
+          if (withholdingDaughters.length && (preposedActionDaughters(frame)?.head.start ?? -1) >= relation.sourceEnd) continue;
           let temporalStart = nominalStart - 1;
           // A measured relative event owns its quantity before the governor.
           // Leaving that prefix with a leading local Time hides the offset sign.
@@ -474,8 +478,28 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
               }
             }
           }
+          if (withholdingDaughters.length) {
+            let temporal: SelectedScheduleDaughterBuilder | undefined;
+            for (const member of tokens.slice(temporalStart)) if (member.sourceEnd <= argument.span.end)
+              temporal = appendSelectedScheduleDaughterToken(temporal, member);
+            if (temporal) (selectedScheduleDaughters ??= []).push(temporal);
+          }
           tokens = tokens.slice(0, temporalStart);
           break;
+        }
+      }
+      if (withholdingDaughters.length) {
+        const preposed = preposedActionDaughters(frame);
+        if (preposed?.complements.some(argument => argument.role === AdviceArgumentRole.Time)) {
+          let temporal: SelectedScheduleDaughterBuilder | undefined;
+          tokens = tokens.filter(token => {
+            if (token.sourceEnd <= preposed.head.start) {
+              temporal = appendSelectedScheduleDaughterToken(temporal, token);
+              return false;
+            }
+            return true;
+          });
+          if (temporal) (selectedScheduleDaughters ??= []).push(temporal);
         }
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
@@ -534,8 +558,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           head: { dose: selectedActionDose(context, frame) },
           valence: {
             instructionActions: directiveFrames,
-            instructionWithholding: directiveFrames.map(selected => selectedWithholdingDaughter(context, selected))
-              .filter((selected): selected is NonNullable<typeof selected> => Boolean(selected)),
+            instructionWithholding: withholdingDaughters,
             ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
               ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
               : { patientInstruction: { text } })

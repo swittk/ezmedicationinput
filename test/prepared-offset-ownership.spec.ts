@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseClauseSign } from "../src/parser";
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import {
   calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
 } from "../src/index";
@@ -18,6 +20,13 @@ describe("prepared measured meal offsets", () => {
   ])("keeps one measured event list and local Immediate: %s", source => {
     const parsed = parseSig(source), original = JSON.stringify(parsed);
     const native = parsed.meta.canonical.course!;
+    if (!source.startsWith("Take")) {
+      const selected = parseClauseSign(source)!.synsem;
+      const immediate = selected.valence.temporal?.eventAnchors?.find(anchor => anchor.event === "IMD");
+      expect(immediate?.selectedScope).toBe("procedure");
+      expect(selectedActionOrigin(immediate!.owner!)).toBe(
+        selectedActionOrigin(selected.head.dose!.actionBinding!.administration!));
+    }
     const normalized = (input: Parameters<typeof formatSig>[0], locale: "en" | "th") =>
       formatSig(input, "long", { locale, realizationMode: "normalized" });
     for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)),

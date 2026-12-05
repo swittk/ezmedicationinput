@@ -1,7 +1,8 @@
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
+import { argumentEventTiming } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
-import type { HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
@@ -11,6 +12,16 @@ interface BoundAction {
   sourceText?: (start: number, end: number) => string;
 }
 const bindings = new WeakMap<AdviceFrame, BoundAction>();
+const actionDirectives = new WeakMap<AdviceFrame, HpsgInstructionDirective>();
+
+/** Lexical prefix/head facts carry no inherited scope. */
+export function registerIntrinsicActionDirective(frame: AdviceFrame, facts: Omit<HpsgInstructionDirective, "frame">): void {
+  actionDirectives.set(frame, { frame, ...facts });
+}
+export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDirective | undefined {
+  return actionDirectives.get(selectedActionOrigin(frame));
+}
+
 const eventBindings = new WeakMap<AdviceFrame, WeakMap<HpsgEventSelection, AdviceFrame>>();
 const actionLexicalValences = new WeakMap<AdviceFrame, {
   dose?: HpsgDoseFeature; localDuration?: AdviceArgument }>();
@@ -274,16 +285,29 @@ function hasPreparedUseTrigger(schedule: HpsgScheduleFeature | undefined): boole
     schedule.period !== undefined || schedule.calendarEvents?.length || schedule.dayOfWeek?.length ||
     schedule.eventWindow));
 }
-export function preparedUseSchedule(
-  dose: HpsgDoseFeature | undefined, schedule: HpsgScheduleFeature | undefined, asNeeded: boolean,
-  other?: HpsgScheduleFeature
-): HpsgScheduleFeature | undefined {
+type PreparedUseEventAnchor = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number];
+
+/** The actual consuming head selects the scope of its Immediate daughter.
+ * The schedule is subsequently projected from those selected anchors. */
+export function selectPreparedUseTimeDaughters(
+  dose: HpsgDoseFeature | undefined, anchors: PreparedUseEventAnchor[] | undefined,
+  asNeeded: boolean, left?: HpsgScheduleFeature, right?: HpsgScheduleFeature
+): PreparedUseEventAnchor[] | undefined {
   const binding = dose?.actionBinding, use = binding?.administration;
-  if (!binding?.preparation || !use || !schedule?.when || schedule.when.indexOf(EventTiming.Immediate) < 0 ||
-      !use.args.some(argument => argument.role === "time" && argument.conceptId === "immediacy")) return schedule;
-  if (!asNeeded && !hasPreparedUseTrigger(schedule) && !hasPreparedUseTrigger(other)) return schedule;
-  const when = schedule.when.filter(event => event !== EventTiming.Immediate);
-  return { ...schedule, when: when.length ? when : undefined };
+  if (!binding?.preparation || !use || !anchors?.length ||
+      !asNeeded && !hasPreparedUseTrigger(left) && !hasPreparedUseTrigger(right)) return anchors;
+  const origin = selectedActionOrigin(use);
+  let changed = false;
+  const selected = anchors.map(anchor => {
+    if (anchor.event !== EventTiming.Immediate || anchor.selectedScope === "procedure" ||
+        !anchor.owner || selectedActionOrigin(anchor.owner) !== origin ||
+        !anchor.owner.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+          (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate) && argument.span?.start === anchor.sourceRange.start &&
+          argument.span.end === anchor.sourceRange.end)) return anchor;
+    changed = true;
+    return { ...anchor, selectedScope: "procedure" as const };
+  });
+  return changed ? selected : anchors;
 }
 
 /** A dose daughter can discharge only the head named by its selected valence.
@@ -386,7 +410,8 @@ export function eventHeadDaughters(
   const actions = head.valence.instructionActions;
   if (actions?.length !== 1) return undefined;
   const owner = actions[0], binding = head.head.dose?.actionBinding;
-  if (!(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
+  if (!head.valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === selectedActionOrigin(owner)) &&
+      !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
       (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
     return undefined;
   const selected = events.map(event => event.owner ? event : { ...event, owner });
@@ -462,12 +487,13 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
 }
 
 function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
-  if (!event.arguments?.length && event.representation !== "schedule") return frame;
+  const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
+  if (!actionEvent && !event.arguments?.length && event.representation !== "schedule") return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const cached = eventBindings.get(frame)?.get(event);
   if (cached) return cached;
-  const selected = event.arguments ?? [];
+  const selected = actionEvent ? [] : event.arguments ?? [];
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
   const supersededArguments = previous && previous.representation !== event.representation
@@ -494,7 +520,7 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   // its governor on an unrelated Time such as Immediate or a first-dose
   // reference, so retain the authored head's compatibility summary unchanged.
   const relation = frame.relation;
-  const span = { start: Math.min(frame.span.start, event.source.start),
+  const span = actionEvent ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
   const next: AdviceFrame = {
@@ -558,7 +584,7 @@ export function selectedActionEventsCompatible(
     // An actual preparation/use mother owns the consumer's local Immediate.
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
     if (consumingHead && event.daughters.some(daughter => daughter.immediateSource &&
-        consumingHead.args.some(argument => argument.role === "time" && argument.conceptId === "immediacy" &&
+        consumingHead.args.some(argument => argument.role === "time" && (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate) &&
           argument.span?.start === daughter.immediateSource!.start && argument.span.end === daughter.immediateSource!.end)))
       return false;
     for (const action of actions) {
@@ -603,14 +629,16 @@ export function bindSelectedActionEvents(
   sourceText?: (start: number, end: number) => string
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
-  if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule"))
+  if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule" ||
+      event.daughters.some(daughter => daughter.nominal.action)))
     return { actions, instructions, events };
   let selected = actions;
   let rows = instructions;
   let selectedEvents = events;
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
-    if (!event.arguments?.length && event.representation !== "schedule") continue;
+    const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
+    if (!actionEvent && !event.arguments?.length && event.representation !== "schedule") continue;
     let ownerIndex = event.owner ? selected.findIndex(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(event.owner!)) : -1;
     const hasSelectedOwner = ownerIndex >= 0;
@@ -631,6 +659,12 @@ export function bindSelectedActionEvents(
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
+    }
+    if (actionEvent) {
+      rows = rows?.filter(row => row !== event.instruction);
+      selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+        selectedEvent === reading ? { ...reading, owner: bound } : selectedEvent);
+      continue;
     }
     if (event.arguments?.length && rows?.length) rows = rows.map(row => {
       if (row.attachment !== "administration") return row;
