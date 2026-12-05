@@ -1970,6 +1970,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let finalManner = selectedManner?.argument;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
+  let selectedDoseSlot: { timing?: EventTiming } | undefined;
   for (let index = argumentStart; index < objectEnd; index += 1) {
     const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
@@ -1977,7 +1978,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
       // Complete registered nominals keep precedence over contained adjuncts.
       const nominalWords = parts.slice(argumentStart, objectEnd).map(key);
-      if (isMedicationDoseSlotNominal(nominalWords, options)) break;
+      const slot: { timing?: EventTiming } = {};
+      if (medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length) {
+        selectedDoseSlot = slot;
+        break;
+      }
       const nominalSource = sourceFor(parts, argumentStart, objectEnd, input);
       const complete = internalArgument(nominalSource, nominalSource, options) ??
         internalArgument(nominalWords.join(" "), nominalSource, options);
@@ -2008,6 +2013,16 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
+    // The complete selected nominal owns its labels, not its contained Time.
+    const labels = medicationDoseSlotNominalLabels(selectedDoseSlot.timing);
+    const dose = labels && getMedicationInstructionConcept("medication-dose");
+    if (labels && dose) object = {
+      ...argumentFromConceptDefinition(dose, object.text),
+      normalized: object.normalized, i18n: { ...labels },
+      span: rangeFor(parts, argumentStart, objectEnd, offset)
+    };
+  }
   if (c.definition.semanticClass === "medical_advice" && object?.role === AdviceArgumentRole.Object)
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&

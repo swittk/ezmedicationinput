@@ -264,7 +264,7 @@ export function instructionFrameRelationOwnsTemporalArgument(frame: AdviceFrame,
     return (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
       (!arg.relation || arg.relation === frame.relation);
   }
-  return arg.role === AdviceArgumentRole.Time && !arg.relation &&
+  return arg.role === AdviceArgumentRole.Time && (!arg.relation || arg.relation === frame.relation) &&
     relationHasGrammarFeature(frame.relation, "timeComplement");
 }
 

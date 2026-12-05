@@ -1531,18 +1531,25 @@ function parseMedicationGuardAt(
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;
-      const match = administrationAt(index);
+      const administration = administrationAt(index);
+      const match = administration ?? actionMatchAt(tokens, index, options);
       if (!match) continue;
       const doseEnd = contextualDoseLexicalEnd(tokens, index + match.length, options);
       let consequentIndex = index;
+      let positiveDirective = false;
       for (const directive of ACTION_DIRECTIVE_PREFIXES) {
         const start = index - directive.parts.length;
         if (start >= 0 && tokens[start].sourceStart >= lead.end &&
             directive.parts.every((part, offset) => normalizeTokenLower(tokens[start + offset]) === part)) {
           consequentIndex = start;
+          positiveDirective = !directive.polarity && !directive.modality && !directive.complement;
           break;
         }
       }
+      // An overt procedural directive closes the same complete observation.
+      // Its later coordinated withholding daughter owns any medication effect;
+      // a Call-only consequent remains under ordinary procedural scope.
+      if (!administration && (!match.definition.procedural || !positiveDirective)) continue;
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&

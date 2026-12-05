@@ -20,7 +20,7 @@ export interface CountedAdviceSituation {
 
 export interface MedicationConditionLexicalFeatures {
   /** Complete object references; medication meaning still requires a selected action and dose target. */
-  medicationTargetReferences?: ReadonlySet<string>;
+  medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];

@@ -11743,6 +11743,18 @@ describe("bounded bedtime medication references and phone follow-up", () => {
     "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, do not take it at bedtime.",
     "rule": "or",
     "call": false
+  },
+  {
+    "id": "en-or-call-first",
+    "source": "Take 1 tablet in the morning and 2 tablets at bedtime for 2 days. If pulse is below 60 or systolic BP is below 100, call the clinic and do not take it at bedtime.",
+    "rule": "or",
+    "call": true
+  },
+  {
+    "id": "th-or-call-first",
+    "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้โทรติดต่อคลินิกและงดยาก่อนนอน",
+    "rule": "or",
+    "call": true
   }
 ];
   it.each(fixtures)("retains the selected bedtime guard and separate follow-up: $id", fixture => {
@@ -11794,6 +11806,22 @@ describe("bounded bedtime medication references and phone follow-up", () => {
       }
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (fixture.source.includes("the bedtime dose")) {
+          expect(text).toContain(locale === "en" ? "the bedtime dose" : "ยามื้อก่อนนอน");
+          if (locale === "th") expect(text).not.toContain("the bedtime dose");
+        }
+        if (fixture.source.includes("take it at bedtime")) {
+          expect(text).toContain(locale === "en" ? "take it at bedtime" : "รับประทานยานี้ก่อนนอน");
+          expect(text).not.toMatch(/take on it|บนit|\bit\b(?=.*ก่อนนอน)/u);
+          const reference = graphs.flatMap(graph => graph!.actions)
+            .find(action => action.polarity === AdvicePolarity.Negate)?.args
+            .find(argument => argument.text === "it");
+          expect(reference).toMatchObject({ text: "it", normalized: "it", i18n: { en: "it", th: "ยานี้" } });
+          expect(reference?.conceptId).toBeUndefined();
+          expect(reference?.coding).toBeUndefined();
+        }
+        if (fixture.id === "en-or-product-object")
+          expect(text).not.toMatch(/take on product|บนผลิตภัณฑ์/u);
         if (fixture.call) {
           expect(text.toLowerCase()).toContain(locale === "en" ? "call" : "ติดต่อ");
           expect(text).not.toMatch(/do not call|ห้ามติดต่อ/iu);

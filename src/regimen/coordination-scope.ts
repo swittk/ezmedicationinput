@@ -3,6 +3,7 @@ import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-sit
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
 import { getDoseUnitKind } from '../unit-lexicon';
 import { withMedicationSourceI18n } from '../locale-detection';
+import { medicationConditionLexicalFeatures } from '../medication-condition';
 import {
   selectHpsgCoordinationScopeConstruction,
   selectHpsgCalendarClockEllipsisConstruction,
@@ -1817,8 +1818,24 @@ export function scopeMedicationConditionTargets(
         const span = relation.span;
         if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
             !clinical.localRanges?.some(range => range.start <= span.start && span.end <= range.end)) continue;
-        if (graph!.actions[relation.toActionIndex]?.predicate.semanticClass === 'withhold-administration')
+        const frame = graph!.actions[relation.toActionIndex];
+        if (frame?.predicate.semanticClass === 'withhold-administration')
           relation.targetBindingComplete = true;
+        // A completely bound negative administration may realize its selected
+        // reference. Keep the authored uncoded identity; no global product alias
+        // or unmatched/partially matched target acquires medication wording.
+        if (frame?.polarity !== AdvicePolarity.Negate || frame.predicate.semanticClass !== 'administration') continue;
+        const reference = frame.args.find(argument =>
+          argument.role === AdviceArgumentRole.Object && !argument.conceptId && !argument.coding &&
+          !argument.relation && !argument.i18n);
+        if (!reference || !frame.args.every(argument => argument === reference ||
+            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
+            argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code)) ||
+            !frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized &&
+              EVENT_TIMING_TOKENS[argument.normalized.toLowerCase()])) continue;
+        const labels = medicationConditionLexicalFeatures(graph!.sourceLocale)
+          .medicationTargetReferences?.get(reference.normalized ?? reference.text);
+        if (labels) reference.i18n = { ...labels };
       }
     }
     if (unresolved) {
