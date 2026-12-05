@@ -9518,7 +9518,9 @@ describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
         expect(administration.amounts![0].quantity).toMatchObject({ value: 1, unit: "FTU" });
         expect(administration.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "6064005" })]));
         expect(administration.target?.text).toBe("both hands");
-        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004" })]));
+        expect(administration.targetCount).toBe(2);
+        expect(administration.doseAllocation).toBe("per-target");
+        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004:272741003=51440002" })]));
       }
       expect(first.asNeeded).not.toBe(true);
       expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
@@ -9532,6 +9534,11 @@ describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
         timeZone: "Asia/Bangkok", limit: 40, eventClock: { MORN: "08:00", EVE: "18:00" }
       });
       expect(due).toHaveLength(14);
+      expect(calculateTotalUnits({ dosage: input,
+        from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", EVE: "18:00" },
+        durationValue: 7, durationUnit: "d"
+      })).toMatchObject({ totalUnits: 28, unit: "FTU" });
       expect(due.every(item => item.administration.amounts?.[0].quantity?.value === 1 &&
         item.administration.amounts?.[0].quantity?.unit === "FTU" && item.condition === "none")).toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });

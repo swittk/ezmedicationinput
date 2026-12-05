@@ -829,9 +829,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["มือทั้งสองข้าง"],
+      names: ["both hands", "มือทั้งสองข้าง"],
       definition: {
-        coding: { code: "85562004", display: "Hand" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("85562004", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both hands" },
         text: "both hands",
         i18n: { en: "both hands", th: "มือทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
