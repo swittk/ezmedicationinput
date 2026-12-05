@@ -396,7 +396,34 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         argument.role === AdviceArgumentRole.Activity && argument.conceptId === "medication-administration");
       const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
         preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
-      if (!isProceduralInstructionFrame(context, frame) && !referenceComplement && !preposedProcedure) {
+      const procedural = isProceduralInstructionFrame(context, frame);
+      if ((!procedural || head?.definition.administrationMethod) && !frame.modality &&
+          frame.polarity !== AdvicePolarity.Negate &&
+          !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
+          frame.args.some(argument =>
+            argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+            argument.role === AdviceArgumentRole.Substance)) {
+        const members = frameTokens(context, frame);
+        if (members.length && members.every(token => !context.state.consumed.has(token.index))) {
+          // The complete unmeasured nominal is available to a warning list,
+          // but has no executable administration or inherited polarity here.
+          // Only a selected negative mother can discharge this alternative.
+          const candidate = lexicalSign({
+            type: "instruction-sign", rule: "hpsg.lex.action.directiveComplement", tokens: members,
+            synsem: { head: {}, valence: { instructionActions: [frame],
+              instructions: [{ text: frame.sourceText, frames: [frame], attachment: "independent" }] },
+              cont: { clauseKind: "administration" } },
+            score: 18 + members.length + frame.args.length * 2
+          });
+          const synsem: HpsgSynsem = { ...candidate.synsem, valence: { ...candidate.synsem.valence,
+            instructionDirectives: candidate.synsem.valence.instructionDirectives?.map(directive =>
+              ({ ...directive, requiredPolarity: AdvicePolarity.Negate }))
+          } };
+          if (synsem.valence.instructionDirectives?.length) signs.push({ ...candidate, synsem,
+            fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
+        }
+      }
+      if (!procedural && !referenceComplement && !preposedProcedure) {
         if (frame.modality && frame.polarity !== AdvicePolarity.Negate) {
           // The typed modal prefix composes with the ordinary registered
           // method daughter. Dose and timing remain separate chart daughters.

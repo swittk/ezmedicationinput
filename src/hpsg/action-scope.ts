@@ -1,6 +1,6 @@
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import type { HpsgConditionFeature, HpsgPrnFeature, HpsgScheduleConstraintDaughter } from "./signature";
+import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective } from "./action-binding";
@@ -702,10 +702,41 @@ export function selectedInstructionCondition(
 /** A conditional PRN nominal cannot escape a selected neighboring instruction
  * and turn an unrelated standing administration into an as-needed dose. */
 export function selectedPrnTargetCompatible(
-  prn: HpsgPrnFeature | undefined, target: HpsgSynsem
+  owner: HpsgSynsem, target: HpsgSynsem,
+  sourceText?: (start: number, end: number) => string
 ): boolean {
-  if (!prn?.conditional || !prn.sourceRange) return true;
+  const selectedMethod = target.head.method;
+  const method = selectedMethod?.sourceRange;
+  const independentMethod = method && selectedMethod?.headClass !== "procedure" &&
+    !target.valence.instructionActions?.some(frame => selectedActionOwnsMethod(frame, selectedMethod!) &&
+      (frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning ||
+        frame.force === AdviceForce.Caution));
+  if (independentMethod && owner.valence.instructionConditionAntecedents?.some(condition => {
+    const predicate = condition.predicate;
+    return condition.prnReading?.conditional && condition.targetEnd <= condition.sourceStart &&
+      condition.sourceEnd <= method!.start && predicate && !("operator" in predicate) &&
+      !predicate.coding && !predicate.codings?.length && !predicate.conceptId && !predicate.i18n &&
+      condition.frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
+        frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution) &&
+      sourceText?.(condition.sourceEnd, method!.start).trim() === "";
+  })) return false;
+  const prn = owner.valence.prn;
+  if (!prn?.sourceRange) return true;
   const source = prn.sourceRange;
+  if (!prn.conditional) {
+    // A forward conditional target still carries its selected antecedent.
+    // An adjacent preceding warning cannot join that partial reading as an
+    // unrelated instruction while its own conditional complement becomes PRN.
+    const closed = owner.valence.instructionConditionAntecedents?.some(condition =>
+      condition.prnReading?.conditional && condition.sourceStart === source.start &&
+      condition.sourceEnd <= condition.targetStart);
+    if (!closed) return true;
+    return !target.valence.instructionActions?.some(frame =>
+      frame.span.end <= source.start &&
+      (frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning ||
+        frame.force === AdviceForce.Caution) &&
+      sourceText?.(frame.span.end, source.start).trim() === "");
+  }
   const actions = target.valence.instructionActions;
   if (!actions?.length) return true;
   let adjacent: AdviceFrame | undefined;

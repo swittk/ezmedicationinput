@@ -102,7 +102,15 @@ export function composeInstructionRelations(
     event.daughters.some(daughter => daughter.nominal.action));
   if (!inherited.instructionRelationMarkers?.length && !inherited.instructionRelations?.length && !nestedEvents?.length)
     return synsem;
-  const relations = inherited.instructionRelations?.slice() ?? [];
+  const currentActions = synsem.valence.instructionActions;
+  const selectedEndpoint = (endpoint: HpsgInstructionRelationEndpoint) => {
+    const action = endpoint.action && currentActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(endpoint.action!));
+    return action && action !== endpoint.action ? { ...endpoint, action } : endpoint;
+  };
+  const relations = inherited.instructionRelations?.map(relation => ({
+    ...relation, from: selectedEndpoint(relation.from), to: selectedEndpoint(relation.to)
+  })) ?? [];
   const remaining: HpsgInstructionRelationMarker[] = [];
   const leftEvents = endpoints(left), rightEvents = endpoints(right);
   for (const marker of inherited.instructionRelationMarkers ?? []) {

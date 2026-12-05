@@ -1545,8 +1545,8 @@ export function unifySynsem(
   right = rightDay ?? right;
   if (left.valence.opaqueInstruction && right.valence.opaqueInstruction &&
       left.valence.opaqueInstruction !== right.valence.opaqueInstruction) return undefined;
-  if (!selectedPrnTargetCompatible(left.valence.prn, right) || !selectedPrnTargetCompatible(right.valence.prn, left))
-    return undefined;
+  if (!selectedPrnTargetCompatible(left, right, context.sourceText) ||
+      !selectedPrnTargetCompatible(right, left, context.sourceText)) return undefined;
   let instructionActions = mergeInstructionActions(left.valence.instructionActions, right.valence.instructionActions);
   if (instructionActions === null) return undefined;
   if (!selectedDurationAcceptsDose(instructionActions, left.head.dose, left.valence.temporal?.doseRanges) ||
@@ -2497,6 +2497,7 @@ export function combineSigns(
     : scheduleRefinementSynsems(left, right, context);
   const directives = actionDirectiveDaughters(left, right, refinement.left, refinement.right,
     selectedConstruction.construction.operation === "coordinate-actions");
+  if (directives === null) return undefined;
   const preparation = preparationUseDaughters(left, right, directives?.left ?? refinement.left, directives?.right ?? refinement.right);
   const treatment = bindTreatmentSiteDaughters(left, right,
     preparation?.left ?? directives?.left ?? refinement.left, preparation?.right ?? directives?.right ?? refinement.right);
