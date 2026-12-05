@@ -1443,7 +1443,7 @@ describe("selected bilingual conditional safety actions", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/(?:hold|withhold|avoid) the morning dose/iu);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/งด(?:การให้ยา)?มื้อเช้า/u);
+        .toMatch(/งด(?:การให้ยา)?ยามื้อเช้า/u);
       expect(graph.actions).toHaveLength(hasContact ? 2 : 1);
       if (hasContact) {
         expect(graph.actions[1].predicate.lemma).toBe("contact");
