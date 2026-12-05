@@ -73,7 +73,7 @@ import { resolveMedicationInstructionActionByMethod } from "../src/instruction-a
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
-import { tokenize } from "../src/parser";
+import { tokenize, parseClauseSign } from "../src/parser";
 import { buildRegimenGraph } from "../src/regimen/regimen";
 import { scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
@@ -3405,7 +3405,7 @@ describe("round60 typed meaning and interchange ownership", () => {
     }
   });
 
-  it.each([false, true])("keeps a quantified Take conditional out of procedural advice ownership: %s", custom => {
+  it.each([false, true])("keeps a quantified Take conditional out of procedural advice ownership: %s", async custom => {
     const source = "If dizzy, take 1 tablet.";
     const options: ParseOptions | undefined = custom ? {
       instructionActionMap: { "custom-mix": { code: "take", display: "Custom mix", procedural: true, definesDose: false } }
@@ -3413,20 +3413,24 @@ describe("round60 typed meaning and interchange ownership", () => {
     const tokens = tokenize(source);
     const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens, options,
       limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} as HpsgClauseContext["deps"] };
-    return import("../src/hpsg/procedural-context").then(({ conditionalAdviceOwnerAt, getProceduralFrames }) => {
-      const frame = getProceduralFrames(context).find(value => value.predicate.lemma === "take")!;
-      expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
-        .toMatchObject({ value: 1, unit: "tab" });
-      expect(conditionalAdviceOwnerAt(context, tokens.findIndex(token => token.lower === "if"))).toBeUndefined();
-    });
+    const { getProceduralFrames } = await import("../src/hpsg/procedural-context");
+    const frame = getProceduralFrames(context).find(value => value.predicate.lemma === "take")!;
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
+    const selected = parseClauseSign(source, options)!;
+    expect(selected.synsem.head.method).toMatchObject({ verb: "take", headClass: "administration" });
+    expect(selected.synsem.head.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(selected.synsem.valence.prn).toMatchObject({ enabled: true });
+    expect(selected.synsem.valence.instructionCondition).toBeUndefined();
+    expect(selected.synsem.valence.instructionConditionAntecedents).toContainEqual(expect.objectContaining({
+      targetStart: source.indexOf("take"),
+      clinicalCondition: expect.objectContaining({ kind: "state", name: "dizzy", expected: true })
+    }));
   });
 
   it.each(["nominal-first", "final-first"] as const)(
-    "keeps nominal PRN boundary evidence separate from conditional-advice admission: %s", async order => {
-    const [{ conditionalAdviceOwnerAt }, { prnAt, prnEndsBeforeMaximum, prnLexicalRule }] = await Promise.all([
-      import("../src/hpsg/procedural-context"),
-      import("../src/hpsg/rules/prn-rules")
-    ]);
+    "keeps nominal PRN boundary evidence separate from selected conditional-advice ownership: %s", async order => {
+    const { prnAt, prnEndsBeforeMaximum, prnLexicalRule } = await import("../src/hpsg/rules/prn-rules");
     const source = "Take 1 tablet daily. If nausea, contact the doctor, maximum 2 doses per day.";
     const tokens = tokenize(source);
     const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens,
@@ -3435,13 +3439,33 @@ describe("round60 typed meaning and interchange ownership", () => {
     const maximum = tokens.find(token => token.lower === "maximum")!;
     const nominalBoundary = () => prnEndsBeforeMaximum(context, start, maximum.sourceStart);
     if (order === "nominal-first") expect(nominalBoundary()).toBe(true);
-    else expect(prnAt(context, start)).toEqual([]);
+    else expect(prnAt(context, start)).toHaveLength(1);
 
-    expect(conditionalAdviceOwnerAt(context, start)?.span.start).toBe(source.indexOf("contact"));
+    // Lexical ambiguity remains available; only the selected mother determines
+    // whether the predicate modifies medication or an independent instruction.
     expect(nominalBoundary()).toBe(true);
-    expect(prnAt(context, start)).toEqual([]);
-    expect(prnLexicalRule().match(context, start)).toEqual([]);
+    expect(prnAt(context, start)).toHaveLength(1);
+    const candidates = prnLexicalRule().match(context, start);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].synsem.valence.instructionCondition?.clinicalCondition)
+      .toMatchObject({ kind: "state", name: "nausea", expected: true });
     expect(nominalBoundary()).toBe(true);
+    const selected = parseClauseSign(source)!;
+    expect(selected.synsem.valence.prn).toBeUndefined();
+    expect(selected.synsem.valence.instructionConditionAntecedents).toContainEqual(expect.objectContaining({
+      targetStart: source.indexOf("contact"),
+      clinicalCondition: expect.objectContaining({ kind: "state", name: "nausea", expected: true })
+    }));
+    const clause = parsePublicSig(source).meta.canonical.clauses[0];
+    expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(clause.prn).toBeUndefined();
+    const graph = clause.instructionGraph!;
+    const contact = graph.actions.findIndex(action => action.predicate.lemma === "contact");
+    expect(contact).toBeGreaterThanOrEqual(0);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: contact,
+      condition: expect.objectContaining({ text: "nausea" })
+    }));
   });
 
   it.each(["8.30", "08:30", "8 AM"])("keeps an UNTIL next-day clock as an end complement: %s", clock => {

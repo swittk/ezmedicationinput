@@ -220,7 +220,7 @@ export function composeRelativeInterval(
 ): { interval?: HpsgDurationComplement; actions?: AdviceFrame[] } {
   const binding = dose?.actionBinding;
   if (!interval || !actions?.length || !binding || !method?.sourceRange ||
-      schedule?.administrationOffsetMinutes === undefined || !schedule.relativeAdministrationInterval)
+      !schedule?.relativeAdministrationInterval)
     return { interval, actions };
   const owner = selectedActionOrigin(binding.administration ?? binding.frame);
   const position = selectedActionIndex(actions).get(owner);

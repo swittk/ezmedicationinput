@@ -775,8 +775,15 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
       const action = right.synsem.valence.instructionActions[0];
       const range = sourceRange(context, right.span.start, right.span.end);
-      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
-          action.span.end === range.end) {
+      // A selected clock can own its abbreviation's terminal punctuation after
+      // the action's authored argument span. That punctuation completes the
+      // same temporal reference; it does not introduce another action.
+      const completeEnd = action.span.end === range.end ||
+        right.synsem.valence.temporal?.clocks?.some(clock =>
+          clock.sourceRange.start <= action.span.end && clock.sourceRange.end === range.end) &&
+        right.tokens.every(token => token.sourceStart < action.span.end ||
+          token.kind === LexKind.Separator || token.kind === LexKind.Punctuation);
+      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start && completeEnd) {
         const text = source(context, right.span.start, right.span.end);
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
