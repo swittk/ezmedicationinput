@@ -243,6 +243,8 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lower) && isMedicationGuardMarker(context, token.index) ||
     PRN_LEADS.has(lower) ||
     PRN_STANDALONE_REASON_LEADS.has(lower) ||
+    // The selected per-dose marker introduces the amount, outside the site.
+    lower === "per-dose" ||
     (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     SITE_TRAILING_INSTRUCTION_WORDS.has(lower) ||
     (!allowRelativeMarker && SITE_RELATIVE_MARKERS.has(lower)) ||

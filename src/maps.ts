@@ -826,6 +826,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
+      names: ["มือทั้งสองข้าง"],
+      definition: {
+        coding: { code: "85562004", display: "Hand" },
+        text: "both hands",
+        i18n: { en: "both hands", th: "มือทั้งสองข้าง" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
       names: ["left hand", "มือซ้าย"],
       definition: {
         coding: { code: "85151006", display: "Left hand" },

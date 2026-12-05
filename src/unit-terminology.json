@@ -89,7 +89,7 @@
     {
       "unit": "FTU",
       "kind": "product_specific_amount",
-      "aliases": ["ftu", "ftus", "f.t.u", "f.t.u.", "fingertip unit", "fingertip units"],
+      "aliases": ["ftu", "ftus", "f.t.u", "f.t.u.", "fingertip unit", "fingertip units", "หน่วยปลายนิ้ว"],
       "approximateQuantity": {
         "value": 0.5,
         "unit": "g",

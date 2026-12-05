@@ -9477,3 +9477,77 @@ describe("Thai paired course duration ranges", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
+  it.each([
+  {
+    "id": "ftu-th",
+    "source": "ทายาที่มือทั้งสองข้างครั้งละ 1 หน่วยปลายนิ้ว เช้าเย็น 7 วัน หลังจากนั้นทาเมื่อคัน",
+    "locale": "th",
+    "events": true
+  },
+  {
+    "id": "ftu-th2",
+    "source": "ทายา 1 FTU ที่มือทั้งสองข้าง วันละ 2 ครั้ง 7 วัน จากนั้นทาเมื่อคัน",
+    "locale": "th",
+    "events": false
+  },
+  {
+    "id": "ftu-en",
+    "source": "Apply 1 fingertip unit to both hands twice daily for 7 days, then use as needed for itching.",
+    "locale": "en",
+    "events": false
+  }
+] as const)("retains amount, site and phase ownership for $id", ({ source, locale, events }) => {
+    const parsed = parsePublicSig(source, { locale });
+    const original = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses.every(clause => !clause.leftovers?.length)).toBe(true);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+      const [first, maintenance] = course.stages.map(stage => stage.administrations[0]);
+      for (const administration of [first, maintenance]) {
+        expect(administration.amounts).toHaveLength(1);
+        expect(administration.amounts![0].quantity).toMatchObject({ value: 1, unit: "FTU" });
+        expect(administration.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "6064005" })]));
+        expect(administration.target?.text).toBe("both hands");
+        expect(administration.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "85562004" })]));
+      }
+      expect(first.asNeeded).not.toBe(true);
+      expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
+      expect(first.schedule?.recurrence?.courseLength?.code ?? first.schedule?.recurrence?.courseLength?.unit).toBe("d");
+      if (events) expect(first.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+      else expect(first.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(maintenance.asNeeded).toBe(true);
+      expect(maintenance.schedule?.recurrence?.courseLength).toBeUndefined();
+      const due = nextDueDosesDetailed(input, {
+        from: "2026-12-07T00:00:00+07:00", orderedAt: "2026-12-07T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", limit: 40, eventClock: { MORN: "08:00", EVE: "18:00" }
+      });
+      expect(due).toHaveLength(14);
+      expect(due.every(item => item.administration.amounts?.[0].quantity?.value === 1 &&
+        item.administration.amounts?.[0].quantity?.unit === "FTU" && item.condition === "none")).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/1 FTU/g)).toHaveLength(2);
+      expect(th.match(/1 FTU/g)).toHaveLength(2);
+      expect(en.match(/both hands/g)).toHaveLength(2);
+      expect(th.match(/มือทั้งสองข้าง/g)).toHaveLength(2);
+      expect(en).toContain("for 7 days");
+      expect(th).toContain("เป็นเวลา 7 วัน");
+      expect(en.split(/then/i)[0]).not.toMatch(/as needed/i);
+      expect(th.split("จากนั้น")[0]).not.toContain("ใช้เมื่อ");
+      expect(en).toMatch(/then.*as needed.*itching/i);
+      expect(th).toMatch(/จากนั้น.*ใช้เมื่อคัน/);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
