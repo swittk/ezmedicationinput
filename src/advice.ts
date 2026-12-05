@@ -14,6 +14,7 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
+  EventTiming,
   FhirCoding,
   MedicationInstructionActionDefinition,
   TextRange
@@ -359,6 +360,8 @@ type AdviceMatcherSource =
 
 interface AdviceCodingRuleSource {
   id: string;
+  /** Complete selected event alternatives share this meaning in either order. */
+  eventAlternative?: { first: string; second: string };
   definition: AdviceDefinitionSource;
   frames: AdviceFrameTemplateSource[];
   matcher: AdviceMatcherSource;
@@ -755,6 +758,11 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
+const REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE = new Map<string, AdviceCodingRule>();
+
+function eventAlternativeKey(first: string, second: string): string {
+  return first < second ? first + "|" + second : second + "|" + first;
+}
 
 function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): void {
   if ("normalizedTexts" in matcher) {
@@ -771,6 +779,12 @@ for (const sourceRule of ADVICE_RULES.rules) {
   const rule = buildAdviceCodingRule(sourceRule);
   ADDITIONAL_INSTRUCTION_RULES.push(rule);
   registerAdviceTexts(rule, rule.matcher);
+  if (sourceRule.eventAlternative) {
+    const { first, second } = sourceRule.eventAlternative;
+    const key = eventAlternativeKey(first, second);
+    if (!REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.has(key))
+      REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.set(key, rule);
+  }
 }
 
 function frameHasArgConcept(frame: AdviceFrame, matcher: AdviceArgConceptMatcher): boolean {
@@ -2587,12 +2601,15 @@ export function isStockAdditionalInstructionWording(
 export function resolveRegisteredAdditionalInstruction(
   sourceText: string,
   span: TextRange,
-  selectedAction: MedicationInstructionActionDefinition | undefined
+  selectedAction: MedicationInstructionActionDefinition | undefined,
+  eventAlternative?: readonly [EventTiming, EventTiming]
 ): ParsedAdditionalInstruction | undefined {
   // Templates describe stock actions. A caller-selected definition retains
   // its own predicate and arguments even when its surface completes stock advice.
   if (selectedAction && selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
-  const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText)));
+  const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText))) ??
+    (eventAlternative && REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.get(
+      eventAlternativeKey(eventAlternative[0], eventAlternative[1])));
   // A complete registered literal needs no synthetic action. A template still
   // requires the selected stock head before it can supply predicate/arguments.
   return rule && (selectedAction || !rule.frames.length) ? {

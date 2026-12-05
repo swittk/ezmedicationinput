@@ -508,3 +508,40 @@ describe("registered accompaniment alternatives", () => {
     expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 });
+
+
+describe("registered shared meal relation alternatives", () => {
+  it.each(["With or after food", "After or with food"])(
+    "preserves the whole relation choice without selecting a meal clock: %s", phrase => {
+      const source = "Take 1 tablet daily. " + phrase;
+      const parsed = parseSig(source), snapshot = JSON.stringify(parsed);
+      const query = { ...timing, eventClock: { C: "13:15", CM: "08:00", PC: "17:45", HS: "21:00" } };
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(members[0].choice).toBeUndefined();
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english).toMatch(/(?:with or after|after or with) food/u);
+        expect(thai).toMatch(/(?:พร้อมหรือหลัง|หลังหรือพร้อม)อาหาร/u);
+        const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
+        expect(due.map(dose => dose.time)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(due.every(dose => dose.administration.amounts?.[0]?.quantity?.value === 1)).toBe(true);
+        expect(due.every(dose => !dose.origins.some(origin => origin.kind === "anchor"))).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(snapshot);
+    }
+  );
+});

@@ -243,6 +243,7 @@
     },
     {
       "id": "with-after-food",
+      "eventAlternative": { "first": "C", "second": "PC" },
       "definition": {
         "code": "311504000",
         "display": "With or after food",

@@ -1557,9 +1557,8 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     const following = context.tokens[followingIndex];
     const followingRelation = following && mealRelationFromToken(normalizeTokenLower(following));
     if (followingRelation) {
-      const nominalEnd = followingQuantity
-        ? qualifiedMealStateNominalEnd(context.tokens, followingIndex + 1, context.options, context.state.input)
-        : undefined;
+      const nominalEnd = qualifiedMealStateNominalEnd(
+        context.tokens, followingIndex + 1, context.options, context.state.input);
       const expression = eventExpressionPartsAt(context, followingIndex + 1);
       const event = nominalEnd === undefined ? relatedEventTimingExpression(expression.parts, followingRelation) : undefined;
       const end = nominalEnd ?? (event ? followingIndex + 1 + event.length : undefined);
@@ -1579,9 +1578,16 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
         const frame = getProceduralFrames(context).find(candidate =>
           candidate.span.start <= span.start && span.end <= candidate.span.end);
         const action = frame && frameActionDefinition(frame, context.options);
+        // Both relations select the same complete event daughter. The advice
+        // registry can therefore select the existing alternative meaning
+        // without requiring one authored ordering of those relations.
+        const leftEvent = event && relatedEventTimingExpression(expression.parts, relation);
+        const eventAlternative: readonly [EventTiming, EventTiming] | undefined =
+          leftEvent && event && leftEvent.length === event.length
+            ? [leftEvent.timing, event.timing] : undefined;
         const registered = !frame || action
           ? resolveRegisteredAdditionalInstruction(
-              context.state.input.slice(span.start, span.end), span, action) : undefined;
+              context.state.input.slice(span.start, span.end), span, action, eventAlternative) : undefined;
         if (registered?.frames.length === 0)
           return { start: index, end: end!, alternative: true, registeredInstruction: {
             ...registered,
