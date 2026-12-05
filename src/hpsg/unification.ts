@@ -2316,11 +2316,35 @@ function fixedClockEventAdjunctSynsem(
   }
   const text = context.sourceText(mealStart, mealEnd).trim();
   if (!text) return undefined;
+  // The selected event daughter now qualifies the clock. Retain that refined
+  // contribution when a later action mother binds the same event daughter.
+  let cont = mealSynsem.cont;
+  if (cont.eventSelections?.length) {
+    const qualified = qualifiedDayparts ?? new Set(meal.when);
+    let changed = false;
+    const eventSelections = cont.eventSelections.map(event => {
+      const timing = event.timing;
+      if (event.representation !== "schedule" || !timing?.schedule.when?.length) return event;
+      const when = timing.schedule.when.filter(value => !qualified.has(value));
+      if (when.length === timing.schedule.when.length) return event;
+      changed = true;
+      return { ...event, timing: { ...timing, schedule: {
+        ...timing.schedule, when: when.length ? when : undefined,
+        ...(!when.length ? { offset: undefined, offsetMin: undefined, offsetMax: undefined } : {})
+      } } };
+    });
+    if (changed) {
+      const syntax = cont.eventSyntax;
+      cont = { ...cont, eventSelections,
+        ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
+          selection: eventSelections.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) };
+    }
+  }
   // The typed qualifier modifies the existing clock, adding no separate
   // administration position. Retain its source evidence on this construction.
   if (daypartQualification) {
     const when = meal.when.filter(event => !qualifiedDayparts!.has(event));
-    return { synsem: { ...mealSynsem, head: { ...mealSynsem.head,
+    return { synsem: { ...mealSynsem, cont, head: { ...mealSynsem.head,
       schedule: { ...meal, when: when.length ? when : undefined } } },
       qualifiedDaypartTokens: meals.map(token => token.index) };
   }
@@ -2330,7 +2354,7 @@ function fixedClockEventAdjunctSynsem(
   instruction.evidence = [{ rule: "hpsg.cx.schedule.fixed-clock-meal-qualification",
     spans: [{ start: mealStart, end: mealEnd, text }] }];
   return { synsem: {
-    ...mealSynsem,
+    ...mealSynsem, cont,
     head: { ...mealSynsem.head, schedule: {
       ...meal, when: undefined, offset: undefined, offsetMin: undefined, offsetMax: undefined
     } },
