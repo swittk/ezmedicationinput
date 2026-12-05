@@ -23,7 +23,7 @@ import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstr
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryConditionBody, instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
-import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
@@ -749,7 +749,7 @@ function realizeGeneratedPrnReasonEnglish(
     const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
     const site = wording.spatialRelation
       ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR, locale)?.text
-      : "at " + wording.site.displayText;
+      : "at " + withoutBodySiteNominalArticles(wording.site.englishObjectText);
     if (head && site) composed = head.charAt(0).toLowerCase() + head.slice(1) + " " + site;
   }
   if (wording?.coversSpatialRelation) return composed;

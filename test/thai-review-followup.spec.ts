@@ -1794,7 +1794,8 @@ describe("Distal Site with selected postposed Immediate", () => {
     const parsed = parsePublicSig(source), parsedBefore = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members = course.stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as (typeof course.stages)[number]["administrations"]);
       const member = members[0], graph = member.syntax!.instructionGraph!;
       const cover = graph.actions.find(action => action.predicate.lemma === "cover")!;
       expect.soft(members).toHaveLength(1);
@@ -1828,9 +1829,9 @@ describe("Distal Site with selected postposed Immediate", () => {
       expect.soft(member.route?.coding?.[0].code).toBe("6064005");
       expect.soft(member.schedule?.recurrence).toMatchObject({ courseLength: { value: 3 }, clocks: ["08:00:00"] });
       expect.soft(JSON.stringify(member.schedule)).not.toContain("IMD");
-      expect.soft(nextDueDosesDetailed(input, query).map(d => [d.time, d.administration.amounts?.[0].quantity.value]))
+      expect.soft(nextDueDosesDetailed(input, query).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
         .toEqual([5, 6, 7].map(day => ["2026-01-0" + day + "T08:00:00+00:00", 1]));
-      expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: "d" }))
+      expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 3, unit: "g" });
       expect.soft(formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
         .toBe("1 g TOP to the left knee 08:00 x3d");
@@ -1842,7 +1843,7 @@ describe("Distal Site with selected postposed Immediate", () => {
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 
-  it.each(fixtures.filter(fixture => ["en-distal-postposed", "until-cover-thai-postposed"].includes(fixture.name)))(
+  it.each(fixtures.filter(fixture => ["en-distal-postposed", "until-cover-thai-postposed"].indexOf(fixture.name) >= 0))(
     "preserves a complete configured nominal before splitting Time: $name", ({ source }) => {
       const nominal = source.startsWith("Apply") ? "that area immediately" : "บริเวณนั้นทันที";
       const parsed = parsePublicSig(source, { instructionConceptMap: {
@@ -1950,9 +1951,10 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
     for (const input of inputs) {
       const before = JSON.stringify(input);
       const course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members = course.stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as (typeof course.stages)[number]["administrations"]);
       expect(members).toHaveLength(2);
-      expect(members.map(member => member.amounts[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
       expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
       expect(members.map(member => {
         const length = member.schedule?.recurrence?.courseLength;
@@ -1968,14 +1970,14 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
         }
       });
       const graph = members[1].syntax!.instructionGraph!;
-      expect(graph.actions.findIndex(action => ["hold", "withhold-administration"].includes(action.predicate.lemma))).toBe(0);
+      expect(graph.actions.findIndex(action => ["hold", "withhold-administration"].indexOf(action.predicate.lemma) >= 0)).toBe(0);
       if (fixture.id.includes("dose-object")) {
         expect(graph.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Object))
           .toMatchObject({
             text: fixture.id === "th-dose-object-explicit-medication" ? "เฉพาะมื้อก่อนนอน" : "มื้อก่อนนอน"
           });
       }
-      const guards = graph.relations.filter(relation => relation.kind === "if");
+      const guards = (graph.relations ?? []).filter(relation => relation.kind === "if");
       expect(guards.map(relation => relation.toActionIndex))
         .toEqual(fixture.id === "th-dose-object-no-call" ? [0] : [0, 1]);
       for (const guard of guards) {
@@ -1992,17 +1994,18 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, measurements)
         };
-        const expected = ["2026-01-05", "2026-01-06"].flatMap(date => [
-          [date + "T08:00:00", 1, "26643006"],
-          ...(!first && !second ? [[date + "T22:00:00", 2, "26643006"]] : [])
-        ]);
+        const expected: (string | number)[][] = [];
+        for (const date of ["2026-01-05", "2026-01-06"]) {
+          expected.push([date + "T08:00:00", 1, "26643006"]);
+          if (!first && !second) expected.push([date + "T22:00:00", 2, "26643006"]);
+        }
         expect(nextDueDosesDetailed(input, options)
           .filter(event => event.time < "2026-01-08")
           .map(event => [
-            event.time.slice(0, 19), event.administration.amounts[0]?.quantity?.value,
+            event.time.slice(0, 19), event.administration.amounts?.[0]?.quantity?.value,
             event.administration.route?.coding?.[0]?.code
           ])).toEqual(expected);
-        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 3, durationUnit: "d" }))
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: expectedUnits, unit: "tab" });
       }
       expect(course.instruction).toBe(fixture.source);

@@ -273,8 +273,10 @@ export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceAr
   const target = site ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
   const relation = target?.relation ?? frame.relation;
   if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
-  if (!target?.relation && frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg)))
-    return undefined;
+  // An explicit Time relation owns that daughter independently of a real
+  // inherited Site. Without a Site, preserve the temporal owner's priority.
+  if (!target?.relation && frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg) &&
+      (!target || !arg.relation))) return undefined;
   return relation;
 }
 

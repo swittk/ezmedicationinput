@@ -11614,7 +11614,9 @@ describe("occlusive technique material and recipient ownership", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (recipient) {
-        expect(en.toLowerCase()).toContain("cover the " + recipient + " knee with an occlusive dressing");
+        // Registered nominal labels may omit the English article; the actual
+        // recipient and its occlusive material must still remain together.
+        expect(en.toLowerCase()).toMatch(new RegExp("cover (?:the )?" + recipient + " knee with an occlusive dressing"));
         expect(th).toContain("ปิดคลุมเข่า" + (recipient === "right" ? "ขวา" : "ซ้าย") + "ด้วยแผ่นปิดแบบทึบ");
       } else if (!technique) {
         expect(en).toContain("without an occlusive dressing");
