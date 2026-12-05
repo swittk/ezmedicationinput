@@ -640,3 +640,57 @@ describe("hasUntranslatedText", () => {
     });
   });
 });
+
+describe("located PRN wording", () => {
+  const variants = [
+    ["left eye pain", "ปวดตาซ้าย", "22253000:363698007=1290031003", "left eye", "ตาซ้าย"],
+    ["right eye pain", "ปวดตาขวา", "22253000:363698007=1290032005", "right eye", "ตาขวา"],
+    ["pain in both eyes", "ปวดตาทั้งสองข้าง", "22253000:363698007=40638003", "both eyes", "ตาทั้งสองข้าง"],
+    ["eye pain", "ปวดตา", "41652007", "eye", "ปวดตา"]
+  ] as const;
+  const parseReason = (text: string, locale: string) => parseSig("1 tab po pc prn " + text,
+    { locale, smartMealExpansion: true, enableMealDashSyntax: true });
+
+  it.each(variants)("retains the same bilingual finding for %s / %s", (english, thai, code, enSite, thSite) => {
+    const a = parseReason(english, "en-US"), b = parseReason(thai, "th-TH");
+    for (const parsed of [a, b]) {
+      expect(parsed.count).toBe(1);
+      for (const input of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const course = importCanonicalCourse("items" in input ? input.fhirNext : input);
+        const reason = course.stages[0].administrations[0].syntax?.prn?.reason;
+        expect(reason?.coding?.code).toBe(code);
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+      }
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain(enSite);
+      expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain(thSite);
+    }
+    for (const [left, right] of [[a, b], [fresh(a.fhir), fresh(b.fhir)], [fresh(a.fhirNext), fresh(b.fhirNext)]]) {
+      const combined = combineMultilingualDosages({ "en-US": left, "th-TH": right });
+      expect(combined.ok).toBe(true);
+      if (combined.ok) {
+        expect(hasUntranslatedText(combined.fhir, "en-US")).toBe(false);
+        expect(hasUntranslatedText(combined.fhir, "th-TH")).toBe(false);
+      }
+    }
+  });
+
+  it.each([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])(
+    "keeps finding variants %i and %i clinically distinct", (left, right) => {
+      const a = parseReason(variants[left][0], "en-US"), b = parseReason(variants[right][1], "th-TH");
+      const combined = combineMultilingualDosages({ "en-US": a, "th-TH": b });
+      expect(combined.ok).toBe(false);
+      if (!combined.ok) expect(combined.conflicts.some(conflict => conflict.reason === "different-meaning")).toBe(true);
+    });
+
+  it.each([
+    ["severe left eye pain", "22253000:363698007=1290031003"],
+    ["right eye pain", "22253000:363698007=1290031003"],
+    ["left eye pain", "41652007"]
+  ])("retains uncovered or inconsistent wording %s", (text, code) => {
+    const dosage = { ...tablet(), asNeeded: true,
+      asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] };
+    for (const input of wireInputs(dosage))
+      for (const locale of ["en-US", "th-TH"]) expect(hasUntranslatedText(input, locale)).toBe(true);
+  });
+});

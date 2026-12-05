@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
-import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
+import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
@@ -14,7 +14,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
-import { getPrnReasonTextFallbackI18n, resolveWholePrnSymptom } from "./prn";
+import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
@@ -59,9 +59,11 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     complete = adviceUsesStockWording(value);
     definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   } else if (kind === "prn") {
-    complete = prnUsesStockWording(value);
-    definition = coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : resolveWholePrnSymptom(text);
-    complete ||= Boolean(!coding?.code && definition);
+    const wording = resolveCompletePrnWording({ text, coding });
+    complete = Boolean(wording && (!wording.site ||
+      registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
+      Boolean(!text && coding?.code);
+    definition = wording?.symptom ?? (coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : undefined);
   } else if (kind === "method") {
     definition = resolveMedicationInstructionActionForMethod({ text, coding });
     complete = Boolean(definition);

@@ -635,6 +635,7 @@ function knownDomainCompoundAt(
     return undefined;
   }
   let bestEnd = -1;
+  let bestIsSymptom = false;
   const maxEnd = Math.min(tokens.length - 1, start + 7);
   for (let end = start + 1; end <= maxEnd; end += 1) {
     const previous = tokens[end - 1];
@@ -652,6 +653,19 @@ function knownDomainCompoundAt(
       .replace(/\s+ๆ/gu, "ๆ");
     if (isKnownThaiDomainTerm(sourceText)) {
       bestEnd = end;
+      bestIsSymptom = Boolean(DEFAULT_SYMPTOM_DEFINITIONS[sourceText.toLowerCase()]);
+    } else if (bestIsSymptom) {
+      // A shorter stock symptom must not swallow the beginning of a longer
+      // registered anatomy. Keep the symptom and complete site as daughters.
+      for (let split = start + 1; split <= bestEnd; split++) {
+        const head = input.slice(first.sourceStart, tokens[split - 1].sourceEnd).toLowerCase();
+        const site = input.slice(tokens[split].sourceStart, current.sourceEnd).toLowerCase();
+        if (!DEFAULT_SYMPTOM_DEFINITIONS[head] || !DEFAULT_BODY_SITE_SNOMED[site]?.coding?.code) continue;
+        return {
+          token: mergeSourceSpan(tokens, start, split - 1, input, canonicalLocaleLexeme(head)),
+          length: split - start
+        };
+      }
     }
   }
   if (bestEnd < 0) {
