@@ -531,7 +531,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       if (candidate.polarity !== AdvicePolarity.Negate &&
           !definition?.adviceClauseHead &&
           !(definition?.procedural && !definition.primaryAdministrationHead) &&
-          !measuredFollowUp &&
+          !measuredFollowUp && !isSupplementalHydrationInstruction(candidate) &&
           !undosedProcedureAfterMedication(context, frames, candidate, token.sourceStart)) continue;
       const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
       if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) :
@@ -581,6 +581,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // advice about an already selected medication administration.
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
       definition?.procedural && !definition.primaryAdministrationHead ||
+      isSupplementalHydrationInstruction(frame) ||
       undosedProcedureAfterMedication(context, frames, frame, token.sourceStart) ||
       hasMeasuredFirstAdministrationReference(frame);
     // A registered rate administration owns its duration even when the action

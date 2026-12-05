@@ -16340,6 +16340,55 @@ describe("preparation ownership across sentence boundaries", () => {
 
 describe("selected hydration action and coordination ownership", () => {
   it.each([
+    { source: "1 tab po daily; drink plenty of water unless you are on fluid restriction",
+      en: "Drink plenty of water unless you are on fluid restriction.",
+      th: "ดื่มน้ำดื่มจำนวนมากเว้นแต่you are on fluid restriction." },
+    { source: "1 tab po daily; unless you are on fluid restriction, drink plenty of water",
+      en: "Unless you are on fluid restriction, drink plenty of water.",
+      th: "เว้นแต่you are on fluid restriction ให้ดื่มน้ำดื่มจำนวนมาก." }
+  ])("keeps the hydration exception on the independent drink action: $source", fixture => {
+    const source = fixture.source, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect.soft(course.stages).toHaveLength(1);
+      expect.soft(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect.soft(member.predicate).toBeUndefined();
+      expect.soft(member.asNeeded).not.toBe(true);
+      const drinkIndex = graph?.actions.findIndex(action => action.predicate.lemma === "drink");
+      expect.soft(drinkIndex).toBe(0);
+      expect.soft(graph?.actions[drinkIndex!].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Substance, conceptId: "plenty-of-water"
+      }));
+      expect.soft(graph?.relations ?? []).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.Unless, toActionIndex: drinkIndex,
+        condition: expect.objectContaining({ text: "you are on fluid restriction" })
+      }));
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily. " + fixture.en);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(thai).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. " + fixture.th);
+      expect.soft(thai.split("you are on fluid restriction")).toHaveLength(2);
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      for (const restricted of [false, true]) {
+        const evaluateCondition = (condition: MedicationCondition) =>
+          evaluateMedicationCondition(condition, { "you are on fluid restriction": restricted });
+        expect.soft(nextDueDoses(input, { ...query, limit: 2, evaluateCondition }))
+          .toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+        expect.soft(calculateTotalUnits({ dosage: input, ...query, evaluateCondition,
+          durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
     { source: "1 tab po daily; take with food and drink plenty of water", accompanied: false, coordination: "conjunction" as const,
       en: "Take 1 tablet orally once daily with meals and drink plenty of water.",
       th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร และดื่มน้ำดื่มจำนวนมาก." },
