@@ -1434,46 +1434,58 @@ interface QualifiedEventAdvice {
   registeredInstruction?: CanonicalAdditionalInstructionExpr;
 }
 
+/** First and later alternatives share the same bounded nominal selector.
+ * A WITH substance is an accompanying nominal, not a definite meal event. */
+function qualifiedEventAdviceMemberAt(
+  context: HpsgClauseContext, start: number, accompaniment = false
+): { end: number; qualifiedNominal: boolean; substance: boolean; nominalEnd?: number } | undefined {
+  const lead = context.tokens[start];
+  if (!lead) return undefined;
+  const lower = normalizeTokenLower(lead), relation = mealRelationFromToken(lower);
+  const memberStart = relation || EVENT_PREPOSITIONS.has(lower) ||
+    resolveAdviceRelationSurface(lower) === AdviceRelation.Without ? start + 1 : start;
+  const member = context.tokens[memberStart];
+  if (!member) return undefined;
+  const expression = eventExpressionPartsAt(context, memberStart);
+  const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
+  const nominalEnd = qualifiedMealStateNominalEnd(context.tokens, memberStart, context.options, context.state.input);
+  let substanceEnd: number | undefined;
+  if ((relation === "with" || accompaniment && memberStart === start) && !event && nominalEnd === undefined) {
+    const limit = Math.min(context.limit, memberStart +
+      medicationInstructionConceptSpanLimit(normalizeTokenLower(member), context.options));
+    for (let next = limit; next > memberStart; next--) {
+      const source = context.state.input.slice(member.sourceStart, context.tokens[next - 1].sourceEnd);
+      const selected = resolveMedicationInstructionConcept(source, context.options) ??
+        resolveMedicationInstructionConcept(context.tokens.slice(memberStart, next).map(normalizeTokenLower).join(" "), context.options);
+      if (!selected) continue;
+      if (selected.role === AdviceArgumentRole.Substance) substanceEnd = next;
+      break;
+    }
+  }
+  const end = nominalEnd ?? (event ? memberStart + event.length : substanceEnd);
+  return end === undefined ? undefined : {
+    end, qualifiedNominal: nominalEnd !== undefined || substanceEnd !== undefined,
+    substance: substanceEnd !== undefined, ...(nominalEnd === undefined ? {} : { nominalEnd })
+  };
+}
+
 /** A qualified nominal has no exact executable event. Its explicit alternative
  * therefore remains one authored timing constituent, including known daughters. */
 function completeQualifiedEventAdvice(
-  context: HpsgClauseContext, start: number, end: number, frame?: AdviceFrame, hasQualifiedNominal = true
+  context: HpsgClauseContext, start: number, end: number, frame?: AdviceFrame,
+  hasQualifiedNominal = true, substanceAlternative = false
 ): QualifiedEventAdvice {
   const nominalEnd = end;
   const accompaniment = mealRelationFromToken(normalizeTokenLower(context.tokens[start])) === "with";
-  let substanceAlternative = false;
   while (end < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[end])) === "disjunction") {
-    let memberStart = end + 1;
-    const lead = context.tokens[memberStart];
-    if (!lead) break;
-    const lower = normalizeTokenLower(lead), relation = mealRelationFromToken(lower);
-    if (relation || EVENT_PREPOSITIONS.has(lower)) memberStart++;
-    const expression = eventExpressionPartsAt(context, memberStart);
-    const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
-    const nominal = qualifiedMealStateNominalEnd(context.tokens, memberStart, context.options, context.state.input);
-    let substanceEnd: number | undefined;
-    // WITH selects a registered accompanying Substance as well as a meal.
-    // Its complete alternative cannot donate one definite meal anchor.
-    if (accompaniment && memberStart === end + 1 && !event && nominal === undefined) {
-      const limit = Math.min(context.limit, memberStart +
-        medicationInstructionConceptSpanLimit(lower, context.options));
-      for (let next = limit; next > memberStart; next--) {
-        const source = context.state.input.slice(lead.sourceStart, context.tokens[next - 1].sourceEnd);
-        const selected = resolveMedicationInstructionConcept(source, context.options) ??
-          resolveMedicationInstructionConcept(context.tokens.slice(memberStart, next).map(normalizeTokenLower).join(" "), context.options);
-        if (!selected) continue;
-        if (selected.role === AdviceArgumentRole.Substance) substanceEnd = next;
-        break;
-      }
-    }
-    const next = nominal ?? (event ? memberStart + event.length : substanceEnd);
-    if (next === undefined || next > context.limit || !tokensAvailable(context, end, next - end)) break;
-    hasQualifiedNominal ||= nominal !== undefined || substanceEnd !== undefined;
-    substanceAlternative ||= substanceEnd !== undefined;
-    end = next;
+    const member = qualifiedEventAdviceMemberAt(context, end + 1, accompaniment);
+    if (!member || member.end > context.limit || !tokensAvailable(context, end, member.end - end)) break;
+    hasQualifiedNominal ||= member.qualifiedNominal;
+    substanceAlternative ||= member.substance;
+    end = member.end;
   }
   let registeredInstruction: CanonicalAdditionalInstructionExpr | undefined;
-  if (substanceAlternative) {
+  if (substanceAlternative && end > nominalEnd) {
     const nominalStart = start + 1;
     const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
     const nominalText = context.state.input.slice(context.tokens[nominalStart].sourceStart, span.end);
@@ -1559,14 +1571,12 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   }
   // Either side may supply the qualified nominal; an ordinary executable
   // event list keeps its existing regimen choice construction.
-  const eventStart = relation || EVENT_PREPOSITIONS.has(lower) ? index + 1 : index;
-  const expression = eventExpressionPartsAt(context, eventStart);
-  const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
-  if (event) {
-    const end = eventStart + event.length;
-    const connector = context.tokens[end];
+  const member = qualifiedEventAdviceMemberAt(context, index);
+  if (member && (!member.qualifiedNominal || member.substance)) {
+    const connector = context.tokens[member.end];
     if (connector && coordinationConnectorKind(normalizeTokenLower(connector)) === "disjunction") {
-      const choice = completeQualifiedEventAdvice(context, index, end, undefined, false);
+      const choice = completeQualifiedEventAdvice(context, index, member.end, undefined,
+        member.qualifiedNominal, member.substance);
       if (choice.alternative) return choice;
     }
   }
@@ -1603,7 +1613,7 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     }
   }
   if (mealRelationFromToken(lower) || resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
-    const end = qualifiedMealStateNominalEnd(context.tokens, index + 1, context.options, context.state.input);
+    const end = member?.nominalEnd;
     if (end === undefined || end > context.limit) return undefined;
     for (let cursor = index; cursor < end; cursor++)
       if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;

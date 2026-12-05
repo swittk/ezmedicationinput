@@ -445,12 +445,24 @@ describe("selected meal nominal in measured alternatives", () => {
 
 describe("registered accompaniment alternatives", () => {
   it.each([
-    { source: "Take 1 tablet daily with food or milk", locale: "en", alternative: true },
-    { source: "Take 1 tablet daily with food", locale: "en", alternative: false },
-    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหารหรือนม", locale: "th", alternative: true },
-    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร", locale: "th", alternative: false }
+    { source: "Take 1 tablet daily with food or milk", locale: "en", alternative: true, en: "food or milk", th: "อาหารหรือนม" },
+    { source: "Take 1 tablet daily with food", locale: "en", alternative: false, en: "", th: "" },
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหารหรือนม", locale: "th", alternative: true, en: "food or milk", th: "อาหารหรือนม" },
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร", locale: "th", alternative: false, en: "", th: "" },
+    { source: "Take 1 tablet daily with milk or food", locale: "en", alternative: true, en: "milk or food", th: "นมหรืออาหาร" },
+    { source: "กินครั้งละ 1 เม็ด วันละครั้ง พร้อมนมหรืออาหาร", locale: "th", alternative: true, en: "milk or food", th: "นมหรืออาหาร" }
   ])("preserves the complete accompaniment and independent daily dose: $source", fixture => {
     const parsed = parseSig(fixture.source, { locale: fixture.locale }), snapshot = JSON.stringify(parsed);
+    if (fixture.alternative) {
+      const argument = parsed.meta.canonical.clauses.flatMap(clause => clause.additionalInstructions ?? [])
+        .flatMap(instruction => instruction.frames ?? []).flatMap(frame => frame.args)
+        .find(value => value.role === AdviceArgumentRole.Substance && value.relation === "with");
+      expect.soft(argument?.components?.filter(component => component.role === "head")
+        .map(component => component.coding?.code)).toEqual(fixture.en === "milk or food"
+          ? ["70813002", "255620007"] : ["255620007", "70813002"]);
+      expect.soft(argument?.span && fixture.source.slice(argument.span.start, argument.span.end))
+        .toBe(fixture.locale === "en" ? fixture.en : fixture.th);
+    }
     for (const input of [parsed.meta.canonical.course!,
       structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -462,8 +474,8 @@ describe("registered accompaniment alternatives", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (fixture.alternative) {
-        expect.soft(en.toLowerCase()).toContain("food or milk");
-        expect.soft(th).toContain("อาหารหรือนม");
+        expect.soft(en.toLowerCase()).toContain(fixture.en);
+        expect.soft(th).toContain(fixture.th);
         expect.soft(en.toLowerCase()).not.toContain("with meals");
       } else {
         expect(en).toBe("Take 1 tablet orally once daily with meals.");
