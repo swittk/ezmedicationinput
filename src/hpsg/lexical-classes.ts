@@ -434,6 +434,8 @@ export const WORKFLOW_START_WORDS = new Set([
 export const WORKFLOW_NOUNS = setOf(source.workflowNouns);
 /** Finite event-phase verbs that complete a workflow temporal noun phrase. */
 export const WORKFLOW_EVENT_PHASE_VERBS = setOf(source.workflowEventPhaseVerbs);
+/** Registered nominal leads that select a phase of the following workflow event. */
+export const WORKFLOW_EVENT_PHASE_NOMINAL_LEADS = source.workflowEventPhaseNominalLeads;
 export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);

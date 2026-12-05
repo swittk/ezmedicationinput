@@ -2340,6 +2340,39 @@ describe("complete alternate cadence before a guarded follow-up", () => {
 });
 
 describe("selected Activity identity with a course-end clock", () => {
+  it("keeps the end-of phase and its clock inside the course boundary", () => {
+    const source = "Take 1 tablet daily until the end of physiotherapy at 10 am";
+    const options: ParseOptions = { instructionConceptMap: {
+      physiotherapy: { role: AdviceArgumentRole.Activity, display: "physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy" },
+        i18n: { en: "physiotherapy", th: "กายภาพบำบัด" } }
+    } };
+    const optionsBefore = JSON.stringify(options), parsed = parsePublicSig(source, options), snapshot = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC", limit: 3,
+      eventClock: { CM: "08:00", ACM: "08:00", PCM: "08:00", HS: "22:00", MORN: "08:00" } };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.phaseEnd).toMatchObject({ anchor: "unresolved", description: "until the end of physiotherapy at 10 am" });
+      expect(member.phaseEnd?.contextCode).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toContain("the end of physiotherapy at 10 am");
+      }
+      expect(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+
   it.each(["", " at 10 am"])("keeps the configured event and authored clock%s", clock => {
     const source = `Take 1 tablet daily until physiotherapy${clock}`;
     const coding = { system: "https://example.test/procedures", code: "physiotherapy" };

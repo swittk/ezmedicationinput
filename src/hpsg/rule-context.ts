@@ -64,7 +64,8 @@ import {
   NEXT_DAY_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   WORKFLOW_NOUNS,
-  WORKFLOW_EVENT_PHASE_VERBS
+  WORKFLOW_EVENT_PHASE_VERBS,
+  WORKFLOW_EVENT_PHASE_NOMINAL_LEADS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import { HpsgLexicalRule, HpsgSign } from "./signature";
@@ -380,15 +381,33 @@ export function activityConceptAt(
  * Shared with opaque-source admission so a declared event does not lose its owner. */
 export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
-  const activity = activityConceptAt(context, start);
-  let end = start + (activity?.length ?? 0);
+  let activity = activityConceptAt(context, start);
+  let nounStart = start, hasEventPhase = false;
+  // A complete selected Activity keeps priority over a compositional phase.
+  if (!activity) {
+    const first = quantityTokenAvailable(context, start) ? normalizeTokenLower(context.tokens[start]) : undefined;
+    for (const lead of WORKFLOW_EVENT_PHASE_NOMINAL_LEADS) {
+      if (lead[0] !== first) continue;
+      let length = 1;
+      while (length < lead.length && quantityTokenAvailable(context, start + length) &&
+          normalizeTokenLower(context.tokens[start + length]) === lead[length]) length++;
+      if (length !== lead.length) continue;
+      nounStart += length;
+      activity = activityConceptAt(context, nounStart);
+      hasEventPhase = true;
+      break;
+    }
+  }
+  let end = nounStart + (activity?.length ?? 0);
   if (!activity) {
     while (quantityTokenAvailable(context, end) && WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[end]))) end++;
-    if (end === start) return undefined;
+    if (end === nounStart) return undefined;
   }
   const phase = quantityTokenAvailable(context, end) ? context.tokens[end] : undefined;
-  const hasEventPhase = Boolean(phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase)));
-  if (hasEventPhase) end++;
+  if (phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
+    hasEventPhase = true;
+    end++;
+  }
   return { start, activity, hasEventPhase, end };
 }
 
