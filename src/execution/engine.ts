@@ -58,6 +58,7 @@ import {
 } from "../canonical/course";
 import type {
   CanonicalAdministration,
+  CanonicalChoice,
   CanonicalAmount,
   CanonicalRange,
   CanonicalMeasure,
@@ -5556,51 +5557,58 @@ function executionChoice(dosage: CanonicalAdministration) {
   }
   return choice;
 }
-/** Resolve exactly-one groups from structured memberships, never source text.
- * Returned execution copies omit the resolved modifier; caller-owned editable
- * dosages and their full retained source are untouched.
- * @param members Every relevant member of the course (possibly three or more branches).
- * @param options Explicit branch choices supplied by the clinician/application.
+/** Resolve outer groups before considering choices in their selected branches.
+ * Returned members retain identity; the course owner removes resolved markers.
  */
 function selectedAlternativeMembers<T extends CanonicalAdministration>(
   members: readonly T[],
   options: NextDueDoseOptions
 ): T[] {
   if (!members.some(hasAlternativeChoice)) return [...members];
-  const groups = new Map<string, Set<string>>();
-  for (const member of members) {
-    const choice = executionChoice(member);
-    if (!choice) continue;
-    const branches = groups.get(choice.groupId) ?? new Set<string>();
-    branches.add(choice.branchId);
-    groups.set(choice.groupId, branches);
+  let active = members.map(member => ({ member, choice: executionChoice(member) }));
+  for (;;) {
+    const groups = new Map<string, Set<string>>();
+    for (const { choice } of active) {
+      if (!choice) continue;
+      const branches = groups.get(choice.groupId) ?? new Set<string>();
+      branches.add(choice.branchId);
+      groups.set(choice.groupId, branches);
+    }
+    if (!groups.size) return active.map(entry => entry.member);
+    for (const [group, branches] of groups) {
+      const selected = options.alternativeChoices?.[group];
+      if (!selected || !branches.has(selected)) {
+        const code = selected ? "unknown-alternative-branch" : "alternative-choice-required";
+        throw new MedicationQuantityCalculationError(
+          code,
+          "Choose one branch for '" + group + "' using alternativeChoices['" + group + "']: " +
+            [...branches].join(", ") + ". The alternatives remain editable; both are never administered or summed together."
+        );
+      }
+    }
+    active = active.filter(({ choice }) =>
+      !choice || options.alternativeChoices?.[choice.groupId] === choice.branchId);
+    for (const entry of active) entry.choice = entry.choice?.nested;
   }
-  for (const [group, branches] of groups) {
-    const selected = options.alternativeChoices?.[group];
-    if (!selected || !branches.has(selected)) {
-      const code = selected ? "unknown-alternative-branch" : "alternative-choice-required";
+}
+/** A scalar member can know its own path, but not its sibling branch IDs. */
+function selectedAlternativeMembership(
+  choice: CanonicalChoice,
+  options: NextDueDoseOptions,
+  operation: "scheduling" | "calculating supply"
+): boolean {
+  for (let membership: CanonicalChoice | undefined = choice; membership; membership = membership.nested) {
+    const selected = options.alternativeChoices?.[membership.groupId];
+    if (!selected) {
       throw new MedicationQuantityCalculationError(
-        code,
-        `Choose one branch for '${group}' using alternativeChoices['${group}']: ${[...branches].join(
-          ", "
-        )}. The alternatives remain editable; both are never administered or summed together.`
+        "alternative-choice-required",
+        "Select a branch for '" + membership.groupId + "' in alternativeChoices before " + operation +
+          ". This dosage is '" + membership.branchId + "'; all alternatives remain editable."
       );
     }
+    if (selected !== membership.branchId) return false;
   }
-  return members
-    .filter((member) => {
-      const choice = getDosageAlternativeChoice(member);
-      return !choice || options.alternativeChoices?.[choice.groupId] === choice.branchId;
-    })
-    .map((member) =>
-      hasAlternativeChoice(member)
-        ? {
-            ...member,
-            choice: undefined,
-            choiceIssue: undefined,
-          }
-        : member
-    );
+  return true;
 }
 /** Keep exact step timing while choosing one branch in a whole course.
  * @param course Native R6 course whose modifier fields survived R5/R6 lowering.
@@ -5614,13 +5622,15 @@ function selectedAlternativeCourse(
   if (!course.stages.some((step) => step.administrations.some(hasAlternativeChoice))) return course;
   const members: CanonicalCourse["stages"][number]["administrations"] = [];
   for (const step of course.stages) members.push(...step.administrations);
-  // Validate against the WHOLE group, not one component/step at a time.
-  selectedAlternativeMembers(members, options);
+  // Validate each active group across the whole course before filtering.
+  const selected = new Set(selectedAlternativeMembers(members, options));
+  const retainedSourceMembers = new Set<number>();
+  for (const member of selected) if (member.sourceMember !== undefined)
+    retainedSourceMembers.add(member.sourceMember);
   const discardedMembers = new Set<number>();
   for (const member of members) {
-    const choice = getDosageAlternativeChoice(member);
-    if (choice && options.alternativeChoices?.[choice.groupId] !== choice.branchId &&
-        member.sourceMember !== undefined) discardedMembers.add(member.sourceMember);
+    if (!selected.has(member) && member.sourceMember !== undefined &&
+        !retainedSourceMembers.has(member.sourceMember)) discardedMembers.add(member.sourceMember);
   }
   return {
     ...course,
@@ -5629,10 +5639,7 @@ function selectedAlternativeCourse(
       .map((step) => ({
         ...step,
         administrations: step.administrations
-          .filter((component) => {
-            const choice = getDosageAlternativeChoice(component);
-            return !choice || options.alternativeChoices?.[choice.groupId] === choice.branchId;
-          })
+          .filter(component => selected.has(component))
           .map((component) => {
             // Common successors wait only for retained branches. Remove only
             // known discarded identities, preserving every other dependency.
@@ -6119,14 +6126,7 @@ function scheduleDue(
   let one = dosage as CanonicalAdministration;
   const choice = executionChoice(one);
   if (choice) {
-    const selected = options.alternativeChoices?.[choice.groupId];
-    if (!selected) {
-      throw new MedicationQuantityCalculationError(
-        "alternative-choice-required",
-        `Select a branch for '${choice.groupId}' in alternativeChoices before scheduling. This dosage is '${choice.branchId}'; all alternatives remain editable.`
-      );
-    }
-    if (selected !== choice.branchId) return [];
+    if (!selectedAlternativeMembership(choice, options, "scheduling")) return [];
     const execution = { ...one, choice: undefined, choiceIssue: undefined };
     if (detail) detail.owners.set(execution, dueOwner(detail, one));
     return scheduleDue(execution, options, detail);
@@ -10758,14 +10758,7 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
   const one = input as CanonicalAdministration;
   const choice = executionChoice(one);
   if (choice) {
-    const selected = options.alternativeChoices?.[choice.groupId];
-    if (!selected) {
-      throw new MedicationQuantityCalculationError(
-        "alternative-choice-required",
-        `Select a branch for '${choice.groupId}' in alternativeChoices before calculating supply. This dosage is '${choice.branchId}'; all alternatives remain editable.`
-      );
-    }
-    if (selected !== choice.branchId) {
+    if (!selectedAlternativeMembership(choice, options, "calculating supply")) {
       return {
         totalUnits: 0,
         unit: one.amounts?.[0]?.quantity?.unit,

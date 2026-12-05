@@ -787,12 +787,14 @@ function projectCanonicalMembers(
   const projections: CanonicalMemberProjection[] = [];
   for (let index = 0; index < (alternatives?.length || 1); index++) {
     const alternative = alternatives?.[index];
-    // Lexical daughters share dose and cadence; native choice membership owns
-    // their exclusive selection and its unchanged R5/R6 representation.
-    const membership = alternative ? {
-      groupId: choice?.groupId ?? `event-choice-${sourceMember + 1}`,
-      branchId: `${choice?.branchId ?? "branch"}-${index + 1}`
-    } : choice;
+    // An event option remains inside its original conditional branch, so
+    // concurrent administrations share that parent selection.
+    const eventChoice = alternative ? {
+      groupId: "event-choice-" + (sourceMember + 1),
+      branchId: "branch-" + (index + 1)
+    } : undefined;
+    const membership = choice && eventChoice
+      ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
     for (const target of targets) {
       const clauses = projectAdministrationTargetClauses(state.clauses, target);
       projections.push({

@@ -1,4 +1,4 @@
-import { projectCanonicalCourse } from "../src/index";
+import { projectCanonicalCourse, evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { describe, expect, it } from "vitest";
 import {
   parseSig, parseSigAsync, lintSig, nextDueDoses, calculateTotalUnits, formatSig,
@@ -6976,4 +6976,124 @@ describe("uncoordinated daypart and specific event occurrence ownership", () => 
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+});
+
+
+describe("nested measured event choices preserve conditional constituents", () => {
+  const source = "Take 3 tablets at 08:00 daily only if systolic BP > 100; otherwise take 1 tablet daily 1 hour before or 2 hours after breakfast and take 2 tablets at 12:00 daily";
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const at = (clock: string) => "2027-01-01T" + clock + ":00+00:00";
+  const query = {
+    orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    eventClock: { CM: "08:00", ACM: "08:00", PCM: "08:00" }, limit: 2
+  };
+
+  it.each(["native", "r5", "r6"] as const)("keeps both otherwise doses and an exclusive meal option in %s", view => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const input = view === "native" ? parsed.meta.canonical.course!
+      : view === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+    const members: CanonicalAdministration[] = [];
+    for (const stage of course.stages) members.push(...stage.administrations);
+    expect(members.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 1, 2]);
+    const primary = members[0].choice!, parent = members[3].choice!;
+    expect(primary.groupId).toBe(parent.groupId);
+    expect(primary.branchId).not.toBe(parent.branchId);
+    for (const index of [1, 2]) {
+      expect(members[index].choice).toMatchObject({ groupId: parent.groupId, branchId: parent.branchId });
+      expect(members[index].choice?.nested?.groupId).not.toBe(parent.groupId);
+    }
+    const beforeChoice = members[1].choice!.nested!, afterChoice = members[2].choice!.nested!;
+    expect(beforeChoice.groupId).toBe(afterChoice.groupId);
+    expect(beforeChoice.branchId).not.toBe(afterChoice.branchId);
+    expect(members[3].choice?.nested).toBeUndefined();
+    expect(members.slice(1).map(member => evaluateMedicationCondition(member.predicate!, { sbp: 90 })))
+      .toEqual([true, true, true]);
+
+    const otherwise = { ...query, alternativeChoices: { [parent.groupId]: parent.branchId },
+      evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { sbp: 90 }) };
+    expect(() => nextDueDoses(input, otherwise))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: input, ...otherwise, durationValue: 1, durationUnit: "d" }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => nextDueDoses(input, { ...otherwise,
+      alternativeChoices: { ...otherwise.alternativeChoices, [beforeChoice.groupId]: "unknown-branch" } }))
+      .toThrowError(expect.objectContaining({ code: "unknown-alternative-branch" }));
+
+    for (const index of [1, 2]) {
+      const event = members[index].choice!.nested!;
+      const selected = { ...otherwise,
+        alternativeChoices: { ...otherwise.alternativeChoices, [event.groupId]: event.branchId } };
+      const expected = [at(index === 1 ? "07:00" : "10:00"), at("12:00")];
+      expect(nextDueDoses(input, selected)).toEqual(expected);
+      const detailed = nextDueDosesDetailed(input, selected);
+      expect(detailed.map(dose => dose.time)).toEqual(expected);
+      expect(detailed.map(dose => dose.administration.amounts[0].quantity?.value)).toEqual([1, 2]);
+      expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+      expect(nextDueDoses(members[index], { ...selected, limit: 1 })).toEqual(expected.slice(0, 1));
+      expect(calculateTotalUnits({ dosage: members[index], ...selected, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+
+    const firstBranch = { ...query, limit: 1, alternativeChoices: { [primary.groupId]: primary.branchId },
+      evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { sbp: 120 }) };
+    expect(nextDueDoses(input, firstBranch)).toEqual([at("08:00")]);
+    expect(calculateTotalUnits({ dosage: input, ...firstBranch, durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 3, unit: "tab" });
+    expect(nextDueDoses(input, { ...firstBranch,
+      alternativeChoices: { ...firstBranch.alternativeChoices, [beforeChoice.groupId]: "inactive-branch" } }))
+      .toEqual([at("08:00")]);
+    expect(nextDueDoses(members[1], firstBranch)).toEqual([]);
+    expect(calculateTotalUnits({ dosage: members[1], ...firstBranch, durationValue: 1, durationUnit: "d" }).totalUnits)
+      .toBe(0);
+
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.match(/Choose one:/g)).toHaveLength(2);
+    expect(th.match(/เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(2);
+    expect(en).toContain("1 hour before breakfast");
+    expect(en).toContain("2 hours after breakfast");
+    expect(en).toContain("Take 2 tablets");
+    expect(th).toContain("ก่อนอาหารเช้า 1 ชั่วโมง");
+    expect(th).toContain("หลังอาหารเช้า 2 ชั่วโมง");
+    expect(th).toContain("ครั้งละ 2 เม็ด");
+    expect(course.instruction).toBe(source);
+    expect(JSON.stringify(input)).toBe(saved);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+it("preserves both measured breakfast alternatives without an explicit daily token", () => {
+  const source = "Take 1 tablet 1 hour before or 2 hours after breakfast";
+  const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+  for (const input of [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+    const members: CanonicalAdministration[] = [];
+    for (const stage of course.stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(member => member.amounts[0].quantity?.value)).toEqual([1, 1]);
+    expect(members.map(member => member.schedule?.recurrence)).toMatchObject([
+      { anchors: ["ACM"], offset: 60 }, { anchors: ["PCM"], offset: 120 }
+    ]);
+    for (const [index, member] of members.entries()) {
+      expect(member.choice?.nested).toBeUndefined();
+      const choice = member.choice!;
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 1,
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T" + (index ? "10:00" : "07:00") + ":00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+    expect(course.instruction).toBe(source);
+    expect(JSON.stringify(input)).toBe(saved);
+  }
+  expect(JSON.stringify(parsed)).toBe(original);
 });

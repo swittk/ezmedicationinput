@@ -462,7 +462,7 @@ export function formatCourseChoices<T>(
   const joinMembers = (texts: readonly string[]): string => memberFormatOverride
     ? texts.join(separator) : joinGeneratedClauses(texts, separator);
   if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
-  type RenderedMember = { text: string; sharedGroup?: string };
+  type RenderedMember = { text: string; sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): string[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
@@ -521,7 +521,8 @@ export function formatCourseChoices<T>(
       : displayedSharedGroups?.has(sharedGroup) === true));
     const text = memberText(render(member, sharedCountAlreadyDisplayed));
     if (branch) {
-      if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""), sharedGroup });
+      if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""),
+        sharedGroup, choice: choice?.nested });
     } else if (text) {
       slots.push({ text, sharedGroup });
       if (sharedGroup !== undefined) (displayedSharedGroups ??= new Set()).add(sharedGroup);
@@ -549,7 +550,15 @@ export function formatCourseChoices<T>(
       if (!common) outerGroup = undefined;
     }
     for (const [branchId, branch] of branches) {
-      const text = (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups) : branch.map(item => item.text)).join(separator);
+      // Reuse the same grouping owner on already rendered members. Whole-clause
+      // callbacks still run once, while the event choice stays inside its parent.
+      const text = branch.some(item => item.choice)
+        ? formatCourseChoices(branch, item => item.text, item => item.choice, words, separator,
+            courseLabels, item => item.sharedGroup !== undefined &&
+              !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
+            memberFormatOverride, localization)
+        : (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
+            : branch.map(item => item.text)).join(separator);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;

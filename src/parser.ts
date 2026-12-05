@@ -284,6 +284,7 @@ function cleanupClause(state: ParserState): void {
       schedule.offsetMin === undefined &&
       schedule.offsetMax === undefined &&
       !schedule.activityTiming?.length &&
+      !schedule.eventAlternatives?.length &&
       schedule.eventWindow === undefined &&
       schedule.occurrenceCap === undefined &&
       !schedule.maxDosePerPeriod?.length && !schedule.maxDosePerAdministration?.length &&
