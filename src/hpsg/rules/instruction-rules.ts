@@ -6,7 +6,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../ev
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { selectAdditionalInstructionFromFrames, resolveAdviceStyleAt, resolveAdviceNominalArgument, isAdviceNegativeNominalLead, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { selectAdditionalInstructionFromFrames, resolveAdviceEllipticalEffectAt, resolveAdviceStyleAt, resolveAdviceNominalArgument, isAdviceNegativeNominalLead, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -22,7 +22,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, localProcedureDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -168,6 +168,7 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
 }
 
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  if (selectedActionValenceAt(context, frame.span.start, frame.span.end)?.reference) return true;
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = isPreparedMedicationUse(context, frame, getProceduralActionProgram(context)) || frame.polarity === AdvicePolarity.Negate ||
     isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
@@ -200,34 +201,51 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.cx.advice-nominal", (context, start) => {
     const first = context.tokens[start];
     if (!first || context.state.consumed.has(first.index)) return [];
-    const negative = isAdviceNegativeNominalLead(normalizeTokenLower(first));
-    const nominalStart = start + (negative ? 1 : 0);
+    const effect = resolveAdviceEllipticalEffectAt(context.tokens, start);
+    const negative = !effect && isAdviceNegativeNominalLead(normalizeTokenLower(first));
+    const nominalStart = start + (negative || effect ? 1 : 0);
     const nominalToken = context.tokens[nominalStart];
     if (!nominalToken) return [];
-    const style = negative ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
+    const style = negative || effect ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
     const compound = negative ? resolveCompoundAdviceNominalAt(context.tokens, nominalStart) : undefined;
-    const nominal = negative ? compound?.argument ?? resolveAdviceNominalArgument(normalizeTokenLower(nominalToken)) : style?.argument;
+    const nominal = effect?.argument ?? (negative
+      ? compound?.argument ?? resolveAdviceNominalArgument(normalizeTokenLower(nominalToken)) : style?.argument);
     if (!nominal || negative && nominal.role !== AdviceArgumentRole.Substance) return [];
-    const end = negative ? compound?.end ?? nominalStart + 1 : style!.end;
+    const end = effect?.end ?? (negative ? compound?.end ?? nominalStart + 1 : style!.end);
     const tokens = tokensAvailable(context, start, end - start);
     if (!tokens) return [];
     const range = rangeFromTokens(tokens)!;
     const argumentSpan = { start: nominalToken.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
-    const owner = negative ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
+    if (effect && context.options?.instructionConceptMap) {
+      const text = context.state.input.slice(argumentSpan.start, argumentSpan.end);
+      const supplied = resolveMedicationInstructionConcept(text, context.options);
+      if (supplied && supplied !== resolveMedicationInstructionConcept(text)) return [];
+    }
+    const owner = negative || effect ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
     // A complete object such as "water slowly" owns its internal style word.
     if (owner?.complements.some(complement => complement.span &&
         complement.span.start <= argumentSpan.start && argumentSpan.end <= complement.span.end &&
         (complement.span.start !== argumentSpan.start || complement.span.end !== argumentSpan.end))) return [];
+    // A complete registered wording can supply an argument without a surface
+    // span (for example, the "thinly" alias of Thin Layer). The nominal daughter
+    // retains that unique selected lexical value; its frame owns the exact
+    // authored source range independently of the concept's display wording.
+    const lexicalArguments = nominal.conceptId ? owner?.frame.args.filter(argument =>
+      !argument.span && argument.role === nominal.role && argument.conceptId === nominal.conceptId &&
+      (argument.role === AdviceArgumentRole.Manner || argument.role === AdviceArgumentRole.Amount)) : undefined;
     const selectedArgument = owner?.complements.find(complement =>
       complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
-      (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument;
+      (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument ??
+      (lexicalArguments?.length === 1 ? lexicalArguments[0] : undefined);
     const argument: AdviceArgument = selectedArgument ?? {
       ...nominal, text: context.state.input.slice(argumentSpan.start, argumentSpan.end), span: argumentSpan };
     const frame: AdviceFrame = {
       ...(owner ? owner.frame : {}),
-      force: negative ? AdviceForce.Warning : owner?.frame.force ?? AdviceForce.Instruction,
+      force: negative || effect ? AdviceForce.Warning : owner?.frame.force ?? AdviceForce.Instruction,
       polarity: negative ? AdvicePolarity.Negate : owner?.frame.polarity ?? AdvicePolarity.Affirm,
-      predicate: negative ? { lemma: "drink", semanticClass: "ingest" }
+      ...(effect ? { modality: effect.modality } : {}),
+      predicate: effect ? { lemma: "cause", semanticClass: "effect" }
+        : negative ? { lemma: "drink", semanticClass: "ingest" }
         : owner?.frame.predicate ?? { lemma: "take", semanticClass: "administration" },
       args: [argument], span: range, sourceText: context.state.input.slice(range.start, range.end),
       sequenceIndex: 0, origin: "grammar"
@@ -236,7 +254,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A style daughter on an independent command contributes a qualifier to
     // that complete authored occurrence. Retain its selected head/source in
     // the row; a bare administration style remains an adjunct only.
-    const independent = negative || owner?.attachmentClass === "procedure";
+    const independent = negative || Boolean(effect) || owner?.attachmentClass === "procedure";
     const selectedFrame = independent && owner ? owner.frame : frame;
     const row: CanonicalAdditionalInstructionExpr = {
       ...selectAdditionalInstructionFromFrames(frame.sourceText, [selectedFrame]),
@@ -254,10 +272,12 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
       synsem: { head: {}, valence: { instructions: [row] }, cont: { clauseKind: "administration" } },
       score: 18 + tokens.length });
-    if (!negative) return [sign];
-    const head = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.advice-negative-head", tokens: [first],
+    if (!negative && !effect) return [sign];
+    const head = lexicalSign({ type: "instruction-sign",
+      rule: effect ? "hpsg.lex.advice-modal-head" : "hpsg.lex.advice-negative-head", tokens: [first],
       synsem: { head: {}, valence: {}, cont: {} } });
-    const daughter = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.advice-substance", tokens: tokens.slice(1),
+    const daughter = lexicalSign({ type: "instruction-sign",
+      rule: effect ? "hpsg.lex.advice-effect" : "hpsg.lex.advice-substance", tokens: tokens.slice(1),
       synsem: { head: {}, valence: {}, cont: {} } });
     const fs = combineSignFeatureStructures(head.fs, daughter.fs, "head-complement-phrase", "left", sign.synsem);
     return fs ? [{ ...sign, type: "head-complement-phrase", fs,
@@ -326,6 +346,22 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       })];
     }
     const selectedFrames = program.frames;
+    const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
+    const durationRange = durationOwner && localProcedureDurationSpan(durationOwner.frame, durationOwner.definition);
+    if (durationRange?.start === startToken.sourceStart) {
+      const members = context.tokens.filter(token => durationRange.start <= token.sourceStart &&
+        token.sourceEnd <= durationRange.end);
+      if (members.length && members[members.length - 1].sourceEnd === durationRange.end &&
+          members.every(token => !context.state.consumed.has(token.index))) {
+        // This exact declared complement contributes its existing action meaning.
+        // The chart composes its real source daughter beside Amount and cadence;
+        // it is not a course/runtime duration and reserves no distant tokens.
+        signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.durationComplement",
+          lexicalCategory: "instruction", tokens: members,
+          synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] },
+            cont: { clauseKind: "administration" } }, score: 12 + members.length }));
+      }
+    }
     for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
       const frame = selectedFrames[frameIndex];
       if (frame.span.start !== startToken.sourceStart) continue;

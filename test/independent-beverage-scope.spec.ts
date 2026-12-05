@@ -244,7 +244,7 @@ describe("independent unmeasured ingestion timing ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it("keeps a complete beverage object containing a style word at its existing owner", () => {
+  it("keeps the selected beverage and registered manner at the same authored owner", () => {
     const source = "Take 1 tablet daily; drink water slowly";
     const parsed = parseSig(source), original = JSON.stringify(parsed);
     for (const input of freshViews(parsed)) {
@@ -252,11 +252,18 @@ describe("independent unmeasured ingestion timing ownership", () => {
       const actions = course.stages[0].administrations[0].syntax?.instructionGraph?.actions ?? [];
       expect(actions).toHaveLength(1);
       expect(actions[0].predicate.lemma).toBe("drink");
-      expect(actions[0].args).toHaveLength(1);
-      expect(actions[0].args[0]).toMatchObject({ role: AdviceArgumentRole.Object,
-        text: "water slowly", normalized: "water slowly" });
-      expect(actions[0].args[0].conceptId).toBeUndefined();
-      expect(actions[0].args[0].coding).toBeUndefined();
+      expect(actions[0].args).toHaveLength(2);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Substance, text: "water", conceptId: "water",
+        coding: expect.objectContaining({ code: "11713004" })
+      }));
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Manner, text: "slowly",
+        coding: expect.objectContaining({ code: "419443000" }),
+        i18n: expect.objectContaining({ th: "ช้าๆ" })
+      }));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ช้าๆ");
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.match(/\bdrink water slowly\b/giu)).toHaveLength(1);
       expect(en).not.toMatch(/\btake slowly\b/iu);

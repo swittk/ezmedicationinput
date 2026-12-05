@@ -13,7 +13,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionActionForMe
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
-import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
+import { primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
@@ -598,9 +598,15 @@ export function instructionGraphCanStandAlone(
   preparationSuppliesDose = false
 ): boolean {
   if (richPrimaryAction || !graphText || !clause.instructionGraph?.actions.length ||
-      hasExplicitAdministrationMethod(clause) || clause.prn?.enabled || clause.route || clause.site ||
+      hasExplicitAdministrationMethod(clause) || clause.prn?.enabled || clause.route ||
       clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length ||
       primaryConditions?.length) return false;
+  // A complete procedure can already express its selected site. Do not add a
+  // new generic administration merely because that same site has a typed field.
+  // Counted/spatially qualified targets still require the canonical phrase.
+  if (clause.site && (canonicalSiteOwnsPrimaryPhrase(clause) ||
+      !clause.instructionGraph.actions.some(action =>
+        action.args.some(argument => siteArgumentCoveredByClause(argument, clause))))) return false;
   const schedule = scheduleOf(clause);
   const hasAdministrationTiming = Boolean(
     timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||

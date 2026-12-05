@@ -1,6 +1,7 @@
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
 import type { HpsgDoseFeature, HpsgMethodFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
+import { selectAdditionalInstructionFromFrames } from "../advice";
 
 interface BoundAction {
   origin: AdviceFrame;
@@ -35,6 +36,30 @@ export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
 export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFrame): AdviceFrame {
   bindings.set(copy, bindings.get(source) ?? { origin: source, events: [] });
   return copy;
+}
+
+/** The completed clause discharges a manner row against its actual selected
+ * method head. A different authored action keeps the full selected carrier;
+ * a locale must not move its qualifier onto the administration verb. */
+export function closeInstructionRowValence(synsem: HpsgSynsem): HpsgSynsem {
+  const rows = synsem.valence.instructions, actions = synsem.valence.instructionActions;
+  if (!rows?.length || !actions?.length) return synsem;
+  const method = synsem.head.method;
+  const headRanges = method?.sourceRanges ?? (method?.sourceRange ? [method.sourceRange] : []);
+  let changed = false;
+  const instructions = rows.map(row => {
+    const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+    if (row.attachment !== "administration" || !frame?.args.length ||
+        !frame.args.every(argument => argument.role === "manner")) return row;
+    const origin = selectedActionOrigin(frame);
+    if (origin === frame) return row;
+    const owner = actions.find(candidate => selectedActionOrigin(candidate) === origin);
+    if (!owner || headRanges.some(range => origin.span.start <= range.start && range.end <= origin.span.end))
+      return row;
+    changed = true;
+    return { ...row, attachment: "independent" as const, frames: [owner] };
+  });
+  return changed ? { ...synsem, valence: { ...synsem.valence, instructions } } : synsem;
 }
 
 /** A dose daughter can discharge only the head named by its selected valence.
@@ -208,7 +233,10 @@ export function bindSelectedActionEvents(
         sourceText: source.text
       };
       preserveSelectedActionOrigin(bound, frame);
-      return { ...row, frames: [frame] };
+      // Complete the row from the selected governor as well as its nominal.
+      // A pre-binding adjunct label must not erase the authored modal or keep
+      // coding that no longer represents the completed action.
+      return { ...row, ...selectAdditionalInstructionFromFrames(source.text, [frame]) };
     });
   }
   return { actions: selected, instructions: rows, doses };

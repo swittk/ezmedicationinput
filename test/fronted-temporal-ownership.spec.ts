@@ -132,3 +132,43 @@ describe("administration activity retains its local temporal adjunct", () => {
     }
   );
 });
+
+
+describe("FULL6201939459 fronted activity ownership", () => {
+  it("keeps the comma-fronted exercise adjunct with Call rather than the standing dose", () => {
+    const source = "Take 1 tablet daily, after exercising call your doctor";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input), [member] = course.stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      const graph = member.syntax?.instructionGraph, callIndex = graph?.actions.findIndex(action => action.predicate.lemma === "call") ?? -1;
+      expect(callIndex).toBeGreaterThanOrEqual(0);
+      const call = graph!.actions[callIndex];
+      expect(call.relation === AdviceRelation.After && call.args.some(arg => arg.role === AdviceArgumentRole.Activity) ||
+        graph?.relations?.some(relation => relation.kind === "after" && relation.toActionIndex === callIndex)).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toMatch(/call your doctor after exercis|after exercis.*call your doctor/u);
+      expect(th).toContain("ออกกำลังกาย");
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 })).toHaveLength(3);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains the postfix exercise daughter when no following procedure owns it", () => {
+    const parsed = parseSig("Take 1 tablet after exercising");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence?.activityTiming).toMatchObject([
+        { relation: AdviceRelation.After, activity: { coding: { code: "256235009" } } }
+      ]);
+    }
+  });
+});

@@ -713,7 +713,17 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   ] },
   { id: 'regimen.target-change', priority: 755, relation: 'coordination',
     semanticLicense: 'target-transition', constraints: [
-    coordinationOrSequence, conjunctionOrSequence,
+    constraint('connector.coordination-or-compatible-target-comma', f => {
+      if (f.site.kind === 'coordination' || f.site.kind === 'sequence') return true;
+      // An explicitly repeated administration can select another target and
+      // cadence without stating a measured amount. Both daughters stay complete.
+      if (f.site.kind !== 'comma' || !f.left.complete || !f.right.complete ||
+          !f.left.method || !f.right.method || f.rightHasProcedure || conflictingRepeatProduct(f)) return false;
+      const left = f.left.clause.method?.coding, right = f.right.clause.method?.coding;
+      return Boolean(left?.code && left.code === right?.code &&
+        left.system === right?.system && left.version === right?.version);
+    }),
+    conjunctionOrSequence,
     constraint('right.not-typed-next-point', f => !typedNextPoint(f)),
     constraint('left.targetCue', f => f.leftTargetCue),
     constraint('right.targetCue', f => f.rightTargetCue),

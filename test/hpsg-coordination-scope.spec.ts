@@ -5655,7 +5655,7 @@ describe("review b03 complete guard and consequent boundaries", () => {
       expect(conditions).toHaveLength(1);
       expect(conditions![0].text).toBe("if SBP < 100 mmHg");
       if (tail) {
-        const contact = graph.actions.findIndex(action => action.predicate.lemma === "call");
+        const contact = graph.actions.findIndex(action => action.predicate.lemma === "contact");
         expect(contact).toBeGreaterThanOrEqual(0);
         expect(graph.relations?.some(relation => relation.kind === AdviceRelation.If && relation.toActionIndex === contact)).not.toBe(true);
       }
@@ -7486,13 +7486,13 @@ describe("modal antecedents retain their conditional action owner", () => {
         .flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
       expect(graphs).toHaveLength(1);
       const graph = graphs[0];
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["contact"]);
       expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
       expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If))
         .toEqual([expect.objectContaining({ text: conditionText, toActionIndex: 0, span: { start: 0, end: conditionText.length } })]);
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toContain(conditionText);
-      expect(preview).toContain("call your pharmacist");
+      expect(preview).toContain("contact your pharmacist");
       expect(preview).not.toMatch(/(?:^|[.;])\s*(?:do not|can|might|could|may) swallow/iu);
       expect(course.instruction).toBe(source);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);

@@ -29,6 +29,8 @@ export interface ActionValenceSelection {
   /** The selected head can govern adjacent daughters until the next head or clause boundary. */
   governorSpan: TextRange;
   attachmentClass: HpsgAttachmentClass;
+  /** A selected temporal reference is an action daughter of this governor, not a dosing head. */
+  reference?: { owner: AdviceFrame };
   /** A declared Amount license; only a selected head and its daughter discharge it. */
   dose?: HpsgDoseFeature;
   complements: readonly ActionComplementSelection[];

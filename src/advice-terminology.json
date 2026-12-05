@@ -69,7 +69,8 @@
       "lemma": "empty stomach",
       "semanticClass": "meal_state",
       "conceptId": "empty_stomach",
-      "implicitRelation": "on"
+      "implicitRelation": "on",
+      "i18n": { "en": "an empty stomach", "th": "ท้องว่าง" }
     },
     { "surface": "water", "lemma": "water", "semanticClass": "substance", "conceptId": "water" },
     { "surface": "plenty of water", "lemma": "water", "semanticClass": "substance", "conceptId": "water" },

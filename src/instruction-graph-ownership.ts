@@ -1,5 +1,6 @@
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
+import { selectedActionOrigin } from "./hpsg/action-binding";
 import { objectValues } from "./utils/object";
 import {
   correspondingAdviceArguments,
@@ -206,8 +207,9 @@ export function sameTypedWarning(left: AdviceFrame, right: AdviceFrame): boolean
 /** The selected occurrence may gain presentation/coding facts during graph
  * composition. Absent facts permit enrichment; supplied conflicting facts do not. */
 export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: AdviceFrame): boolean {
-  const sameAuthoredOccurrence = selected.authoredOccurrenceId !== undefined &&
-    selected.authoredOccurrenceId === actual.authoredOccurrenceId;
+  const sameAuthoredOccurrence = selectedActionOrigin(selected) === selectedActionOrigin(actual) ||
+    selected.authoredOccurrenceId !== undefined &&
+      selected.authoredOccurrenceId === actual.authoredOccurrenceId;
   const sameOccurrence = sameAuthoredOccurrence ||
     selected.span.start === actual.span.start && selected.span.end === actual.span.end;
   const timeExtension = !sameOccurrence && sourceBackedTimeExtension(selected, actual);
@@ -231,9 +233,12 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
     }
     actualFacts = { ...actual, args };
   }
-  const selectedFacts = sameAuthoredOccurrence && selected.args.some(argument =>
-    argument.relation !== undefined && argument.relation === selected.relation)
-    ? { ...selected, relation: undefined } : selected;
+  const selectedRelationArgument = sameAuthoredOccurrence && selected.args.find(argument =>
+    argument.relation !== undefined && argument.relation === selected.relation &&
+    (selected.sourceRelationCoding === undefined ||
+      equalStructuredValues(selected.sourceRelationCoding, argument.sourceRelationCoding)));
+  const selectedFacts = selectedRelationArgument
+    ? { ...selected, relation: undefined, sourceRelationCoding: undefined } : selected;
   if (!samePredicate || selected.modality !== actual.modality ||
       !preservesAdviceFrameFacts(selectedFacts, actualFacts)) return false;
   return correspondingAdviceArguments(selected.args, actualFacts.args, (expected, candidate) => {
@@ -315,7 +320,7 @@ export function quantityCoveredByDose(arg: AdviceArgument, dose: CanonicalDoseEx
     arg.quantity.comparator === dose.comparator;
 }
 
-function siteArgumentCoveredByClause(arg: AdviceArgument, clause: CanonicalSigClause): boolean {
+export function siteArgumentCoveredByClause(arg: AdviceArgument, clause: CanonicalSigClause): boolean {
   if (arg.role !== AdviceArgumentRole.Site || !clause.site) return false;
   if (codingEquivalent(arg.coding, clause.site.coding)) return true;
   const left = normalizeActionSurface(arg.normalized ?? arg.text);
@@ -528,6 +533,24 @@ function timeArgumentCoveredBySchedule(
 
 const KNOWN_EVENT_TIMINGS = new Set<string>(objectValues(EventTiming));
 
+/** A repeated site refinement can close its exact Manner daughter through the
+ * selected administration row. A dose-owning primary keeps its manner in the
+ * graph for inline realization. Exact source ownership still closes the slot. */
+function mannerCoveredBySelectedInstruction(
+  argument: AdviceArgument, frame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Manner ||
+      frame.args.some(candidate => candidate.role === AdviceArgumentRole.Amount && candidate.quantity) ||
+      !frame.args.some(candidate => siteArgumentCoveredByClause(candidate, clause))) return false;
+  return Boolean(clause.additionalInstructions?.some(instruction =>
+    instruction.attachment === "administration" && instruction.frames?.some(selected => {
+      const sameOccurrence = selectedActionOrigin(selected) === selectedActionOrigin(frame) ||
+        selected.authoredOccurrenceId !== undefined &&
+        selected.authoredOccurrenceId === frame.authoredOccurrenceId;
+      return sameOccurrence && selected.args.some(candidate => sameAdviceArgumentMeaning(argument, candidate));
+    })));
+}
+
 /** Counted or qualified sites use the canonical site's complete dose scope. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
@@ -723,6 +746,7 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     timeArgumentCoveredBySchedule(frame, arg, clause) ||
+    mannerCoveredBySelectedInstruction(arg, sourceFrame, clause) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );

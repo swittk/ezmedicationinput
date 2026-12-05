@@ -190,6 +190,7 @@ interface AdviceConceptEntry {
   semanticClass: string;
   conceptId: string;
   implicitRelation?: string;
+  i18n?: Record<string, string>;
 }
 
 interface AdviceGrammarSource {
@@ -1242,13 +1243,15 @@ function createArgument(
   role: AdviceArgumentRole,
   text: string,
   normalized?: string,
-  conceptId?: string
+  conceptId?: string,
+  i18n?: Record<string, string>
 ): AdviceArgument {
   return {
     role,
     text,
     normalized,
-    conceptId
+    conceptId,
+    ...(i18n ? { i18n: { ...i18n } } : {})
   };
 }
 
@@ -1573,6 +1576,21 @@ function symptomAdviceArgument(normalized: string, sourceText: string): AdviceAr
   return undefined;
 }
 
+/** A modal warning can select an already declared effect nominal without an overt verb. */
+export function resolveAdviceEllipticalEffectAt(
+  tokens: readonly Pick<LexToken, "canonical" | "lower">[], start: number
+): { end: number; modality: AdviceModality; argument: AdviceArgument } | undefined {
+  const first = tokens[start];
+  if (!first) return undefined;
+  const modality = mapModalLemmaToModality(findModalLexeme(first.canonical ?? first.lower)?.lemma);
+  if (!modality || !WARNING_MODALITIES.has(modality)) return undefined;
+  const nominal = tokens[start + 1], surface = nominal && (nominal.canonical ?? nominal.lower);
+  const concept = surface && findExactConcept(surface);
+  if (!concept || !ELLIPTICAL_EFFECT_SEMANTIC_CLASSES.has(concept.semanticClass)) return undefined;
+  return { end: start + 2, modality,
+    argument: createArgument(mapSemanticClassToRole(concept.semanticClass), surface, surface, concept.conceptId) };
+}
+
 /** Exact advice nominals share their existing lexical identity with action arguments. */
 export function resolveAdviceNominalArgument(surface: string, sourceText = surface): AdviceArgument | undefined {
   const normalized = normalizeAdditionalInstructionKey(surface);
@@ -1580,7 +1598,7 @@ export function resolveAdviceNominalArgument(surface: string, sourceText = surfa
   if (concept) {
     if (STYLE_SEMANTIC_CLASSES.has(concept.semanticClass ?? "")) return undefined;
     const argument = createArgument(mapSemanticClassToRole(concept.semanticClass),
-      sourceText, normalized, concept.conceptId);
+      sourceText, normalized, concept.conceptId, concept.i18n);
     const relation = parseAdviceRelation(concept.implicitRelation);
     if (relation) argument.relation = relation;
     return argument;
@@ -1716,7 +1734,7 @@ export function classifyArgument(text: string, completeNominal = false): AdviceA
       mapSemanticClassToRole(concept.semanticClass),
       cleaned,
       normalized,
-      concept.conceptId
+      concept.conceptId, concept.i18n
     );
   }
 
@@ -2059,7 +2077,7 @@ function tryParseImplicitConceptInstruction(
         mapSemanticClassToRole(concept.semanticClass),
         conceptText,
         conceptText,
-        concept.conceptId
+        concept.conceptId, concept.i18n
       ) : { ...selected!, text: sourceText }],
       sequenceIndex,
       relation
@@ -2256,7 +2274,7 @@ function tryParseEllipticalEffectInstruction(
           mapSemanticClassToRole(concept.semanticClass),
           objectText,
           objectText,
-          concept.conceptId
+          concept.conceptId, concept.i18n
         )
       ],
       sequenceIndex,

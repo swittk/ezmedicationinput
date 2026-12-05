@@ -2256,6 +2256,7 @@ function applyThaiAdministrationModality(verb: string, clause: CanonicalSigClaus
 function thaiIntegratedAdministrationQualifier(
   instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], locale: string
 ): string | undefined {
+  if (instruction.attachment === "independent") return undefined;
   const coding = instruction.coding;
   if (!coding?.code) return undefined;
   const system = codingSystemWithSnomedDefault(coding);
@@ -2463,6 +2464,9 @@ function formatLongThai(
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  // The medication target precedes its PRN condition. A trailing locative
+  // after a symptom would instead qualify the symptom itself.
+  if (!siteFirst && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const prnCanAttachToVerb = segments.length === 0;
   const prnCanAttachToGenericObject = Boolean(
     usesGenericMedicationObject && !explicitDosePart &&
@@ -2470,7 +2474,7 @@ function formatLongThai(
   );
   // A prior site is not a continuation for a bare coded finding. The same
   // complete typed relation can still scope the Thai conditional on this action.
-  if (siteFirst && siteWording) siteWording.coding = undefined;
+  if (sitePart && siteWording) siteWording.coding = undefined;
   const asNeeded = formatAsNeededThai(
     clause,
     prnCanAttachToVerb || prnCanAttachToGenericObject,
@@ -2479,9 +2483,6 @@ function formatLongThai(
   if (asNeeded) {
     if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
     else segments.push(asNeeded);
-  }
-  if (!siteFirst && sitePart) {
-    segments.push(pairedSiteAndDose ?? sitePart);
   }
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const richPrimaryDefinition = richPrimaryGraphAction

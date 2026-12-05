@@ -3209,7 +3209,6 @@ describe("round 49 saved instruction ownership", () => {
   it.each([
     "Dissolve 2 tablets in water, then drink slowly",
     "Disperse 2 tablets in water, then swallow slowly with water",
-    "Measure 5 mL of medication; swallow",
     "Draw up 2 mL, then inject"
   ].flatMap(source => (source.startsWith("Draw up") ? ["mL"] : ["tab", "mg"]).map(unit => ({ source, unit })) ))(
     "keeps an actual preparation dose owner after an external edit: $source / $unit",
@@ -3244,9 +3243,6 @@ describe("round 49 saved instruction ownership", () => {
           expect(administration).toMatch(action);
           expect(administration).not.toContain(amount);
           expect(text).not.toMatch(/(?:^|[^0-9.])2 tablets?(?![a-z])/u);
-          if (source.startsWith("Measure")) {
-            expect(text).not.toMatch(/(?:^|[^0-9.])5 mL(?![a-z])/iu);
-          }
           if (source.startsWith("Draw up")) {
             expect(text).not.toMatch(/(?:^|[^0-9.])2 mL(?![a-z])/iu);
           }
@@ -4211,5 +4207,52 @@ describe("symptom onset advice remains separate from a standing dose", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("current selected preparation quantity ownership", () => {
+  // DIRECTIONALITY excludes historical export-edit reconciliation. These two
+  // current sources retain the same preparation-only, three-unit clinical oracle.
+  it.each(["tab", "mg"] as const)("keeps the authored 3 %s on Measure across native and fresh wire", unit => {
+    const amount = unit === "tab" ? "3 tablets" : "3 mg";
+    const source = "Measure " + amount + " of medication; swallow";
+    const parsed = parsePublicSig(source), savedParsed = JSON.stringify(parsed);
+    const views = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of views) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 3, unit });
+      const actions = members[0].syntax?.instructionGraph?.actions;
+      expect(actions?.map(action => action.predicate.lemma)).toEqual(["measure", "swallow"]);
+      expect(actions?.[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity)
+        .toEqual({ value: 3, unit });
+      expect(actions?.[1].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+      for (const locale of ["en", "th"] as const) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode });
+        const normalized = locale === "en" ? "Measure " + amount + ". Then swallow."
+          : unit === "tab" ? "ตวง 3 เม็ด. จากนั้นกลืน." : "ตวง 3 mg. จากนั้นกลืน.";
+        if (realizationMode === "normalized") expect(text).toBe(normalized);
+        else expect([source, normalized]).toContain(text);
+        const authored = text === source;
+        const amountPattern = unit === "mg" ? /(?:^|[^0-9.,+-])3 mg(?![\p{L}\p{N}])/gu
+          : locale === "en" || authored ? /(?:^|[^0-9.,+-])3 tablets(?![\p{L}\p{N}])/gu
+            : /(?:^|[^0-9.,+-])3 เม็ด/gu;
+        expect(text.match(amountPattern)).toHaveLength(1);
+        const preparation = text.split(/[.;]/u)[0];
+        const administration = text.slice(preparation.length);
+        expect(preparation).toMatch(locale === "en" || authored ? /^Measure/u : /^ตวง/u);
+        expect(preparation).toMatch(amountPattern);
+        expect(administration).toMatch(locale === "en" || authored ? /\bswallow\b/iu : /กลืน/u);
+        expect(administration.match(amountPattern)).toBeNull();
+        expect(text).not.toMatch(/(?:^|[^0-9.])2 tablets?(?![a-z])/u);
+        expect(text).not.toMatch(/(?:^|[^0-9.])5 (?:mL|มิลลิลิตร)/iu);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParsed);
   });
 });

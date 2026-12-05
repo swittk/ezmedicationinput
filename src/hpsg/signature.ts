@@ -118,6 +118,7 @@ export type HpsgConstructionOperation =
   | "scope"
   | "form-site-relative"
   | "restrict-site"
+  | "coordinate-actions"
   | "repeat-course";
 
 export interface HpsgConstruction {
@@ -229,6 +230,7 @@ export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
 
 export interface HpsgCoordinationMarkerFeature {
   coordination: Exclude<AdministrationTargetCoordinationKind, "mixed">;
+  sourceRange?: TextRange;
 }
 
 export interface HpsgSiteRelativeMarkerFeature {

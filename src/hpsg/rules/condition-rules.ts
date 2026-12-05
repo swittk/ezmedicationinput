@@ -232,6 +232,16 @@ function followingCadenceBoundary(
   exclusionLeadEnd: number,
   clauseEnd: number
 ): number | undefined {
+  // A complete weekday nominal closes before a new registered medication
+  // head. Its complement can now be a chart-owned event phrase, so a lexical
+  // timing-rule query is neither necessary nor sufficient to delimit it.
+  const first = context.tokens.findIndex(token => token.sourceStart >= exclusionLeadEnd);
+  const weekdays = first >= 0 ? weekdayNominalAt(context, first) : undefined;
+  const following = weekdays && context.tokens[weekdays.end];
+  if (following && following.sourceStart < clauseEnd &&
+      isMedicationAdministrationMethod(normalizeTokenLower(following), context.options) &&
+      !resolveMedicationInstructionAction(normalizeTokenLower(following), context.options)?.procedural)
+    return following.sourceStart;
   for (const token of context.tokens) {
     if (token.sourceStart < exclusionLeadEnd || token.sourceStart >= clauseEnd ||
         context.state.consumed.has(token.index)) continue;

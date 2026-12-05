@@ -1760,6 +1760,15 @@ function scheduleRefinementSynsems(
   return { left: left.synsem, right: right.synsem, refined: false };
 }
 
+function actionCoordinationSynsem(
+  left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  return unifySynsem(
+    { ...left, cont: { ...left.cont, coordinationMarker: undefined } },
+    { ...right, cont: { ...right.cont, coordinationMarker: undefined } },
+    context);
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -1780,6 +1789,8 @@ export function combineSigns(
       ? restrictedSiteSynsem(target, nonHead, context)
     : selectedConstruction.motherType === "site-coordination-phrase"
       ? siteCoordinationSynsem(refinement.left, refinement.right, context)
+    : selectedConstruction.construction.operation === "coordinate-actions"
+      ? actionCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
   if (!synsem) return undefined;
   const fs = combineSignFeatureStructures(

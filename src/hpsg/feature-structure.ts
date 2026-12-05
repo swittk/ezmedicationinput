@@ -183,7 +183,7 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.cont.scopedAdministrations?.length ? "X" : "",
     synsem.cont.scopeClosed ? "K" : "",
     synsem.cont.coordinationMarker
-      ? `O${synsem.cont.coordinationMarker.coordination}`
+      ? `O${synsem.cont.coordinationMarker.coordination}:${synsem.cont.coordinationMarker.sourceRange?.start ?? ""}:${synsem.cont.coordinationMarker.sourceRange?.end ?? ""}`
       : "",
     synsem.cont.siteRelativeMarker ? "W" : "",
     synsem.cont.sitePredicate ? "V" : "",

@@ -293,7 +293,7 @@ describe("cadence and guard after a dotted dose unit", () => {
       expect(members).toHaveLength(1);
       expect(members[0].schedule?.recurrence).toMatchObject(everyEightHours);
       expect(members[0].predicate).toBeUndefined();
-      expect(formatSig(input, "long", { realizationMode: "normalized" })).toMatch(/if dizzy, call your doctor/i);
+      expect(formatSig(input, "long", { realizationMode: "normalized" })).toMatch(/if dizzy, contact your doctor/i);
     }
     for (const input of views(secondDose)) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);

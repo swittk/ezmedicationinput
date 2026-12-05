@@ -810,6 +810,27 @@ function projectCanonicalMembers(
   return projections;
 }
 
+/** A shared coordination copies the alternative array while retaining its
+ * immutable selected daughters. Equal independently authored choices keep
+ * distinct daughter identities and therefore remain independent. */
+function projectCanonicalBatchMembers(
+  states: readonly ParserState[],
+  choices?: readonly CanonicalAdministration["choice"][]
+): CanonicalMemberProjection[][] {
+  let sourceChoices: WeakMap<object, number> | undefined;
+  return states.map((state, index) => {
+    const sourceChoice = state.primaryClause.schedule?.eventAlternatives?.[0];
+    let sourceMember = index;
+    if (sourceChoice && states.length > 1) {
+      sourceChoices ??= new WeakMap();
+      const prior = sourceChoices.get(sourceChoice);
+      if (prior === undefined) sourceChoices.set(sourceChoice, index);
+      else sourceMember = prior;
+    }
+    return projectCanonicalMembers(state, choices?.[index], sourceMember);
+  });
+}
+
 /**
  * Parallel-course construction consumes the same projected canonical HPSG
  * members as standalone results, with a matching expanded regimen graph.
@@ -989,8 +1010,7 @@ function finishParsedBatch(
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
-  const memberProjections = outputStates.map((state, index) =>
-    projectCanonicalMembers(state, alternativeChoices?.[index], index));
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, memberProjections);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
@@ -1061,6 +1081,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const results: LintResult[] = [];
   const resultSegments: typeof segments = [];
 
@@ -1081,7 +1102,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
       };
     });
     const projected = buildParseResults(state, options, phaseSequences[index], true,
-      projectCanonicalMembers(state, alternativeChoices?.[index], index));
+      memberProjections[index]);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
       rebaseParseResult(result, input, segment.start, shiftedSpans);

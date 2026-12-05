@@ -1,4 +1,4 @@
-import { doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
+import { closeInstructionRowValence, doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { selectedActionValenceAt } from "./procedural-context";
@@ -9,7 +9,7 @@ import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE } from "./ev
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
-import { combineSignFeatureStructures, signFeatureStructure } from "./feature-structure";
+import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns } from "./unification";
 import {
   compactIntervalRule,
@@ -439,16 +439,40 @@ function buildCompatibleSemanticCover(
   // daughters, then replace the cache when composition selects a new mother.
   let overlapOwner: HpsgSign | undefined;
   let overlapTokens: Set<number> | undefined;
-  const signsOverlapTokens = (left: HpsgSign, right: HpsgSign): boolean => {
-    if (overlapOwner !== left || !overlapTokens) {
-      overlapOwner = left;
-      overlapTokens = new Set(left.consumedTokenIndices);
+  const ownedTokens = (owner: HpsgSign): Set<number> => {
+    if (overlapOwner !== owner || !overlapTokens) {
+      overlapOwner = owner;
+      overlapTokens = new Set(owner.consumedTokenIndices);
     }
+    return overlapTokens;
+  };
+  const signsOverlapTokens = (left: HpsgSign, right: HpsgSign): boolean => {
+    const membership = ownedTokens(left);
     for (const index of right.consumedTokenIndices) {
-      if (overlapTokens.has(index)) return true;
+      if (membership.has(index)) return true;
     }
     return false;
   };
+
+  // Partial recovery cannot replace a complete, closed chart selection with
+  // overlapping fragments of that same authored constituent.
+  if (!best.synsem.nonlocal?.scopeRequirements?.length &&
+      !hasOpenActionDose(best.synsem) && !hasOpenEventValence(best)) {
+    let availableCount = 0;
+    for (let index = 0; index < context.limit; index++)
+      if (!context.state.consumed.has(context.tokens[index].index)) availableCount++;
+    if (best.consumedTokenIndices.length === availableCount) {
+      const membership = ownedTokens(best);
+      let complete = true;
+      for (let index = 0; index < context.limit; index++) {
+        const token = context.tokens[index];
+        if (!context.state.consumed.has(token.index) && !membership.has(token.index)) {
+          complete = false; break;
+        }
+      }
+      if (complete) return best;
+    }
+  }
 
   const candidates = signs
     .filter((sign) => sign !== best && !sign.synsem.nonlocal?.scopeRequirements?.length &&
@@ -521,8 +545,13 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   const selected = best && !best.synsem.nonlocal?.scopeRequirements?.length &&
     (hasUsefulAnalysis(best) || hasClinicalAdjunctAnalysis(best))
     ? selectClauseDurationValence(buildCompatibleSemanticCover(context, result.signs, best)) : undefined;
-  const cover = selectHpsgClauseDefaults(selected, context.options);
-  if (!cover || !hasUsefulAnalysis(cover)) return undefined;
+  const defaults = selectHpsgClauseDefaults(selected, context.options);
+  if (!defaults) return undefined;
+  const synsem = closeInstructionRowValence(defaults.synsem);
+  const cover = synsem === defaults.synsem ? defaults : { ...defaults, synsem, fs: {
+    ...defaults.fs, features: { ...defaults.fs.features, SYNSEM: synsemFeatureStructure(synsem) }
+  } };
+  if (!hasUsefulAnalysis(cover)) return undefined;
   if (context.project) {
     projectHpsgSignToState(cover, context.state, context.tokens, context.deps);
   }

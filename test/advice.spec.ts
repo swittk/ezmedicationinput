@@ -991,7 +991,7 @@ describe("detached Continue complement ownership", () => {
           text: "an empty stomach", conceptId: "empty_stomach", relation: AdviceRelation.On,
           span: { start: source.indexOf("an empty stomach"), end: source.indexOf("an empty stomach") + 16 } }));
         expect(en).toContain("on an empty stomach");
-        expect(th).toContain("an empty stomach");
+        expect(th).toContain("ท้องว่าง");
       }
       expect(nextDueDoses(input, query)).toEqual(dates.slice(0, 5));
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))

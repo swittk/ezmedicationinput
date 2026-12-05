@@ -349,7 +349,7 @@ function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
 
 /** The primary procedure's duration stays with its action. Methods with
  * registered administration runtime keep the independent timing owner. */
-function localProcedureDurationSpan(
+export function localProcedureDurationSpan(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
 ) {
   if (!definition?.procedural || definition.argumentParser !== "amount-duration" ||
@@ -477,6 +477,23 @@ function elapsedProcedureOwnsPrn(
     !instructionActionsAreSequenced(context, reasonEnd, next.span.start);
 }
 
+/** The measured preparation and its explicitly selected consuming head form
+ * one dose. An adjacent established indication therefore belongs to that dose,
+ * before conditional advice can attach to an earlier procedure in the sequence.
+ * Nominal PRN proof is independent of conditional-owner closure. */
+function preparedAdministrationOwnsPrn(
+  context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram
+): boolean {
+  const binding = selectedPreparationBinding(context, frame, program);
+  const lead = context.tokens[index].sourceStart;
+  if (!binding || binding.administration.span.end > lead ||
+      context.state.input.slice(binding.administration.span.end, lead).trim()) return false;
+  const reasonEnd = knownPrnNominalEndBefore(context, index, context.state.input.length);
+  if (reasonEnd === undefined) return false;
+  const following = program.frames.find(candidate => candidate.span.start >= reasonEnd);
+  return !following || !instructionActionsAreSequenced(context, reasonEnd, following.span.start);
+}
+
 /** One source ownership map shared by PRN, timing and conditional-advice
  * constructions. A complete new dose remains an administration. An undosed
  * action consequent (contact a clinician, take with food) owns its condition
@@ -515,8 +532,9 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // A recognized onset directly after a quantified administration modifies
     // that dose. A procedural action with selected independent recurrence
     // likewise licenses a complete, adjacent indication for its own dose.
-    if (selectedProgram.interleavedCadences?.size && frames.some(previous =>
-        elapsedProcedureOwnsPrn(context, previous, index, selectedProgram))) {
+    if (frames.some(previous =>
+        elapsedProcedureOwnsPrn(context, previous, index, selectedProgram) ||
+        preparedAdministrationOwnsPrn(context, previous, index, selectedProgram))) {
       owners.set(token.index, "procedure-prn");
       continue;
     }
@@ -805,9 +823,15 @@ function lexicalActionAttachment(
   if (frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
       hasMeasuredFirstAdministrationReference(frame)) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
-  if (isMedicationAdministrationAdvice(frame, context.options) && frames.some(prior =>
-      prior.span.end <= frame.span.start && prior.polarity !== AdvicePolarity.Negate &&
-      definitionCanRepresentPrimaryAdministration(frameActionDefinition(prior, context.options)))) return "procedure";
+  if (isMedicationAdministrationAdvice(frame, context.options)) {
+    const priorHeads = frames.filter(prior => prior.span.end <= frame.span.start &&
+      prior.polarity !== AdvicePolarity.Negate &&
+      definitionCanRepresentPrimaryAdministration(frameActionDefinition(prior, context.options)));
+    const repeatedGenericHead = definition?.semanticClass === "administration" &&
+      priorHeads.some(prior => frameHasQuantifiedAmount(prior) &&
+        frameActionDefinition(prior, context.options)?.code === definition.code);
+    if (priorHeads.length && !repeatedGenericHead) return "procedure";
+  }
   const hydration = isSupplementalHydrationInstruction(frame, true) &&
     (!frameHasQuantifiedAmount(frame) || hasAdministrationBefore(context, frames, frame.span.start));
   if (definition && !definition.procedural && !hydration) return "administration";
@@ -856,7 +880,11 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
   const program = getProceduralActionProgram(context), frames = program.frames;
   const daughters = frames.map((frame, index): ActionDaughters => {
     const definition = frameActionDefinition(frame, context.options);
-    const attachmentClass = lexicalActionAttachment(context, frame, frames, definition);
+    const previous = frames[index - 1];
+    const referenceRange = previous && program.interleavedCadences?.get(previous)?.measuredReference;
+    const reference = referenceRange?.start === frame.span.start && referenceRange.end === frame.span.end
+      ? { owner: previous } : undefined;
+    const attachmentClass = reference ? "procedure" : lexicalActionAttachment(context, frame, frames, definition);
     let governorEnd = frames[index + 1]?.span.start ?? context.state.input.length;
     for (const token of context.tokens) {
       if (token.sourceStart < frame.span.end) continue;
@@ -873,8 +901,8 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       return { argument, span, attachmentClass };
     });
     return {
-      selected: { frame, definition, attachmentClass, complements, intervals: [],
-        dose: actionDoseValence(context, frame, definition, attachmentClass, program),
+      selected: { frame, definition, attachmentClass, reference, complements, intervals: [],
+        dose: reference ? undefined : actionDoseValence(context, frame, definition, attachmentClass, program),
         governorSpan: { start: frame.span.start, end: governorEnd } },
       amount: frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity),
       duration: frame.args.find(argument => argument.role === AdviceArgumentRole.Duration),
@@ -975,8 +1003,12 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
     actions: state.selection.actions.map(action => conditional.has(action.frame)
       ? { ...action, attachmentClass: "procedure" } : action) };
 
+  const alternative = medicationGuardForContext(context)?.alternative;
   const selected = daughters.map((daughter, index): ActionValenceSelection => {
     const { frame, definition } = daughter.selected;
+    const domain = daughter.selected.governorSpan;
+    const governorSpan = alternative && frame.span.end <= alternative.start && alternative.start < domain.end
+      ? { start: domain.start, end: alternative.start } : domain;
     let attachmentClass = composeCleansingValence(context, daughters, index) ?? daughter.selected.attachmentClass;
     const intervals: ActionAttachmentInterval[] = [];
     const add = (span: TextRange, owner: HpsgAttachmentClass, kinds?: readonly ActionDaughterKind[],
@@ -987,7 +1019,7 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
     };
     if (frame.polarity === AdvicePolarity.Negate || conditional.has(frame) ||
         isFixedClockMealCounsel(context, frame, frames) || daughter.firstAdministrationReference)
-      return { ...daughter.selected, attachmentClass: "procedure", intervals };
+      return { ...daughter.selected, governorSpan, attachmentClass: "procedure", intervals };
 
     const cadence = program.interleavedCadences?.get(frame);
     if (cadence) {
@@ -998,9 +1030,8 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
         if (daughter.duration?.span) add({ start: frame.span.start, end: daughter.duration.span.start }, "administration");
       }
     }
-    const priorReference = index > 0 && program.interleavedCadences?.get(frames[index - 1])?.measuredReference;
-    if (priorReference && priorReference.start === frame.span.start && priorReference.end === frame.span.end &&
-        daughter.quantified) return { ...daughter.selected, attachmentClass: "procedure", intervals };
+    if (daughter.selected.reference)
+      return { ...daughter.selected, governorSpan, attachmentClass: "procedure", intervals };
 
     if (definition?.procedural && !definition.definesDose && !definition.primaryAdministrationHead)
       for (const argument of daughter.immediate) if (argument.span) add(argument.span, "procedure");
@@ -1076,7 +1107,7 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
         return nominal.role !== AdviceArgumentRole.Free || !nominal.conceptId;
       });
     if (directIngestion) add(frame.span, "procedure", ["ordinary", "schedule", "phase-onset"]);
-    return { ...daughter.selected, attachmentClass, intervals };
+    return { ...daughter.selected, governorSpan, attachmentClass, intervals };
   });
 
   const detached: ActionAttachmentInterval[] = [];
@@ -1104,7 +1135,7 @@ export function selectInstructionValences(context: HpsgClauseContext): Instructi
   for (let index = 0; index < selected.length; index++) {
     const action = selected[index];
     selected[index] = { ...action,
-      dose: conditional.has(action.frame) || daughters[index].firstAdministrationReference ? undefined
+      dose: conditional.has(action.frame) || action.reference || daughters[index].firstAdministrationReference ? undefined
         : actionDoseValence(context, action.frame, action.definition, action.attachmentClass, program),
       complements: action.complements.map(complement => ({
       ...complement, attachmentClass: complement.span ? selectedValenceAttachment(selection,

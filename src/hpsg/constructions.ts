@@ -87,6 +87,8 @@ type SignTrait =
   | "site"
   | "site-head"
   | "procedure"
+  | "instruction-action"
+  | "marked-action"
   | "scope-target"
   | "marked"
   | "site-relative-marker"
@@ -111,6 +113,10 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
   const traits = new Set<SignTrait>(["any"]);
   if (sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits.add("condition");
   if (sign.type === "connector-sign") traits.add("marker");
+  if (sign.synsem.valence.instructionActions?.length) {
+    traits.add("instruction-action");
+    if (sign.synsem.cont.coordinationMarker) traits.add("marked-action");
+  }
   if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits.add("regimen-adjustment-head");
   if (sign.synsem.cont.siteRelativeMarker) traits.add("site-relative-marker");
   if (sign.synsem.cont.sitePredicate) {
@@ -194,6 +200,17 @@ const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
     headFrom: "non-marker",
     forbidLeft: ["site-relative-marker", "site-predicate", "site-relative"],
     forbidRight: ["site-relative-marker", "site-predicate", "site-relative"]
+  },
+  {
+    motherType: "coordination-phrase",
+    kind: "coordination",
+    left: ["marked-action"],
+    right: ["instruction-action"],
+    symmetric: true,
+    headFrom: "none",
+    operation: "coordinate-actions",
+    forbidLeft: ["condition"],
+    forbidRight: ["condition"]
   },
   {
     motherType: "procedure-sequence-phrase",
@@ -402,6 +419,18 @@ function schemaTraitHeadSide(
   return rawTraitHeadSide(source, leftTraits, rightTraits);
 }
 
+/** A coordinator is discharged by two actual selected action daughters.
+ * Nominal arguments sharing an enclosing action cannot close this valence. */
+function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
+  const leftMarker = left.synsem.cont.coordinationMarker;
+  const rightMarker = right.synsem.cont.coordinationMarker;
+  if (leftMarker && rightMarker) return false;
+  const range = (leftMarker ?? rightMarker)?.sourceRange;
+  return Boolean(range &&
+    left.synsem.valence.instructionActions?.some(frame => frame.span.end <= range.start) &&
+    right.synsem.valence.instructionActions?.some(frame => frame.span.start >= range.end));
+}
+
 export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
   // Event heads and nominal daughters discharge their valence in dedicated
   // main-chart phrase rules; generic adjacency cannot execute a partial event.
@@ -414,6 +443,7 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
     const match = schemaMatches(schema, leftTraits, rightTraits);
     if (!match) continue;
     if (schema.operation === "scope" && !scopeRequirementSatisfied(left, right)) continue;
+    if (schema.operation === "coordinate-actions" && !actionCoordinationSatisfied(left, right)) continue;
 
     const headed = Boolean(schema.headFrom && schema.headFrom !== "none");
     const headSide = schemaTraitHeadSide(schema, match, schema.headFrom, leftTraits, rightTraits);

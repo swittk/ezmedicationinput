@@ -768,14 +768,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     id: `withholding-alternative:${range.start}:${range.end}`, kind: 'fronted-conditional-clause', ...range,
     producer: 'hpsg.conditional-attachment', resolved: true, policy: 'no-external-split'
   });
-  // A selected relation-scoped event list owns its internal commas and
-  // conjunctions. Probe only seams whose immediate daughters are already
-  // annotated event terms, then retain the exact HPSG evidence span.
+  // A selected event phrase owns its internal coordination. Lexical candidates
+  // only bound the cached chart probe; the selected temporal valence supplies
+  // the exact phrase extent for nominal lists and measured alternatives alike.
   const eventListSites = sites.filter(site => {
     if (site.kind !== 'coordination' && site.kind !== 'comma') return false;
     const left = tokens[site.tokenIndex - 1];
     const right = tokens[site.rightIndex];
-    return Boolean(left && right && hasEventTimingMeaning(left) && hasEventTimingMeaning(right));
+    return Boolean(left && right &&
+      (hasEventTimingMeaning(left) || MEAL_RELATION_BY_TOKEN.has(lexeme(left))) &&
+      (hasEventTimingMeaning(right) || MEAL_RELATION_BY_TOKEN.has(lexeme(right)) ||
+        eventOffsetQuantityAt({ tokens, options }, site.rightIndex)));
   });
   const strongBoundary = (site: BoundarySite) =>
     site.kind === 'sequence' || site.kind === 'alternative' || site.kind === 'punctuation' ||
@@ -789,21 +792,29 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (boundary.start >= site.end && boundary.start < windowEnd) windowEnd = boundary.start;
     }
     const summary = evidence.probe(windowStart, windowEnd);
-    const scheduleEvidence = [
-      ...(summary.clause.schedule?.evidence ?? []),
-      ...summary.clause.evidence
-    ];
-    let ownedSpan: Range | undefined;
-    for (const item of scheduleEvidence) {
-      if ((item.scheduleFields?.indexOf('when') ?? -1) < 0) continue;
-      ownedSpan = item.spans.find(span =>
-        summary.start + span.start <= site.start && summary.start + span.end >= site.end
-      );
-      if (ownedSpan) break;
-    }
+    const anchors = summary.temporalValence?.eventAnchors;
+    const ownsSeam = (range: Range | undefined) => Boolean(range &&
+      summary.start + range.start <= site.start && summary.start + range.end >= site.end);
+    // A shared nominal can close this daughter inside a wider event choice.
+    // Retain that selected extent before considering its enclosing phrase.
+    const ownedSpan = anchors?.find(anchor => ownsSeam(anchor.sourceRange))?.sourceRange ??
+      (site.kind === 'comma' || semanticConnectorKind(site) === 'conjunction'
+        ? anchors?.find(anchor => ownsSeam(anchor.phraseRange))?.phraseRange : undefined);
     if (!ownedSpan) continue;
     const start = summary.start + ownedSpan.start;
     const end = summary.start + ownedSpan.end;
+    // A proposed shared prefix cannot hide the right daughter's own selected
+    // postfix measure. Lexical measurement only admits the bounded probe;
+    // its complete event extent decides whether this prefix is authoritative.
+    const followingIndex = tokens.findIndex(token => token.sourceStart >= end);
+    if (followingIndex >= 0 && tokens[followingIndex].sourceStart < windowEnd &&
+        eventOffsetQuantityAt({ tokens, options }, followingIndex)) {
+      const right = evidence.probe(tokens[site.rightIndex].sourceStart, windowEnd);
+      if (right.temporalValence?.eventAnchors?.some(anchor => {
+        const range = anchor.phraseRange ?? anchor.sourceRange;
+        return right.start + range.start < end && right.start + range.end > end;
+      })) continue;
+    }
     if (claims.some(claim => claim.kind === 'event-timing-list' &&
         claim.start === start && claim.end === end)) continue;
     claims.push({
@@ -811,7 +822,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       kind: 'event-timing-list',
       start,
       end,
-      producer: 'hpsg.schedule.coordinated-event-list',
+      producer: 'hpsg.selected-event-phrase',
       resolved: true,
       policy: 'no-external-split'
     });
@@ -953,52 +964,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       kind: 'clinical-condition',
       start: guard.start, end: guard.end,
       producer: 'lexical.conditional-attachment',
-      resolved: true, policy: 'no-external-split'
-    });
-  }
-  // A selected HPSG relative-event sign owns its internal coordination.
-  // The same proof covers both immediate and measured shared offsets; an
-  // independently stated right-hand offset remains a separate regimen.
-  // Ordinary SIGs without an event seam perform no extra chart work.
-  for (const site of sites) {
-    if (site.kind !== 'coordination' ||
-        coordinationConnectorKind(lexeme(tokens[site.tokenIndex])) !== 'conjunction' ||
-        !hasEventTimingMeaning(tokens[site.tokenIndex - 1])) continue;
-    let rightEndIndex = site.rightIndex;
-    if (EVENT_TIMING_TOKENS[lexeme(tokens[rightEndIndex])] === EventTiming.Immediate) rightEndIndex++;
-    if (MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[rightEndIndex]))) rightEndIndex++;
-    if (!hasEventTimingMeaning(tokens[rightEndIndex])) continue;
-    const rightEnd = tokens[rightEndIndex]?.sourceEnd;
-    if (rightEnd === undefined ||
-        eventOffsetQuantityAt({ tokens, options }, rightEndIndex + 1)) continue;
-    let offsetStart: number | undefined;
-    for (let index = site.tokenIndex - 2; index >= 0; index -= 1) {
-      if (EVENT_TIMING_TOKENS[lexeme(tokens[index])] === EventTiming.Immediate) {
-        offsetStart = tokens[index].sourceStart;
-        break;
-      }
-      const quantity = eventOffsetQuantityAt({ tokens, options }, index);
-      if (quantity && MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[quantity.next]))) {
-        offsetStart = tokens[index].sourceStart;
-        break;
-      }
-      if (tokens[index].original === ';' || tokens[index].original === '.') break;
-    }
-    if (offsetStart === undefined) continue;
-    const probe = evidence.probe(offsetStart, rightEnd);
-    const schedule = probe.clause.schedule;
-    const ownership = probe.complete && (schedule?.when?.length ?? 0) >= 2 &&
-      (schedule?.offset !== undefined || schedule?.offsetMin !== undefined || schedule?.offsetMax !== undefined)
-      ? probe.clause.evidence.find(item =>
-        item.scheduleFields?.some(field => field === 'offset' || field === 'offsetMin' || field === 'offsetMax') &&
-        item.scheduleFields.indexOf('when') >= 0 &&
-        item.spans.some(span => offsetStart! + span.start <= site.start && offsetStart! + span.end >= site.end))
-      : undefined;
-    if (!ownership) continue;
-    claims.push({
-      id: `event-timing-list:${offsetStart}:${rightEnd}`,
-      kind: 'event-timing-list', start: offsetStart, end: rightEnd,
-      producer: ownership.rule,
       resolved: true, policy: 'no-external-split'
     });
   }

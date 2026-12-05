@@ -2645,6 +2645,21 @@
       "verbRouteHint": "447694001"
     },
     {
+      "code": "contact",
+      "semanticClass": "communicate",
+      "display": "Contact",
+      "i18n": {
+        "th": "ติดต่อ"
+      },
+      "aliases": [
+        "contact",
+        "ติดต่อ"
+      ],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
       "code": "call",
       "coding": {"system": "http://snomed.info/sct", "code": "420942008", "display": "Call"},
       "semanticClass": "communicate",
@@ -2654,8 +2669,6 @@
       },
       "aliases": [
         "call",
-        "contact",
-        "ติดต่อ",
         "โทรหา",
         "โทรติดต่อ"
       ],

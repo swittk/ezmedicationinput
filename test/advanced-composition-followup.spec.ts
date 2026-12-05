@@ -2635,7 +2635,7 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const parsed = parseProductionSig(input, { locale: "en" });
     const actions = parsed.meta.canonical.clauses.flatMap(clause =>
       clause.instructionGraph?.actions ?? []);
-    expect(actions.some(action => action.predicate.lemma === "call")).toBe(false);
+    expect(actions.some(action => ["call", "contact"].includes(action.predicate.lemma))).toBe(false);
     const action = actions.find(action => action.predicate.lemma === lemma);
     expect(action).toBeDefined();
     expect(action?.args.some(arg => /contact lenses/i.test(arg.text))).toBe(true);
@@ -2652,9 +2652,9 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const parsed = parseProductionSig("Contact your doctor if eye pain develops", { locale: "en" });
     const actions = parsed.meta.canonical.clauses.flatMap(clause =>
       clause.instructionGraph?.actions ?? []);
-    expect(actions.some(action => action.predicate.lemma === "call" &&
+    expect(actions.some(action => action.predicate.lemma === "contact" &&
       action.args.some(arg => /doctor/i.test(arg.text)))).toBe(true);
-    expect(parsed.longText).toMatch(/call your doctor/i);
+    expect(parsed.longText).toMatch(/contact your doctor/i);
   });
 
   it("retains a known site noun instead of inventing an action to open wounds", () => {
