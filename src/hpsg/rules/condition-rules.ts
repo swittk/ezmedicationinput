@@ -930,7 +930,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       if (!days || !days.tokens.every(token =>
         token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end)) continue;
       const calendarRelation = argument.relation ?? frame.relation;
-      if (calendarRelation && calendarRelation !== AdviceRelation.On) {
+      if (relationHasSemanticClass(calendarRelation, "temporal")) {
         // The selected calendar still proves the omitted medication target.
         // Its directional boundary is local advice, not a recurring exclusion.
         refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));

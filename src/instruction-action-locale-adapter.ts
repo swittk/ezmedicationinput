@@ -97,6 +97,9 @@ export interface InstructionActionLocaleAdapter {
   renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
+  /** Selected symptom subject and its resolution, without assigning a composite code. */
+  parseConditionResolution?(body: string): { subject: string; nominalSubject?: string } | undefined;
+  renderConditionResolution?(body: string): string;
   renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
   joinConditionOperands?(operator: "all" | "any" | "not", operands: string[]): string;
   joinConditionLead(lead: string, body: string): string;
@@ -1170,6 +1173,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
   renderConditionWorsening(body) { return `${body} worsens`; },
+  parseConditionResolution(body) {
+    const match = body.trim().match(/^(.+?)\s+(?:resolves?|subsides?)$/iu);
+    return match ? { subject: match[1].trim() } : undefined;
+  },
+  renderConditionResolution(body) { return `${lowerInitial(body)} resolves`; },
   renderCountedAdviceSituation(condition) {
     const count=condition.quantity?.value;
     if (count===undefined) return undefined;
@@ -1362,6 +1370,13 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },
   renderConditionWorsening(body) { return body + "มากขึ้น"; },
+  parseConditionResolution(body) {
+    const match = body.trim().match(/^(.+?)(?:จะ)?หาย$/u);
+    if (!match) return undefined;
+    const subject = match[1].trim();
+    return { subject, nominalSubject: subject.startsWith("อาการ") ? subject.slice("อาการ".length).trim() : undefined };
+  },
+  renderConditionResolution(body) { return (body.startsWith("อาการ") ? body : "อาการ" + body) + "จะหาย"; },
   renderCountedAdviceSituation(condition) {
     const count=condition.quantity?.value;
     if(count===undefined)return undefined;

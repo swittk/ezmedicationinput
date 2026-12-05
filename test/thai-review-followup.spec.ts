@@ -1453,7 +1453,7 @@ describe("Until boundaries and selected directive modifiers", () => {
     return members;
   };
 
-  it("retains a negated action's opaque Until result in both languages", () => {
+  it("retains a negated action's known Until result in both languages", () => {
     const source = "1 tab po daily; do not drive until dizziness resolves";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
     for (const input of views(parsed)) {
@@ -1472,7 +1472,7 @@ describe("Until boundaries and selected directive modifiers", () => {
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("Do not drive until dizziness resolves");
       expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/ห้ามขับรถ\s*จนกว่า\s*dizziness resolves/u);
+        .toContain("ห้ามขับรถจนกว่าอาการเวียนศีรษะจะหาย");
       expect.soft(course.instruction).toBe(source);
       expect.soft(JSON.stringify(input)).toBe(before);
     }
@@ -1543,7 +1543,7 @@ describe("Until boundaries and selected directive modifiers", () => {
 
   it.each([
     ["preposed", "do not immediately cover the area", true, true],
-    ["postposed", "do not cover the area immediately", true, false],
+    ["postposed", "do not cover the area immediately", true, true],
     ["negative", "do not cover the area", true, false],
     ["positive", "immediately cover the area", false, true]
   ] as const)("keeps the %s Cover directive and its local modifier together", (_name, instruction, negative, selectedModifier) => {
@@ -1601,5 +1601,118 @@ describe("Until boundaries and selected directive modifiers", () => {
       expect(course.instruction).toBe(source);
     }
     expect(JSON.stringify(options)).toBe(optionsBefore);
+  });
+});
+
+
+// These are independently authored EN/TH sources from the same saved review family.
+describe("Paired Until and modifier ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["cover-en-pre", "Apply a thin layer to the affected area daily; do not immediately cover the area"],
+    ["cover-en-post", "Apply a thin layer to the affected area daily; do not cover the area immediately"],
+    ["cover-th", "ทาบางๆ บริเวณที่มีอาการ วันละครั้ง ห้ามปิดคลุมบริเวณทันที"],
+    ["drive-en", "1 tab po daily; do not drive until dizziness resolves"],
+    ["drive-th", "กินครั้งละ 1 เม็ด วันละครั้ง ห้ามขับรถจนกว่าอาการเวียนศีรษะจะหาย"],
+    ["hold-en", "hold until Monday."],
+    ["hold-th", "งดยาจนถึงวันจันทร์"],
+    ["cover-until-result", "Apply 1 g to the left knee at 08:00 for 3 days. Do not cover the area until the gel dries."],
+    ["cover-until-result-th", "ทายา 1 กรัม ที่เข่าซ้าย เวลา 08:00 นาน 3 วัน ห้ามปิดคลุมบริเวณนั้นจนกว่าเจลจะแห้ง"],
+    ["hold-th-take", "งดรับประทานยาจนถึงวันจันทร์"],
+    ["hold-en-medication", "Hold the medication until Monday"],
+  ] as const)("preserves typed meaning and both language directions: %s", (id, source) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+    for (const input of inputs) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members: CanonicalCourse["stages"][number]["administrations"] = [];
+      for (const stage of course.stages) members.push(...stage.administrations);
+      const kind = id.startsWith("hold") ? "hold" : id.startsWith("drive") ? "drive" : "cover";
+      const member = members.find(candidate => candidate.syntax?.instructionGraph?.actions.some(action =>
+        kind === "hold" ? action.predicate.semanticClass === "withhold-administration" : action.predicate.lemma === kind));
+      expect(member, id).toBeDefined();
+      const graph = member!.syntax!.instructionGraph!;
+      const action = graph.actions.find(candidate => kind === "hold"
+        ? candidate.predicate.semanticClass === "withhold-administration" : candidate.predicate.lemma === kind)!;
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (kind !== "hold") {
+        expect.soft(action.polarity).toBe("negate");
+        expect.soft(action.force).toBe(AdviceForce.Warning);
+      }
+      if (kind === "hold") {
+        const time = action.args.find(argument => argument.role === AdviceArgumentRole.Time);
+        expect.soft(time).toMatchObject({ normalized: "mon", relation: AdviceRelation.Until });
+        expect.soft(time?.span && graph.sourceText.slice(time.span.start, time.span.end)).toMatch(/Monday|วันจันทร์/u);
+        expect.soft(member!.amounts).toBeUndefined();
+        expect.soft(member!.schedule).toBeUndefined();
+        expect.soft(member!.predicate).toBeUndefined();
+        expect.soft(member!.excludedWeekdays).toBeUndefined();
+        expect.soft(en).toMatch(/(?:Hold|Withhold administration).*until Monday/u);
+        expect.soft(th).toMatch(/งด.*จน(?:กว่า|ถึง)วันจันทร์/u);
+      } else if (kind === "drive") {
+        const result = action.args.find(argument => argument.role === AdviceArgumentRole.Result);
+        expect.soft(result).toMatchObject({ relation: AdviceRelation.Until,
+          components: [expect.objectContaining({ role: "head", coding: expect.objectContaining({ system: SNOMED, code: "404640003" }) }),
+            expect.objectContaining({ role: "qualifier", text: "resolved" })] });
+        expect.soft(result?.coding).toBeUndefined();
+        expect.soft(result?.span && graph.sourceText.slice(result.span.start, result.span.end)).toBe(result?.text);
+        expect.soft(member!.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect.soft(member!.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect.soft(en).toContain("Do not drive until dizziness resolves");
+        expect.soft(th).toContain("ห้ามขับรถจนกว่าอาการเวียนศีรษะจะหาย");
+      } else if (id.startsWith("cover-until-result")) {
+        const endpoint = id.endsWith("-th") ? "เจลจะแห้ง" : "the gel dries";
+        const result = action.args.find(argument => argument.role === AdviceArgumentRole.Result);
+        expect.soft(result).toMatchObject({ relation: AdviceRelation.Until, text: endpoint });
+        expect.soft(result?.coding).toBeUndefined();
+        expect.soft(result?.span && graph.sourceText.slice(result.span.start, result.span.end)).toBe(endpoint);
+        expect.soft(en).toContain("until " + endpoint);
+        expect.soft(th).toContain("จนกว่า" + endpoint);
+        expect.soft(member!.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+        expect.soft(member!.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      } else {
+        expect.soft(action.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Site, conceptId: "area" }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "immediacy", coding: expect.objectContaining({ code: "88694003" }) })
+        ]));
+        const immediate = action.args.find(argument => argument.conceptId === "immediacy")!;
+        expect.soft(immediate?.span && graph.sourceText.slice(immediate.span.start, immediate.span.end)).toMatch(/immediately|ทันที/u);
+        expect.soft(member!.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect.soft(JSON.stringify(member!.schedule)).not.toContain("IMD");
+        expect.soft(en).toMatch(/Do not (?:immediately cover the area|cover the area immediately)\.?$/u);
+        expect.soft(th).toMatch(/ห้ามปิดคลุมบริเวณทันที\.?$/u);
+      }
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("Configured Until endpoint precedence", () => {
+  it("keeps an uncoded configured complete endpoint ahead of symptom resolution", () => {
+    const source = "1 tab po daily; do not drive until dizziness resolves";
+    const parsed = parsePublicSig(source, { symptomMap: {
+      "dizziness resolves": { text: "configured endpoint", i18n: { en: "the configured endpoint", th: "จุดสิ้นสุดที่กำหนด" } },
+      dizziness: { coding: { system: "urn:test", code: "custom-dizziness" }, text: "custom dizziness" }
+    } });
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      const result = course.stages[0].administrations[0].syntax!.instructionGraph!.actions
+        .find(action => action.predicate.lemma === "drive")!.args.find(argument => argument.role === AdviceArgumentRole.Result)!;
+      expect(result).toMatchObject({ text: "dizziness resolves", relation: AdviceRelation.Until });
+      expect(result.coding).toBeUndefined();
+      expect(result.components).toBeUndefined();
+      expect(result).toMatchObject({ normalized: "configured endpoint",
+        i18n: { en: "the configured endpoint", th: "จุดสิ้นสุดที่กำหนด" } });
+      // Existing same-locale source wording is retained; the complete supplied
+      // definition still wins over the coded symptom head and keeps its labels.
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not drive until dizziness resolves");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("จนกว่าจุดสิ้นสุดที่กำหนด");
+      expect(course.instruction).toBe(source);
+    }
   });
 });

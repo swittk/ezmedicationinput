@@ -680,6 +680,38 @@ function qualifiedSiteArgumentFromParts(
   return undefined;
 }
 
+/** A complete endpoint definition wins before the locale identifies a
+ * resolution qualifier on an independently registered symptom subject. */
+function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgument | undefined {
+  const complete = resolveSymptomDefinition(text, options?.prnReasonMap, options?.symptomMap);
+  if (complete) return {
+    role: AdviceArgumentRole.Result, text, normalized: complete.text ?? text,
+    coding: complete.coding ? { ...complete.coding } : undefined,
+    i18n: { en: complete.text ?? complete.coding?.display ?? text, ...complete.i18n }
+  };
+  const sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  let resolution = sourceProvider.parseConditionResolution?.(text);
+  if (!resolution && options?.locale) {
+    const configured = getInstructionActionLocaleAdapter(options.locale);
+    if (configured !== sourceProvider) resolution = configured.parseConditionResolution?.(text);
+  }
+  if (!resolution) return undefined;
+  const subject = resolveSymptomDefinition(resolution.subject, options?.prnReasonMap, options?.symptomMap) ??
+    (resolution.nominalSubject ? resolveSymptomDefinition(resolution.nominalSubject,
+      options?.prnReasonMap, options?.symptomMap) : undefined);
+  if (!subject) return undefined;
+  const labels = { en: subject.text ?? subject.coding?.display ?? resolution.subject, ...subject.i18n };
+  return {
+    role: AdviceArgumentRole.Result, text, normalized: text,
+    components: [
+      { role: "head", text: resolution.subject, coding: subject.coding ? { ...subject.coding } : undefined },
+      { role: "qualifier", text: "resolved" }
+    ],
+    i18n: composeLocalizedRecords([labels], ([head], target) =>
+      getInstructionActionLocaleAdapter(target).renderConditionResolution?.(head))
+  };
+}
+
 function argumentFromParts(
   parts: Lexeme[],
   start: number,
@@ -733,6 +765,10 @@ function argumentFromParts(
   if (coordinated) return coordinated;
   const adviceNominal = resolveAdviceNominalArgument(canonical, text);
   if (adviceNominal) return adviceNominal;
+  if (preferredRole === AdviceArgumentRole.Result) {
+    const result = knownResolutionResult(text, options);
+    if (result) return result;
+  }
   // A coordinator can join activity daughters, but is not an unresolved
   // activity itself. Complete configured/typed nominals above retain priority.
   if ((preferredRole === AdviceArgumentRole.Activity || preferredRole === AdviceArgumentRole.Result) &&
@@ -2159,8 +2195,24 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (argumentStart < segmentEnd) {
     let objectEnd = amountIndex !== undefined ? amountIndex : segmentEnd;
     if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
-    if (objectEnd > argumentStart) pushArgument(args,
-      argumentFromParts(parts, argumentStart, objectEnd, input, AdviceArgumentRole.Object, options));
+    if (objectEnd > argumentStart) {
+      let object = argumentFromParts(parts, argumentStart, objectEnd, input, AdviceArgumentRole.Object, options);
+      const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+      const immediateStart = bounds.endExclusive - 1;
+      // Complete selected nominals retain priority over a possible modifier.
+      // Otherwise the same lexical Time can follow a complete known object.
+      if (!object?.conceptId && !object?.coding && !object?.components &&
+          immediateStart > bounds.start && EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate) {
+        const nominal = argumentFromParts(parts, bounds.start, immediateStart, input, AdviceArgumentRole.Object, options);
+        const time = nominal && (nominal.conceptId || nominal.coding)
+          ? timeArgumentFromParts(parts, immediateStart, bounds.endExclusive, input, true, options, true) : undefined;
+        if (time) {
+          object = nominal;
+          pushArgument(args, { ...time, span: rangeFor(parts, immediateStart, bounds.endExclusive, offset) });
+        }
+      }
+      pushArgument(args, object);
+    }
   }
   const amountEnd = amount?.span
     ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset)
@@ -2169,8 +2221,17 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? Math.min(segmentEnd, relIndex >= amountEnd ? relIndex + 1 : amountEnd)
     : relIndex >= 0 ? relIndex + 1 : segmentEnd;
   if (tailStart < segmentEnd) {
-    const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
-    if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) pushArgument(args, tail);
+    const targetEnd = c.relationTargetEnd;
+    const times = relationHasGrammarFeature(relation, "timeComplement")
+      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options) : undefined;
+    if (times) for (const time of times) pushArgument(args, time);
+    else if (relation === AdviceRelation.Until) {
+      const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
+      if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
+    } else {
+      const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
+      if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) pushArgument(args, tail);
+    }
   }
   return { args };
 };

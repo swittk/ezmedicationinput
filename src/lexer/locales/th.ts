@@ -67,6 +67,9 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "ช่องคลอด": "vagina",
 
   // grammar / relations
+  // This surface is both a locative lead and a complete site reference.
+  // Retain the lead key; the argument owner resolves its nominal use.
+  "บริเวณ": "บริเวณ",
   "ทุก": "every",
   "และ": "and",
   "หรือ": "or",
@@ -422,6 +425,9 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
 }
 
 const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
+const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
+  .filter(surface => resolveActionRelationSurface(THAI_LEXEME_ALIASES[surface]) === "until")
+  .sort((left, right) => right.length - left.length);
 
 /** Intermediate locale passes reuse unchanged readonly lexical objects.
  * Only final normalization emits independently owned tokens before reindexing;
@@ -434,9 +440,17 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
       result.push(token);
       continue;
     }
-    const prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
+    let prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
       token.lower.startsWith(candidate) && token.lower.length > candidate.length
     );
+    if (!prefix) {
+      // ICU may join the end of a registered nominal to the next Until
+      // linker. Refine that pair only; other relation owners stay unchanged.
+      const suffix = THAI_UNTIL_RELATION_SUFFIXES.find(candidate =>
+        token.lower.endsWith(candidate) && token.lower.length > candidate.length &&
+        isKnownThaiDomainTerm(token.lower.slice(0, -candidate.length)));
+      if (suffix) prefix = token.lower.slice(0, -suffix.length);
+    }
     if (!prefix) {
       result.push(token);
       continue;
