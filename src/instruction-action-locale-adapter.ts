@@ -273,10 +273,21 @@ export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceAr
   const target = site ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
   const relation = target?.relation ?? frame.relation;
   if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
-  // An explicit Time relation owns that daughter independently of a real
-  // inherited Site. Without a Site, preserve the temporal owner's priority.
-  if (!target?.relation && frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg) &&
-      (!target || !arg.relation))) return undefined;
+  if (!target?.relation) {
+    let explicitTemporalOwner = false;
+    for (const arg of frame.args) {
+      if (!instructionFrameRelationOwnsTemporalArgument(frame, arg)) continue;
+      if (!target || !arg.relation) return undefined;
+      explicitTemporalOwner = true;
+    }
+    if (explicitTemporalOwner) {
+      // A separate direct nominal proves that the Site is locative. A Site
+      // alone is the direct target, so the temporal owner keeps the relation.
+      const nominal = frame.args.find(arg => arg.role === AdviceArgumentRole.Theme) ??
+        frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
+      if (!nominal || nominal.relation) return undefined;
+    }
+  }
   return relation;
 }
 
