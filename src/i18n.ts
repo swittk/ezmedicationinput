@@ -2282,7 +2282,8 @@ function formatLongThai(
   authoredPrimary?: string,
   deferredDirections?: { text?: string; current?: string },
   requestedLocale = "th",
-  administrationTimingNote?: string
+  administrationTimingNote?: string,
+  displayedWarnings?: Set<string>
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
@@ -2519,7 +2520,8 @@ function formatLongThai(
     instructionActionMap: options?.instructionActionMap,
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
-    omitRenderedAction: richPrimaryGraphAction
+    omitRenderedAction: richPrimaryGraphAction,
+    displayedWarnings
   }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
     [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;

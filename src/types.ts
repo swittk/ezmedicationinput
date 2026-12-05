@@ -1268,6 +1268,9 @@ export interface AdviceArgument {
 }
 
 export interface AdviceFrame {
+  /** Authored action identity within the original course. Inheritance and span
+   * rebasing preserve it; proof metadata does not create another occurrence. */
+  authoredOccurrenceId?: string;
   force: AdviceForce;
   polarity?: AdvicePolarity;
   /** Shared directive scope may differ from this action's own source wording. */
@@ -2220,6 +2223,9 @@ export interface CanonicalPrnExpr {
 }
 
 export interface CanonicalAdditionalInstructionExpr {
+  /** The selected construction either modifies the administration or owns an
+   * independently authored action head. Compilation never infers this from text. */
+  attachment?: "administration" | "independent";
   /** Recognized occurrence maximum whose authored window has no numeric execution policy. */
   unresolvedMaximum?: { count: number; scope: "period" | "administration" };
   text?: string;

@@ -1,3 +1,4 @@
+import { governedActionComplement } from "./action-complements";
 import { getInstructionActionLocaleAdapter } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
@@ -604,11 +605,12 @@ export function composePreposedContactTheme(
   theme: AdviceArgument
 ): AdviceFrame {
   if (!licensesPreposedContactTheme(theme.role, frame.predicate.semanticClass)) return frame;
-  return {
-    ...frame,
-    relation: frame.relation ?? AdviceRelation.To,
-    args: [{ ...theme, role: AdviceArgumentRole.Theme }, ...frame.args]
-  };
+  const args: AdviceArgument[] = [{ ...theme, role: AdviceArgumentRole.Theme }];
+  for (const argument of frame.args) args.push(
+    !argument.relation && (argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Object)
+      ? governedActionComplement(argument, AdviceRelation.To)!
+      : argument);
+  return { ...frame, relation: frame.relation ?? AdviceRelation.To, args };
 }
 
 export interface ParsedMedicationGuard {

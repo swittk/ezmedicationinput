@@ -1,5 +1,4 @@
-import { isNegatedEventComplement, isNegatedEventListSeparator } from "../src/event-timing-expression";
-import { parseInstructionTokenSegments } from "../src/clause-tail-grammar";
+import { isNegatedEventComplement, isNegatedEventListSeparator } from "../src/hpsg/negative-event-constituents";
 import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
@@ -2617,10 +2616,8 @@ describe("empty-stomach instruction polarity and action ownership", () => {
 describe("coordinated instruction source coordinates", () => {
   it.each([" ", "  ", "\t", " \t  "])("retains authored offsets across %j whitespace", whitespace => {
     const source = "do not crush" + whitespace + "or" + whitespace + "chew";
-    const segments = parseInstructionTokenSegments(source, lexInput(source), {});
-    expect(segments).toHaveLength(1);
-    expect(segments[0].segment.text).toBe("do not crush or chew");
-    const frames = segments.flatMap(segment => segment.instructions.flatMap(row => row.frames));
+    const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    const frames = instructions.flatMap(row => row.frames);
     expect(frames.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
     for (const frame of frames) {
       expect(frame.polarity).toBe(AdvicePolarity.Negate);

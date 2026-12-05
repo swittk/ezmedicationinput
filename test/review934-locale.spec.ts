@@ -220,7 +220,7 @@ describe("review934 locale and procedural meaning", () => {
     const base = parseSig("Inhale 2 puffs").meta.canonical.clauses[0];
     const clause = { ...base, additionalInstructions: [{ text: "Wash the spacer weekly" }] };
     expect(primaryActionCoveredByCanonicalClause(frame, [frame], clause)).toBe(false);
-    const graph = buildInstructionGraph(source, clause)!;
+    const graph = buildInstructionGraph(source, clause, undefined, undefined, { frames: [frame] })!;
     expect(realizeInstructionGraph(graph, "en")).toContain("spacer");
     const row: FhirDosage = { method: { text: "Inhale" }, doseAndRate: [{ doseQuantity: { value: 2, unit: "puff" } }],
       additionalInstruction: [{ text: "Wash the spacer weekly" }], extension: [buildInstructionGraphExtension(graph)] };

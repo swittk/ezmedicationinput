@@ -1,3 +1,4 @@
+import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
@@ -256,45 +257,10 @@ export function instructionActionDefinitionForRealization(frame: AdviceFrame): M
     frame.predicate.display === fallback?.display ? fallback : undefined;
 }
 
-/** The selected valence determines which daughter owns the frame relation. */
-export function instructionFrameRelationOwnsTemporalArgument(frame: AdviceFrame, arg: AdviceArgument): boolean {
-  if (!frame.relation) return false;
-  const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
-  if (realizer === "site-relation" && relationHasGrammarFeature(frame.relation, "rinseTimeComplement")) {
-    return (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
-      (!arg.relation || arg.relation === frame.relation);
-  }
-  return arg.role === AdviceArgumentRole.Time && (!arg.relation || arg.relation === frame.relation) &&
-    relationHasGrammarFeature(frame.relation, "timeComplement");
-}
-
-/** Resolve Site attachment before locale realization or Time consumption. */
-export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceArgument): AdviceRelation | undefined {
-  const target = site ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
-  const relation = target?.relation ?? frame.relation;
-  if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
-  if (!target?.relation) {
-    let explicitTemporalOwner = false;
-    for (const arg of frame.args) {
-      if (!instructionFrameRelationOwnsTemporalArgument(frame, arg)) continue;
-      if (!target || !arg.relation) return undefined;
-      explicitTemporalOwner = true;
-    }
-    if (explicitTemporalOwner) {
-      // A separate direct nominal proves that the Site is locative. A Site
-      // alone is the direct target, so the temporal owner keeps the relation.
-      const nominal = frame.args.find(arg => arg.role === AdviceArgumentRole.Theme) ??
-        frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
-      if (!nominal || nominal.relation) return undefined;
-    }
-  }
-  return relation;
-}
-
 export function instructionSiteRelation(
   input: InstructionActionRealizationInput, site?: AdviceArgument
 ): string | undefined {
-  const relation = instructionFrameSiteRelation(input.frame, site);
+  const relation = selectedActionSiteRelation(input.frame, site);
   return relation ? localizeAdviceRelation(relation, input.locale) ?? relation : undefined;
 }
 
@@ -1140,7 +1106,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const selectedWording = hasSelectedActionWording(c.frame, c.locale);
     if (completeAction) return prefix + (selectedWording ? completeAction : lowerInitial(completeAction));
     const label = selectedWording ? c.label : c.label.toLowerCase();
-    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
+    const objectRelation = object ? selectedActionSiteRelation(c.frame) : undefined;
     if (c.site && !objectRelation &&
         (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
       // Default Site attachment supplies the object phrase; the selected
@@ -1351,7 +1317,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
       : thaiNegatedModalityPrefix(c.frame);
     if (completeAction) return prefix + completeAction;
-    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
+    const objectRelation = object ? selectedActionSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);

@@ -14,6 +14,8 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
+  type CanonicalAdditionalInstructionExpr,
+  EventTiming,
   FhirCoding,
   MedicationInstructionActionDefinition,
   TextRange
@@ -357,11 +359,41 @@ type AdviceMatcherSource =
   | AdviceMatcherArgConceptSource
   | AdviceMatcherNormalizedTextSource;
 
+/** A grammatical relation choice over one selected nominal, independent of its wording. */
+export interface SelectedAdviceRelationAlternative {
+  relations: readonly AdviceRelation[];
+  argument: AdviceArgument;
+  event: EventTiming;
+  predicateSemanticClass: string;
+  polarity: AdvicePolarity;
+  modality?: AdviceModality;
+}
+
+interface AdviceRelationAlternativeMatcherSource {
+  relations: string[];
+  argument: AdviceArgConceptMatcherSource;
+  eventTimings: string[];
+  predicateSemanticClasses: string[];
+  polarity: string;
+  /** A coded affirmative instruction must not erase an authored modal. */
+  modality?: null;
+}
+
+interface AdviceRelationAlternativeMatcher {
+  relations: AdviceRelation[];
+  argument: AdviceArgConceptMatcher;
+  eventTimings: EventTiming[];
+  predicateSemanticClasses: string[];
+  polarity: AdvicePolarity;
+  modality?: null;
+}
+
 interface AdviceCodingRuleSource {
   id: string;
   definition: AdviceDefinitionSource;
   frames: AdviceFrameTemplateSource[];
   matcher: AdviceMatcherSource;
+  relationAlternative?: AdviceRelationAlternativeMatcherSource;
 }
 
 interface AdviceCodingRule {
@@ -369,6 +401,7 @@ interface AdviceCodingRule {
   definition: AdditionalInstructionDefinition;
   frames: AdviceFrameTemplate[];
   matcher: AdviceMatcher;
+  relationAlternative?: AdviceRelationAlternativeMatcher;
 }
 
 interface AdviceRulesSource {
@@ -376,6 +409,7 @@ interface AdviceRulesSource {
 }
 
 export interface ParsedAdditionalInstruction {
+  attachment?: CanonicalAdditionalInstructionExpr["attachment"];
   text?: string;
   coding?: FhirCoding & { i18n?: Record<string, string> };
   frames: AdviceFrame[];
@@ -667,6 +701,21 @@ function buildAdviceArgConceptMatcher(source: AdviceArgConceptMatcherSource): Ad
   };
 }
 
+function buildAdviceRelationAlternativeMatcher(
+  source: AdviceRelationAlternativeMatcherSource
+): AdviceRelationAlternativeMatcher {
+  return {
+    relations: source.relations.map(value =>
+      requiredEnumValue<AdviceRelation>(AdviceRelation, value, "advice relation")),
+    argument: buildAdviceArgConceptMatcher(source.argument),
+    eventTimings: source.eventTimings.map(value =>
+      requiredEnumValue<EventTiming>(EventTiming, value, "event timing")),
+    predicateSemanticClasses: source.predicateSemanticClasses.slice(),
+    polarity: requiredEnumValue<AdvicePolarity>(AdvicePolarity, source.polarity, "advice polarity"),
+    modality: source.modality
+  };
+}
+
 function buildAdviceFrameMatcher(source: AdviceFrameMatcherSource): AdviceFrameMatcher {
   const argConcepts: AdviceArgConceptMatcher[] = [];
   if (source.argConcepts) {
@@ -749,12 +798,15 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
     id: source.id,
     definition: createDefinitionFromSource(source.definition),
     frames,
-    matcher
+    matcher,
+    relationAlternative: source.relationAlternative
+      ? buildAdviceRelationAlternativeMatcher(source.relationAlternative) : undefined
   };
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
+const RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT = new Map<string, AdviceCodingRule[]>();
 
 function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): void {
   if ("normalizedTexts" in matcher) {
@@ -771,6 +823,11 @@ for (const sourceRule of ADVICE_RULES.rules) {
   const rule = buildAdviceCodingRule(sourceRule);
   ADDITIONAL_INSTRUCTION_RULES.push(rule);
   registerAdviceTexts(rule, rule.matcher);
+  for (const conceptId of rule.relationAlternative?.argument.conceptIds ?? []) {
+    const rules = RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT.get(conceptId);
+    if (rules) rules.push(rule);
+    else RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT.set(conceptId, [rule]);
+  }
 }
 
 function frameHasArgConcept(frame: AdviceFrame, matcher: AdviceArgConceptMatcher): boolean {
@@ -2580,6 +2637,46 @@ export function isStockAdditionalInstructionWording(
     .replace(/,/gu, ";").toLowerCase();
   const wording = normalize(text);
   return !wording || wording === normalize(definition.text) || wording === normalize(definition.coding?.display);
+}
+
+function matchesSelectedRelationAlternative(
+  selected: SelectedAdviceRelationAlternative,
+  matcher: AdviceRelationAlternativeMatcher
+): boolean {
+  if (selected.relations.length !== matcher.relations.length ||
+      selected.polarity !== matcher.polarity ||
+      matcher.predicateSemanticClasses.indexOf(selected.predicateSemanticClass) < 0 ||
+      matcher.eventTimings.indexOf(selected.event) < 0 ||
+      matcher.modality === null && selected.modality !== undefined ||
+      matcher.argument.role && selected.argument.role !== matcher.argument.role ||
+      !selected.argument.conceptId ||
+      matcher.argument.conceptIds.indexOf(selected.argument.conceptId) < 0) return false;
+  for (const relation of matcher.relations)
+    if (selected.relations.indexOf(relation) < 0) return false;
+  return true;
+}
+
+/** Lower an HPSG-selected shared-nominal relation alternative to registered
+ * advice. No source text is accepted: relation order and surface aliases cannot
+ * decide this meaning. Exact wording aliases remain lexical entries for the
+ * separate standalone additional-instruction API. */
+export function resolveSelectedRelationAlternativeInstruction(
+  selected: SelectedAdviceRelationAlternative,
+  selectedAction?: MedicationInstructionActionDefinition
+): ParsedAdditionalInstruction | undefined {
+  if (selectedAction && selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
+  const rules = selected.argument.conceptId &&
+    RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT.get(selected.argument.conceptId);
+  if (!rules) return undefined;
+  for (const rule of rules) {
+    if (!matchesSelectedRelationAlternative(selected, rule.relationAlternative!)) continue;
+    return {
+      text: rule.definition.text,
+      coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+      frames: []
+    };
+  }
+  return undefined;
 }
 
 /** Exact registered advice remains one lexical constituent before a generic

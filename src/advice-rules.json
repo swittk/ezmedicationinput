@@ -250,6 +250,14 @@
         "thai": "รับประทานพร้อมหรือหลังอาหาร"
       },
       "frames": [],
+      "relationAlternative": {
+        "relations": ["with", "after"],
+        "argument": { "role": "substance", "conceptIds": ["food"] },
+        "eventTimings": ["C"],
+        "predicateSemanticClasses": ["administration", "ingest"],
+        "polarity": "affirm",
+        "modality": null
+      },
       "matcher": {
         "normalizedTexts": [
           "Take with or after food",

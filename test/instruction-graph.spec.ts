@@ -2,7 +2,7 @@ import { evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index"
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
-import { isNegatedEventListSeparator } from "../src/event-timing-expression";
+import { isNegatedEventListSeparator } from "../src/hpsg/negative-event-constituents";
 import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";

@@ -3330,6 +3330,8 @@ describe("round46 supported quantity and boundary ownership", () => {
     expect(parsed.meta.canonical.clauses[0].schedule?.treatmentStartOffsetDays).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].schedule?.when).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.courseEnd)
+      .toEqual({ anchor: "unresolved", description: ending });
     expect(course.stages[0].administrations[0].phaseEnd)
       .toEqual({ anchor: "unresolved", description: ending });
     for (const input of [parsed, course, parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir)),

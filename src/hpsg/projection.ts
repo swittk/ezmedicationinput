@@ -573,6 +573,7 @@ export function projectHpsgSignToState(
           i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
           coding: instruction.coding,
           frames: instruction.frames,
+          attachment: instruction.attachment,
           evidence: instruction.evidence,
           ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})
         };

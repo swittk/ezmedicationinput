@@ -1,3 +1,5 @@
+import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
+import { rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
@@ -91,8 +93,6 @@ import {
 import {
   definitionCanRepresentPrimaryAdministration,
   key,
-  parseInstructionActions,
-  parseInstructionActionProgram,
   SNOMED_SYSTEM,
   type ActionDefinition,
   type InstructionActionProgram,
@@ -917,15 +917,6 @@ function pushActionIfUnique(
   return true;
 }
 
-function proceduralFramesFromSpan(
-  input: string,
-  span: CanonicalSourceSpan,
-  options?: ParseOptions
-): AdviceFrame[] {
-  return parseInstructionActions(input.slice(span.start, span.end), span.start, options)
-    .filter((frame) => frameIsProcedural(frame, options));
-}
-
 function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]): TextRange[] {
   let fragments: TextRange[] = [range];
   for (const span of covered) {
@@ -1516,18 +1507,19 @@ function reconcileComposedAdviceCoding(
 export function buildInstructionGraph(
   input: string,
   clause: CanonicalSigClause,
-  options?: ParseOptions,
-  semanticOwnershipRanges?: readonly TextRange[],
-  proceduralProgram?: InstructionActionProgram
+  options: ParseOptions | undefined,
+  semanticOwnershipRanges: readonly TextRange[] | undefined,
+  program: InstructionActionProgram
 ): CanonicalInstructionGraph | undefined {
-  // Finalization owns the fields it extends and reorders; HPSG retains its frames.
-  const program = proceduralProgram ?? parseInstructionActionProgram(input, 0, options);
-  const fullInputFrames = proceduralProgram
-    ? program.frames.map(frame => ({ ...frame, args: frame.args.slice(), span: { ...frame.span } }))
-    : program.frames;
+  // The grammar has already selected action valence and directive scope.
+  // Compilation owns its output shells but never interprets source fragments.
+  const fullInputFrames = program.frames.map(frame => ({
+    ...frame, args: frame.args.slice(), span: { ...frame.span }
+  }));
   for (const instruction of clause.additionalInstructions ?? []) {
     for (const frame of instruction.frames ?? []) {
-      pushActionIfUnique(fullInputFrames, { ...frame, args: frame.args.slice(), span: { ...frame.span } }, false);
+      pushActionIfUnique(fullInputFrames, { ...frame, args: frame.args.slice(), span: { ...frame.span } },
+        instruction.attachment === "independent");
     }
   }
   const actions: AdviceFrame[] = [];
@@ -1593,99 +1585,46 @@ export function buildInstructionGraph(
     }
     return false;
   };
-  // Fragment recovery can begin inside a selected action's negator, modal,
-  // material nominal or governed activity. The whole-input frame owns that scope.
-  const selectedSourceAction = (fragment: AdviceFrame): AdviceFrame => {
-    let selected: AdviceFrame | undefined;
-    for (const candidate of fullInputFrames) {
-      if (candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
-      if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument => {
-        if (argument.role === AdviceArgumentRole.Activity && argument.span &&
-            (argument.relation === AdviceRelation.Without ||
-             relationHasGrammarFeature(argument.relation ?? candidate.relation, "activityFallback")))
-          return argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end;
-        const material = argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
-          argument.role === AdviceArgumentRole.Destination && relationHasSemanticClass(argument.relation, "accompaniment");
-        if (!material || !argument.span || argument.span.start > fragment.span.start ||
-            fragment.span.start >= argument.span.end) return false;
-        const materialEnd = argument.span.end;
-        let end = fragment.span.end;
-        // Recovery may carry the selected material's separate adjuncts. Each
-        // suffix must be the same owned argument, with no unowned source gap.
-        while (end > materialEnd) {
-          if (!input.slice(materialEnd, end).trim()) return true;
-          const tail = fragment.args.find(part => part.span &&
-            part.span.start >= materialEnd && part.span.start < part.span.end &&
-            part.span.end <= end && !input.slice(part.span.end, end).trim() &&
-            candidate.args.some(owned => sameAdviceArgumentMeaning(part, owned)));
-          if (!tail?.span) return false;
-          end = tail.span.start;
-        }
-        return true;
-      })) continue;
-      if (selected) return fragment;
-      selected = candidate;
-    }
-    return selected ?? fragment;
-  };
-  const recoveryRanges = semanticSourceSpans(clause);
-  if (selectedOpaqueSpans?.length) for (let index = recoveryRanges.length - 1; index >= 0; index--) {
-    const range = recoveryRanges[index];
-    recoveryRanges.splice(index, 1, ...uncoveredSourceRanges(range, selectedOpaqueSpans)
+  const selectedSourceRanges = semanticSourceSpans(clause);
+  if (selectedOpaqueSpans?.length) for (let index = selectedSourceRanges.length - 1; index >= 0; index--) {
+    const range = selectedSourceRanges[index];
+    selectedSourceRanges.splice(index, 1, ...uncoveredSourceRanges(range, selectedOpaqueSpans)
       .map(fragment => ({ ...fragment, kind: range.kind })));
   }
-  for (const range of recoveryRanges) {
-    const parsed = parseInstructionActions(input.slice(range.start, range.end), range.start, options);
-    const accepted: AdviceFrame[] = [];
-    for (const recovered of parsed) {
-      const frame = selectedSourceAction(recovered);
-      if (range.kind === "instruction" && !frameIsProcedural(frame, options)) {
-        continue;
-      }
-      if (pushActionIfUnique(actions, frame)) accepted.push(frame);
+  for (const range of selectedSourceRanges) {
+    const selected: AdviceFrame[] = [];
+    for (const frame of fullInputFrames) {
+      if (frame.span.end <= range.start || frame.span.start >= range.end ||
+          range.kind === "instruction" && !frameIsProcedural(frame, options)) continue;
+      selected.push(frame);
+      pushActionIfUnique(actions, frame);
     }
     const instructionSource = range.kind === "instruction" ? trimOpaqueSpan(input, range.start, range.end) : undefined;
     const opaqueInstruction = instructionSource && (clause.additionalInstructions ?? []).some(instruction =>
       !instruction.coding?.code && !instruction.frames?.length &&
       instruction.text?.trim().toLocaleLowerCase("en") === instructionSource.text.toLocaleLowerCase("en"));
-    // Recovering one action does not make the rest of an opaque row understood.
+    // Coverage is source accounting over selected constituents. An unresolved
+    // remainder stays opaque even when its words resemble a registered action.
     if (range.kind === "workflow" || opaqueInstruction) {
-      for (const opaque of actionSourceGaps(input, range, accepted)) pushOpaqueSpan(opaqueSpans, opaque);
-    } else if (instructionSource && accepted.length === 0 &&
+      for (const opaque of actionSourceGaps(input, range, selected)) pushOpaqueSpan(opaqueSpans, opaque);
+    } else if (instructionSource && selected.length === 0 &&
         actions.some(action => action.span.start < range.end && range.start < action.span.end)) {
       pushOpaqueSpan(opaqueSpans, instructionSource);
     }
   }
-  let recoveryLeftovers = clause.leftovers;
-  if (selectedOpaqueSpans?.length) {
-    recoveryLeftovers = [];
-    for (const span of clause.leftovers) for (const range of uncoveredSourceRanges(span, selectedOpaqueSpans)) {
-      const fragment = trimOpaqueSpan(input, range.start, range.end);
-      if (fragment) recoveryLeftovers.push(fragment);
-    }
-  }
-  for (const span of recoveryLeftovers) {
-    if (primaryObjectGap &&
-        primaryObjectGap.start <= span.start && span.end <= primaryObjectGap.end &&
-        primaryObjectGap.owner.span.start <= span.start && span.end <= primaryObjectGap.owner.span.end) {
-      continue;
-    }
-    const accepted: AdviceFrame[] = [];
-    for (const recovered of proceduralFramesFromSpan(input, span, options)) {
-      const frame = selectedSourceAction(recovered);
-      if (pushActionIfUnique(actions, frame)) accepted.push(frame);
-    }
-    if (accepted.length) {
-      const synthetic: SemanticSourceSpan = {
-        start: span.start,
-        end: span.end,
-        kind: "workflow"
-      };
-      for (const opaque of actionSourceGaps(input, synthetic, accepted)) {
-        pushOpaqueSpan(opaqueSpans, opaque);
+  for (const leftover of clause.leftovers) {
+    const ranges = selectedOpaqueSpans?.length
+      ? uncoveredSourceRanges(leftover, selectedOpaqueSpans) : [leftover];
+    for (const range of ranges) {
+      if (primaryObjectGap && primaryObjectGap.start <= range.start && range.end <= primaryObjectGap.end &&
+          primaryObjectGap.owner.span.start <= range.start && range.end <= primaryObjectGap.owner.span.end) continue;
+      const selected: AdviceFrame[] = [];
+      for (const frame of fullInputFrames) {
+        if (frame.span.end <= range.start || frame.span.start >= range.end || !frameIsProcedural(frame, options)) continue;
+        selected.push(frame);
+        pushActionIfUnique(actions, frame);
       }
-    } else if (opaqueTextIsMeaningful(span.text)) {
-      pushOpaqueSpan(opaqueSpans, span);
+      for (const opaque of actionSourceGaps(input, range, selected)) pushOpaqueSpan(opaqueSpans, opaque);
     }
   }
   for (const frame of fullInputFrames) {
@@ -2679,6 +2618,9 @@ function realizeAction(
 export function realizeInstructionAction(
   frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true
 ): string {
+  // This exported entry accepts independent plain action records as well as
+  // grammar-selected ones. Normalize only their legacy shorthand at entry.
+  frame = importLegacyInstructionRelations(frame);
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   // The requested tag still selects labels/callbacks; an inherited stock
@@ -3222,6 +3164,8 @@ interface InstructionAdviceBinding {
   range?: TextRange;
   rowIndex: number;
   graphOwnsWording: boolean;
+  /** Some authored daughters were already emitted by another course member. */
+  partlyDisplayed?: true;
   completeRow: boolean;
   derivedQualifier: boolean;
   codingProved: boolean;
@@ -3522,6 +3466,8 @@ export function realizeInstructionGraph(
   options?: {
     includeWarnings?: boolean;
     onlyWarnings?: boolean;
+    /** Internal course display shares original occurrences, never graph equality. */
+    displayedWarnings?: Set<string>;
     omitCanonicalAdministration?: CanonicalSigClause;
     /** The selected primary action already realized with its full arguments.
      * Identity remains valid even when imported source wording is absent. */
@@ -3579,14 +3525,23 @@ function realizeInstructionGraphInternal(
   for (const binding of preview?.bindings ?? []) {
     // A generated composite is a coverage summary, not another wording owner
     // for each action. Authored rows and selected translations keep their path.
-    if (binding.stockComposite) {
-      coveredConditions ??= new Set();
-      continue;
-    }
+    if (binding.stockComposite) coveredConditions ??= new Set();
+    let displayed = 0;
     for (const index of binding.actionIndices) {
+      const action = graph.actions[index];
+      if (action.force === AdviceForce.Warning && action.authoredOccurrenceId !== undefined &&
+          options?.displayedWarnings?.has(action.authoredOccurrenceId)) displayed++;
+      if (binding.stockComposite) continue;
       if (!rowByAction) rowByAction = new Map();
       const rows = rowByAction.get(index);
       if (rows) rows.push(binding); else rowByAction.set(index, [binding]);
+    }
+    if (displayed) {
+      if (displayed === binding.actionIndices.length) binding.alreadyRendered = true;
+      else {
+        binding.partlyDisplayed = true;
+        binding.graphOwnsWording = true;
+      }
     }
   }
   const doseOwner = preview?.amountOwner !== undefined ? preview.amountOwner
@@ -3631,8 +3586,17 @@ function realizeInstructionGraphInternal(
   const conditionTargets = new Map<number | undefined, AdviceFrame>();
   let coveredPrimaryAction: number | undefined;
   let displayedAmountOwner = amountOwner;
+  let displayedWarningActions: Set<number> | undefined;
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex += 1) {
     const sourceFrame = graph.actions[actionIndex];
+    if (sourceFrame.force === AdviceForce.Warning && sourceFrame.authoredOccurrenceId !== undefined &&
+        options?.displayedWarnings?.has(sourceFrame.authoredOccurrenceId)) {
+      (displayedWarningActions ??= new Set()).add(actionIndex);
+      coveredRanges?.push(sourceFrame.span);
+      coveredActions?.add(actionIndex);
+      representedActions?.add(actionIndex);
+      continue;
+    }
     if (sourceFrame === options?.omitRenderedAction) {
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
@@ -3819,7 +3783,7 @@ function realizeInstructionGraphInternal(
       : undefined;
     const bindings = rowByAction?.get(actionIndex);
     const binding = bindings?.[0];
-    if (bindings && bindings.length > 1 && bindings.every((row, index) => row.range &&
+    if (bindings && bindings.length > 1 && bindings.every((row, index) => !row.partlyDisplayed && row.range &&
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
         uncoveredSourceRanges(frame.span, bindings.map(row => row.range!)).every(range =>
           !trimOpaqueSpan(graph.sourceText, range.start, range.end))) {
@@ -3872,7 +3836,7 @@ function realizeInstructionGraphInternal(
     const composedWithCoveredPrimary = Boolean(binding?.codingProved && binding.actionIndices.length > 1 &&
       coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0);
     let graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
-    let explicitWording = binding && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
+    let explicitWording = binding && !binding.partlyDisplayed && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
       ? localizedValue(binding.instruction.i18n, locale) : undefined;
     // Generated stock labels remain exported but do not freeze a registered
     // wording provider or repeat an external relation owned by this graph.
@@ -3953,6 +3917,11 @@ function realizeInstructionGraphInternal(
     }
   }
   for (const relation of graph.relations ?? []) {
+    if (displayedWarningActions?.has(relation.toActionIndex)) {
+      if (relation.span) coveredRanges?.push(relation.span);
+      if (preview) (coveredConditions ??= new Set()).add(relation);
+      continue;
+    }
     if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
         temporalOrder?.primaryRelations?.has(relation) || coveredConditions?.has(relation)) continue;
     const target = conditionTargets.get(relation.toActionIndex);
@@ -4287,6 +4256,15 @@ function realizeInstructionGraphInternal(
           output += localeAdapter.continuationText(text, sentence ? false : node.understood);
         }
       }
+    }
+    // Record actual emitted actions after condition/node selection. A complete
+    // authored row can realize several actions; each keeps its own source ID.
+    if (options?.displayedWarnings) {
+      if (node.actionIndex !== undefined)
+        rememberDisplayedWarning(options.displayedWarnings, graph.actions[node.actionIndex]);
+      const row = node.rowIndex === undefined ? undefined : preview?.bindings[node.rowIndex];
+      if (row?.completeRow) for (const index of row.actionIndices)
+        rememberDisplayedWarning(options.displayedWarnings, graph.actions[index]);
     }
     previous = node;
     if (preview && primary) {

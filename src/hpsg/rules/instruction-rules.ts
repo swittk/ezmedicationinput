@@ -1,5 +1,7 @@
+import { negativeEventListSeparatorAt } from "../negative-event-constituents";
+import { authoredEventConstituentAt } from "../event-constituents";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
-import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
+import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -81,7 +83,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
@@ -453,7 +455,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       sourceRangeAttachmentClass(context, first.sourceStart, first.sourceEnd) === "administration"
     );
     if (structurallyHeadedProcedure) return [];
-    const qualifiedChoice = qualifiedEventAdviceAt(context, cursor);
+    const qualifiedChoice = authoredEventConstituentAt(context, cursor);
     if (qualifiedChoice?.alternative && qualifiedChoice.start !== cursor) return [];
     if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedChoice?.alternative) {
       return [];
@@ -533,7 +535,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
-    const qualified = qualifiedEventAdviceAt(context, cursor - 1);
+    const qualified = authoredEventConstituentAt(context, cursor - 1);
     const qualifiedNominal = qualified?.start === bodyStart;
     const selectedNominal = qualifiedNominal && qualified.frame &&
       qualified.frame.span.start < context.tokens[bodyStart].sourceStart ? qualified.frame : undefined;
@@ -582,7 +584,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
-    !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
+    !negativeEventListSeparatorAt(context, index));
 }
 
 /** A still-unowned lexical body after a medication amount remains source,
@@ -1323,15 +1325,17 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const frame = adviceFrame;
       const tokens = frameTokens(context, frame);
       if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
+      const instruction = registeredAdvice ?? {
+        text: realizeInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
+      };
+      instruction.attachment = firstBodyAction && instruction.frames?.some(candidate =>
+        candidate.predicate.lemma === firstBodyAction.code) ? "independent" : "administration";
       return [lexicalSign({
         type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
         tokens: [...consumed, ...tokens],
         synsem: {
           head: {},
-          valence: { instructions: [registeredAdvice ?? {
-            text: realizeInstructionAction(frame, "en") || frame.sourceText,
-            frames: [frame]
-          }] },
+          valence: { instructions: [instruction] },
           cont: { clauseKind: "administration" }
         },
         score: 18 + tokens.length + frame.args.length * 2
@@ -1546,7 +1550,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
             spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
-    const qualifiedNominal = context.options?.instructionConceptMap && qualifiedEventAdviceAt(context, bodyStart);
+    const qualifiedNominal = context.options?.instructionConceptMap && authoredEventConstituentAt(context, bodyStart);
     const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
       ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
     const relativeActivity = !selectedInstruction &&
@@ -1562,6 +1566,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
+    for (const instruction of instructions) {
+      instruction.attachment = firstBodyAction && instruction.frames?.some(frame =>
+        frame.predicate.lemma === firstBodyAction.code) ? "independent" : "administration";
+    }
     if (!instructions.length) {
       return [];
     }

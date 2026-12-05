@@ -8,9 +8,9 @@ import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveAdviceRelationSurface } from "./relation-terminology";
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
+import { resolveCompoundAdviceNominalAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type ParseOptions } from "./types";
-import { medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 
 export interface EventTimingExpression {
   timing: EventTiming;
@@ -118,9 +118,9 @@ export function eventTimingExpressionAt(tokens: readonly LexToken[], start: numb
 
 /** The complete registered nominal has the same owner at a relation lead and
  * at a contained event token. Caller meanings retain their exact precedence. */
-export function qualifiedMealStateNominalEnd(
+export function qualifiedMealStateNominalAt(
   tokens: readonly LexToken[], start: number, options?: ParseOptions, input?: string
-): number | undefined {
+): { end: number; argument: import("./types").AdviceArgument } | undefined {
   if (!tokens[start]) return undefined;
   const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(tokens[start])) ? start + 1 : start;
   const nominal = resolveCompoundAdviceNominalAt(tokens, nominalStart);
@@ -134,30 +134,19 @@ export function qualifiedMealStateNominalEnd(
         const selected = source && resolveMedicationInstructionConcept(source, options) ||
           resolveMedicationInstructionConcept(canonical, options);
         if (selected && (!nominal || end >= nominal.end))
-          return selected.role === AdviceArgumentRole.MealState ? end : undefined;
+          return selected.role === AdviceArgumentRole.MealState
+            ? { end, argument: argumentFromConceptDefinition(selected, source || canonical) } : undefined;
       }
     }
   }
-  return nominal?.argument.role === AdviceArgumentRole.MealState ? nominal.end : undefined;
+  return nominal?.argument.role === AdviceArgumentRole.MealState ? nominal : undefined;
 }
 
-/** A complete registered meal-state constituent can occupy either list side. */
-function compoundMealStateCovers(
-  tokens: readonly LexToken[], start: number, index: number, consumed?: ReadonlySet<number>,
-  options?: ParseOptions, input?: string
-): boolean {
-  const end = qualifiedMealStateNominalEnd(tokens, start, options, input);
-  if (end === undefined || end <= index) return false;
-  for (let cursor = start; cursor < end; cursor++) {
-    if (consumed?.has(tokens[cursor].index)) return false;
-  }
-  return true;
-}
-
-function callerMealStateStartBound(tokens: readonly LexToken[], end: number, options: ParseOptions): number {
-  const last = tokens[end - 1];
-  if (!last) return end;
-  return Math.max(0, end - medicationInstructionConceptSpanLimit(normalizeTokenLower(last), options, "end"));
+/** Span-only consumers use the same selected lexical daughter. */
+export function qualifiedMealStateNominalEnd(
+  tokens: readonly LexToken[], start: number, options?: ParseOptions, input?: string
+): number | undefined {
+  return qualifiedMealStateNominalAt(tokens, start, options, input)?.end;
 }
 
 /** Declared PRN leads are independent clauses. A bare FOR reason lead is
@@ -202,108 +191,4 @@ export function isAccompanimentClauseBoundary(
     if (resolveMedicationInstructionAction(surface)) return true;
   }
   return false;
-}
-
-/** Opaque accompaniment nouns stop at the same registered lexical boundaries
- * in either direction, including the leading part of a directive. */
-function isOpaqueAccompanimentWord(
-  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
-): boolean {
-  const token = tokens[index];
-  if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
-  const word = normalizeTokenLower(token);
-  return !EVENT_TIMING_TOKENS[word] && !resolveAdviceRelationSurface(word) &&
-    coordinationConnectorKind(word) === "unknown" &&
-    !isAccompanimentClauseBoundary(tokens, index, consumed);
-}
-
-/** A negative accompaniment owns its event noun as advice, not a positive
- * administration anchor. The chart and instruction boundary reader share this
- * constituent ownership so list punctuation cannot split off an event daughter. */
-export function isNegatedEventComplement(
-  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>, options?: ParseOptions, input?: string
-): boolean {
-  const endingCompound = resolveCompoundAdviceNominalEndingAt(tokens, index + 1);
-  let firstPossible = Math.max(0, Math.min(index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1,
-    endingCompound?.argument.role === AdviceArgumentRole.MealState ? endingCompound.start : index));
-  if (options?.instructionConceptMap && EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[index])]) {
-    firstPossible = Math.min(firstPossible, callerMealStateStartBound(tokens, index + 1, options));
-  }
-  for (let start = index; start >= firstPossible; start--) {
-    let relationIndex = start - 1;
-    let relation = tokens[relationIndex];
-    if (!relation) continue;
-    let lower = normalizeTokenLower(relation);
-    if (EVENT_ARTICLE_TOKENS.has(lower) || DOSE_FRACTION_ARTICLES.has(lower) ||
-        INSTRUCTION_NOMINAL_ARTICLES.has(lower)) {
-      relation = tokens[--relationIndex];
-      if (!relation) continue;
-      lower = normalizeTokenLower(relation);
-    }
-    if (resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
-      if (start === index) return true;
-      // The declared event nominal remains one daughter under WITHOUT;
-      // its final generic noun cannot independently schedule an administration.
-      const event = eventTimingExpressionAt(tokens, start, consumed);
-      if (event && start + event.length > index ||
-          compoundMealStateCovers(tokens, start, index, consumed, options, input)) return true;
-    } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
-      const event = eventTimingExpressionAt(tokens, start, consumed);
-      const opaqueNominal = start === index && !event && isOpaqueAccompanimentWord(tokens, start, consumed);
-      if (!(event && start + event.length > index && MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) &&
-          !compoundMealStateCovers(tokens, start, index, consumed, options, input) && !opaqueNominal) continue;
-      // Only a licensed accompaniment nominal inherits the relation;
-      // independent timing such as Immediate remains a separate adjunct.
-      // Each complete event daughter inherits the selected negative relation.
-      // Requiring an adjacent complete predecessor keeps unrelated clauses out.
-      let end = relationIndex;
-      const separator = tokens[end - 1];
-      if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
-          LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
-      // An opaque accompaniment may contain modifiers (for example black
-      // coffee). Follow only its adjacent nominal run, stopping at the same
-      // registered relation, action and sequence boundaries as other readers.
-      let opaqueStart = end;
-      while (opaqueStart > 0 && isOpaqueAccompanimentWord(tokens, opaqueStart - 1, consumed)) opaqueStart--;
-      if (opaqueStart < end && isNegatedEventComplement(tokens, opaqueStart, consumed, options, input)) return true;
-      const nominal = resolveCompoundAdviceNominalEndingAt(tokens, end);
-      let nominalStart = nominal?.argument.role === AdviceArgumentRole.MealState ? nominal.start : undefined;
-      if (options?.instructionConceptMap) {
-        const first = Math.min(nominalStart ?? end, callerMealStateStartBound(tokens, end, options));
-        nominalStart = undefined;
-        for (let candidate = first; candidate < end; candidate++) {
-          if (qualifiedMealStateNominalEnd(tokens, candidate, options, input) !== end) continue;
-          nominalStart = candidate;
-          break;
-        }
-      }
-      if (nominalStart !== undefined) {
-        let available = true;
-        for (let cursor = nominalStart; cursor < end; cursor++) {
-          if (consumed?.has(tokens[cursor].index)) { available = false; break; }
-        }
-        if (available && isNegatedEventComplement(tokens, nominalStart, consumed, options, input)) return true;
-      }
-      for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
-        const prior = eventTimingExpressionAt(tokens, previous, consumed);
-        if (prior && previous + prior.length === end &&
-            isNegatedEventComplement(tokens, previous, consumed, options, input)) return true;
-      }
-    }
-    // Ordinary non-event tokens keep the existing immediate relation lookup.
-    if (start === index && !EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[index])]) return false;
-  }
-  return false;
-}
-
-
-/** Punctuation inside the same negative event list is a nominal boundary,
- * not a new instruction. Every extraction path uses this selected scope. */
-export function isNegatedEventListSeparator(
-  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>, options?: ParseOptions, input?: string
-): boolean {
-  if (tokens[index]?.original.trim() !== ",") return false;
-  let next = index + 1;
-  if (tokens[next] && coordinationConnectorKind(normalizeTokenLower(tokens[next])) !== "unknown") next++;
-  return Boolean(tokens[next]) && isNegatedEventComplement(tokens, next, consumed, options, input);
 }

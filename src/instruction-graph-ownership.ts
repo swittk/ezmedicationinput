@@ -1,3 +1,4 @@
+import { selectedActionSiteRelation, frameRelationNamesTemporalArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
 import { objectValues } from "./utils/object";
 import {
@@ -12,8 +13,6 @@ import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter,
-  instructionFrameSiteRelation,
-  instructionFrameRelationOwnsTemporalArgument,
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
@@ -554,7 +553,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           Object.keys(arg.i18n ?? {}).every(locale => arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale) ||
             arg.i18n![locale] === timing.activity.text))) {
       changed = true;
-      if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
+      if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
       continue;
     }
     // The canonical course renders the same selected duration once. Match all
@@ -593,10 +592,10 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       if (directClock && (ownsClocks || mirrorsClock) || event &&
           (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
         changed = true;
-        if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
+        if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;
       }
-      if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) retainedFrameTime = true;
+      if (frameRelationNamesTemporalArgument(frame, arg)) retainedFrameTime = true;
     }
     // The graph's plain Site argument cannot express live spatial relations
     // or restrictions. The canonical site phrase owns this primary display;
@@ -699,7 +698,7 @@ export function primaryActionCoveredByCanonicalClause(
   // object beside its temporal complement. Keep their composition together.
   const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
   if (realizer === "site-relation" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
-      frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg))) return false;
+      frame.args.some(arg => frameRelationNamesTemporalArgument(frame, arg))) return false;
   return frame.args.every((arg) =>
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
@@ -978,7 +977,7 @@ export function instructionGraphPrimarySiteRelation(
         primary.start >= action.span.end || !actionMatchesCanonicalMethod(action, clause)) continue;
     for (const arg of action.args) {
       if (arg.role !== AdviceArgumentRole.Site || !siteArgumentCoveredByClause(arg, clause)) continue;
-      const relation = instructionFrameSiteRelation(action, arg);
+      const relation = selectedActionSiteRelation(action, arg);
       if (relation && (!selected || action.span.start < selected.span.start ||
           action.span.start === selected.span.start && action.span.end < selected.span.end)) {
         selected = action;

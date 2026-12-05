@@ -1,4 +1,5 @@
 import { getPrimitiveTranslation } from "./fhir-translations";
+import { bindAuthoredInstructionOccurrences } from "./instruction-occurrence";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5 } from "./adapters/r5-course";
@@ -858,6 +859,10 @@ function composeParsedStates(
   segments: HpsgSigSegment[], states: ParserState[],
   options?: ParseOptions
 ) {
+  // Establish original occurrences before any construction inherits a frame.
+  for (let index = 0; index < states.length; index++)
+    for (const clause of states[index].clauses)
+      bindAuthoredInstructionOccurrences(clause, segments[index].start);
   const coordinationScopes = scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
   scopeTrailingSharedDuration(states, segments);
   scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
@@ -1378,6 +1383,11 @@ export function formatSigBatch(
     if((dosage.sequence??1)!==sequence || getTimingSharedCount(dosage.timing?.repeat))hasCourse=true;
     for(const e of dosage.modifierExtension??[])
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
+    // Structured instruction occurrences can be shared even by same-sequence
+    // members. The native course owns that display, not independent row joins.
+    if(!hasCourse && style==="long" && dosages.length>1)
+      for(const e of dosage.extension??[])
+        if(e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){hasCourse=true;break;}
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
   if(hasCourse||hasChoice) {

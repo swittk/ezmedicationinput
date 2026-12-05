@@ -749,7 +749,8 @@ export function formatNativeCanonicalClause(
   authoredPrimary?: string,
   deferredDirections?: { text?: string; current?: string },
   sharedCountAlreadyDisplayed = false,
-  administrationTimingNote?: string
+  administrationTimingNote?: string,
+  displayedWarnings?: Set<string>
 ): string {
   // Per-call vocabulary can declare method identities beyond the built-in
   // compiler dictionary. Resolve that head for every locale's display view
@@ -765,7 +766,7 @@ export function formatNativeCanonicalClause(
     const rendered = formatNativeCanonicalClause({ ...clause,
       schedule: { ...clause.schedule, sharedCount: undefined }
     }, style, localization, options, authoredPrimary, deferredDirections,
-        sharedCountAlreadyDisplayed, administrationTimingNote);
+        sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
     return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
   const native = resolveNativeClauseRendering(localization);
@@ -800,7 +801,7 @@ export function formatNativeCanonicalClause(
         additionalInstructions: instructions,
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
       }, style, localization, options, authoredPrimary, deferredDirections,
-        sharedCountAlreadyDisplayed, administrationTimingNote);
+        sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
       let qualifier = "";
       if (namedTiming || !sourceQualifier) {
         let days = "";
@@ -834,14 +835,14 @@ export function formatNativeCanonicalClause(
     const note = offset === 0 ? administrationTimingNote : administrationTimingNote
       ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
     return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
+      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note, displayedWarnings);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const rendered = style === "short"
     ? native.short(clause, words, resolvedMethod, localization?.locale, administrationTimingNote)
-    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote);
+    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
   const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);

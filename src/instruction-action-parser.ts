@@ -1,4 +1,6 @@
+import { governedActionComplement } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
+import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
@@ -59,7 +61,6 @@ import {
   isClockListSeparator,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
-  ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   ACTION_DIRECTIVE_SUBJECTS,
@@ -1081,54 +1082,18 @@ export function coordinatedTypedArgumentFromParts(
       index += daughters.length - 1;
     }
   }
-  const daughters = members.map((member) => {
+  const daughters: SelectedInstructionNominal[] = [];
+  for (const member of members) {
     const text = trimSemanticText(sourceFor(parts, member.start, member.end, input));
     const canonical = parts.slice(member.start, member.end).map(key).join(" ");
-    return internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
+    const argument = internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
       resolveAdviceNominalArgument(canonical, text);
-  });
-  const first = daughters[0];
-  if (!first?.role || [
-    AdviceArgumentRole.Activity, AdviceArgumentRole.Substance, AdviceArgumentRole.Object,
-    AdviceArgumentRole.Material, AdviceArgumentRole.Site
-  ].indexOf(first.role) < 0) return undefined;
-  if (!daughters.every((daughter) =>
-    daughter?.role === first.role && Boolean(daughter.conceptId || daughter.coding?.code)
-  )) return undefined;
-  const i18n = composeLocalizedRecords(
-    daughters.map((daughter) => daughter?.i18n),
-    (values, locale) => {
-      let result = values[0];
-      for (let index = 1; index < values.length; index += 1) {
-        const joining = members[index].connector;
-        if (joining === ",") {
-          result += `, ${values[index]}`;
-        } else {
-          const translated = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[joining], locale) ?? joining;
-          result = joinLocalizedTokens(locale, [result, translated, values[index]]);
-        }
-      }
-      return result;
-    }
-  );
-  const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
-  const codedNominals = first.role === AdviceArgumentRole.Object &&
-    daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
-    first.role === AdviceArgumentRole.Substance &&
-    daughters.every(daughter => daughter?.coding?.code && daughter.coding.system === SNOMED_SYSTEM);
-  const components: AdviceArgument["components"] = codedNominals ? [] : undefined;
-  if (components) for (let index = 0; index < daughters.length; index++) {
-    if (index) components.push({ role: "qualifier", text: members[index].connector });
-    const daughter = daughters[index]!;
-    components.push({ role: "head", text: daughter.normalized ?? daughter.text, coding: daughter.coding });
+    if (!argument) return undefined;
+    daughters.push({ argument, connector: member.connector });
   }
-  return {
-    role: first.role,
-    text,
-    normalized: i18n?.en ?? text.toLowerCase(),
-    i18n,
-    ...(components ? { components } : {})
-  };
+  return coordinateInstructionNominals(
+    trimSemanticText(sourceFor(parts, start, endExclusive, input)), daughters);
+
 }
 
 function pushArgument(args: AdviceArgument[], argument: AdviceArgument | undefined): void {
@@ -1965,7 +1930,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const qualifiedSite = qualifiedSiteArgumentFromParts(
     parts, argumentStart, segmentEnd, input, options, relIndex
   );
-  if (qualifiedSite) return { args: [qualifiedSite] };
+  if (qualifiedSite) return { args: parsedArgs(governedActionComplement(qualifiedSite,
+    relationHasSemanticClass(relation, "locative") ? relation : undefined,
+    rangeFor(parts, argumentStart, segmentEnd, offset))) };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
   // This valence owns one nominal complement. An unparsed negative tail must
@@ -2184,15 +2151,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const accompanyingQuantity = !relationDuration && accompaniment
       ? quantifiedEntityArgument(parts, relIndex + 1, relationTargetEnd, input, offset,
           AdviceArgumentRole.Substance, options) : undefined;
-    const argument = accompanyingQuantity?.quantity ? accompanyingQuantity : complement;
-    if (argument && (accompaniment || argument.role === AdviceArgumentRole.Time &&
-        relationHasGrammarFeature(relation, "timeComplement") ||
-        (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
-          relationHasSemanticClass(relation, "temporal"))) {
-      argument.relation = relation;
-      if (argument.role === AdviceArgumentRole.Result)
-        argument.span ??= rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
-    }
+    const argument = governedActionComplement(
+      accompanyingQuantity?.quantity ? accompanyingQuantity : complement, relation,
+      rangeFor(parts, relIndex + 1, relationTargetEnd, offset));
     if (argument && relation === AdviceRelation.Without && unresolvedObjectArgument(argument)) {
       // The governor owns this unresolved complement; it is not an invented
       // imperative or a recognized activity. Keep its complete source bound.
@@ -2257,9 +2218,12 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const args = parsedArgs(argumentFromParts(parts, argumentStart,
     relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Theme, options));
   const amountIndex = amount?.span ? partIndexForAbsoluteSourceStart(parts, amount.span.start, offset) : undefined;
-  if (relIndex >= 0) pushArgument(args, argumentFromParts(parts, relIndex + 1,
-    amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd,
-    input, AdviceArgumentRole.Destination, options));
+  if (relIndex >= 0) {
+    const targetEnd = amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd;
+    pushArgument(args, governedActionComplement(argumentFromParts(parts, relIndex + 1,
+      targetEnd, input, AdviceArgumentRole.Destination, options), c.relation,
+      rangeFor(parts, relIndex + 1, targetEnd, offset)));
+  }
   pushArgument(args, amount);
   return { args };
 };
@@ -2309,7 +2273,8 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {
       const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
-      if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) pushArgument(args, tail);
+      if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId)
+        pushArgument(args, governedActionComplement(tail, relation, rangeFor(parts, tailStart, segmentEnd, offset)));
     }
   }
   return { args };
@@ -3005,9 +2970,9 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (args.length || locative) {
       const locationStart = locative ? c.relIndex + 1 : siteStart;
       if (locationStart < segmentEnd) {
-        pushArgument(args, argumentFromParts(
+        pushArgument(args, governedActionComplement(argumentFromParts(
           parts, locationStart, segmentEnd, input, AdviceArgumentRole.Site, options
-        ));
+        ), locative ? c.relation : undefined, rangeFor(parts, locationStart, segmentEnd, c.offset)));
       }
       return { args };
     }
@@ -3095,15 +3060,8 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         ? AdviceArgumentRole.Activity : preferredRinseRole(relation);
     const target = argumentFromParts(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd),
       input, role, options);
-    if (target?.role === AdviceArgumentRole.Site && relationHasSemanticClass(relation, "locative"))
-      target.relation = relation;
-    if (target && (target.role === AdviceArgumentRole.Activity &&
-        relationHasGrammarFeature(relation, "activityFallback") ||
-        target.role === AdviceArgumentRole.Result && relationHasSemanticClass(relation, "temporal"))) {
-      target.relation = relation;
-      target.span = rangeFor(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd), c.offset);
-    }
-    pushArgument(args, target);
+    pushArgument(args, governedActionComplement(target, relation,
+      rangeFor(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd), c.offset)));
   }
   else if (!selectedSite) {
     const durationStart = c.duration?.span
@@ -3589,9 +3547,9 @@ function buildActionFrame(
       });
     }
   } else if (secondaryActivityRelation && nextRelationIndex >= 0) {
-    pushArgument(args, argumentFromParts(
+    pushArgument(args, governedActionComplement(argumentFromParts(
       parts, nextRelationIndex + 1, argumentLimit, input, AdviceArgumentRole.Activity, options
-    ));
+    ), secondaryActivityRelation, rangeFor(parts, nextRelationIndex + 1, argumentLimit, offset)));
   } else if (temporalIndex >= 0 &&
       (definition.argumentParser === "object-duration" || definition.argumentParser === "bare-duration") &&
       relationHasGrammarFeature(temporalRelation, "timeComplement")) {
@@ -4169,8 +4127,9 @@ function attachPreposedActionRelation(
     ? AdviceArgumentRole.Activity
     : undefined;
   if (times) for (const time of times) pushArgument(frame.args, time);
-  else pushArgument(frame.args, argumentFromParts(parts, attachment.targetStart,
-    attachment.targetEnd, sourceText, fallbackRole, options));
+  else pushArgument(frame.args, governedActionComplement(argumentFromParts(parts, attachment.targetStart,
+    attachment.targetEnd, sourceText, fallbackRole, options), attachment.relation,
+    rangeFor(parts, attachment.targetStart, attachment.targetEnd, baseOffset)));
   const first = parts[attachment.relationIndex];
   if (!first) return;
   frame.span.start = baseOffset + first.sourceStart;

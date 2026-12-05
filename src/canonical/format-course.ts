@@ -18,10 +18,9 @@ import type {
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
-import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
-import { AdviceForce } from "../types";
-import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
-import { instructionGraphAdviceAssociation, instructionGraphPrimaryConditionBody } from "../instruction-graph";
+import { canonicalClauseHasAdministrationSemantics } from "../ir";
+import { equalStructuredValues } from "../stable-structure";
+import { instructionGraphPrimaryConditionBody } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
@@ -909,58 +908,6 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   return source ? words.amountRoleLabel(kind, undefined, source) : ordinary;
 }
 
-/** Compare a selected warning occurrence in the full course's source coordinates.
- * The detached view uses the same span rebasing as inherited regimen instructions.
- * Only exact typed/wording equality can share display; clinical ownership stays intact. */
-function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string) {
-  const graph = clause.instructionGraph;
-  if (!graph?.actions.length || !graph.coverage?.complete || graph.opaqueSpans?.length ||
-      !graph.primaryOwnership ||
-      graph.primaryOwnership.administrationActionIndex !== undefined || graph.primaryOwnership.dose ||
-      clause.patientInstruction || !graph.sourceText ||
-      graph.actions.some(action => action.force !== AdviceForce.Warning)) return undefined;
-  const origin = source.indexOf(graph.sourceText);
-  if (origin < 0 || source.lastIndexOf(graph.sourceText) !== origin) return undefined;
-  for (const row of clause.additionalInstructions ?? []) {
-    if (!row.frames?.length) return undefined;
-    const selected = instructionGraphAdviceAssociation(graph, row, true);
-    if (selected.representedActionIndices.length !== row.frames.length) return undefined;
-  }
-  const instructions = clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row);
-  // This complete warning view has no patient text or primary graph action.
-  // Only their source reconstruction needs the external spans and replay proof.
-  const {
-    sourceProjectionVerified: _sourceProof,
-    primaryAdministrationSpan: _primarySpan,
-    connectorSpans: _connectors,
-    ...displayGraph
-  } = graph;
-  // Regimen binding proves the target for one member, not another authored
-  // warning occurrence. Omit only that proof from this detached display view.
-  if (graph.relations) {
-    let relations = graph.relations;
-    for (let index = 0; index < relations.length; index++) {
-      const relation = relations[index];
-      if (!("targetBindingComplete" in relation)) continue;
-      if (relations === graph.relations) relations = relations.slice();
-      const { targetBindingComplete: _targetProof, ...selectedRelation } = relation;
-      relations[index] = selectedRelation;
-    }
-    displayGraph.relations = relations;
-  }
-  displayGraph.sourceText = source;
-  if (origin === 0) return { graph: displayGraph, instructions };
-  const selected: CanonicalSigClause = cloneStructuredValue({
-    kind: "administration", rawText: graph.sourceText,
-    raw: { start: 0, end: graph.sourceText.length, text: graph.sourceText },
-    instructionGraph: displayGraph,
-    additionalInstructions: instructions,
-    evidence: [], leftovers: [], confidence: 1
-  });
-  shiftCanonicalSigClauses([selected], origin);
-  return { graph: selected.instructionGraph, instructions: selected.additionalInstructions };
-}
-
 /** Transient renderer result for callers retaining independently authored text. */
 interface AuthoredDirectionsState {
   text: string;
@@ -998,7 +945,7 @@ function formatCanonicalBaseNative(
   authored?: AuthoredDirectionsState,
   deferredDirections?: { text?: string; current?: string },
   sharedCountAlreadyDisplayed = false,
-  sharedInstructions?: { alreadyRendered: boolean; rendered: boolean }
+  displayedWarnings?: Set<string>
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1056,8 +1003,6 @@ function formatCanonicalBaseNative(
       condition: undefined, excludedDates: undefined, excludedWeekdays: undefined
     }) })
     : clause;
-  if (sharedInstructions?.alreadyRendered)
-    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? a.text : undefined;
   const ranges: string[] = [];
@@ -1132,10 +1077,7 @@ function formatCanonicalBaseNative(
   }
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
-    administrationTimingNote);
-  // Earlier source-only returns do not claim that the selected graph was shown.
-  if (sharedInstructions && !sharedInstructions.alreadyRendered)
-    sharedInstructions.rendered = true;
+    administrationTimingNote, displayedWarnings);
   const conditionBody = a.predicate && (authoredQualifiers || style !== "long")
     ? instructionGraphPrimaryConditionBody(clause, a.predicate, env.locale ?? "en", words) : undefined;
   if (authoredQualifiers) {
@@ -1474,10 +1416,10 @@ export function formatCanonicalCourse(
   }
   // Each standalone/default callback view stays complete. The ordinary course
   // display shares only the same selected warning occurrence across its members.
-  const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
+  const displayedWarnings = style === "long" && !customFormatter && oneOrCourse.instruction &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
-    ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
+    ? new Set<string>() : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
   // In an ordinary sequence the transition already states phase order.
   // Standalone policies and explicit windows retain their complete headings.
@@ -1683,12 +1625,7 @@ export function formatCanonicalCourse(
             (deferredDirections ??= {}).current = joinGeneratedClauses(expressions);
             expressions.length = 0;
           }
-          const instructionView = sharedInstructions && administrationHasAmountFacts(component)
-            ? sharedInstructionDisplayView(clause, oneOrCourse.instruction!) : undefined;
-          const instructionDisplay = instructionView ? {
-            alreadyRendered: sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
-            rendered: false
-          } : undefined;
+
           if (sourceAllowance && sharedLabel !== undefined && !customFormatter && display.schedule?.recurrence) {
             // The label states this original finite allowance once across cuts.
             // Keep every phase component and all original callback/source facts.
@@ -1705,9 +1642,8 @@ export function formatCanonicalCourse(
             authored,
             deferredDirections,
             (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
-            instructionDisplay
+            displayedWarnings
           );
-          if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);

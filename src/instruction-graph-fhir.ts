@@ -1,3 +1,4 @@
+import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
@@ -278,6 +279,7 @@ export function buildActionExtension(frame: AdviceFrame): FhirExtension {
   const nested: FhirExtension[] = [];
   add(nested, valueInteger("sequenceIndex", frame.sequenceIndex));
   add(nested, valueCode("origin", frame.origin));
+  add(nested, valueString("authoredOccurrenceId", frame.authoredOccurrenceId));
   add(nested, valueDecimal("confidence", frame.confidence));
   add(nested, valueCode("force", frame.force));
   add(nested, valueCode("polarity", frame.polarity));
@@ -757,7 +759,7 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     confidence:FhirExtension|undefined,polarity:FhirExtension|undefined,polaritySource:FhirExtension|undefined,
     modality:FhirExtension|undefined,relation:FhirExtension|undefined,relationCoding:FhirExtension|undefined,
     display:FhirExtension|undefined,semanticClass:FhirExtension|undefined,realizer:FhirExtension|undefined,
-    sequence:FhirExtension|undefined,legacyFallback:FhirExtension|undefined;
+    sequence:FhirExtension|undefined,legacyFallback:FhirExtension|undefined,authoredOccurrence:FhirExtension|undefined;
   const args:AdviceArgument[]=[],codings:FhirCoding[]=[],legacyActivities:string[]=[];
   const semanticComponents:NonNullable<AdviceFrame["predicate"]["semanticComponents"]>=[];
   let translations:Record<string,string>|undefined;
@@ -779,6 +781,12 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     case "sourceText":
       if (!source) {
         source = field;
+        if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
+      }
+      break;
+    case "authoredOccurrenceId":
+      if (!authoredOccurrence) {
+        authoredOccurrence = field;
         if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
       }
       break;
@@ -905,11 +913,12 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
       semanticClass:semanticClass?.valueString,realizer:realizer?.valueCode as AdviceFrame["predicate"]["realizer"],
       realizerConfig:locales?{locales}:undefined,codings,...(semanticComponents.length?{semanticComponents}:{})},
     args,span:{start:start.valueInteger,end:end.valueInteger},sourceText:source.valueString??"",sequenceIndex:sequence?.valueInteger};
+  if (authoredOccurrence?.valueString !== undefined) frame.authoredOccurrenceId = authoredOccurrence.valueString;
   if(extension.id!==undefined)frame.sourceId=extension.id;
   if(relationCoding?.valueCoding)frame.sourceRelationCoding=readCoding(relationCoding.valueCoding);
   if (codingSources) for (const field of codingSources) (sourceExtensions ??= []).push(field);
   if(sourceExtensions)frame.sourceExtensions=sourceExtensions;
-  return frame;
+  return importLegacyInstructionRelations(frame);
 }
 
 /** An incomplete interval has no typed span; retain each supplied wire endpoint. */

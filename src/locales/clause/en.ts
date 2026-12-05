@@ -1229,7 +1229,7 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
   resolvedMethod?: SigLongContext["resolvedMethod"], authoredPrimary?: string,
   deferredDirections?: { text?: string; current?: string }, requestedLocale = "en",
-  administrationTimingNote?: string): string {
+  administrationTimingNote?: string, displayedWarnings?: Set<string>): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
@@ -1426,7 +1426,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
     omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
-    primaryConditions
+    primaryConditions,
+    displayedWarnings
   }, instruction => formatAdditionalInstruction(instruction, baseVerb, adviceLocale),
     [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
   const preGraphInstruction = instructionPreview.pre;

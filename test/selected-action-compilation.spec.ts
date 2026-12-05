@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { parseSig } from "../src/index";
+import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type CanonicalSigClause } from "../src/types";
+
+function sourceClause(source: string, start = 0): CanonicalSigClause {
+  return {
+    kind: "administration", rawText: source,
+    raw: { start: 0, end: source.length, text: source },
+    leftovers: [], confidence: 1,
+    evidence: [{ rule: "selected.workflow", lexicalCategory: "workflow",
+      spans: [{ start, end: source.length, text: source.slice(start) }] }]
+  };
+}
+
+describe("selected action compilation", () => {
+  it("retains unselected source without interpreting familiar words as commands", () => {
+    const source = "Do not crush or chew";
+    const graph = buildInstructionGraph(source, sourceClause(source), undefined, undefined, { frames: [] })!;
+    expect(graph.actions).toEqual([]);
+    expect(graph.opaqueSpans?.map(span => span.text)).toEqual([source]);
+    expect(graph.sourceText).toBe(source);
+  });
+
+  it("retains the selected shared negation when downstream evidence starts inside its daughter", () => {
+    const source = "Do not crush or chew";
+    const program = parseInstructionActionProgram(source);
+    const graph = buildInstructionGraph(source, sourceClause(source, source.indexOf("chew")),
+      undefined, undefined, program)!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew"]);
+    expect(graph.actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+    expect(graph.actions[1].polaritySource).toBe("shared");
+  });
+
+  it.each([
+    "Take 1 tablet daily; do not crush or chew",
+    "Take 1 tablet daily; do not chew or crush"
+  ])("keeps the administration and both prohibitions independent: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    const actions = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    const warnings = actions.filter(action => action.predicate.lemma === "chew" || action.predicate.lemma === "crush");
+    expect(warnings).toHaveLength(2);
+    expect(warnings.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+  });
+});
+
+
+describe("selected action argument attachment", () => {
+  it("keeps an explicit locative target independent of a same-spelling clock governor", () => {
+    for (const source of ["Apply cream on left forearm", "Apply cream on left forearm at 08:00"]) {
+      const action = parseInstructionActionProgram(source).frames[0];
+      const site = action.args.find(argument => argument.role === AdviceArgumentRole.Site);
+      expect(site?.relation).toBe(AdviceRelation.On);
+      expect(site?.text).toContain("left forearm");
+      if (source.endsWith("08:00")) expect(action.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, relation: AdviceRelation.On, normalized: "08:00:00"
+      }));
+    }
+  });
+
+  it("does not transfer a clock governor onto the direct target of washing", () => {
+    const action = parseInstructionActionProgram("Wash hands at 08:00").frames[0];
+    expect(action.args.find(argument => argument.role === AdviceArgumentRole.Site)?.relation).toBeUndefined();
+    expect(action.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Time, relation: AdviceRelation.On, normalized: "08:00:00"
+    }));
+    expect(realizeInstructionAction(action, "en")).toBe("Wash hands at 08:00:00");
+  });
+
+  it("keeps both participants of a preposed contact prohibition even with an unregistered target", () => {
+    const action = parseInstructionActionProgram("ห้ามให้ปลายหลอดสัมผัสดวงตา").frames[0];
+    expect(action.polarity).toBe(AdvicePolarity.Negate);
+    expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Theme, conceptId: "tube-tip" }));
+    expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "ดวงตา", relation: AdviceRelation.To }));
+    expect(realizeInstructionAction(action, "en")).toContain("ดวงตา");
+  });
+});

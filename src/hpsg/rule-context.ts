@@ -1,3 +1,5 @@
+import type { HpsgNegativeEventConstituent } from "./negative-event-constituents";
+import type { HpsgEventConstituent } from "./event-constituents";
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
   doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
@@ -85,6 +87,10 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    /** Selected complete event constituents indexed by their owned daughter tokens. */
+    eventConstituents?: Map<number, HpsgEventConstituent>;
+    /** Negative event daughters and list separators share one typed scope. */
+    negativeEventConstituents?: Map<number, HpsgNegativeEventConstituent>;
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
     /** PRN daughters after final conditional-owner admission. */
