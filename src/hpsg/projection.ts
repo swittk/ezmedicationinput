@@ -298,6 +298,12 @@ export function cloneSiteRestrictions(
   }));
 }
 
+/** Selected event alternatives locate the same occurrence as event or clock anchors.
+ * Presence alone does not establish an independent repeat cadence. */
+export function hasEventScheduleAnchor(schedule: HpsgScheduleFeature | undefined): boolean {
+  return Boolean(schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length));
+}
+
 export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, positionsRepeat = true): boolean {
   return Boolean(schedule && (
     schedule.frequency !== undefined ||
@@ -305,7 +311,7 @@ export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, 
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
-    positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length) ||
+    positionsRepeat && hasEventScheduleAnchor(schedule) ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
     schedule.weekdayOrdinal !== undefined ||
@@ -374,8 +380,7 @@ function applyClinicalAdjunct(
     schedule.occurrenceCap !== undefined ||
     schedule.frequency !== undefined ||
     schedule.period !== undefined ||
-    schedule.when?.length ||
-    schedule.timeOfDay?.length ||
+    hasEventScheduleAnchor(schedule) ||
     schedule.dayOfWeek?.length ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length

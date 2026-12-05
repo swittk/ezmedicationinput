@@ -722,6 +722,7 @@ describe("dose ranges after a clock slash", () => {
     { source: "Take 1 tablet at 08:00/1 1/2–2 tablets at 20:00", low: 1.5, high: 2 },
     { source: "Take 1 tablet at 08:00/ 1 1/2–2 1/2 tablets at 20:00", low: 1.5, high: 2.5 },
     { source: "กิน 1 เม็ด เวลา 08:00/1 1/2–2 เม็ด เวลา 20:00", low: 1.5, high: 2 },
+    { source: "Take 1 tablet at 08:00/1.25 to 1.5 tablets at 20:00", low: 1.25, high: 1.5 },
     { source: "Take 1 tablet at 08:00/one half to one tablet at 20:00", low: 0.5, high: 1 },
     { source: "Take 1 tablet at 08:00/ half to one tablet at 20:00", low: 0.5, high: 1 },
     { source: "Take 1 tablet at 08:00/1/2 to one tablet at 20:00", low: 0.5, high: 1 },

@@ -14,7 +14,7 @@ import { findUnparsedTokenGroups } from '../parser';
 import { buildInstructionCoverage, instructionSourceRange } from '../instruction-graph';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
-import { hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
+import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
@@ -154,9 +154,7 @@ function hasCadence(schedule: CanonicalScheduleExpr | undefined): boolean {
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
-    schedule.when?.length ||
-    schedule.eventAlternatives?.length ||
-    schedule.timeOfDay?.length
+    hasEventScheduleAnchor(schedule)
   ));
 }
 

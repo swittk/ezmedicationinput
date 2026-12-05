@@ -5,6 +5,7 @@ import { lexInput } from '../lexer/lex';
 import { actionArgumentSpan, calendarExclusionSourceCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from '../medication-condition';
 import { parseMedicationGuards } from '../hpsg/constructions';
+import { hasEventScheduleAnchor } from '../hpsg/projection';
 import { findMedicationDateListSpans } from '../date-interpretation';
 import {
   annotateLexTokens,
@@ -496,8 +497,8 @@ class EvidenceContext {
       productFormKey: state.productFormKey,
       hasSchedule: Boolean(s && (s.frequency !== undefined || s.frequencyMax !== undefined || s.period !== undefined ||
         s.periodMax !== undefined || s.duration !== undefined || s.durationMax !== undefined || s.boundsStart !== undefined ||
-        s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
-        s.timeOfDay?.length || s.calendarEvents?.length || s.activityTiming?.length || s.timingReference !== undefined ||
+        s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length ||
+        hasEventScheduleAnchor(s) || s.calendarEvents?.length || s.activityTiming?.length || s.timingReference !== undefined ||
         s.administrationOffsetMinutes !== undefined) || state.relativeAdministrationInterval),
       hasRecurringCadence: Boolean(s && (s.timingCode || s.frequency !== undefined || s.period !== undefined || s.dayOfWeek?.length)),
       hasDates: Boolean(s?.calendarEvents?.length), hasClocks: Boolean(s?.timeOfDay?.length),

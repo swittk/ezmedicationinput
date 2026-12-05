@@ -1048,7 +1048,9 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   if (count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
-  return (EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start))?.end;
+  const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
+  const alternate = alternateEventCadenceAt(context, start);
+  return alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
 }
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -3849,10 +3851,20 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   if (!tokens) return undefined;
   const end = tokens[tokens.length - 1].sourceEnd;
   const sourceText = context.state.input.slice(lead.sourceStart, end);
-  if (!definition) return event
-    ? eventCourseBoundarySign(context, start, endIndex, "End",
-      event.hasEventPhase || clock || trailingClock ? undefined : event.activity)
-    : unresolvedRelativeCourseEndSign(context, start, endIndex);
+  if (!definition) {
+    if (!event) return unresolvedRelativeCourseEndSign(context, start, endIndex);
+    const activity = event.hasEventPhase ? undefined : event.activity;
+    // A clock qualifies the complete event text, not its selected concept.
+    // Head labels stay with the coding; they cannot replace the full nominal.
+    const qualifiedActivity = activity && (clock || trailingClock) ? {
+      ...activity, display: context.state.input.slice(lead.sourceEnd, end).trim(), i18n: undefined,
+      coding: activity.coding ? {
+        ...activity.coding, display: activity.coding.display ?? activity.display,
+        i18n: activity.coding.i18n ?? activity.i18n
+      } : undefined
+    } : activity;
+    return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
+  }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
   const i18n: Record<string, string> = {};
