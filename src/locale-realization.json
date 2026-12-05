@@ -25,6 +25,9 @@
       "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}"
     }
   },
+  "medicationDoseSlotNominals": {
+    "MORN": { "en": "the morning dose", "th": "มื้อเช้า" }
+  },
   "timeArguments": {
     "CM": {
       "en": "breakfast",

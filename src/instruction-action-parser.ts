@@ -40,7 +40,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens } from "./locale-realization";
+import { joinLocalizedTokens, medicationDoseSlotNominalLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_PHRASES,
@@ -2244,8 +2244,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
+  let selectedDoseSlot: { timing?: EventTiming } | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
-    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false);
+    selectedDoseSlot = {};
+    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false, selectedDoseSlot);
     const timeStart = argumentStart + (nominalEnd ?? 0);
     const whole = timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
     const times = whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
@@ -2263,6 +2265,18 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
+    // The existing nominal walk proved the whole single slot. Preserve its
+    // registered labels here; exact configured objects and opaque qualifiers
+    // never borrow a contained event for translation.
+    const labels = medicationDoseSlotNominalLabels(selectedDoseSlot.timing);
+    const dose = labels && getMedicationInstructionConcept("medication-dose");
+    if (labels && dose) object = {
+      ...argumentFromConceptDefinition(dose, object.text),
+      normalized: labels.en ?? object.normalized, i18n: { ...labels },
+      span: rangeFor(parts, argumentStart, objectEnd, offset)
+    };
+  }
   if (object?.role === AdviceArgumentRole.Object)
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
   // A declared compound head may have consumed its own nominal. Recover it

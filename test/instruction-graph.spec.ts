@@ -1357,7 +1357,7 @@ describe("selected bilingual conditional safety actions", () => {
     ]
 ] as const)("keeps the morning-only SBP hold and its conditional successor: %s", (source, hasCall) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -1371,6 +1371,10 @@ describe("selected bilingual conditional safety actions", () => {
       });
       expect(members[1].predicate).toBeUndefined();
       const graph = members[1].syntax!.instructionGraph!;
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/(?:hold|withhold|avoid) the morning dose/iu);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/งด(?:การให้ยา)?มื้อเช้า/u);
       expect(graph.actions).toHaveLength(hasCall ? 2 : 1);
       if (hasCall) {
         expect(graph.actions[1].predicate.lemma).toBe("call");
@@ -1404,7 +1408,7 @@ describe("selected bilingual conditional safety actions", () => {
     "Instill 1 drop in each eye at bedtime. If the eyes become red or painful, stop using the drops and see a doctor."
 ])("keeps both eye-safety actions inside the authored condition: %s", source => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
