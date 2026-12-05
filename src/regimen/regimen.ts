@@ -1068,6 +1068,11 @@ export function expandRegimenAdjustmentPhases(
           clone.methodVerb = donor.methodVerb;
           clone.productFormKey = donor.productFormKey;
           clone.eventAlternativeProjection = donor.eventAlternativeProjection;
+          // Continuing the same administration retains its selected choice.
+          // The array shell is local; immutable alternative daughters identify
+          // the original group across both phases before projection.
+          if (donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
+            clone.primaryClause.schedule.eventAlternatives = [...donor.primaryClause.schedule.eventAlternatives];
           clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
           clone.warnings = [...donor.warnings];
           delete clone.primaryClause.regimenAdjustment;

@@ -3,7 +3,7 @@ import {
   calculateTotalUnits, evaluateMedicationCondition, EventTiming, FhirPeriodUnit, formatSig,
   importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
-import { countFrequencyNominalAt } from "../src/hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt } from "../src/hpsg/rules/timing-rules";
 import { lexInput } from "../src/lexer/lex";
 
 const query = {
@@ -501,5 +501,53 @@ describe("FULL6203855486 alternate-event cadence and dotted weekday", () => {
       }
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("FULL6206779878 counted alternate event ownership", () => {
+  it.each(["meal", "breakfast"])("retains the complete counted alternate %s", event => {
+    const cadence = "once every other " + event, source = "Take 1 tablet " + cadence;
+    const tokens = lexInput(cadence);
+    expect(cadenceNominalEnd({ tokens }, 0)).toBe(tokens.length);
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const options = {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2
+    };
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (event === "meal") {
+        expect(members[0].schedule?.recurrence).toBeUndefined();
+        expect(nextDueDoses(input, options)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
+          .toThrow(/frequency|dosing time/u);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.toLowerCase()).toContain(cadence);
+          expect(text).not.toMatch(/once daily|วันละครั้ง/iu);
+        }
+      } else {
+        expect(members[0].schedule?.recurrence).toMatchObject({
+          frequency: 1, period: 2, periodUnit: "d", anchors: ["CM"]
+        });
+        expect(nextDueDoses(input, options)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-03T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 3, unit: "tab" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("every other day with breakfast");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("วันเว้นวัน พร้อมอาหารเช้า");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });

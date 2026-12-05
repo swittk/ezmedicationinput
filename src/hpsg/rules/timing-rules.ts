@@ -529,6 +529,8 @@ interface CadenceNominal {
   score: number;
   scheduleDefault?: HpsgSign["evidence"][number]["scheduleDefault"];
   countedIntervalStart?: number;
+  /** Complete authored timing whose event occurrences have no day interval. */
+  unresolved?: true;
 }
 
 /** Shared interval daughter. Only the caller that selects it builds a sign. */
@@ -936,7 +938,10 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
   if (interval) {
-    if ("unresolved" in interval) return undefined;
+    if ("unresolved" in interval) return {
+      end: interval.end, unresolved: true, schedule: {},
+      rule: "hpsg.lex.instruction.alternateEventCadence", score: 0
+    };
     // Keep the interval's period while completing its registered event daughter.
     const event = interval.schedule.when?.length === 1 && quantityTokenAvailable(context, interval.end)
       ? eventComplementAt(context, interval.end - 1) : undefined;
@@ -995,6 +1000,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
     if (EVERY_INTERVAL_TOKENS.has(surface)) {
       const interval = countedIntervalAt(context, cursor);
       if (interval) {
+        if (interval.unresolved) return interval;
         // The complete "once EVERY N unit" already carries the same exact
         // interval. Alternatives with a different scope or lexical meaning
         // still enter the chart.
@@ -1046,7 +1052,7 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
   if (cadenceFirst) return cadenceFirst.end;
   const count = countFrequencyNominalAt(context, start);
-  if (count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
+  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
@@ -1055,8 +1061,12 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
 }
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) =>
-    cadenceSigns(context.tokens, start, independentCountFrequencyAt(context, start)));
+  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
+    const nominal = independentCountFrequencyAt(context, start);
+    return nominal?.unresolved ? [authoredEventOffset(
+      context, context.tokens.slice(start, nominal.end), nominal.rule, true)]
+      : cadenceSigns(context.tokens, start, nominal);
+  });
 }
 
 function independentCountFrequencyAt(context: HpsgClauseContext, start: number): CadenceNominal | undefined {

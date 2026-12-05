@@ -371,3 +371,51 @@ describe("withholding actions retain their selected administration owners", () =
   });
 
 });
+
+
+describe("FULL6206779878 ADD continuation retains one event choice", () => {
+  it.each(["native", "r5", "r6"] as const)("continues the selected breakfast branch while adding bedtime in %s", view => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast for 7 days then add 1 tablet at bedtime for 7 days";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const input = view === "native" ? parsed.meta.canonical.course!
+      : view === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(2);
+    const first = course.stages[0].administrations, next = course.stages[1].administrations;
+    expect(first).toHaveLength(2);
+    expect(next).toHaveLength(3);
+    expect(next.filter(member => member.choice).map(member => member.choice))
+      .toEqual(first.map(member => member.choice));
+    expect(next.filter(member => member.choice).map(member => member.schedule?.recurrence?.anchors))
+      .toEqual([["ACM"], ["PCM"]]);
+    expect(next.filter(member => member.choice).map(member => member.schedule?.recurrence?.offset))
+      .toEqual([30, 60]);
+    const added = next.find(member => !member.choice)!;
+    expect(added.schedule?.recurrence?.anchors).toEqual(["HS"]);
+    expect(added.schedule?.recurrence?.offset).toBeUndefined();
+    expect([...first, ...next].every(member => member.amounts[0].quantity?.value === 1 &&
+      member.amounts[0].quantity?.unit === "tab")).toBe(true);
+    for (const [index, clock] of ["07:30", "09:00"].entries()) {
+      const choice = first[index].choice!;
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
+        timeZone: "UTC", eventClock: { CM: "08:00", HS: "22:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId }, limit: 2
+      };
+      expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual([
+        "2027-01-08T" + clock + ":00+00:00", "2027-01-08T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z",
+        durationValue: 14, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+    for (const locale of ["en", "th"]) {
+      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(text).toContain(locale === "en" ? "bedtime" : "ก่อนนอน");
+      expect(text).toContain(locale === "en" ? "before breakfast" : "ก่อนอาหารเช้า");
+      expect(text).toContain(locale === "en" ? "after breakfast" : "หลังอาหารเช้า");
+    }
+    expect(course.instruction).toBe(source);
+    expect(JSON.stringify(input)).toBe(saved);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
