@@ -231,9 +231,7 @@ function inferSiteSpecificPrnReasonDefinition(
   const labels = [focus.text, focus.coding?.display,
     ...objectEntries(focus.i18n ?? {}).map(([, value]) => value)];
   if (!labels.some(label => label && normalizePrnReasonKey(label) === normalizedRequest)) return located;
-  const label = focus.text ?? focus.coding?.display;
-  const english = focus.i18n?.en ?? (label ? label.charAt(0).toLowerCase() + label.slice(1) : undefined);
-  return { ...located, i18n: { ...focus.i18n, ...(english ? { en: english } : {}) } };
+  return { ...located, i18n: focus.i18n };
 }
 
 function applyPrnReasonDefinition(
