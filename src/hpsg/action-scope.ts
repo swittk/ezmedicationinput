@@ -654,6 +654,9 @@ export function selectedInstructionCondition(
     const method = targetSign.synsem.head.method;
     const before = frame.span.start < first.sourceStart;
     const after = last.sourceEnd < frame.span.end;
+    // A selected head's overt directive prefix cannot become a separate
+    // incomplete predicate while its verbal complement becomes the target.
+    if (before && intrinsicActionDirective(frame)?.explicit) return undefined;
     if (!method || !selectedActionOwnsMethod(frame, method) ||
         before && !(daughter.sourceStart <= frame.span.start && frame.span.start < daughter.sourceEnd &&
           daughter.sourceEnd <= first.sourceStart) ||
