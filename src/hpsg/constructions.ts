@@ -691,7 +691,8 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         const coding = definition?.coding;
         if (coding?.system && coding.code) {
           const { system, code, version, display } = coding;
-          return { ...predicate, name: name.toLowerCase(), finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
+          // Finding lookup may normalize the nominal, but the observation key remains authored.
+          return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
         }
       }
       return predicate;

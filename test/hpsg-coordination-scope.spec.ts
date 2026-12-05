@@ -4820,7 +4820,7 @@ describe("current guard and postfix action ownership", () => {
         : { system: "http://snomed.info/sct", code: "271807003" };
       for (const input of [selected.meta.canonical.course!, fresh(selected.fhir), fresh(selected.fhirNext)]) {
         const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-        expect(member.predicate).toMatchObject({ kind: "state", name: configured ? state : "rash",
+        expect(member.predicate).toMatchObject({ kind: "state", name: state,
           expected: true, text: state, finding: expectedFinding });
         expect(member.asNeeded).not.toBe(true);
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
@@ -4830,6 +4830,40 @@ describe("current guard and postfix action ownership", () => {
       expect(selected.fhir[0].text).toBe(stateSource);
       expect(selected.fhirNext.renderedInstruction).toBe(stateSource);
       expect(JSON.stringify(selected)).toBe(selectedBefore);
+      expect(JSON.stringify(options)).toBe(optionsBefore);
+    }
+  });
+
+
+  it.each(["symptomMap", "prnReasonMap"] as const)("preserves state observation keys when %s supplies fallback finding coding", map => {
+    const rash = { text: "Rash", coding: { system: "urn:clinic:findings", code: "rash" } };
+    const onset = { text: "Rash develops", coding: { system: "urn:clinic:findings", code: "rash-onset" } };
+    const cases = [
+      { state: "rash develops", other: "rash", entries: { rash }, finding: rash.coding },
+      { state: "rash develops", other: "rash", entries: { rash, "rash develops": onset }, finding: onset.coding },
+      { state: "rash", other: "rash develops", entries: { rash }, finding: rash.coding }
+    ];
+    for (const row of cases) {
+      const source = "Take 1 tablet daily only when " + row.state;
+      const options = { [map]: row.entries }, optionsBefore = JSON.stringify(options);
+      const parsed = parsePublicSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!,
+        fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "state", name: row.state,
+          text: row.state, expected: true, finding: row.finding });
+        expect(evaluateMedicationCondition(member.predicate!, { [row.state]: true })).toBe(true);
+        expect(evaluateMedicationCondition(member.predicate!, { [row.state]: false })).toBe(false);
+        expect(evaluateMedicationCondition(member.predicate!, { [row.other]: true })).toBeUndefined();
+        expect(evaluateMedicationCondition(member.predicate!, { [row.state]: false, [row.other]: true })).toBe(false);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(parsed.fhir[0].text).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(parsed)).toBe(saved);
       expect(JSON.stringify(options)).toBe(optionsBefore);
     }
   });
