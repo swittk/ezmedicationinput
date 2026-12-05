@@ -489,6 +489,36 @@ export function resolveMedicationInstructionSequenceAction(
   return undefined;
 }
 
+type CustomSeparableActionIndex = Map<string, Map<string, {
+  surface: string;
+  input: MedicationInstructionActionInput;
+}>>;
+const CUSTOM_SEPARABLE_BY_MAP = new WeakMap<
+  NonNullable<ParseOptions["instructionActionMap"]>, CustomSeparableActionIndex
+>();
+
+/** Immutable dictionaries share only selected lookup facts; each resolution
+ * still normalizes the selected definition and retains its existing copies. */
+function customSeparableActionIndex(
+  map: NonNullable<ParseOptions["instructionActionMap"]>
+): CustomSeparableActionIndex {
+  let index = CUSTOM_SEPARABLE_BY_MAP.get(map);
+  if (index) return index;
+  index = new Map();
+  for (const surface of Object.keys(map)) {
+    const input = map[surface];
+    for (const alias of input.separableAliases ?? []) {
+      const lead = normalizeActionSurface(alias.lead);
+      const particle = normalizeActionSurface(alias.particle);
+      let particles = index.get(lead);
+      if (!particles) index.set(lead, (particles = new Map()));
+      if (!particles.has(particle)) particles.set(particle, { surface, input });
+    }
+  }
+  CUSTOM_SEPARABLE_BY_MAP.set(map, index);
+  return index;
+}
+
 export function hasMedicationInstructionSeparableActionLead(
   surface: string,
   options?: ParseOptions
@@ -496,12 +526,7 @@ export function hasMedicationInstructionSeparableActionLead(
   const lead = normalizeActionSurface(surface);
   if (DEFAULT_SEPARABLE_BY_LEAD.has(lead)) return true;
   const map = options?.instructionActionMap;
-  if (map) {
-    for (const key of Object.keys(map)) {
-      if ((map[key].separableAliases ?? []).some(alias => normalizeActionSurface(alias.lead) === lead)) return true;
-    }
-  }
-  return false;
+  return map ? customSeparableActionIndex(map).has(lead) : false;
 }
 
 export function resolveMedicationInstructionSeparableAction(
@@ -515,14 +540,8 @@ export function resolveMedicationInstructionSeparableAction(
   if (!map && !builtin) return undefined;
   const normalizedParticle = normalizeActionSurface(particle);
   if (map) {
-    for (const surface of Object.keys(map)) {
-      const input = map[surface];
-      for (const alias of input.separableAliases ?? []) {
-        if (normalizeActionSurface(alias.lead) === normalizedLead &&
-            normalizeActionSurface(alias.particle) === normalizedParticle)
-          return normalizeCustomDefinition(surface, input);
-      }
-    }
+    const selected = customSeparableActionIndex(map).get(normalizedLead)?.get(normalizedParticle);
+    if (selected) return normalizeCustomDefinition(selected.surface, selected.input);
   }
   return builtin?.get(normalizedParticle);
 }
