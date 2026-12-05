@@ -1317,13 +1317,14 @@ function parseMedicationGuardAt(
   const markerToken = tokens.find(token => token.sourceStart <= lead!.start && token.sourceEnd > lead!.start);
   if (markerToken && relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(markerToken)), "concessive"))
     return { markerEnd: markerToken.sourceEnd };
-  const administrationAt = (index: number) => {
-    if (index < 0 || index >= tokens.length) return undefined;
-    const match = actionMatchAt(tokens, index, options), action = match?.definition;
+  const administrationMatch = (match: ReturnType<typeof actionMatchAt>) => {
+    const action = match?.definition;
     return match && (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod ||
       action?.argumentParserConfig?.medicationConditionEffect)
       ? match : undefined;
   };
+  const administrationAt = (index: number) => index < 0 || index >= tokens.length
+    ? undefined : administrationMatch(actionMatchAt(tokens, index, options));
   const completeConsequentAt = (index: number) => {
     const match = administrationAt(index);
     return match && (!match.definition.procedural || match.definition.argumentParserConfig?.medicationConditionEffect ||
@@ -1531,10 +1532,9 @@ function parseMedicationGuardAt(
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;
-      const administration = administrationAt(index);
-      const match = administration ?? actionMatchAt(tokens, index, options);
+      const match = actionMatchAt(tokens, index, options);
       if (!match) continue;
-      const doseEnd = contextualDoseLexicalEnd(tokens, index + match.length, options);
+      const administration = administrationMatch(match);
       let consequentIndex = index;
       let positiveDirective = false;
       for (const directive of ACTION_DIRECTIVE_PREFIXES) {
@@ -1550,6 +1550,7 @@ function parseMedicationGuardAt(
       // Its later coordinated withholding daughter owns any medication effect;
       // a Call-only consequent remains under ordinary procedural scope.
       if (!administration && (!match.definition.procedural || !positiveDirective)) continue;
+      const doseEnd = contextualDoseLexicalEnd(tokens, index + match.length, options);
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&

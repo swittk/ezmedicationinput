@@ -1307,7 +1307,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     )?.quantity?.unit;
     let classifier: string | undefined;
     if (whole) {
-      const nominal = input.selectedObject?.conceptId;
+      const heads = input.selectedObject?.components?.filter(component => component.role === "head");
+      const headCoding = heads?.length === 1 ? heads[0].coding : undefined;
+      const nominal = input.selectedObject?.conceptId ?? (headCoding?.code
+        ? getMedicationInstructionConcept(headCoding.code, headCoding.system)?.code : undefined);
       const solidUnit = unit === "tab" || unit === "cap" ? unit
         : nominal === "medication-tablet" ? "tab"
           : nominal === "medication-capsule" ? "cap" : undefined;

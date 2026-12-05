@@ -6695,3 +6695,107 @@ describe("reviewed measurement consequent ownership", () => {
     expect(reviewedMedicationGuard("Only if " + activity + ", take 1 tablet daily")?.text).toBe("Only if " + activity);
   });
 });
+
+// Same five Thai and three English whole-medication witnesses; known head labels
+// compose with the retained product identifier without coding that whole product.
+describe("labeled whole-medication nominal realization", () => {
+  const fixtures = [
+  {
+    "id": "th-general",
+    "locale": "th",
+    "source": "กลืนยาเม็ดทั้งเม็ด ห้ามเคี้ยว",
+    "combined": true
+  },
+  {
+    "id": "th-distinct",
+    "locale": "th",
+    "source": "กลืนยาเม็ด A ทั้งเม็ด ห้ามเคี้ยวยาเม็ด B",
+    "combined": false
+  },
+  {
+    "id": "th-same",
+    "locale": "th",
+    "source": "กลืนยาเม็ด A ทั้งเม็ด ห้ามเคี้ยวยาเม็ด A",
+    "combined": true
+  },
+  {
+    "id": "th-sequence",
+    "locale": "th",
+    "source": "ห้ามเคี้ยวยาเม็ด แล้วกลืนทั้งเม็ด",
+    "combined": true
+  },
+  {
+    "id": "th-negative",
+    "locale": "th",
+    "source": "ห้ามเคี้ยวยาเม็ด",
+    "combined": false
+  },
+  {
+    "id": "en-general",
+    "locale": "en",
+    "source": "Swallow tablets whole, do not chew",
+    "combined": true
+  },
+  {
+    "id": "en-distinct",
+    "locale": "en",
+    "source": "Swallow capsule A whole; do not chew tablet B",
+    "combined": false
+  },
+  {
+    "id": "en-same",
+    "locale": "en",
+    "source": "Swallow tablet A whole; do not chew tablet A",
+    "combined": true
+  }
+];
+  it.each(fixtures)("keeps known form labels and authored referents across native and wires: $id", fixture => {
+    const parsed = parseProductionSig(fixture.source, { locale: fixture.locale });
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projection = projectCanonicalCourse(course);
+      const codes = projection.fhir.flatMap(row => row.additionalInstruction?.flatMap(x =>
+        x.coding?.map(coding => coding.code) ?? []) ?? []);
+      expect(codes.includes("418693002")).toBe(fixture.combined);
+      expect(codes).not.toContain("418991002");
+      expect(course.stages.flatMap(stage => stage.administrations)
+        .every(member => !member.amounts?.some(amount => amount.quantity?.value !== undefined))).toBe(true);
+      const frames = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.filter(frame => frame.predicate.lemma === "chew")
+        .every(frame => frame.polarity === "negate")).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(/ยาเม็ด|ยาแคปซูล/u);
+      expect(th).not.toMatch(/Swallow|tablet|capsule|whole|chew/iu);
+      if (fixture.source.includes(" A")) {
+        const form = fixture.source.includes("capsule") ? "capsule" : "tablet";
+        expect(en).toContain(form + " A");
+        expect(th).toContain((form === "capsule" ? "ยาแคปซูล" : "ยาเม็ด") + " A");
+        const objects = frames.flatMap(frame => frame.args).filter(argument =>
+          argument.role === AdviceArgumentRole.Object && / [AB]$/u.test(argument.text));
+        expect(objects.length).toBeGreaterThan(0);
+        for (const object of objects) {
+          expect(object.conceptId).toBeUndefined();
+          expect(object.coding).toBeUndefined();
+          expect(object.components).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "head", coding: expect.objectContaining({
+              code: object.text.startsWith("capsule") ? "732937005" : "732936001"
+            }) }),
+            expect.objectContaining({ role: "qualifier", text: object.text.endsWith(" A") ? "A" : "B" })
+          ]));
+        }
+        if (fixture.source.includes(" B")) {
+          expect(en).toContain("tablet B"); expect(th).toContain("ยาเม็ด B");
+        }
+        if (form === "capsule") expect(th).toContain("ทั้งแคปซูล");
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

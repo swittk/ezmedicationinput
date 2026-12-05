@@ -13,6 +13,7 @@ import {
 } from "./body-site-grammar";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
+import { LexKind } from "./lexer/token-types";
 import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
@@ -768,6 +769,25 @@ function argumentFromParts(
   if (preferredRole === AdviceArgumentRole.Result) {
     const result = knownResolutionResult(text, options);
     if (result) return result;
+  }
+  // A selected dosage-form head can retain one unclassified label daughter.
+  // Only the head is coded; the complete labeled product keeps its own source
+  // identity, after complete configured/registered nominals have had precedence.
+  if ((preferredRole === undefined || preferredRole === AdviceArgumentRole.Object) &&
+      nominalStart + 2 === endExclusive && parts[endExclusive - 1].kind === LexKind.Word &&
+      !parts[endExclusive - 1].canonical &&
+      !resolveMedicationInstructionConcept(key(parts[endExclusive - 1]), options)) {
+    const definition = resolveMedicationInstructionConcept(key(parts[nominalStart]), options);
+    if (definition?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(definition.code)) {
+      const head = argumentFromConceptDefinition(definition, sourceFor(parts, nominalStart, nominalStart + 1, input));
+      const label = sourceFor(parts, endExclusive - 1, endExclusive, input);
+      const i18n = composeLocalizedRecords([head.i18n], ([word]) => `${word} ${label}`);
+      return {
+        role: AdviceArgumentRole.Object, text, normalized: text.toLowerCase(),
+        components: [{ role: "head", text: head.text, coding: head.coding }, { role: "qualifier", text: label }],
+        i18n: withMedicationSourceI18n(text, i18n)
+      };
+    }
   }
   // A coordinator can join activity daughters, but is not an unresolved
   // activity itself. Complete configured/typed nominals above retain priority.
