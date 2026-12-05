@@ -51,9 +51,10 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
     const to = targets.some(target => contains(target, relation.to.sourceRange));
     // A condition scopes a coordinated program; punctuation does not add order.
     if (relation.implicit && from && to) return false;
-    // The THEN opening an IF consequent belongs to that condition construction.
+    // A separate conditional consequent is not sequenced by punctuation or
+    // by its own THEN marker. Its selected antecedent lies between the events.
     if (!from && to && relation.from.sourceRange.end <= condition.sourceStart &&
-        condition.sourceEnd <= relation.sourceRange.end) return false;
+        condition.sourceEnd <= relation.to.sourceRange.start) return false;
   }
   return true;
 }
@@ -86,6 +87,7 @@ export function composeInstructionRelations(
   const leftEvents = endpoints(left), rightEvents = endpoints(right);
   for (const marker of inherited.instructionRelationMarkers ?? []) {
     // A cover across an unresolved gap cannot manufacture the missing daughter.
+    if (left.span.end < right.span.start) continue;
     if (left.span.end !== right.span.start) { remaining.push(marker); continue; }
     let from: HpsgInstructionRelationEndpoint | undefined;
     let to: HpsgInstructionRelationEndpoint | undefined;

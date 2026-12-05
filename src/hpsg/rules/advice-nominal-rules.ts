@@ -102,7 +102,12 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (Object.keys(labels).length) row.i18n = labels;
     }
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
-      synsem: { head: {}, valence: { instructions: [row] }, cont: { clauseKind: "administration" } },
+      synsem: { head: {}, valence: {
+        instructions: [row],
+        ...(owner && !independent && argument.role === AdviceArgumentRole.Manner ? {
+          instructionManners: [{ frame: owner.frame, argument, instruction: row }]
+        } : {})
+      }, cont: { clauseKind: "administration" } },
       score: 18 + tokens.length });
     if (!negative && !effect) return [sign];
     const head = lexicalSign({ type: "instruction-sign",

@@ -1,5 +1,6 @@
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
-import { bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectClockDaughters, scopeClockSchedule, selectActivityDaughters, scopeActivitySchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, preparedUseSchedule, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -116,6 +117,7 @@ function mergeMethod(
     usesSiteRoute: preferred.usesSiteRoute ?? other.usesSiteRoute,
     durationValence: preferred.durationValence ?? other.durationValence,
     supportVerb: left.supportVerb ?? right.supportVerb,
+    applicationVerb: left.applicationVerb ?? right.applicationVerb,
     headClass: leftClass,
     text: preferred.text ?? other.text,
     textElement: preferred.textElement ?? other.textElement,
@@ -161,6 +163,7 @@ function mergeRoute(
     merged = { code: left.code, attachmentClass: mergedClass, text: left.text };
   } else return undefined;
   if (productFormKey) merged.productFormKey = productFormKey;
+  merged.sourceRange = left.sourceRange ?? right.sourceRange;
   return merged;
 }
 
@@ -198,6 +201,7 @@ function mergeSite(
     source: mergeOptionalScalar(left.source, right.source),
     coding: mergeOptionalScalar(left.coding, right.coding),
     routeHint: mergeOptionalScalar(left.routeHint, right.routeHint),
+    treatmentLocus: left.treatmentLocus ?? right.treatmentLocus,
     spatialRelation: mergeOptionalScalar(left.spatialRelation, right.spatialRelation),
     restrictions: appendUniqueStructured(left.restrictions, right.restrictions),
     lookupRequest: mergeOptionalScalar(left.lookupRequest, right.lookupRequest),
@@ -207,6 +211,8 @@ function mergeSite(
     ),
     range: left.range ?? right.range,
     actionOwner: left.actionOwner ?? right.actionOwner,
+    administrationOwner: left.administrationOwner ?? right.administrationOwner,
+    preparationHeads: left.preparationHeads ?? right.preparationHeads,
     coordination: left.coordination ?? right.coordination
   };
 }
@@ -454,10 +460,12 @@ function mergeInstructionActions(
 
 function mergeInstructions(
   left: HpsgInstructionFeature[] | undefined,
-  right: HpsgInstructionFeature[] | undefined
+  right: HpsgInstructionFeature[] | undefined,
+  consumed?: ReadonlySet<HpsgInstructionFeature>
 ): HpsgInstructionFeature[] | undefined {
   const result: HpsgInstructionFeature[] = [];
   for (const instruction of [...(left ?? []), ...(right ?? [])]) {
+    if (consumed?.has(instruction)) continue;
     if (result.some(candidate => instructionRefines(candidate, instruction))) continue;
     for (let index = result.length - 1; index >= 0; index -= 1) {
       if (instructionRefines(instruction, result[index])) result.splice(index, 1);
@@ -482,6 +490,8 @@ function mergeTemporalValence(
   if (!left) return right;
   if (!right) return left;
   return {
+    clocks: appendUniqueStructured(left.clocks, right.clocks),
+    activities: appendUniqueStructured(left.activities, right.activities),
     eventAnchors: appendUniqueStructured(left.eventAnchors, right.eventAnchors),
     dayOnset: left.dayOnset ?? right.dayOnset,
     durations: appendUniqueStructured(left.durations, right.durations),
@@ -801,22 +811,30 @@ function refinedAdministrationSchedule(
   refinement: HpsgScheduleFeature | undefined,
   targetTemporal: HpsgSynsem["valence"]["temporal"],
   refinementTemporal: HpsgSynsem["valence"]["temporal"],
-  actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgDoseFeature | undefined
-): HpsgScheduleFeature | undefined {
+  actions: AdviceFrame[] | undefined,
+  dose: HpsgDoseFeature | undefined,
+  events: HpsgSynsem["cont"]["eventSelections"]
+): { schedule: HpsgScheduleFeature; actions: AdviceFrame[];
+  originalTemporal: HpsgSynsem["valence"]["temporal"]; temporal: HpsgSynsem["valence"]["temporal"];
+  events: HpsgSynsem["cont"]["eventSelections"] } | undefined {
   if (!target?.when?.length || refinement?.when?.length !== 1 || !dose?.actionBinding || !actions?.length)
     return undefined;
   const sameRange = (left: TextRange | undefined, right: TextRange | undefined) =>
     Boolean(left && right && left.start === right.start && left.end === right.end);
-  const selectedOrigin = (range: TextRange) => actions.some(action =>
-    sameRange(selectedActionOrigin(action).span, range));
+  const amountOwner = selectedActionOrigin(dose.actionBinding.frame);
+  const administration = actions.find(action => selectedActionOrigin(action) === amountOwner);
   const anchor = refinementTemporal?.eventAnchors?.find(candidate =>
     candidate.event === refinement.when![0] && candidate.nominalEvent === EventTiming.Meal &&
-    candidate.relation && candidate.administration?.refines);
-  const owner = anchor?.administration?.refines;
-  if (!anchor?.relation || !owner || !anchor.administration ||
-      !selectedOrigin(owner) || !selectedOrigin(anchor.administration.head) ||
-      !sameRange(selectedActionOrigin(dose.actionBinding.frame).span, owner)) return undefined;
+    candidate.relation && candidate.administration?.head);
+  const frame = anchor?.administration && actions.find(action =>
+    sameRange(selectedActionOrigin(action).span, anchor.administration!.head));
+  if (!anchor?.relation || !administration || !frame || frame === administration ||
+      administration.predicate.semanticClass !== "administration" ||
+      frame.predicate.semanticClass !== "administration" || frame.predicate.lemma !== administration.predicate.lemma ||
+      administration.polarity === "negate" || frame.polarity === "negate" || administration.modality || frame.modality ||
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ||
+      amountOwner.span.end > selectedActionOrigin(frame).span.start) return undefined;
+  const owner = amountOwner.span;
   const relation = MEAL_TIMING_BY_RELATION.get(anchor.relation);
   if (!relation || !target.when.every(event => targetTemporal?.eventAnchors?.some(candidate =>
       candidate.event === event && candidate.relation === anchor.relation &&
@@ -828,11 +846,23 @@ function refinedAdministrationSchedule(
       !sameOptionalScalar(target.offsetMax, refinement.offsetMax)) return undefined;
   // The generic event restricts the selected specific events. It adds no new
   // occurrence; all its other schedule constraints still unify normally.
-  return mergeSchedule({ ...target,
+  const schedule = mergeSchedule({ ...target,
     offset: target.offset ?? refinement.offset,
     offsetMin: target.offsetMin ?? refinement.offsetMin,
     offsetMax: target.offsetMax ?? refinement.offsetMax
   }, { ...refinement, when: undefined, offset: undefined, offsetMin: undefined, offsetMax: undefined });
+  if (!schedule) return undefined;
+  const selectedEvents = events?.filter(event => event.representation === "schedule" &&
+    sameRange(event.administration?.head, selectedActionOrigin(frame).span) &&
+    refinement.sourceRanges?.some(range => range.start <= event.source.start && event.source.end <= range.end));
+  const selectedAdministration = { head: selectedActionOrigin(frame).span, refines: owner };
+  return { schedule, actions: selectedEvents?.length
+    ? selectRefiningActionTime(actions, frame, selectedEvents) : actions,
+    originalTemporal: refinementTemporal,
+    temporal: { ...refinementTemporal, eventAnchors: refinementTemporal!.eventAnchors!.map(value =>
+      value === anchor ? { ...value, administration: selectedAdministration } : value) },
+    events: selectedEvents?.map(event => ({ ...event, administration: selectedAdministration })) };
+
 }
 
 function mergeSchedule(
@@ -1021,7 +1051,6 @@ function mergeClinicalAdjunct(
     condition: left.condition ?? right.condition,
     withholding: left.withholding === right.withholding ? left.withholding
       : !left.condition ? right.withholding : !right.condition ? left.withholding : undefined,
-    eligibilityRefinements: appendUnique(left.eligibilityRefinements, right.eligibilityRefinements),
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,
     conditionTarget,
     excludedDates: appendUnique(left.excludedDates, right.excludedDates),
@@ -1126,7 +1155,7 @@ function mergeScopedWithholdingAdjunct(
 function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem | undefined {
   let condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
-  const target = targetSign.synsem;
+  let target = targetSign.synsem;
   const targetRequirements = target.nonlocal?.scopeRequirements;
   // A main-chart event phrase selects its procedural target after lexical
   // condition discovery. Its actual head/Activity daughters and identical
@@ -1158,15 +1187,29 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       return reference ? mergeSelectedActionReadings(action, reference) ?? action : action;
     });
   }
+  target = selectEventDaughters(target, instructionActions, target.head.dose, target.head.method, condition);
+  const eventBinding = bindSelectedActionEvents(instructionActions, target.cont.eventSelections,
+    target.valence.instructions);
+  instructionActions = eventBinding.actions ?? instructionActions;
+  if (eventBinding.instructions !== target.valence.instructions || eventBinding.events !== target.cont.eventSelections)
+    target = { ...target, valence: { ...target.valence, instructions: eventBinding.instructions },
+      cont: { ...target.cont, eventSelections: eventBinding.events } };
   // Scope closes over the actual selected action daughters, including their
   // completed event complements. The lexical condition's original candidate
   // frames establish ownership, not a second argument interpretation.
   const frames = condition.frames.map(frame => instructionActions.find(action =>
     selectedActionOrigin(action) === selectedActionOrigin(frame)) ?? frame);
   if (frames.some((frame, index) => frame !== condition!.frames[index])) condition = { ...condition, frames };
+  const localPause = target.cont.clinicalAdjunct?.treatmentPause &&
+    target.cont.clinicalAdjunct.localRanges.some(range =>
+      condition!.targetStart <= range.start && range.end <= condition!.targetEnd)
+    ? target.cont.clinicalAdjunct : undefined;
+  const outerTarget = localPause ? { ...target, cont: { ...target.cont,
+    clinicalAdjunct: { ...localPause, treatmentPause: undefined } } } : target;
   const scoped: HpsgScopedAdministrationFeature = {
     condition,
     head: target.head,
+    ...(localPause ? { clinicalAdjunct: localPause } : {}),
     site: target.valence.site,
     prn: target.valence.prn,
     instructions: target.valence.instructions,
@@ -1179,12 +1222,16 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   );
   const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
   const clinicalAdjunct = mergeScopedWithholdingAdjunct(
-    conditionSign.synsem.cont.clinicalAdjunct, target, condition, instructionActions
+    conditionSign.synsem.cont.clinicalAdjunct, outerTarget, condition, instructionActions
   );
   if (clinicalAdjunct === undefined &&
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
     return undefined;
   }
+  const supports = composeInstructionSupports(target.valence.instructionSupports,
+    conditionSign.synsem.valence.instructionSupports, target.cont.clinicalAdjunct,
+    conditionSign.synsem.cont.clinicalAdjunct, instructionActions, target.head.dose, target.head.method);
+  instructionActions = supports.actions ?? instructionActions;
   // A complete postfix cadence can bridge the procedure to its condition.
   // Its selected administration ownership remains outside that procedure's scope.
   const schedule = target.head.schedule;
@@ -1195,6 +1242,9 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     head: administrationCadence ? { schedule } : {},
     valence: {
       instructionActions,
+      instructionSupports: supports.supports,
+      instructionManners: target.valence.instructionManners,
+      relativeInterval: target.valence.relativeInterval,
       instructions: scopedInstruction(condition, target),
       patientInstruction: condition.safety ? target.valence.patientInstruction : { text: condition.fullText }
     },
@@ -1202,6 +1252,7 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       clauseKind: conditionSign.synsem.cont.clauseKind ?? target.cont.clauseKind,
       clinicalAdjunct,
       scopedAdministrations: scopes,
+      eventSelections: target.cont.eventSelections,
       scopeClosed: true
     },
     nonlocal: {
@@ -1221,22 +1272,36 @@ export function unifySynsem(
 ): HpsgSynsem | undefined {
   let instructionActions = mergeInstructionActions(left.valence.instructionActions, right.valence.instructionActions);
   if (instructionActions === null) return undefined;
-  const eventSelections = left.cont.eventSelections?.length || right.cont.eventSelections?.length
+  const instructionAmounts = mergeInstructionAmounts(left, right);
+  const instructionReferences = mergeInstructionReferences(left.valence.instructionReferences, right.valence.instructionReferences);
+  const referenced = referencedAdministrationDaughter(left, right, instructionAmounts, instructionActions);
+  const selectedDoses = [left.head.dose, right.head.dose];
+  const leftMethod = selectedMethodScope(left.head.method, selectedDoses, instructionActions);
+  const rightMethod = selectedMethodScope(right.head.method, selectedDoses, instructionActions);
+  const method = referenced?.method ? { ...referenced.method, headClass: "administration" as const }
+    : mergeMethod(leftMethod, rightMethod);
+  if (method === undefined && left.head.method && right.head.method) return undefined;
+  let dose = referenced?.dose ?? mergeDose(left.head.dose, right.head.dose, method?.sourceRange);
+  if (dose === undefined && left.head.dose && right.head.dose) return undefined;
+  left = selectEventDaughters(left, instructionActions, dose, method);
+  right = selectEventDaughters(right, instructionActions, dose, method);
+  const manners = left.valence.instructionManners?.length || right.valence.instructionManners?.length
+    ? composeInstructionManners(left.valence.instructionManners, right.valence.instructionManners, instructionActions, method)
+    : undefined;
+  let eventSelections = left.cont.eventSelections?.length || right.cont.eventSelections?.length
     ? [...(left.cont.eventSelections ?? []), ...(right.cont.eventSelections ?? [])] : undefined;
-  if (!selectedActionEventsCompatible(instructionActions, eventSelections)) return undefined;
+  if (!selectedActionEventsCompatible(instructionActions, eventSelections,
+      left.head.dose?.actionBinding?.preparation && left.head.dose.actionBinding.administration
+        ? left.head.dose : right.head.dose)) return undefined;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
-    mergeInstructions(left.valence.instructions, right.valence.instructions), context.sourceText);
+    mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed), context.sourceText);
   instructionActions = bound.actions;
-  const method = mergeMethod(left.head.method, right.head.method);
-  if (method === undefined && left.head.method && right.head.method) {
-    return undefined;
-  }
-  const route = mergeRoute(left.head.route, right.head.route, context);
+  eventSelections = bound.events ? [...bound.events] : eventSelections;
+  const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
+  const rightRouteSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
+  const route = mergeRoute(scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite),
+    scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite), context);
   if (route === undefined && left.head.route && right.head.route) {
-    return undefined;
-  }
-  let dose = mergeDose(left.head.dose, right.head.dose, method?.sourceRange);
-  if (dose === undefined && left.head.dose && right.head.dose) {
     return undefined;
   }
   for (const selected of bound.doses ?? []) {
@@ -1245,7 +1310,7 @@ export function unifySynsem(
     dose = merged;
   }
   dose = bindReferencedActionDose(dose, method, instructionActions);
-  if (!doseBindingAcceptsMethod(dose, method)) return undefined;
+  if (method?.headClass !== "procedure" && !doseBindingAcceptsMethod(dose, method)) return undefined;
   instructionActions = bindSelectedDoseArgument(instructionActions, dose, method);
   const doseRanges: TextRange[] = [];
   for (const selected of bound.doses ?? [])
@@ -1265,17 +1330,45 @@ export function unifySynsem(
       : source.head.schedule;
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
-  const leftSchedule = bindDuration(left), rightSchedule = bindDuration(right);
-  if (leftSchedule !== left.head.schedule && leftTemporal)
+  const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
+  const activities = selectActivityDaughters(temporalContext?.activities, instructionActions, dose, method);
+  const eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
+    instructionActions, dose, method);
+  const leftDurationSchedule = bindDuration(left), rightDurationSchedule = bindDuration(right);
+  const scopedSchedule = (schedule: HpsgScheduleFeature | undefined) =>
+    scopeDirectEventSchedule(scopeActivitySchedule(scopeClockSchedule(schedule, clocks), activities), eventAnchors);
+  let leftSchedule = scopedSchedule(leftDurationSchedule);
+  let rightSchedule = scopedSchedule(rightDurationSchedule);
+  if (leftDurationSchedule !== left.head.schedule && leftTemporal)
     leftTemporal = { ...leftTemporal, durations: leftTemporal.durations?.map(value =>
       value.kind === "duration" ? { ...value, selectedScope: "administration" as const } : value) };
-  if (rightSchedule !== right.head.schedule && rightTemporal)
+  if (rightDurationSchedule !== right.head.schedule && rightTemporal)
     rightTemporal = { ...rightTemporal, durations: rightTemporal.durations?.map(value =>
       value.kind === "duration" ? { ...value, selectedScope: "administration" as const } : value) };
-  let schedule = refinedAdministrationSchedule(leftSchedule, rightSchedule, leftTemporal, rightTemporal,
-    instructionActions, dose) ?? refinedAdministrationSchedule(rightSchedule, leftSchedule, rightTemporal, leftTemporal,
-    instructionActions, dose) ?? mergeSchedule(leftSchedule, rightSchedule);
+  // The actual consuming head owns local Immediate before incompatible
+  // occurrence slots unify with the opposing selected trigger daughter.
+  const preparedPrn = Boolean(left.valence.prn?.enabled || right.valence.prn?.enabled);
+  leftSchedule = preparedUseSchedule(dose, leftSchedule, preparedPrn, rightSchedule);
+  rightSchedule = preparedUseSchedule(dose, rightSchedule, preparedPrn, leftSchedule);
+  const eventRefinement = refinedAdministrationSchedule(leftSchedule, rightSchedule, leftTemporal, rightTemporal,
+    instructionActions, dose, right.cont.eventSelections) ??
+    refinedAdministrationSchedule(rightSchedule, leftSchedule, rightTemporal, leftTemporal,
+      instructionActions, dose, left.cont.eventSelections);
+  let schedule = eventRefinement?.schedule ?? mergeSchedule(leftSchedule, rightSchedule);
   if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
+  if (eventRefinement) {
+    instructionActions = eventRefinement.actions;
+    if (eventRefinement.originalTemporal === leftTemporal) leftTemporal = eventRefinement.temporal;
+    else rightTemporal = eventRefinement.temporal;
+    if (eventRefinement.events?.length && eventSelections) eventSelections = eventSelections.map(event =>
+      eventRefinement.events!.find(selected => selected.source === event.source) ?? event);
+  }
+  const interval = left.valence.relativeInterval && right.valence.relativeInterval
+    ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
+    : left.valence.relativeInterval ?? right.valence.relativeInterval;
+  if (!interval && left.valence.relativeInterval && right.valence.relativeInterval) return undefined;
+  const relative = interval ? composeRelativeInterval(interval, instructionActions, dose, method, schedule) : undefined;
+  if (relative) instructionActions = relative.actions;
   // A stated period total divided into N doses is not N repetitions of the
   // undivided amount. The division complement licenses a typed period total,
   // and the resulting schedule represents the individual administrations.
@@ -1360,7 +1453,8 @@ export function unifySynsem(
       schedule = combined;
     }
   }
-  const leftSite = left.valence.site, rightSite = right.valence.site;
+  const leftSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
+  const rightSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
   const distinctSiteHeads = leftSite?.actionOwner && rightSite?.actionOwner &&
     selectedActionOrigin(leftSite.actionOwner) !== selectedActionOrigin(rightSite.actionOwner);
   const ownsMethod = (site: HpsgSiteFeature | undefined): boolean => Boolean(
@@ -1370,6 +1464,7 @@ export function unifySynsem(
     ? ownsMethod(leftSite) ? leftSite : ownsMethod(rightSite) ? rightSite : undefined
     : mergeSite(leftSite, rightSite, context);
   if (site === undefined && leftSite && rightSite) return undefined;
+  if (!selectedSiteAcceptsDose(site, dose, route)) return undefined;
   const prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
     return undefined;
@@ -1407,6 +1502,10 @@ export function unifySynsem(
   if (siteRestriction === undefined &&
       left.cont.siteRestriction && right.cont.siteRestriction) return undefined;
 
+  const supports = left.valence.instructionSupports?.length || right.valence.instructionSupports?.length
+    ? composeInstructionSupports(left.valence.instructionSupports, right.valence.instructionSupports,
+      left.cont.clinicalAdjunct, right.cont.clinicalAdjunct, instructionActions, dose, method) : undefined;
+  if (supports) instructionActions = supports.actions;
   const result: HpsgSynsem = {
     head: {
       method,
@@ -1417,8 +1516,16 @@ export function unifySynsem(
     valence: {
       site,
       prn,
-      temporal: mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
+      temporal: clocks?.length || activities?.length || eventAnchors?.length
+        ? { ...mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
+          clocks, activities, eventAnchors }
+        : mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
       instructionActions,
+      instructionAmounts,
+      instructionReferences,
+      ...(supports?.supports?.length ? { instructionSupports: supports.supports } : {}),
+      ...(manners?.manners?.length ? { instructionManners: manners.manners } : {}),
+      ...(relative?.interval ? { relativeInterval: relative.interval } : {}),
       instructions: bound.instructions,
       patientInstruction: mergePatientInstruction(
         left.valence.patientInstruction,
@@ -1883,12 +1990,23 @@ export function combineSigns(
   context: HpsgUnificationContext,
   rule: string
 ): HpsgSign | undefined {
-  const selectedConstruction = selectHpsgConstruction(left, right);
+  const leftCondition = selectedActivityCondition(left, right, context.sourceText);
+  const rightCondition = leftCondition ? undefined : selectedActivityCondition(right, left, context.sourceText);
+  const selectedLeftSign = leftCondition ? { ...left, synsem: { ...left.synsem, head: {},
+    cont: { ...left.synsem.cont, condition: leftCondition } } } : left;
+  const selectedRightSign = rightCondition ? { ...right, synsem: { ...right.synsem, head: {},
+    cont: { ...right.synsem.cont, condition: rightCondition } } } : right;
+  const selectedConstruction = selectHpsgConstruction(selectedLeftSign, selectedRightSign);
   if (!selectedConstruction) return undefined;
   const leftHeads = selectedConstruction.construction.headSide === "left";
-  const target = leftHeads ? left : right;
-  const nonHead = leftHeads ? right : left;
+  const target = leftHeads ? selectedLeftSign : selectedRightSign;
+  const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const refinement = scheduleRefinementSynsems(left, right, context);
+  const preparation = preparationUseDaughters(left, right, refinement.left, refinement.right);
+  const treatment = bindTreatmentSiteDaughters(left, right,
+    preparation?.left ?? refinement.left, preparation?.right ?? refinement.right);
+  const selectedLeft = treatment?.left ?? preparation?.left ?? refinement.left;
+  const selectedRight = treatment?.right ?? preparation?.right ?? refinement.right;
   let synsem = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
@@ -1896,10 +2014,10 @@ export function combineSigns(
     : selectedConstruction.construction.operation === "restrict-site"
       ? restrictedSiteSynsem(target, nonHead, context)
     : selectedConstruction.motherType === "site-coordination-phrase"
-      ? siteCoordinationSynsem(refinement.left, refinement.right, context)
+      ? siteCoordinationSynsem(selectedLeft, selectedRight, context)
     : selectedConstruction.construction.operation === "coordinate-actions"
-      ? actionCoordinationSynsem(refinement.left, refinement.right, context)
-    : unifySynsem(refinement.left, refinement.right, context);
+      ? actionCoordinationSynsem(selectedLeft, selectedRight, context)
+    : unifySynsem(selectedLeft, selectedRight, context);
   if (!synsem) return undefined;
   synsem = composeInstructionRelations(left, right, synsem);
   const fs = combineSignFeatureStructures(
@@ -1913,6 +2031,7 @@ export function combineSigns(
       selectedConstruction.motherType === "site-coordination-phrase" ||
       // The construction appends disjoint selected action daughters. Ordinary
       // feature equality cannot unify two different list heads into a sequence.
+      synsem.valence.instructionSupports?.length || synsem.valence.instructionManners?.length || synsem.valence.relativeInterval ||
       synsem.valence.instructionActions?.length || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length ||
       refinement.refined
@@ -1926,6 +2045,7 @@ export function combineSigns(
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
+  if (preparation) evidence.push({ rule: "hpsg.cx.preparation-use", tokenIndices });
   if (refinement.qualifiedDaypartTokens) {
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
       tokenIndices: refinement.qualifiedDaypartTokens });

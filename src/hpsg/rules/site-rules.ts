@@ -82,7 +82,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass } from "../procedural-context";
+import { actionArgumentSpan, getProceduralFrames } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -359,42 +359,6 @@ function shouldUseSiteRouteHint(sourceText: string, routeHint: RouteCode | undef
   return !EXTERNAL_SITE_LOCATIVE_PREFIXES.has(first);
 }
 
-function hasSystemicCueBeforeSiteAbbreviation(
-  context: HpsgClauseContext, start: number, governorStart: number | undefined
-): boolean {
-  let sawNonOcularDose = false;
-  for (let index = governorStart ?? 0; index < start; index += 1) {
-    const token = context.tokens[index];
-    if (!token) {
-      continue;
-    }
-    const route = getRouteMeaning(token);
-    if (route) {
-      if (governorStart === undefined &&
-          sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") continue;
-      if (OCULAR_ROUTE_CODES.has(route.code)) {
-        return false;
-      }
-      const action = route.source === "verb"
-        ? resolveMedicationInstructionAction(normalizeTokenLower(token), context.options)
-        : undefined;
-      // A suppressible administration-verb hint is a default, not explicit
-      // route evidence. Let a typed ocular abbreviation refine generic verbs
-      // such as "apply"; an explicit route or non-ocular dose still wins.
-      if (action?.suppressMethodRouteHint) {
-        continue;
-      }
-      return true;
-    }
-    const unit = normalizeUnit(normalizeTokenLower(token), context.options);
-    if (unit && NON_OCULAR_DOSE_UNITS.has(unit) &&
-        (governorStart !== undefined ||
-          sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure")) {
-      sawNonOcularDose = true;
-    }
-  }
-  return sawNonOcularDose;
-}
 
 function anchorTargetsTypedNonSiteConcept(
   context: HpsgClauseContext,
@@ -434,10 +398,7 @@ function shouldSuppressEyeSiteAbbreviation(
   lower: string,
   governorStart: number | undefined
 ): boolean {
-  return EYE_SITE_ABBREVIATIONS.has(lower) && (
-    hasSystemicCueBeforeSiteAbbreviation(context, start, governorStart) ||
-    contextSuggestsNonOcularSite(context)
-  );
+  return EYE_SITE_ABBREVIATIONS.has(lower) && contextSuggestsNonOcularSite(context);
 }
 
 function siteRelativeMarkerSign(
@@ -593,8 +554,6 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     // parser retained the same source as an otherwise untyped object.
     if (
       siteCandidate &&
-      (governorStart !== undefined ||
-        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd, true) !== "procedure") &&
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
       !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
     ) {
@@ -627,6 +586,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                 source: "abbreviation",
                 coding: resolvedCandidate?.coding,
                 routeHint: routeHintForSite(resolvedCandidate, context.options?.siteCodeMap) ?? siteCandidate.route,
+                treatmentLocus: resolvedCandidate?.definition?.treatmentLocus ? true : undefined,
                 administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount ??
                   getBodySiteAdministrationTargetCount({ text: resolvedCandidate?.displayText ?? abbreviationText,
                     coding: resolvedCandidate?.coding?.code ? { ...resolvedCandidate.coding, code: resolvedCandidate.coding.code } : undefined }),
@@ -898,6 +858,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               source: "text",
               coding: inherited?.coding ?? resolved?.coding,
               routeHint,
+              treatmentLocus: resolved?.definition?.treatmentLocus ? true : undefined,
               spatialRelation: resolved?.spatialRelation,
               lookupRequest: {
                 nominalModifiers: resolved?.nominalModifiers,
@@ -998,6 +959,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
             valence: { site: {
               text: definition.text, i18n: definition.i18n, coding: definition.coding,
+              treatmentLocus: definition.treatmentLocus ? true : undefined,
               routeHint: definition.routeHint, administrationTargetCount: definition.administrationTargetCount ??
                 getBodySiteAdministrationTargetCount(definition),
               source: "text", range,
@@ -1116,6 +1078,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                 source: "text",
                 coding: resolved.coding,
                 routeHint,
+                treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
                 spatialRelation: resolved.spatialRelation,
                 lookupRequest: {
                   nominalModifiers: resolved.nominalModifiers,

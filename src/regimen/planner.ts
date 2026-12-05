@@ -19,7 +19,7 @@ import { LexKind, type LexToken } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
-import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
+import { unownedDoseLexicalEnd } from '../hpsg/procedural-context';
 import {
   ordinalWeekStageSequence, followingCourseDurationHeaderAt, eventOffsetQuantityAt,
   treatmentRelativePeriodStartAt, recognizeCycles, maximumOccurrenceAt
@@ -609,12 +609,6 @@ class EvidenceContext {
     let precedingAmount = false;
     let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
     for (const action of this.allActions.frames) {
-      // Full-input prepared-use ownership survives a connector between its
-      // selected Time daughters; a sliced event cannot invent an extra offset.
-      if (action.span.start < range.start && range.end < action.span.end &&
-          action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.end <= range.start) &&
-          action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= range.end) &&
-          isPreparedMedicationUse(this, action, this.allActions)) return true;
       if (opaqueLeft && action.span.end <= opaqueLeft.start && action.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(frameActionDefinition(action, this.options)) &&
           action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))
@@ -808,6 +802,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     let windowStart = 0;
     let windowEnd = input.length;
     for (const boundary of sites) {
+      // A following lexical Amount starts another possible daughter. Keep it
+      // outside this event-list probe; the normal boundary construction still
+      // decides whether that amount is an independent administration.
+      if (boundary.kind === 'adjacent-dose' && boundary.start >= site.end) {
+        if (boundary.start < windowEnd) windowEnd = boundary.start;
+        continue;
+      }
       if (!strongBoundary(boundary)) continue;
       if (boundary.end <= site.start && boundary.end > windowStart) windowStart = boundary.end;
       if (boundary.start >= site.end && boundary.start < windowEnd) windowEnd = boundary.start;

@@ -65,8 +65,9 @@ function hashText(text: string, seed: number): number {
  * with equalStructuredValues before packing or dropping a candidate. Optional
  * undefined fields are omitted consistently with that comparator.
  * @param value Acyclic structured value whose candidate bucket is needed.
+ * @param immutableHashes Optional caller-owned cache for values immutable during its lifetime.
  */
-export function hashStructuredValue(value: unknown): number {
+export function hashStructuredValue(value: unknown, immutableHashes?: WeakMap<object, number>): number {
   if (value === null) return 0x42108421;
   switch (typeof value) {
     case "undefined": return 0x12345678;
@@ -74,10 +75,14 @@ export function hashStructuredValue(value: unknown): number {
     case "number": return hashText(String(value), 0x811c9dc5);
     case "string": return hashText(value, 0x9e3779b9);
     case "object": {
+      const cached = immutableHashes?.get(value);
+      if (cached !== undefined) return cached;
       if (Array.isArray(value)) {
         let hash = 0x517cc1b7;
-        for (const part of value) hash = Math.imul(hash ^ hashStructuredValue(part), 0x01000193);
-        return Math.imul(hash ^ value.length, 0x01000193) >>> 0;
+        for (const part of value) hash = Math.imul(hash ^ hashStructuredValue(part, immutableHashes), 0x01000193);
+        const result = Math.imul(hash ^ value.length, 0x01000193) >>> 0;
+        immutableHashes?.set(value, result);
+        return result;
       }
       let hash = 0x6a09e667;
       let count = 0;
@@ -85,10 +90,12 @@ export function hashStructuredValue(value: unknown): number {
       for (const key of Object.keys(record)) {
         const part = record[key];
         if (part === undefined) continue;
-        hash = (hash + Math.imul(hashText(key, 0x85ebca6b) ^ hashStructuredValue(part), 0x01000193)) >>> 0;
+        hash = (hash + Math.imul(hashText(key, 0x85ebca6b) ^ hashStructuredValue(part, immutableHashes), 0x01000193)) >>> 0;
         count++;
       }
-      return Math.imul(hash ^ count, 0x01000193) >>> 0;
+      const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+      immutableHashes?.set(value, result);
+      return result;
     }
     // Non-data values are unequal unless they share identity; the mandatory
     // bucket comparison handles them without inventing a serialized meaning.

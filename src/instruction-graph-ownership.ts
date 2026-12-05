@@ -635,7 +635,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       // A positively owned multi-event schedule renders its complete current
       // list once. Other Time kinds and independently scoped actions remain.
       if (directClock && (ownsClocks || mirrorsClock) || event &&
-          (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
+          timeArgumentCoveredBySchedule(frame, arg, clause, event) &&
+          (hasOffset || (schedule?.when?.length ?? 0) > 1)) {
         changed = true;
         if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;

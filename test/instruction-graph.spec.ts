@@ -5463,17 +5463,16 @@ describe("round66 persisted primary action and amount ownership", () => {
   } } };
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each(["drink slowly", "swallow slowly with water at 10:00"])(
-    "retains the original quantity owner when reopening a configured preparation before %s", ending => {
-      const parsed = parsePublicSig("Disperse 2 tablets in 100 mL water, then " + ending, options);
-      const binding = { ...(ending.startsWith("swallow") ? { administrationActionIndex: 1 } : {}),
+    "retains the selected current preparation and consuming head across saved views before %s", ending => {
+      const parsed = parsePublicSig("Disperse 3 tablets in 100 mL water, then " + ending, options);
+      const original = JSON.stringify(parsed);
+      const binding = { administrationActionIndex: 1,
         dose: { actionIndex: 0, argumentIndex: 0 } };
       expect(parsed.meta.canonical.clauses[0].instructionGraph?.primaryOwnership).toEqual(binding);
       for (const rows of [parsed.fhir, toFhirR5Dosages(parsed.fhirNext)])
         expect(parseInstructionGraphExtension(rows[0].extension)?.primaryOwnership).toEqual(binding);
       const rows = fresh(parsed.fhir), r6 = fresh(parsed.fhirNext);
-      rows[0].doseAndRate![0].doseQuantity!.value = 3;
-      r6.step![0].component[0].doseAndRate![0].doseQuantity!.value = 3;
-      for (const input of [rows, r6]) {
+      for (const input of [parsed.meta.canonical.course!, rows, r6]) {
         const before = JSON.stringify(input);
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -5493,6 +5492,7 @@ describe("round66 persisted primary action and amount ownership", () => {
         }
         expect(JSON.stringify(input)).toBe(before);
       }
+      expect(JSON.stringify(parsed)).toBe(original);
     });
 
   it("retains separate owners and unknown graph metadata through reordered marker fields and a fresh edit", () => {
@@ -5568,12 +5568,13 @@ describe("round66 persisted primary action and amount ownership", () => {
     const parsed = parsePublicSig(verb + " 2 tablets in 100 mL water at 08:00, then drink at 10:00", options);
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.schedule?.timeOfDay).toEqual(["10:00:00"]);
-    expect(clause.instructionGraph?.primaryOwnership?.administrationActionIndex).toBeUndefined();
-    expect(clause.instructionGraph?.primaryOwnership?.dose).toBeDefined();
+    expect(clause.instructionGraph?.primaryOwnership?.administrationActionIndex).toBe(1);
+    expect(clause.instructionGraph?.primaryOwnership?.dose).toMatchObject({ actionIndex: 0 });
     expect(clause.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
       role: AdviceArgumentRole.Time, normalized: "08:00:00"
     }));
-    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         const administrationStart = text.search(locale === "en" ? /\bdrink\b/iu : /ดื่ม/u);
@@ -5587,6 +5588,8 @@ describe("round66 persisted primary action and amount ownership", () => {
         expect(administration).not.toMatch(preparationClock);
         expect(preparation).toContain(locale === "en" ? "100 mL" : "100 มิลลิลิตร");
       }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });
 
@@ -11033,7 +11036,9 @@ describe("review490 supported locale and condition owners", () => {
       expect(conditions.map(relation => relation.toActionIndex)).toEqual(predicates.map((_, index) => index));
       expect(conditions.every(relation => relation.text === "If dizzy," && relation.span?.start === 0 && relation.span.end === 9)).toBe(true);
       const normalized = formatCanonicalCourse(course, "long", { locale: "en", realizationMode: "normalized" });
-      expect((normalized.match(/if dizzy/giu) ?? []).length).toBe(predicates.length);
+      expect((normalized.match(/if dizzy/giu) ?? []).length).toBe(1);
+      expect(conditions.every(relation => relation.condition && !("operator" in relation.condition) &&
+        relation.condition.coding?.code === "404640003")).toBe(true);
       expect(input).toStrictEqual(before);
     }
     const independent = parsePublicSig(source + ". Take 1 tablet daily.");

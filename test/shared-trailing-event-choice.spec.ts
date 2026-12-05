@@ -106,3 +106,76 @@ describe("nested choices supplied in independent FHIR stages", () => {
     expect(en).not.toContain("(3)");
   });
 });
+
+
+describe("shared measured choices retain their complete event list", () => {
+  it.each(["native", "r5", "r6"] as const)("selects both meals with their shared measured relation in %s", view => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner");
+    const input = view === "native" ? parsed.meta.canonical.course!
+      : view === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(member => member.schedule?.recurrence?.anchors))
+      .toEqual([["ACM", "ACV"], ["PCM", "PCV"]]);
+    expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+    for (const [index, times] of [["07:30", "17:30"], ["09:00", "19:00"]].entries()) {
+      const choice = members[index].choice!;
+      const options = { ...query, eventClock: { CM: "08:00", CV: "18:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
+        .toEqual(times.map(time => "2027-01-01T" + time + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).toContain("before breakfast");
+    expect(text).toContain("before dinner");
+    expect(text).toContain("after breakfast");
+    expect(text).toContain("after dinner");
+  });
+
+  it("keeps the breakfast-only measured control", () => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast");
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+    expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+  });
+});
+
+
+function boundedNestedWire(mandatoryOpening = false): FhirR6DosageInstruction {
+  const wire = independentNestedWire();
+  for (const [index, step] of wire.step!.entries()) step.end = {
+    contextCode: { coding: [{
+      system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start"
+    }] }, offsetDuration: { value: (index + 1) * 3, unit: "d" }
+  };
+  if (mandatoryOpening) {
+    const delayedOpening = fresh(wire.step![1].component![0]);
+    delayedOpening.id = "delayed-opening";
+    wire.step![0].component!.push(delayedOpening);
+  }
+  return wire;
+}
+
+describe("nested choice membership owns inherited stage starts", () => {
+  it.each(["r5", "r6"] as const)("does not inherit an end from a removable opening stage in %s", view => {
+    const wire = boundedNestedWire();
+    const input = view === "r5" ? fresh(toFhirR5Dosages(wire)) : fresh(wire);
+    const options = { ...query, alternativeChoices: { "dose-plan": "loading", "start-plan": "delayed" } };
+    expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
+      .toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).not.toContain("From 3 days after treatment start");
+    expect(en).toContain("6 days after treatment start");
+    expect(th).not.toContain("ตั้งแต่3 วันหลังเริ่มการรักษา");
+    expect(th).toContain("6 วันหลังเริ่มการรักษา");
+  });
+
+  it("keeps the inherited end when every nested opening choice is present", () => {
+    const wire = boundedNestedWire(true);
+    const text = formatSig(wire, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).toContain("From 3 days after treatment start until 6 days after treatment start");
+  });
+});

@@ -99,6 +99,27 @@ function inheritEllipticEventAnchor(
   return inherited;
 }
 
+/** Lower selected event options while preserving independently authored positions.
+ * The original alternatives remain the shared occurrence identity for partitioning. */
+export function eventAlternativeScheduleProjections(
+  schedule: CanonicalScheduleExpr
+): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
+  const alternatives = schedule.eventAlternatives;
+  if (!alternatives?.length) return undefined;
+  const base = { ...schedule, eventAlternatives: undefined };
+  const projections: Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> = [];
+  if (base.when?.length || base.timeOfDay?.length) projections.push({ schedule: base });
+  for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
+    projections.push({
+      schedule: { ...base, when: undefined, timeOfDay: undefined,
+        offset: undefined, offsetMin: undefined, offsetMax: undefined,
+        ...alternatives[alternativeIndex] },
+      alternativeIndex
+    });
+  }
+  return projections;
+}
+
 export interface CoordinatedClauseState {
   state: ParserState;
   start: number;
@@ -1455,9 +1476,10 @@ function selectedConditionAnchors(
  * @param target Existing dose-nominal selection supplied by the HPSG frame.
  * @param donorIndex Source state carrying the selective instruction.
  */
-function cloneConditionTargetState(state: ParserState): ParserState {
+function cloneConditionTargetState(state: ParserState, schedule?: CanonicalScheduleExpr): ParserState {
   const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
-  Object.assign(selected.primaryClause, cloneStructuredValue(state.primaryClause));
+  Object.assign(selected.primaryClause, cloneStructuredValue(schedule
+    ? { ...state.primaryClause, schedule } : state.primaryClause));
   selected.consumed = new Set(state.consumed);
   selected.siteLookups = cloneStructuredValue(state.siteLookups);
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
@@ -1469,6 +1491,8 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   selected.selectedInstructionDoseBinding = state.selectedInstructionDoseBinding;
   selected.productFormKey = state.productFormKey;
   selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
+  selected.relativePhaseStart = state.relativePhaseStart;
+  selected.eventAlternativeProjection = state.eventAlternativeProjection;
   selected.temporalValence = state.temporalValence;
   selected.administrationDurationValence = state.administrationDurationValence;
   selected.warnings = [...state.warnings];
@@ -1652,6 +1676,34 @@ function partitionConditionTargetStates(
       }
     }
     if (!targetsAnchors) continue;
+    const original = states[index], originalSchedule = original.primaryClause.schedule;
+    const sourceAlternative = originalSchedule?.eventAlternatives?.[0];
+    const projections = sourceAlternative && eventAlternativeScheduleProjections(originalSchedule!);
+    if (sourceAlternative && projections) {
+      const matches = projections.map(projection => {
+        const anchors = selectedConditionAnchors({ ...original.primaryClause, schedule: projection.schedule }, target);
+        return anchors.times.length > 0 || anchors.events.length > 0;
+      });
+      if (matches.some(Boolean)) {
+        const daughters = projections.map((projection, projectionIndex) => {
+          const daughter = cloneConditionTargetState(original, projection.schedule);
+          daughter.primaryClause.sourceProjectionVerified = false;
+          daughter.eventAlternativeProjection = {
+            source: sourceAlternative, alternativeIndex: projection.alternativeIndex
+          };
+          if (index === donorIndex) {
+            if (!matches[projectionIndex]) retainDirectionsBeforeWithholding(daughter.primaryClause);
+            // The final daughter remains the source carrier while binding runs;
+            // selected siblings retain their original alternative identity/order.
+            if (projectionIndex < projections.length - 1) clearPartitionedConditionTarget(daughter, owner);
+          }
+          return daughter;
+        });
+        states.splice(index, 1, ...daughters);
+        segments.splice(index, 1, ...daughters.map(() => segments[index]));
+        donorIndex += daughters.length - 1;
+      }
+    }
     const state = states[index], schedule = state.primaryClause.schedule;
     if (!schedule || !matchesConditionTarget(state.primaryClause, target)) continue;
     const selected = selectedConditionAnchors(state.primaryClause, target);
@@ -1690,6 +1742,31 @@ function partitionConditionTargetStates(
     index++;
   }
   return donorIndex;
+}
+
+/** A complete named target may own the selected event daughter cloned from
+ * its source. Other occurrences retain their independent wording and identity. */
+function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
+  const clinical = clause.clinicalAdjuncts;
+  if (!clinical) return;
+  const graph = clause.instructionGraph;
+  // Bind the proof to the selected condition/action relation, not every
+  // action sharing its graph. Partial nominal matches never gain this proof.
+  for (const relation of graph?.relations ?? []) {
+    const span = relation.span;
+    if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
+        !clinical.localRanges?.some(range => range.start <= span.start && span.end <= range.end)) continue;
+    const frame = graph!.actions[relation.toActionIndex];
+    if (frame?.predicate.semanticClass === 'withhold-administration')
+      relation.targetBindingComplete = true;
+    // A completely bound negative administration may realize its selected
+    // reference. Keep the authored uncoded identity; no global product alias
+    // or unmatched/partially matched target acquires medication wording.
+    if (frame?.polarity !== AdvicePolarity.Negate || frame.predicate.semanticClass !== 'administration') continue;
+    relation.targetBindingComplete = true;
+    const reference = frame.args.find(argument => argument.medicationReferenceI18n && !argument.i18n);
+    if (reference) reference.i18n = { ...reference.medicationReferenceI18n };
+  }
 }
 
 export function scopeMedicationConditionTargets(
@@ -1789,23 +1866,11 @@ export function scopeMedicationConditionTargets(
     }
     if (!unresolved && bindings.length && !target.hasUnconsumedSource &&
         !targets.some(member => member.hasUnconsumedSource)) {
-      const graph = donor.primaryClause.instructionGraph;
-      // Bind the proof to the selected condition/action relation, not every
-      // action sharing its graph. Partial nominal matches never gain this proof.
-      for (const relation of graph?.relations ?? []) {
-        const span = relation.span;
-        if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
-            !clinical.localRanges?.some(range => range.start <= span.start && span.end <= range.end)) continue;
-        const frame = graph!.actions[relation.toActionIndex];
-        if (frame?.predicate.semanticClass === 'withhold-administration')
-          relation.targetBindingComplete = true;
-        // A completely bound negative administration may realize its selected
-        // reference. Keep the authored uncoded identity; no global product alias
-        // or unmatched/partially matched target acquires medication wording.
-        if (frame?.polarity !== AdvicePolarity.Negate || frame.predicate.semanticClass !== 'administration') continue;
-        relation.targetBindingComplete = true;
-        const reference = frame.args.find(argument => argument.medicationReferenceI18n && !argument.i18n);
-        if (reference) reference.i18n = { ...reference.medicationReferenceI18n };
+      markCompleteConditionTargetBinding(donor.primaryClause);
+      const sourceAlternative = donor.eventAlternativeProjection?.source;
+      if (sourceAlternative) for (const binding of bindings) for (const index of binding.selected) {
+        if (index !== donorIndex && states[index].eventAlternativeProjection?.source === sourceAlternative)
+          markCompleteConditionTargetBinding(states[index].primaryClause);
       }
     }
     if (unresolved) {

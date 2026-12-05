@@ -103,9 +103,7 @@ export interface HpsgClauseContext {
     productLookahead?: Map<number, HpsgSign[]>;
     /** Complete administration schedules already admitted by the lexical chart.
      * Generic source-tail fallback cannot detach their internal words. */
-    scheduleTokenIndices?: Set<number>;
     /** Exact timing daughters owned by a complete, admitted unguarded schedule. */
-    ownedScheduleDaughterStarts?: Set<number>;
     /** Typed nominal signs requested before generic instruction fallback. */
     siteLookahead?: Map<number, HpsgSign[]>;
     medicationGuardScanned?: true;

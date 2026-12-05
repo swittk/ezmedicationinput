@@ -379,7 +379,10 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       SITE: { valueType: "site-feature" },
       PRN: { valueType: "prn-feature" },
       TEMPORAL: { valueType: "temporal-valence-feature" },
+      NOMINAL: { valueType: "action-argument-feature" },
       ACTIONS: { valueType: "action-valence-feature" },
+      AMOUNTS: { valueType: "selected-amount-list" },
+      INSTRUCTION_COMPLEMENTS: { valueType: "instruction-complement-list" },
       INSTRUCTION_ELLIPSIS: { valueType: "instruction-site-ellipsis-feature" },
       INSTRUCTIONS: { valueType: "instruction-feature" },
       PATIENT_INSTRUCTION: { valueType: "patient-instruction-feature" }
@@ -408,14 +411,71 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   },
   { name: "method-feature", parents: ["top"] },
   { name: "route-feature", parents: ["top"] },
-  { name: "dose-feature", parents: ["top"] },
+  { name: "dose-feature", parents: ["top"], features: {
+    OWNER: { valueType: "selected-action-feature" },
+    ARGUMENT: { valueType: "action-argument-feature" },
+    NOMINAL: { valueType: "action-argument-feature" }
+  } },
+  { name: "selected-amount-list", parents: ["top"] },
+  { name: "selected-amount-list-end", parents: ["selected-amount-list"] },
+  { name: "selected-amount-list-cell", parents: ["selected-amount-list"], features: {
+    FIRST: { valueType: "selected-amount-feature", required: true },
+    REST: { valueType: "selected-amount-list", required: true }
+  } },
+  { name: "selected-amount-feature", parents: ["top"], features: {
+    DOSE: { valueType: "dose-feature", required: true }, METHOD_CODE: { valueType: "string" },
+    HEAD_START: { valueType: "number" }, HEAD_END: { valueType: "number" }
+  } },
   { name: "schedule-feature", parents: ["top"] },
   { name: "site-feature", parents: ["top"], features: {
-    OWNER: { valueType: "selected-action-feature" }
+    OWNER: { valueType: "selected-action-feature" },
+    ADMINISTRATION_OWNER: { valueType: "selected-action-feature" },
+    PREPARATION_HEADS: { valueType: "action-valence-feature" },
+    TREATMENT_LOCUS: { valueType: "boolean" }
   } },
   { name: "prn-feature", parents: ["top"] },
-  { name: "temporal-valence-feature", parents: ["top"] },
+  { name: "temporal-valence-feature", parents: ["top"], features: {
+    CLOCKS: { valueType: "clock-daughter-list" },
+    ACTIVITIES: { valueType: "temporal-source-list" }, EVENTS: { valueType: "temporal-source-list" }
+  } },
+  { name: "temporal-source-list", parents: ["top"] },
+  { name: "temporal-source-list-end", parents: ["temporal-source-list"] },
+  { name: "temporal-source-list-cell", parents: ["temporal-source-list"], features: {
+    FIRST: { valueType: "temporal-source-feature", required: true },
+    REST: { valueType: "temporal-source-list", required: true }
+  } },
+  { name: "temporal-source-feature", parents: ["top"], features: {
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    VALUE: { valueType: "json", required: true }, OWNER: { valueType: "selected-action-feature" },
+    SCOPE: { valueType: "string" }
+  } },
+  { name: "clock-daughter-list", parents: ["top"] },
+  { name: "clock-daughter-list-end", parents: ["clock-daughter-list"] },
+  { name: "clock-daughter-list-cell", parents: ["clock-daughter-list"], features: {
+    FIRST: { valueType: "clock-daughter-feature", required: true },
+    REST: { valueType: "clock-daughter-list", required: true }
+  } },
+  { name: "clock-daughter-feature", parents: ["top"], features: {
+    VALUES: { valueType: "json", required: true },
+    RELATION: { valueType: "string" },
+    SOURCE_START: { valueType: "number", required: true },
+    SOURCE_END: { valueType: "number", required: true },
+    OWNER: { valueType: "selected-action-feature" },
+    SCOPE: { valueType: "string" }
+  } },
   { name: "action-valence-feature", parents: ["top"], features: { MEMBERS: { valueType: "action-list", required: true } } },
+  { name: "instruction-complement-list", parents: ["top"] },
+  { name: "instruction-complement-list-end", parents: ["instruction-complement-list"] },
+  { name: "instruction-complement-list-cell", parents: ["instruction-complement-list"], features: {
+    FIRST: { valueType: "instruction-complement-feature", required: true },
+    REST: { valueType: "instruction-complement-list", required: true }
+  } },
+  { name: "instruction-complement-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    OWNER: { valueType: "selected-action-feature" }, ADMINISTRATION: { valueType: "selected-action-feature" },
+    ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" }
+  } },
   { name: "instruction-site-ellipsis-feature", parents: ["top"], features: {
     GOVERNOR: { valueType: "selected-action-feature", required: true },
     ARGUMENT: { valueType: "action-argument-feature", required: true },
@@ -485,6 +545,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     MINUTES: { valueType: "number" }, RANGED: { valueType: "boolean" }
   } },
   { name: "event-head-feature", parents: ["top"], features: {
+      IMMEDIATE_START: { valueType: "number" }, IMMEDIATE_END: { valueType: "number" },
     START: { valueType: "number", required: true }, END: { valueType: "number", required: true },
     RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" }, ARGUMENT_RELATION: { valueType: "string" },
     BARE: { valueType: "boolean" }, RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
@@ -497,6 +558,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     FIRST: { valueType: "event-head-feature", required: true }, REST: { valueType: "event-head-list", required: true }
   } },
   { name: "event-selection-feature", parents: ["top"], features: {
+    TIMING: { valueType: "json" }, LOCAL_ARGUMENTS: { valueType: "action-argument-list" },
+    OWNER: { valueType: "selected-action-feature" },
+    CONDITION_START: { valueType: "number" }, CONDITION_END: { valueType: "number" },
     KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
     SOURCE_END: { valueType: "number", required: true }, DAUGHTERS: { valueType: "event-head-list", required: true },
     COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" },

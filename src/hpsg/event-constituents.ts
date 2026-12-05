@@ -8,7 +8,7 @@ import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, has
 import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
-import { actionMatchAt, preposedActionDaughters } from "../instruction-action-parser";
+import { actionMatchAt } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
   qualifiedMealStateNominalAt, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
@@ -20,10 +20,9 @@ import {
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../relation-terminology";
-import { activityEventNominalAt, hasPrecedingMedicationAmount, medicationAmountAt, type HpsgClauseContext } from "./rule-context";
+import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
-import { actionArgumentSpan, actionEventRelationAt, getProceduralFrames, selectedActionValenceAt, sourceRangeAttachmentClass,
-  preparedUseOwnsActivity, followingProcedureOwnsTemporalAdjunct } from "./procedural-context";
+import { actionArgumentSpan, getProceduralFrames } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   coordinationConnectorKind, normalizeTokenLower, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
@@ -75,6 +74,8 @@ export interface HpsgEventComplement extends HpsgEventHead {
   /** This daughter is authored without its own event governor. */
   bare?: true;
   nominal: HpsgEventNominal;
+  /** Exact Immediate modifier daughter, distinct from an authored numeric zero. */
+  immediateSource?: TextRange;
   /** Relation selection can specialize a bare daypart into its corresponding meal. */
   timing?: EventTiming;
   connector: string;
@@ -85,9 +86,22 @@ export interface HpsgEventSelection {
   end: number;
   source: TextRange;
   daughters: readonly HpsgEventComplement[];
+  /** Each alternative head selects the whole conjunctive nominal daughter. */
+  alternativeDaughters?: readonly (readonly HpsgEventComplement[])[];
   coordination?: "conjunction" | "disjunction";
   /** Complete non-schedule arguments selected by this phrase for its actual action governor. */
   arguments?: readonly AdviceArgument[];
+  /** Exact alternatives retained until the actual governing action selects scope. */
+  timing?: {
+    schedule: HpsgScheduleFeature;
+    arguments: readonly AdviceArgument[];
+    instruction: CanonicalAdditionalInstructionExpr;
+    anchors?: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>;
+  };
+  /** The selected local row travels with this actual event daughter. */
+  instruction?: CanonicalAdditionalInstructionExpr;
+  owner?: AdviceFrame;
+  condition?: HpsgConditionFeature;
   /** The completed phrase owns either executable timing or authored instruction meaning. */
   representation?: "schedule" | "instruction";
   /** Selected administration identity shared with the closed temporal anchors. */
@@ -206,6 +220,12 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
     if ((!substance && !material && !governedObject && !governedActivity) ||
         argument.span?.start !== context.tokens[start].sourceStart) continue;
+    // A resolved relational date already has a calendar-bound constituent.
+    // The preliminary action's uncoded Activity fallback is not another nominal
+    // meaning of that same date; registered activity readings remain available.
+    if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
+        context.dateSpans.some(date => !date.unresolved && date.relation !== "event" && date.events.length === 1 &&
+          date.start < argument.span!.start && date.end === argument.span!.end)) continue;
     const last = context.tokens.findIndex(token => token.sourceEnd === argument.span!.end);
     if (last < start || !available(context, start, last + 1)) continue;
     // A provisional unknown Object cannot take the lexical coordinator's role.
@@ -257,15 +277,22 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         result.push({ start, end: end + 1, kind: "activity", lead, specificity: 1 });
     }
   }
-  // Opaque nouns are admitted only by an accompaniment or bounded-event
-  // inventory; this chooses no span or semantic owner before the chart.
-  if ((context.clinicalCache.accompanimentEventLexemes ??= context.tokens.some(token => {
+  // A temporal governor licenses an open opaque nominal daughter. The
+  // measured head must still select it in the chart before it has meaning.
+  const priorRelation = start > 0
+    ? resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[start - 1])) : undefined;
+  if (priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After ||
+      (context.clinicalCache.accompanimentEventLexemes ??= context.tokens.some(token => {
       const relation = resolveAdviceRelationSurface(normalizeTokenLower(token));
       return relation === AdviceRelation.Without || relation === AdviceRelation.With;
     })) ||
       boundedEventLexicon(context)) {
-    for (let end = start; end < context.limit && opaqueNominalWord(context, end); end++)
+    for (let end = start; end < context.limit && opaqueNominalWord(context, end); end++) {
+      // An unresolved nominal is a lexical fallback. An exact registered or
+      // already typed nominal at this span supplies its own reading.
+      if (result.some(nominal => nominal.end === end + 1)) continue;
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
+    }
   }
   return result;
 }
@@ -485,101 +512,76 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   return { text, attachment: "administration" };
 }
 
-/** A completed registered activity phrase contributes timing only to its
- * locally licensed administration. Procedural and prepared-use scopes retain
- * the same complete daughter as an instruction argument. */
-function selectedActivityRelation(
-  context: HpsgClauseContext, selection: HpsgEventSelection
-): { timing?: CanonicalActivityTimingExpr; condition?: HpsgConditionFeature } | undefined {
+/** A closed registered Activity retains its temporal meaning independently
+ * of which actual action will select it as an adjunct. */
+function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivityTimingExpr | undefined {
   if (selection.daughters.length !== 1) return undefined;
   const daughter = selection.daughters[0], activity = daughter.nominal.temporalActivity;
   const relation = daughter.relation;
-  if (!activity || daughter.quantity || daughter.unresolved ||
-      (relation !== "before" && relation !== "after") || actionEventRelationAt(context, daughter.start)) return undefined;
-  const range = selection.source, frames = getProceduralFrames(context);
-  // A registered prefix cannot replace a selected complete activity nominal.
-  if (frames.some(frame => frame.args.some(argument => {
-    if (argument.role !== AdviceArgumentRole.Activity) return false;
-    const owned = actionArgumentSpan(context.state.input, frame, argument);
-    return owned && range.start <= owned.start && owned.start < range.end && range.end < owned.end;
-  }))) return undefined;
-  let localAdministration = context.inheritedAdministration === true;
-  let precedingAdministration = localAdministration;
-  let precedingAction: AdviceFrame | undefined;
-  for (const frame of frames) {
-    const definition = frameActionDefinition(frame, context.options);
-    if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
-    const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
-      : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
-    if (/[.!?;]/u.test(gap)) continue;
-    localAdministration = true;
-    if (frame.span.end <= range.start) {
-      precedingAdministration = true;
-      precedingAction = frame;
-      break;
-    }
+  return activity && !daughter.quantity && !daughter.unresolved &&
+    !daughter.nominal.adjuncts?.length && !daughter.nominal.locations?.length &&
+    (relation === "before" || relation === "after") ? { relation, activity } : undefined;
+}
+
+function localTimingArguments(context: HpsgClauseContext, selection: HpsgEventSelection): AdviceArgument[] {
+  const first = selection.daughters[0];
+  if (selection.daughters.some(daughter => daughter.quantity) ||
+      selection.coordination === "disjunction" &&
+      !selection.daughters.every(daughter => daughter.relation === first.relation)) {
+    return [{ role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+      authoredPhrase: true, span: selection.source }];
   }
-  const precedingAmount = !localAdministration && hasPrecedingMedicationAmount(context, daughter.start);
-  const followingStart = context.tokens[selection.end]?.original === "," ? selection.end + 1 : selection.end;
-  const followingAmount = !localAdministration && !precedingAmount &&
-    followingStart < context.limit && medicationAmountAt(context, followingStart);
-  if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
-  if (preparedUseOwnsActivity(context, range.start, range.end) ||
-      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") return undefined;
-  const priorActivity = precedingAction && activity.coding
-    ? resolveMedicationInstructionConcept(precedingAction.predicate.lemma, context.options) : undefined;
-  const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
-    medicationInstructionConceptCodings(priorActivity).some(coding =>
-      coding.code === activity.coding?.code && coding.system === activity.coding?.system);
-  const following = followingProcedureOwnsTemporalAdjunct(context, range.start, range.end, administrationReference);
-  if (following && (!precedingAdministration && !precedingAmount || administrationReference)) {
-    const target = preposedActionDaughters(following)?.head ?? following.span;
-    if (target.start < range.end) return undefined;
-    const argument = daughter.nominal.argument;
-    return { condition: {
-      relation: relation as AdviceRelation,
-      text: context.state.input.slice(range.start, range.end),
-      fullText: context.state.input.slice(range.start, target.end),
-      sourceStart: range.start, sourceEnd: range.end,
-      targetStart: target.start, targetEnd: target.end,
-      frames: [following],
-      safety: following.polarity === AdvicePolarity.Negate ||
-        frameActionDefinition(following, context.options)?.safetyScopeTarget === true,
-      ...(argument ? { predicateTiming: { ...argument, relation: relation as AdviceRelation,
-        span: sourceRange(context, daughter.nominal.start, daughter.nominal.end) } } : {})
-    } };
-  }
-  return { timing: { relation, activity } };
+  if (selection.coordination === "disjunction") return [{
+    role: AdviceArgumentRole.Time, text: source(context, first.nominal.start, selection.end),
+    relation: first.relation as AdviceRelation | undefined,
+    span: sourceRange(context, first.nominal.start, selection.end)
+  }];
+  return selection.daughters.map(daughter => ({
+    ...(daughter.nominal.argument?.role === AdviceArgumentRole.Time ? daughter.nominal.argument : {}),
+    role: AdviceArgumentRole.Time, text: source(context, daughter.nominal.start, daughter.nominal.end),
+    normalized: daughter.timing
+      ? eventTimingNominalFacts(daughter.timing).nominalEvent ?? daughter.timing
+      : daughter.nominal.event!.timing,
+    relation: daughter.relation as AdviceRelation | undefined ?? daughter.argumentRelation ?? daughter.nominal.argument?.relation,
+    span: sourceRange(context, daughter.nominal.start, daughter.nominal.end)
+  }));
+}
+
+function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelection,
+  arguments_: readonly AdviceArgument[] | undefined,
+  registered?: CanonicalAdditionalInstructionExpr): CanonicalAdditionalInstructionExpr {
+  const instruction = registered ?? nominalInstruction(context, { ...selection, arguments: arguments_ });
+  return { ...instruction, evidence: [{
+    rule: "hpsg.cx.event." + selection.kind, lexicalCategory: "instruction",
+    spans: [{ ...selection.source, text: source(context, selection.start, selection.end) }]
+  }] };
 }
 
 function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection): HpsgSynsem {
   const cont: HpsgSynsem["cont"] = { clauseKind: "administration",
     eventSyntax: { kind: "phrase", selection }, eventSelections: [selection] };
-  const activity = selectedActivityRelation(context, selection);
-  if (activity?.condition) {
-    selection.representation = "instruction";
-    return { head: {}, valence: {}, cont: { ...cont, condition: activity.condition } };
-  }
-  if (activity?.timing) {
-    selection.representation = "schedule";
-    return { head: { schedule: { sourceRanges: [selection.source], activityTiming: [activity.timing] } },
-      valence: {}, cont };
-  }
-  const branches = selection.daughters.map(daughter => {
-    const timing = selectedTiming(daughter);
-    return timing && offsetSchedule(daughter.quantity, [timing]);
-  });
+  const activity = selectedActivityTiming(selection);
+  const branches = selection.alternativeDaughters
+    ? selection.alternativeDaughters.map(daughters => {
+        const timings = daughters.map(selectedTiming);
+        return timings.every((timing): timing is EventTiming => Boolean(timing))
+          ? offsetSchedule(daughters[0].quantity, timings) : undefined;
+      })
+    : selection.daughters.map(daughter => {
+        const timing = selectedTiming(daughter);
+        return timing && offsetSchedule(daughter.quantity, [timing]);
+      });
   const registered = registeredRelationInstruction(context, selection);
   const exactTiming = branches.every((branch): branch is HpsgScheduleFeature => Boolean(branch));
-  const attachmentClass = sourceRangeAttachmentClass(context, selection.source.start, selection.source.end);
-  if (!registered && exactTiming && attachmentClass !== "procedure") {
-    selection.representation = "schedule";
+  if (!registered && (activity || exactTiming)) {
     let schedule: HpsgScheduleFeature;
-    if (selection.coordination === "disjunction" && branches.length > 1)
-      schedule = { eventAlternatives: branches };
+    if (activity) schedule = { activityTiming: [activity] };
+    else if (selection.coordination === "disjunction" && branches.length > 1)
+      schedule = { eventAlternatives: branches as HpsgScheduleFeature[] };
     else {
-      const first = branches[0];
-      schedule = { ...first, when: branches.reduce<EventTiming[]>((events, branch) => events.concat(branch.when ?? []), []) };
+      const first = branches[0] as HpsgScheduleFeature;
+      schedule = { ...first, when: (branches as HpsgScheduleFeature[]).reduce<EventTiming[]>(
+        (events, branch) => events.concat(branch.when ?? []), []) };
     }
     if (selection.daughters.some(daughter => daughter.recurring)) {
       schedule.period = 1; schedule.periodUnit = FhirPeriodUnit.Day;
@@ -589,62 +591,28 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
       schedule.timingCode = ["", "QD", "BID", "TID", "QID"][selection.daughters.length] || undefined;
     }
     schedule.sourceRanges = [selection.source];
-    schedule.attachmentClass = attachmentClass;
-    const action = selectedActionValenceAt(context, selection.source.start, selection.source.end);
-    const administration = action?.attachmentClass === "administration"
-      ? { head: action.frame.span, ...(action.refinesAdministration ? { refines: action.refinesAdministration.span } : {}) }
-      : undefined;
-    selection.administration = administration;
+    const anchors = activity ? undefined : selection.daughters.map(daughter => {
+      const event = selectedTiming(daughter)!, facts = eventTimingNominalFacts(event);
+      return { event, sourceRange: sourceRange(context, daughter.start, daughter.end),
+        phraseRange: selection.source,
+        ...(daughter.relation && daughter.relation !== "without"
+          ? { relation: daughter.relation, nominalEvent: facts.nominalEvent }
+          : daughter.bare ? facts : { ...facts, bare: undefined }),
+        ...(daughter.nominal.event?.nominalEllipsis
+          ? { nominalEllipsis: daughter.nominal.event.nominalEllipsis } : {}) };
+    });
+    const arguments_ = activity ? selectedEventArguments(context, selection) ?? [] : localTimingArguments(context, selection);
+    selection.timing = { schedule, arguments: arguments_, instruction: eventInstruction(context, selection, arguments_), anchors };
+    selection.representation = "schedule";
     return { head: { schedule }, valence: { temporal: {
-      ...(selection.daughters.some(daughter => daughter.recurring)
-        ? { recurrenceRanges: [selection.source] } : {}),
-      eventAnchors: selection.daughters.map(daughter => {
-        const event = selectedTiming(daughter)!, facts = eventTimingNominalFacts(event);
-        return { event, sourceRange: sourceRange(context, daughter.start, daughter.end),
-          phraseRange: selection.source, administration,
-          ...(daughter.relation && daughter.relation !== "without"
-            ? { relation: daughter.relation, nominalEvent: facts.nominalEvent }
-            : daughter.bare ? facts : { ...facts, bare: undefined }),
-          ...(daughter.nominal.event?.nominalEllipsis
-            ? { nominalEllipsis: daughter.nominal.event.nominalEllipsis } : {}) };
-      })
+      ...(selection.daughters.some(daughter => daughter.recurring) ? { recurrenceRanges: [selection.source] } : {}),
+      ...(anchors ? { eventAnchors: anchors } : {})
     } }, cont };
   }
   selection.representation = "instruction";
-  if (!registered) {
-    // A selected procedural event is a Time daughter of that command. Its
-    // temporal meaning cannot become a material argument merely because the
-    // conditional construction keeps it outside the medication schedule.
-    if (exactTiming && attachmentClass === "procedure") {
-      const first = selection.daughters[0];
-      if (selection.daughters.some(daughter => daughter.quantity) ||
-          selection.coordination === "disjunction" &&
-          !selection.daughters.every(daughter => daughter.relation === first.relation)) {
-        selection.arguments = [{ role: AdviceArgumentRole.Time,
-          text: source(context, selection.start, selection.end), authoredPhrase: true, span: selection.source }];
-      } else if (selection.coordination === "disjunction") {
-        // One alternative nominal keeps its authored alternatives; it does not
-        // assert that both event daughters occur or donate a sole event code.
-        selection.arguments = [{ role: AdviceArgumentRole.Time,
-          text: source(context, first.nominal.start, selection.end),
-          relation: first.relation as AdviceRelation | undefined,
-          span: sourceRange(context, first.nominal.start, selection.end) }];
-      } else selection.arguments = selection.daughters.map(daughter => ({
-        ...(daughter.nominal.argument?.role === AdviceArgumentRole.Time ? daughter.nominal.argument : {}),
-        role: AdviceArgumentRole.Time,
-        text: source(context, daughter.nominal.start, daughter.nominal.end),
-        normalized: daughter.timing
-          ? eventTimingNominalFacts(daughter.timing).nominalEvent ?? daughter.timing
-          : daughter.nominal.event!.timing,
-        relation: daughter.relation as AdviceRelation | undefined ?? daughter.argumentRelation ?? daughter.nominal.argument?.relation,
-        span: sourceRange(context, daughter.nominal.start, daughter.nominal.end)
-      }));
-    } else selection.arguments = selectedEventArguments(context, selection);
-  }
-  const instruction: CanonicalAdditionalInstructionExpr = registered ?? nominalInstruction(context, selection);
-  instruction.evidence = [{ rule: "hpsg.cx.event." + selection.kind, lexicalCategory: "instruction",
-    spans: [{ ...selection.source, text: source(context, selection.start, selection.end) }] }];
-  return { head: {}, valence: { instructions: [instruction] }, cont };
+  if (!registered) selection.arguments = selectedEventArguments(context, selection);
+  selection.instruction = eventInstruction(context, selection, selection.arguments, registered);
+  return { head: {}, valence: { instructions: [selection.instruction] }, cont };
 }
 
 function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
@@ -655,21 +623,10 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   if (syntax.kind === "phrase" && syntax.selection.kind === "coordination" &&
       syntax.selection.coordination === "disjunction" &&
       syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity)) return undefined;
-  // A registered activity noun cannot replace a selected measured Activity,
-  // action-reference, or preposed action complement. Those constructors retain
-  // their actual governing head and complete source daughters.
-  if (syntax.kind === "phrase") for (const daughter of syntax.selection.daughters) {
-    if (daughter.nominal.temporalActivity &&
-        (daughter.quantity || actionEventRelationAt(context, daughter.start))) return undefined;
-    if (daughter.nominal.kind !== "activity") continue;
-    const nominalRange = sourceRange(context, daughter.nominal.start, daughter.nominal.end);
-    if (getProceduralFrames(context).some(frame => {
-      const preposed = preposedActionDaughters(frame);
-      return preposed && preposed.head.start >= nominalRange.end &&
-        preposed.complements.some(argument => argument.role === AdviceArgumentRole.Activity &&
-          argument.span?.start === nominalRange.start && argument.span.end === nominalRange.end);
-    })) return undefined;
-  }
+  // Existing measured Activity lexical daughters own their quantity; the
+  // unmeasured main-chart nominal does not reinterpret that complete daughter.
+  if (syntax.kind === "phrase" && syntax.selection.daughters.some(daughter =>
+      daughter.nominal.temporalActivity && daughter.quantity)) return undefined;
   if (syntax.kind === "phrase" && syntax.selection.coordination === "conjunction") {
     const daughters = syntax.selection.daughters, first = daughters[0].quantity;
     // Different overt timing measures require the existing regimen conjunction
@@ -713,7 +670,8 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
   if (head.relation === "without") return nominal.kind !== "event" ||
     Boolean(nominal.event && MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.event.timing));
   if (nominal.kind === "opaque") return head.relation === "with" ||
-    Boolean(nominal.adjuncts?.length && (head.relation === "before" || head.relation === "after"));
+    Boolean((head.quantity || nominal.adjuncts?.length) &&
+      (head.relation === "before" || head.relation === "after"));
   if (nominal.kind === "substance" || nominal.kind === "material") return head.relation === "with";
   if (nominal.event && head.relation)
     return Boolean(eventTimingForRelation(nominal.event, nominal.lead, head.relation));
@@ -820,6 +778,24 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       return eventMother(context, left, right, "event-head-phrase", {
         kind: "head", heads: [...l.heads, ...r.daughter.heads], coordination: r.coordination
       });
+    if (l.kind === "head" && l.coordination === "disjunction" && l.heads.length > 1 &&
+        r.kind === "phrase" && r.selection.kind === "coordination" &&
+        r.selection.coordination === "conjunction" &&
+        r.selection.daughters.every(daughter => daughter.bare && !daughter.relation && !daughter.quantity &&
+          daughter.nominal.event && l.heads.every(head => acceptsNominal(head, daughter.nominal)))) {
+      // The two actual daughters are a coordinated head and a complete nominal
+      // list. Each head keeps that whole list inside its own alternative.
+      const groups = l.heads.map(head => r.selection.daughters.map(daughter => ({
+        ...head, end: daughter.end, nominal: governedEventNominal(context, daughter.nominal, head.relation),
+        connector: daughter.connector
+      })));
+      const daughters: HpsgEventComplement[] = [];
+      for (const group of groups) daughters.push(...group);
+      const selected = selection(context, left.span.start, right.span.end, daughters,
+        "relation-coordination", "disjunction");
+      selected.alternativeDaughters = groups;
+      return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
+    }
     if (l.kind === "head" && r.kind === "nominal") {
       if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
       // A registered headed nominal (for example AFTER + the first dose)
@@ -876,9 +852,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const immediatePhrase = l.kind === "phrase" ? l : r.kind === "phrase" ? r : undefined;
     if (immediate && immediatePhrase &&
         immediatePhrase.selection.daughters.every(daughter => !daughter.quantity &&
-          (daughter.relation === "before" || daughter.relation === "after")) &&
-        sourceRangeAttachmentClass(context, context.tokens[immediate.nominal.start].sourceStart,
-          context.tokens[immediate.nominal.end - 1].sourceEnd) !== "procedure") {
+          (daughter.relation === "before" || daughter.relation === "after"))) {
       const quantity: EventOffsetQuantity = { value: 0, unit: FhirPeriodUnit.Minute,
         bound: undefined, minutes: 0, next: right.span.end };
       return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
@@ -886,6 +860,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           immediatePhrase.selection.daughters.map((daughter, index) =>
             immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
               ...daughter, quantity,
+              immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
               ...(immediate === r ? { end: right.span.end } : {})
             }),
           immediatePhrase.selection.kind, immediatePhrase.selection.coordination) });

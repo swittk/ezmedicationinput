@@ -4492,12 +4492,13 @@ function actionTailIsRegimenModifier(
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
   }
-  // A complete selected Time can end before an independent occurrence cap,
+  // A complete selected Time can end before an independent maximum daughter,
   // including without a separator. The declared nominal owner supplies proof;
   // an unknown object or a procedural count cannot supply that Time.
   if (!negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
       MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(token) &&
-      maximumOccurrenceAt({ tokens: parts, options }, index) &&
+      (maximumOccurrenceAt({ tokens: parts, options }, index) ||
+       maximumDosePerPeriodAt({ tokens: parts, options }, index)) &&
       argumentFromParts(parts, argumentStart, index, input, undefined, options)?.role === AdviceArgumentRole.Time) return true;
   // The complete typed maximum is a regimen adjunct after the preparation.
   // A comparator without a period still belongs to its own amount/material.

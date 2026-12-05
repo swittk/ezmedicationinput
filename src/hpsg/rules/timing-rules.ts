@@ -141,7 +141,6 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, procedureOwnsRelativeClock, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -633,8 +632,7 @@ function cadenceSigns(tokens: readonly Token[], start: number, nominal: CadenceN
 
 export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.separatedInterval", (context, start) => {
-    if (context.clinicalCache.ownedScheduleDaughterStarts?.has(start)) return [];
-    return cadenceSigns(context.tokens, start, separatedIntervalAt(context, start));
+      return cadenceSigns(context.tokens, start, separatedIntervalAt(context, start));
   });
 }
 
@@ -1076,7 +1074,7 @@ const RECURRING_TIMING_RULE = timingLexicalRule();
 export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, end: number): boolean {
   const bounded = { ...context, limit: end };
   if (cadenceFirstFrequencyAt(bounded, start)?.end === end ||
-      (!context.clinicalCache.ownedScheduleDaughterStarts?.has(start) && separatedIntervalAt(bounded, start)?.end === end) ||
+      (separatedIntervalAt(bounded, start)?.end === end) ||
       compactCadenceAt(bounded, start)?.end === end) return true;
 
   // The general timing rule owns weekday and ordinal recurrence alongside
@@ -1205,13 +1203,10 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A postposed discourse adjunct can restate a transition already licensed
     // by the regimen sequence construction ("then ... afterwards"). It owns
     // its source token as a typed temporal adjunct, without creating another
-    // dosage, phase, event clock, or patient instruction. Never claim a token
-    // inside a procedural action (e.g. "rinse mouth afterwards").
+    // dosage, phase, event clock, or patient instruction. The actual selected
+    // action mother determines whether this daughter belongs to a procedure.
     if (TRAILING_PHASE_RELATION_ADVERBS.has(lower) && start > 0 &&
-        !context.tokens.slice(start + 1, context.limit).some(next => !isPunctuation(normalizeTokenLower(next))) &&
-        !getProceduralFrames(context).some(frame =>
-          frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end &&
-          sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure")) {
+        !context.tokens.slice(start + 1, context.limit).some(next => !isPunctuation(normalizeTokenLower(next)))) {
       return [lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.trailing-phase-relation",
         tokens: [token],
@@ -1350,22 +1345,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
-      if (isEndBoundDaypartAt(context.tokens, start) ||
-          false) return [];
-      // The same immediate lexeme cannot simultaneously schedule the whole
-      // medication STAT and modify an explicit relative event. A typed
-      // before/after + event daughter owns that atom compositionally.
-      if (when === EventTiming.Immediate) {
-        const relationToken = context.tokens[start + 1];
-        if (relationToken &&
-            mealRelationFromToken(normalizeTokenLower(relationToken)) &&
-            resolveEventTimingExpression(eventExpressionPartsAt(context, start + 2).parts)) {
-          return [];
-        }
-      }
-      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") {
-        return [];
-      }
+      if (isEndBoundDaypartAt(context.tokens, start)) return [];
       return [
         lexicalSign({
           type: "schedule-sign",
@@ -1543,26 +1523,6 @@ export function semanticActivityWindowAt(
     activity: nominal.hasEventPhase ? undefined : nominal.activity } : undefined;
 }
 
-/** The selected action program already retains an unknown governed complement.
- * Its preceding temporal quantity belongs to that same unresolved offset. */
-function opaqueEventOffsetTokens(
-  context: HpsgClauseContext, start: number, relationIndex: number
-): Token[] | undefined {
-  const relationToken = context.tokens[relationIndex];
-  const relation = relationToken && resolveActionRelationSurface(normalizeTokenLower(relationToken));
-  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  const previous = context.tokens[start - 1];
-  if (previous && DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous))) return undefined;
-  const opaque = getProceduralActionProgram(context).opaqueSpans?.find(span =>
-    span.start === relationToken.sourceStart && span.end > relationToken.sourceEnd);
-  if (!opaque || sourceRangeAttachmentClass(context,
-      context.tokens[start].sourceStart, relationToken.sourceStart) === "procedure") return undefined;
-  let end = relationIndex + 1;
-  while (end < context.limit && context.tokens[end].sourceEnd <= opaque.end) end++;
-  if (context.tokens[end - 1].sourceEnd !== opaque.end) return undefined;
-  return tokensAvailable(context, start, end - start);
-}
-
 function measuredActivityOffsetSign(
   context: HpsgClauseContext, start: number, leading: EventOffsetQuantity | undefined
 ): HpsgSign | undefined {
@@ -1570,10 +1530,7 @@ function measuredActivityOffsetSign(
       !MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(context.tokens[start])))) return undefined;
   const relationIndex = leading?.next ?? start;
   const window = semanticActivityWindowAt(context, relationIndex, true);
-  if (!window) {
-    const opaque = leading && opaqueEventOffsetTokens(context, start, relationIndex);
-    return opaque ? authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque") : undefined;
-  }
+  if (!window) return undefined;
   const windowEnd = relationIndex + window.tokens.length;
   const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
   if (!quantity) return undefined;
@@ -1589,20 +1546,6 @@ function measuredActivityOffsetSign(
     display: template.display, i18n: template.i18n,
     coding: medicationInstructionConceptCodings(template)[0]
   } : undefined);
-  // A declared quantity-first template keeps its established ownership.
-  // A free Activity nominal or trailing measure must be selected for the
-  // administration, not an independent procedure or event linker.
-  if (!window.definition || !leading) {
-    if (preparedUseOwnsActivity(context, range.start, range.end, true)) {
-      return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity");
-    }
-    if (actionEventRelationAt(context, relationIndex) ||
-        sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
-        followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
-      return leading && !window.definition
-        ? authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity") : undefined;
-    }
-  }
   if (quantity.minutes === undefined || !activity) return authoredEventOffset(context, tokens,
     quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
       ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity");
@@ -1618,7 +1561,7 @@ function measuredActivityOffsetSign(
     tokens,
     synsem: {
       head: { schedule: { sourceRanges: [range], activityTiming: [activityTiming] } },
-      valence: {},
+      valence: { temporal: { activities: [{ sourceRange: range, value: activityTiming }] } },
       cont: { clauseKind: "administration" }
     },
     score: 52 + tokens.length
@@ -1690,7 +1633,10 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
               head: { schedule: { when: [when],
                 ...(EVERY_INTERVAL_TOKENS.has(firstLower)
                   ? { period: 1, periodUnit: FhirPeriodUnit.Day } : {}) } },
-              valence: {},
+              valence: { temporal: { eventAnchors: [{ event: when,
+                ...eventTimingNominalFacts(when),
+                sourceRange: { start: tokens[0].sourceStart,
+                  end: tokens[tokens.length - 1].sourceEnd } }] } },
               cont: { clauseKind: "administration" }
             },
             score: 14 + tokens.length
@@ -1699,14 +1645,7 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
     }
 
-    return signs.filter((sign) => {
-      if (!sign.tokens.length) return true;
-      const firstToken = sign.tokens[0];
-      const lastToken = sign.tokens[sign.tokens.length - 1];
-      return sourceRangeAttachmentClass(
-        context, firstToken.sourceStart, lastToken.sourceEnd
-      ) !== "procedure";
-    });
+    return signs;
   });
 }
 
@@ -1940,38 +1879,6 @@ export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-function timingRangeIsProcedureLocalDuration(
-  context: HpsgClauseContext,
-  start: number,
-  end: number
-): boolean {
-  for (const frame of getProceduralFrames(context)) {
-    const definition = frameActionDefinition(frame, context.options);
-    if (definition?.procedural) {
-      for (const arg of frame.args) {
-        if (arg.role !== AdviceArgumentRole.Duration || !arg.span) continue;
-        if (arg.span.start <= start && end <= arg.span.end) return true;
-      }
-      continue;
-    }
-    if (
-      definition?.administrationMethod?.code &&
-      frame.span.start <= start && end <= frame.span.end
-    ) {
-      const earlierAdministration = context.tokens.some((candidate) => {
-        if (candidate.sourceEnd > frame.span.start) return false;
-        return Boolean(
-          resolveMedicationInstructionAction(
-            normalizeTokenLower(candidate), context.options
-          )?.administrationMethod?.code
-        );
-      });
-      if (earlierAdministration) return true;
-    }
-  }
-  return false;
-}
-
 function authoredMaximumConstraint(
   context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
   unresolvedMaximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum"]
@@ -2087,9 +1994,7 @@ function relativeAdministrationIntervalSign(
       trailingRelation !== AdviceRelation.After)) return undefined;
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
   const civilMonth = duration.unit === FhirPeriodUnit.Month && Number.isInteger(duration.value) && duration.value > 0;
-  if (minutes === undefined && !civilMonth || timingRangeIsProcedureLocalDuration(
-    context, context.tokens[durationStart].sourceStart, context.tokens[duration.end - 1].sourceEnd
-  )) return undefined;
+  if (minutes === undefined && !civilMonth) return undefined;
   const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
@@ -2101,13 +2006,17 @@ function relativeAdministrationIntervalSign(
     tokens,
     synsem: {
       head: { schedule },
-      valence: { temporal: { durations: [{
-        kind: "relative-interval",
-        sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd },
-        introducer: relationLower,
-        relation,
-        ...(treatmentOrigin ? { treatmentOrigin: true } : {})
-      }] } },
+      valence: {
+        relativeInterval: { kind: "relative-interval", relation,
+          sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd } },
+        temporal: { durations: [{
+          kind: "relative-interval",
+          sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd },
+          introducer: relationLower,
+          relation,
+          ...(treatmentOrigin ? { treatmentOrigin: true } : {})
+        }] }
+      },
       cont: { clauseKind: "administration" }
     },
     score: 32 + tokens.length
@@ -2478,16 +2387,14 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       score: elapsedNominal.score + 4
     });
     const duration = courseDuration ?? elapsedComplement ??
-      (context.clinicalCache.ownedScheduleDaughterStarts?.has(start)
-        ? undefined : durationNominalAt(context.tokens, start, context.limit));
+      durationNominalAt(context.tokens, start, context.limit);
     if (duration) {
       const previous = context.tokens[start - 1];
       const bare = token.kind === LexKind.Number;
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
-      const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
-        opaqueEventOffsetTokens(context, start, duration.span.end));
+      const activityOwned = bare && semanticActivityWindowAt(context, duration.span.end, true);
       // The exact measure daughter immediately before a relative event head
       // belongs to that head's valence. It cannot simultaneously close a course
       // while the event is selected without its authored offset.
@@ -2504,10 +2411,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         DURATION_ARGUMENT_LEAD_TOKENS.has(normalizeTokenLower(previous)) &&
         !DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous));
       if (!intervalOwned && !activityOwned && !measuredEventHead && !boundedNominalOwned &&
-          duration.tokens.every(member => !context.state.consumed.has(member.index)) &&
-          !timingRangeIsProcedureLocalDuration(
-            context, token.sourceStart, duration.tokens[duration.tokens.length - 1].sourceEnd
-          )) {
+          duration.tokens.every(member => !context.state.consumed.has(member.index))) {
         // The headed duration licenses both its measure and its attachment.
         if (courseDuration && duration.tokens.length === 3 && duration.tokens[1].kind === LexKind.Number &&
             duration.synsem.head.schedule?.durationMax === undefined) duration.ownedScheduleDaughterStart = start + 1;
@@ -2737,20 +2641,22 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!parsed) {
         break;
       }
-      // A selected BEFORE/AFTER clock of a measured procedure is a time
-      // reference. Its exact hour is already owned by that action.
+      // The lexical relation and clock retain their source as one daughter.
+      // Its actual selected action mother determines local or dose timing.
       const governor = context.tokens[cursor - 1];
       const relative = governor && resolveActionRelationSurface(normalizeTokenLower(governor));
-      if ((relative === AdviceRelation.Before || relative === AdviceRelation.After) &&
-          procedureOwnsRelativeClock(context, token.sourceStart, parsed.value, relative)) {
+      if (relative === AdviceRelation.Before || relative === AdviceRelation.After) {
         if (cursor !== start || context.state.consumed.has(governor.index)) break;
         return [lexicalSign({
           type: "schedule-sign",
-          rule: "hpsg.lex.schedule.procedureRelativeClock",
+          rule: "hpsg.lex.schedule.relativeClock",
           tokens: [governor, ...parsed.tokens],
           synsem: {
-            head: { schedule: { timeOfDay: [parsed.value], attachmentClass: "procedure" } },
-            valence: {}, cont: { clauseKind: "administration" }
+            head: { schedule: { timeOfDay: [parsed.value] } },
+            valence: { temporal: { clocks: [{ values: [parsed.value], relation: relative,
+              sourceRange: { start: governor.sourceStart,
+                end: parsed.tokens[parsed.tokens.length - 1].sourceEnd } }] } },
+            cont: { clauseKind: "administration" }
           },
           score: 11
         })];
@@ -3010,9 +2916,6 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
   const trailing = eventBoundaryClockAt(context, nominal.end, lead);
   const endIndex = trailing?.endIndex ?? nominal.end;
   const end = context.tokens[endIndex - 1].sourceEnd;
-  if (preparedUseOwnsActivity(context, lead.sourceStart, end) ||
-      sourceRangeAttachmentClass(context, lead.sourceStart, end) !== "administration" ||
-      followingProcedureOwnsTemporalAdjunct(context, lead.sourceStart, end)) return undefined;
   const activity = nominal.hasEventPhase ? undefined : nominal.activity;
   return eventCourseBoundarySign(context, start, endIndex, "Start", trailing
     ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(context.tokens[next].sourceStart, end))
@@ -3054,9 +2957,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     }
     if (!definition) {
       event = activityEventNominalAt(context, next);
-      if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||
-          sourceRangeAttachmentClass(context, lead.sourceStart, context.tokens[event.end - 1].sourceEnd) !== "administration")
-        return undefined;
+      if (!event || !event.activity && !event.hasEventPhase) return undefined;
       nominalLength = event.end - next;
     }
   }
@@ -3243,7 +3144,6 @@ export function finiteTreatmentPauseAt(
   const definition = frameActionDefinition(frame, context.options);
   if (definition?.semanticClass !== "stop" &&
       definition?.argumentParserConfig?.medicationConditionEffect !== "withhold") return undefined;
-  if (isConditionalAdviceFrame(context, frame)) return undefined;
   const selected = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Duration
     ? frame.args[0] : undefined;
   let duration: HpsgSign | undefined;

@@ -25,7 +25,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, localProcedureDurationSpan, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, actionEventRelationAt, localAdministrationDurationSpan, localProcedureDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -260,10 +260,9 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   if (selectedActionValenceAt(context, frame.span.start, frame.span.end)?.reference) return true;
   const definition = frameActionDefinition(frame, context.options);
-  const scopedDirective = isPreparedMedicationUse(context, frame, getProceduralActionProgram(context)) || frame.polarity === AdvicePolarity.Negate ||
-    isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
-    (definition?.procedural || frame.predicate.lemma === "drink") &&
-      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
+  const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
+    definition?.safetyScopeTarget === true || definition?.adviceClauseHead === true ||
+    frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution;
   return !(
     (!definition?.procedural && !scopedDirective) ||
     (definition?.primaryAdministrationHead && !scopedDirective) ||
@@ -446,38 +445,14 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         if (cadence) (selectedScheduleDaughters ??= []).push(cadence);
         if (meal) (selectedScheduleDaughters ??= []).push(meal);
       }
-      const preparedUse = isPreparedMedicationUse(context, frame, program);
-      if (preparedUse) {
-        const head = actionMatchAt(context.tokens, frameStart, context.options);
-        const cadenceStart = frameStart + (head?.length ?? 0);
-        const cadenceEnd = head ? cadenceNominalEnd(context, cadenceStart) : undefined;
-        if (cadenceEnd !== undefined && frame.args.some(arg =>
-            arg.span?.start === context.tokens[cadenceEnd]?.sourceStart)) {
-          const first = context.tokens[cadenceStart].sourceStart;
-          const last = context.tokens[cadenceEnd - 1].sourceEnd;
-          // The complete frame keeps its source and local Time. Its lexical
-          // consumption leaves the independent recurrence to the same HPSG
-          // cadence production and existing semantic-cover composition.
-          let cadence: SelectedScheduleDaughterBuilder | undefined;
-          tokens = tokens.filter(token => {
-            if (token.sourceEnd <= first || token.sourceStart >= last) return true;
-            cadence = appendSelectedScheduleDaughterToken(cadence, token);
-            return false;
-          });
-          if (cadence) (selectedScheduleDaughters ??= []).push(cadence);
-        }
-      }
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
-      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
-          preparedUse) for (const argument of frame.args) {
-        if ((argument.role !== AdviceArgumentRole.Time &&
-            !(preparedUse && argument.role === AdviceArgumentRole.Activity)) || !argument.span || !argument.relation) continue;
+      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare") for (const argument of frame.args) {
+        if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
-        if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation &&
-            sourceRangeAttachmentClass(context, relation.sourceStart, argument.span.end) === "administration") {
+        if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {
           let temporalStart = nominalStart - 1;
           // A measured relative event owns its quantity before the governor.
           // Leaving that prefix with a leading local Time hides the offset sign.
@@ -617,12 +592,6 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         };
       }
       signs.push(sign);
-      if (sign.synsem.head.dose && frameActionDefinition(frame, context.options)?.procedural) {
-        // A procedure's amount remains on its selected action when an
-        // independent administration head owns the canonical dose slot.
-        signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.action-local-amount",
-          tokens, synsem: { ...sign.synsem, head: {} }, score: sign.score - 1 }));
-      }
     }
     return signs;
   });
@@ -661,8 +630,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const structurallyHeadedProcedure = Boolean(
       firstFrame &&
       firstDefinition?.procedural &&
-      firstFrame.args.some((arg) => arg.role === AdviceArgumentRole.Site) &&
-      sourceRangeAttachmentClass(context, first.sourceStart, first.sourceEnd) === "administration"
+      firstFrame.args.some((arg) => arg.role === AdviceArgumentRole.Site)
     );
     if (structurallyHeadedProcedure) return [];
     if (!WORKFLOW_START_WORDS.has(firstLower)) {
@@ -785,7 +753,6 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: number): boolean {
   if (prnNominalOwnsUnresolvedToken(context, start)) return false;
   const token = context.tokens[start], previous = context.tokens[start - 1];
-  if (token && context.clinicalCache.scheduleTokenIndices?.has(token.index)) return false;
   if (!token || token.kind !== LexKind.Word || token.canonical || token.annotations || !previous ||
       previous.sourceEnd === token.sourceStart &&
         coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction") return false;
@@ -798,7 +765,6 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) ||
       resolveMedicationInstructionAction(lower, context.options) ||
       resolveMedicationInstructionConcept(lower, context.options) ||
-      sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" ||
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
@@ -1148,8 +1114,7 @@ export function registeredActivityDayAt(
     const members = tokensAvailable(context, start, cursor - start);
     if (!members) continue;
     const range = rangeFromTokens(members);
-    if (!range || !withholdingComplement &&
-        sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") continue;
+    if (!range) continue;
     const subjectText = context.state.input.slice(context.tokens[subjectStart].sourceStart, range.end).trim();
     // The noun prefix contributes logical polarity, not part of the positive
     // day-domain predicate. Keep the full source span separately unchanged.
@@ -1422,8 +1387,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // replace the administration merely by contributing an extra prose row.
     if (selectedFrame && selectedAction?.supportVerb && selectedAction.administrationMethod && !selectedFrame.args.length &&
         !selectedFrame.modality && selectedFrame.polarity !== AdvicePolarity.Negate &&
-        selectedFrame.span.end === firstBodyToken.sourceEnd &&
-        selectedActionValenceAt(context, selectedFrame.span.start, selectedFrame.span.end)?.attachmentClass === "administration")
+        selectedFrame.span.end === firstBodyToken.sourceEnd)
       return [];
     const registeredAdvice = selectedFrame?.args.length
       ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span, selectedAction) : undefined;
@@ -1433,9 +1397,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start))
       ? selectedFrame : undefined;
     if (adviceFrame) {
-      if (registeredAdvice
-          ? sourceRangeAttachmentClass(context, adviceFrame.span.start, adviceFrame.span.end, true) === "procedure"
-          : isProceduralInstructionFrame(context, adviceFrame)) return [];
+      if (!registeredAdvice && isProceduralInstructionFrame(context, adviceFrame)) return [];
       const frame = adviceFrame;
       const tokens = frameTokens(context, frame);
       if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
@@ -1501,7 +1463,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const first = frames.findIndex(frame => frame.span.start >= noDoseAlternative.start &&
         frame.span.start < noDoseAlternative.end);
       if (first >= 0) for (const frame of proceduralInstructionProgram(context, first, frames)) {
-        if (sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) !== "procedure") break;
+        if (!isProceduralInstructionFrame(context, frame)) break;
         noDoseAlternativeEnd = frame.span.end;
       }
     }
@@ -1548,9 +1510,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (noDoseAlternativeEnd !== undefined && token.sourceStart >= noDoseAlternativeEnd) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
-      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd,
-          styleNominalEnd !== undefined && cursor < styleNominalEnd) === "procedure" &&
-          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
+      const selectedHead = getProceduralFrames(context).find(frame =>
+        frame.span.start === token.sourceStart && isProceduralInstructionFrame(context, frame));
+      if (selectedHead && !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
       if (cursor > start) clinicalQuantityAt(context, cursor);
@@ -1657,13 +1619,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // Only administration-owned temporal daughters may extend this body.
     const selectedScheduleTail = selectedFrame?.args.some(arg =>
       (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) && arg.span &&
-      arg.span.end === selectedFrame.span.end &&
-      sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration");
+      arg.span.end === selectedFrame.span.end);
     const completeSelectedFrame = selectedFrame && range.start === selectedFrame.span.start &&
       (range.end === selectedFrame.span.end || selectedScheduleTail &&
         selectedFrame.args.every(arg => !arg.span || arg.span.end <= range.end ||
-          (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) &&
-            sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration"));
+          (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration)));
     const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
       ? { text: realizeSelectedInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",

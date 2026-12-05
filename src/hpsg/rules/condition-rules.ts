@@ -23,7 +23,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, selectedActionValenceAt, getProceduralActionProgram, getProceduralFrames, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -854,29 +854,6 @@ function guardAntecedentTokens(
     token.sourceEnd <= alternative.start || token.sourceStart >= alternative.end);
 }
 
-/** A later declared support head can refine the preceding measured action.
- * Every provisional complement must belong wholly to this exact guard. */
-function guardEligibilityRefinement(context: HpsgClauseContext, guard: ParsedMedicationGuard):
-  NonNullable<HpsgClinicalAdjunctFeature["eligibilityRefinements"]>[number] | undefined {
-  if (guard.administrationStart !== undefined || guard.withholdingConsequent) return undefined;
-  const frames = getProceduralFrames(context);
-  for (let index = 1; index < frames.length; index++) {
-    const frame = frames[index], administration = frames[index - 1];
-    const valence = selectedActionValenceAt(context, frame.span.start, frame.span.end);
-    if (frame.span.start >= guard.start || frame.span.end > guard.end ||
-        frame.polarity === AdvicePolarity.Negate || frame.modality ||
-        !frameActionDefinition(frame, context.options)?.supportVerb || valence?.frame !== frame ||
-        !valence.complements.length || !valence.complements.every(({ argument, span }) =>
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-          !argument.coding?.code && !argument.conceptId && span &&
-          guard.start <= span.start && span.end <= guard.end) ||
-        administration.polarity === AdvicePolarity.Negate ||
-        !frameActionDefinition(administration, context.options)?.administrationMethod ||
-        !administration.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) continue;
-    return { frame, administration, range: { start: guard.start, end: guard.end } };
-  }
-  return undefined;
-}
 
 /** Preserve the selected guard derivation and its independently typed scope. */
 function medicationGuardSign(
@@ -889,10 +866,8 @@ function medicationGuardSign(
   if (!tokens.length) return undefined;
   const localRanges = withheld?.localRanges ?? [{ start: guard.start, end: guard.end }];
   const consumedTokens = guardAntecedentTokens(context, localRanges, guard);
-  const eligibilityRefinement = !withheld ? guardEligibilityRefinement(context, guard) : undefined;
   const scope = clinicalAdjunctSign("hpsg.lex.clinical.condition", context, tokens, {
     condition: withheld?.condition ?? guard.condition,
-    ...(eligibilityRefinement ? { eligibilityRefinements: [eligibilityRefinement] } : {}),
     ...(withheld ? { conditionTarget: withheld.conditionTarget } : {}),
     localRanges,
     evidence: [{
@@ -1234,8 +1209,7 @@ function targetHasClinicalCondition(
 ): boolean {
   // A workflow head can be excluded from procedural lexical admission while
   // its complements still belong to a procedure rather than an administration.
-  if (isProceduralInstructionFrame(context, frame) ||
-      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) !== "administration") return false;
+  if (isProceduralInstructionFrame(context, frame)) return false;
   const lead = context.tokens[start];
   if (guard && guard.start <= lead.sourceStart && lead.sourceStart < guard.markerEnd) return true;
   return prnAt(context, start).some(sign => {

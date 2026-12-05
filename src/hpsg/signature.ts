@@ -1,3 +1,4 @@
+import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
 import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -145,13 +146,35 @@ export interface HpsgDurationComplement {
 }
 
 /** Selected source order for duration valence; these facts are consumed before canonical projection. */
+/** A clock daughter retains its own values and source through phrase composition. */
+export interface HpsgClockDaughter {
+  sourceRange: TextRange;
+  values: readonly string[];
+  /** Actual lexical clock governor, distinct from an exact dosing point. */
+  relation?: AdviceRelation;
+  owner?: AdviceFrame;
+  selectedScope?: "administration" | "procedure";
+}
+
+/** A measured Activity keeps its exact lexical timing contribution through composition. */
+export interface HpsgActivityDaughter {
+  sourceRange: TextRange;
+  value: CanonicalActivityTimingExpr;
+  owner?: AdviceFrame;
+  selectedScope?: "administration" | "procedure";
+}
+
 export interface HpsgTemporalValence {
+  clocks?: HpsgClockDaughter[];
+  activities?: HpsgActivityDaughter[];
   weeklySelectorFrequency?: true;
   independentFrequency?: true;
   /** Exact event values selected by lexical or phrase daughters, with their source owner. */
   eventAnchors?: Array<{
     event: EventTiming;
     sourceRange: TextRange;
+    owner?: AdviceFrame;
+    selectedScope?: "administration" | "procedure";
     phraseRange?: TextRange;
     onset?: true;
     /** Only an ungoverned selected lexical event can inherit a shared relation. */
@@ -189,6 +212,8 @@ export interface HpsgMethodFeature {
   durationValence?: HpsgAdministrationDurationValence;
   /** An unqualified registered support head admits a more specific method. */
   supportVerb?: true;
+  /** The registered head can consume a selected preparation treatment target. */
+  applicationVerb?: true;
   headClass?: "administration" | "procedure";
   text?: string;
   textElement?: FhirPrimitiveElement;
@@ -197,6 +222,8 @@ export interface HpsgMethodFeature {
 
 export interface HpsgRouteFeature {
   code: RouteCode;
+  /** Source of the actual lexical route daughter, including a method/site entailment. */
+  sourceRange?: TextRange;
   productFormKey?: string;
   attachmentClass?: "administration" | "procedure";
   text?: string;
@@ -205,6 +232,8 @@ export interface HpsgRouteFeature {
 export interface HpsgAdministrationTargetFeature {
   /** Route compatibility selected with this anatomical lexical definition. */
   routeHint?: RouteCode;
+  /** This lexical anatomy explicitly licenses treatment-target continuation. */
+  treatmentLocus?: true;
   attachmentClass?: "administration" | "procedure";
   text?: string;
   i18n?: Record<string, string>;
@@ -227,6 +256,10 @@ export interface HpsgSiteCoordinationFeature {
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
   /** A selected recipient belongs to its authored action head. */
   actionOwner?: AdviceFrame;
+  /** Actual application daughter sharing a licensed preparation target. */
+  administrationOwner?: AdviceFrame;
+  /** Cleansing daughters that explicitly continue this preparation target. */
+  preparationHeads?: readonly AdviceFrame[];
   coordination?: HpsgSiteCoordinationFeature;
 }
 
@@ -281,6 +314,22 @@ export interface HpsgPrnFeature {
 }
 
 export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {}
+
+/** A support method is an actual selected head awaiting its condition daughter.
+ * A bound administration records the selected antecedent of that support head. */
+export interface HpsgInstructionSupport {
+  frame: AdviceFrame;
+  sourceRange: TextRange;
+  condition?: { predicate: MedicationCondition; sourceRange: TextRange };
+  administration?: AdviceFrame;
+}
+
+/** The nominal and its optional administration wording share one selected argument. */
+export interface HpsgInstructionManner {
+  frame: AdviceFrame;
+  argument: AdviceArgument;
+  instruction: HpsgInstructionFeature;
+}
 
 export interface HpsgPatientInstructionFeature {
   text: string;
@@ -341,8 +390,6 @@ export interface HpsgClinicalAdjunctFeature {
   condition?: MedicationCondition;
   /** Parse-only proof of the antecedent and selected actions before withholding inversion. */
   withholding?: { antecedent: MedicationCondition; frames: readonly AdviceFrame[] };
-  /** Selected support heads whose complete eligibility is carried by this condition. */
-  eligibilityRefinements?: Array<{ frame: AdviceFrame; administration: AdviceFrame; range: TextRange }>;
   /** Day-domain meaning retained separately for typed anaphoric complements. */
   calendarDayCondition?: MedicationCondition;
   conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
@@ -363,10 +410,25 @@ export interface HpsgClinicalAdjunctFeature {
 export interface HpsgScopedAdministrationFeature {
   condition: HpsgConditionFeature;
   head: HpsgSynsem["head"];
+  /** Clinical operation governed by this actual condition, not the outer course. */
+  clinicalAdjunct?: HpsgClinicalAdjunctFeature;
   site?: HpsgSiteFeature;
   prn?: HpsgPrnFeature;
   instructions?: HpsgInstructionFeature[];
   patientInstruction?: HpsgPatientInstructionFeature;
+}
+
+/** A complete selected Time complement referring to another administration. */
+export interface HpsgInstructionReference {
+  frame: AdviceFrame;
+  argument: AdviceArgument;
+  sourceRange: TextRange;
+}
+
+/** Actual selected Amount daughter and the head that licensed it. */
+export interface HpsgInstructionAmount {
+  dose: HpsgDoseFeature;
+  method?: HpsgMethodFeature;
 }
 
 export interface HpsgDoseFeature {
@@ -377,6 +439,10 @@ export interface HpsgDoseFeature {
   actionBinding?: {
     frame: AdviceFrame;
     argument: AdviceFrame["args"][number];
+    /** Complete measured direct nominal formed from this Amount and its lexical noun. */
+    nominal?: AdviceArgument;
+    /** Intrinsic consumable complement of a preparation/technique head. */
+    preparation?: "amount" | "theme";
     /** Explicitly selected consuming head for a measured preparation. */
     administration?: AdviceFrame;
   };
@@ -546,8 +612,17 @@ export interface HpsgSynsem {
     site?: HpsgSiteFeature;
     prn?: HpsgPrnFeature;
     temporal?: HpsgTemporalValence;
+    /** A lexical nominal daughter consumed by an actual head-complement construction. */
+    nominalArgument?: AdviceArgument;
     /** Action constituents selected by this sign, distinct from their display/coding rows. */
     instructionActions?: AdviceFrame[];
+    /** Selected bound Amount daughters remain available until reference valence closes. */
+    instructionAmounts?: readonly HpsgInstructionAmount[];
+    instructionReferences?: readonly HpsgInstructionReference[];
+    /** Selected head and adjunct dependencies, resolved by their mother construction. */
+    instructionSupports?: readonly HpsgInstructionSupport[];
+    instructionManners?: readonly HpsgInstructionManner[];
+    relativeInterval?: HpsgDurationComplement;
     instructionSiteEllipsis?: HpsgInstructionSiteEllipsis;
     instructions?: HpsgInstructionFeature[];
     patientInstruction?: HpsgPatientInstructionFeature;
@@ -616,6 +691,10 @@ export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
   right?: HpsgType;
+  /** Exact valence daughters nominated by the selected lexical owner. */
+  selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
+  /** Closed fragments may coexist around tokens lacking any lexical analysis. */
+  acrossUnparsed?: true;
   combine(context: TContext, left: HpsgSign, right: HpsgSign): HpsgSign | undefined;
 }
 
@@ -656,7 +735,7 @@ export function lexicalSign(args: {
     hasRecurringSchedule(scheduleContribution, false);
   const methodSource = args.type === "method-sign" && args.synsem.head.method;
   const doseSource = args.type === "dose-sign";
-  const needsSource = methodSource || doseSource || independentRecurrence;
+  const needsSource = methodSource || doseSource || Boolean(args.synsem.head.route) || Boolean(scheduleContribution);
   let sourceStart = Infinity, sourceEnd = -Infinity;
   for (const token of args.tokens) {
     const index = token.index;
@@ -675,6 +754,14 @@ export function lexicalSign(args: {
   if (needsSource) {
     const sourceRange = { start: sourceStart, end: sourceEnd };
     if (methodSource) methodSource.sourceRange = sourceRange;
+    if (args.synsem.head.route) args.synsem.head.route.sourceRange ??= sourceRange;
+    if (scheduleContribution) scheduleContribution.sourceRanges ??= [sourceRange];
+    if (scheduleContribution?.timeOfDay?.length && !args.synsem.valence.temporal?.clocks?.length) {
+      args.synsem.valence.temporal = { ...args.synsem.valence.temporal, clocks: [{
+        sourceRange, values: scheduleContribution.timeOfDay
+      }] };
+      scheduleContribution.sourceRanges ??= [sourceRange];
+    }
     // A weekday selector's local default cadence and a clock alone do not
     // independently bound a course. Selected source order stays grammatical.
     if (doseSource || independentRecurrence) {
@@ -685,6 +772,8 @@ export function lexicalSign(args: {
       };
     }
   }
+  if (args.synsem.head.dose?.actionBinding && !args.synsem.valence.instructionAmounts)
+    args.synsem.valence.instructionAmounts = [{ dose: args.synsem.head.dose }];
   // An independently selected instruction row declares its command carrier.
   // Administration adjunct frames are deliberately excluded from this valence.
   for (const instruction of args.synsem.valence.instructions ?? []) {
@@ -694,6 +783,16 @@ export function lexicalSign(args: {
       if (!actions) args.synsem.valence.instructionActions = [frame];
       else if (actions.indexOf(frame) < 0) args.synsem.valence.instructionActions = [...actions, frame];
     }
+  }
+  // A head-only sign cannot activate a future Time. The complete selected
+  // constituent must contain the reference nominal before its mother binds it.
+  for (const frame of args.synsem.valence.instructionActions ?? []) for (const argument of frame.args) {
+    const span = argument.span;
+    if (!span || !isFirstAdministrationReference(argument) ||
+        args.tokens[0].sourceStart > span.start || span.end > args.tokens[args.tokens.length - 1].sourceEnd) continue;
+    if (!args.synsem.valence.instructionReferences?.some(value => value.frame === frame && value.argument === argument))
+      args.synsem.valence.instructionReferences = [...(args.synsem.valence.instructionReferences ?? []),
+        { frame, argument, sourceRange: span }];
   }
   if (scheduleContribution?.treatmentStartOffsetDays !== undefined &&
       !args.synsem.valence.temporal?.singleDayOnset && !args.synsem.valence.temporal?.continuingOnset)

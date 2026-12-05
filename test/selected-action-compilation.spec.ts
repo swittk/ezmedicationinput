@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
 import { parseSig, formatSig, importCanonicalCourse } from "../src/index";
@@ -189,5 +190,96 @@ describe("selected action relation construction", () => {
     const graph = buildInstructionGraph(source, sourceClause(source), undefined, undefined, program, {})!;
     expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["wash", "cover"]);
     expect(graph.relations).toBeUndefined();
+  });
+});
+
+
+describe("selected complement mother ownership", () => {
+  function nodes(root: HpsgFeatureNode): HpsgFeatureNode[] {
+    const result: HpsgFeatureNode[] = [], seen = new Set<HpsgFeatureNode>(), pending = [root];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (seen.has(node)) continue;
+      seen.add(node); result.push(node);
+      for (const name of Object.keys(node.features)) {
+        const value = node.features[name];
+        if (value.kind === "node") pending.push(value);
+      }
+    }
+    return result;
+  }
+  function atom(node: HpsgFeatureNode, name: string): unknown {
+    const value = node.features[name]; return value?.kind === "atom" ? value.value : undefined;
+  }
+  function selectedActions(sign: ReturnType<typeof parseClauseSign>): HpsgFeatureNode[] {
+    const synsem = sign!.fs.features.SYNSEM as HpsgFeatureNode;
+    const valence = synsem.features.VALENCE as HpsgFeatureNode;
+    return nodes(valence.features.ACTIONS as HpsgFeatureNode).filter(node => node.type === "selected-action-feature");
+  }
+
+  it("binds an actual support head and condition to the selected measured administration", () => {
+    const source = "Take 2 tablets orally three times daily. ใช้เฉพาะวันที่มีประจำเดือนมามาก";
+    const sign = parseClauseSign(source)!;
+    const support = sign.synsem.valence.instructionSupports![0];
+    expect(support.frame.predicate.lemma).toBe("use");
+    expect(support.condition?.predicate).toMatchObject({ kind: "state", finding: { code: "386692008" } });
+    expect(support.administration).toBe(selectedActionOrigin(sign.synsem.head.dose!.actionBinding!.frame));
+    expect(sign.synsem.valence.instructionActions!.map(frame => frame.predicate.lemma)).toEqual(["take"]);
+    expect(support.frame.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Object, AdviceArgumentRole.Object]);
+    expect(selectedActions(sign).map(frame => atom(frame, "PREDICATE"))).toEqual(["take"]);
+    const complements = nodes(sign.fs).filter(node => node.type === "instruction-complement-feature" && atom(node, "KIND") === "support");
+    expect(complements.some(node => !node.features.CONDITION && !node.features.ADMINISTRATION)).toBe(true);
+    expect(complements.some(node => node.features.CONDITION && node.features.ADMINISTRATION)).toBe(true);
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
+  it.each(["After 6 hours, take 1 tablet", "After 6 hours, take 1 tablet as needed for pain"])(
+    "selects the relative interval in the mother feature graph without editing its authored action: %s", source => {
+      const sign = parseClauseSign(source)!;
+      const frame = sign.synsem.valence.instructionActions![0];
+      expect(frame.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Amount]);
+      expect(selectedActionOrigin(frame).args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, text: "6 hours", relation: AdviceRelation.After
+      }));
+      expect(sign.synsem.head.schedule).toMatchObject({ administrationOffsetMinutes: 360,
+        relativeAdministrationInterval: { value: 6, unit: "h" } });
+      expect(sign.synsem.valence.relativeInterval).toBeUndefined();
+      const argumentsInMother = selectedActions(sign).map(frame => nodes(frame.features.ARGUMENTS as HpsgFeatureNode)
+        .filter(node => node.type === "action-argument-feature").map(node => atom(node, "ROLE")));
+      expect(argumentsInMother).toEqual([[AdviceArgumentRole.Amount]]);
+      expect(nodes(sign.fs).some(node => node.type === "instruction-complement-feature" &&
+        atom(node, "KIND") === "relative-interval")).toBe(true);
+      expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    }
+  );
+
+  it("records repeated-meal refinement in the selected mother before projection", () => {
+    const source = "Take 1 tablet twice daily after breakfast and dinner. กินหลังอาหารทันที";
+    const sign = parseClauseSign(source)!;
+    const start = source.indexOf("กิน");
+    const frame = sign.synsem.valence.instructionActions!.find(value => selectedActionOrigin(value).span.start === start)!;
+    expect(frame.args).toEqual([]);
+    expect(selectedActionOrigin(frame).args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Time, AdviceArgumentRole.Time]);
+    expect(sign.synsem.head.schedule).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
+    const selected = selectedActions(sign).find(node => atom(node, "SOURCE_START") === start)!;
+    expect(nodes(selected.features.ARGUMENTS as HpsgFeatureNode).filter(node => node.type === "action-argument-feature")).toEqual([]);
+    expect(nodes(sign.fs).some(node => node.type === "selected-action-feature" && atom(node, "SOURCE_START") === start &&
+      nodes(node.features.ARGUMENTS as HpsgFeatureNode).some(argument => atom(argument, "ROLE") === AdviceArgumentRole.Time))).toBe(true);
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
+  it("selects the complete independent head's manner while retaining the primary administration", () => {
+    const source = "Take 1 tablet BID; swallow whole with a full glass of warm water";
+    const sign = parseClauseSign(source)!;
+    const swallow = sign.synsem.valence.instructionActions!.find(frame => frame.predicate.lemma === "swallow")!;
+    expect(sign.synsem.head.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(swallow.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Manner, AdviceArgumentRole.Object]);
+    expect(swallow.args[1]).toMatchObject({ text: "a full glass of warm water", relation: AdviceRelation.With });
+    expect(sign.synsem.valence.instructions?.some(row => row.frames?.some(frame =>
+      frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Manner))).toBe(false);
+    expect(nodes(sign.fs).some(node => node.type === "instruction-complement-feature" && atom(node, "KIND") === "manner")).toBe(true);
+    expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const primary = parseClauseSign("Rub gently")!;
+    expect(primary.synsem.valence.instructions).toContainEqual(expect.objectContaining({ text: "Rub gently" }));
   });
 });

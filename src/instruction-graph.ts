@@ -10,10 +10,8 @@ import {
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
   matchComposedAdviceCodings,
-  preservesAdviceFrameFacts,
   preservesAdviceArgumentFacts,
   hasAdviceArgumentFacts,
-  adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
   isStockAdditionalInstructionWording,
   realizeAdviceFramesText
@@ -83,6 +81,7 @@ import {
   CanonicalInstructionCoverage,
   CanonicalInstructionCondition,
   CanonicalInstructionGraph,
+  type FhirCoding,
   CanonicalInstructionRelation,
   CanonicalSigClause,
   CanonicalAdditionalInstructionExpr,
@@ -851,7 +850,8 @@ function scopeAdviceCodingFrames(
  * incomplete directive (notably the positive half of a negative coordination).
  * Reconcile it BEFORE the FHIR projection, using the single advice matcher.
  */
-function reconcileComposedAdviceCoding(
+/** Lower registered codings over selected occurrences; never revise their action meaning. */
+function lowerSelectedAdviceCodings(
   clause: CanonicalSigClause,
   actionProgram: AdviceFrame[],
   input: string,
@@ -863,92 +863,11 @@ function reconcileComposedAdviceCoding(
   const codingProgram = scopeAdviceCodingFrames(actionProgram, relations ?? []);
   const scopedGraph: CanonicalInstructionGraph | undefined = relations?.length
     ? { actions: actionProgram, relations, sourceText: input, sourceLocale } : undefined;
-  const proven = matchComposedAdviceCodings(codingProgram);
-  const provenCodes = new Set(proven.map((definition) =>
-    `${definition.coding?.system ?? SNOMED_SYSTEM}|${definition.coding?.code ?? ""}`
-  ));
   const reconciled: CanonicalAdditionalInstructionExpr[] = [];
   for (const instruction of clause.additionalInstructions ?? []) {
-    const coding = instruction.coding;
-    // Some provisional advice frames rephrase a subordinate negative gerund
-    // as a positive administration (e.g. "Take without chewing"). A matching
-    // source-local, scoped negative action owns that ENTIRE original fragment,
-    // so the provisional positive paraphrase is not an independent directive.
-    // Preserve the original source and the composed negative graph action.
-    const supersededLocalParaphrase = !coding?.code && Boolean(
-      instruction.frames?.length && instruction.frames.every((provisional) =>
-        provisional.polarity !== AdvicePolarity.Negate &&
-        actionProgram.some((semantic) =>
-          semantic.polarity === AdvicePolarity.Negate &&
-          semantic.span.start === provisional.span.start &&
-          semantic.span.end === provisional.span.end &&
-          semantic.predicate.lemma !== provisional.predicate.lemma
-        )
-      )
-    );
-    if (supersededLocalParaphrase) continue;
-    if (!coding?.code || !adviceCodingNeedsComposedScope(coding.system ?? SNOMED_SYSTEM, coding.code)) {
-      // The selected indexed action head and valence refine provisional advice
-      // frames here, before native projection. Imported current rows never run
-      // this composition step; their supplied facts retain their own authority.
-      let selected = instruction;
-      if (instruction.frames?.length) {
-        const frames: AdviceFrame[] = [];
-        for (const frame of instruction.frames) {
-          const semantic = actionProgram.find(candidate => {
-            if (candidate === frame) return true;
-            if (frame.modality !== undefined && candidate.predicate.lemma === frame.predicate.lemma &&
-                candidate.polarity === frame.polarity && candidate.modality === frame.modality &&
-                candidate.span.start === frame.span.start && candidate.span.end === frame.span.end)
-              return preservesAdviceFrameFacts(frame, candidate);
-            if (coding?.code || frame.predicate.display !== undefined || frame.predicate.realizer !== undefined ||
-                frame.predicate.realizerConfig !== undefined || frame.predicate.codings?.length ||
-                frame.predicate.i18n || frame.predicate.semanticComponents?.length ||
-                frame.span.end > candidate.span.end ||
-                !preservesAdviceFrameFacts(frame, candidate)) return false;
-            let selectedStart = frame.span.start;
-            if (candidate.span.start > selectedStart) {
-              const prefix = frame.sourceText.slice(0, candidate.span.start - selectedStart);
-              const consumed = leadingStructuralConnectorLength(prefix);
-              if (!consumed || prefix.slice(consumed).trim()) return false;
-              selectedStart = candidate.span.start;
-            }
-            // An implicit adjunct is its own source occurrence. An explicit
-            // modal directive can own that complete adjunct, while a quantified
-            // enclosing administration cannot absorb an independent instruction.
-            const modalAdjunctOwner = frame.modality === undefined && candidate.modality !== undefined &&
-              candidate.predicate.lemma === frame.predicate.lemma && candidate.span.end === frame.span.end &&
-              candidate.args.length === frame.args.length &&
-              !candidate.args.some(argument => argument.role === AdviceArgumentRole.Amount);
-            if (candidate.span.start !== selectedStart && !modalAdjunctOwner) return false;
-            const definition = frameActionDefinition(candidate);
-            if (!definition || !candidate.predicate.display) return false;
-            // A longer indexed head can supersede the legacy short predicate,
-            // but only the unique selected canonical occurrence may refine it.
-            if (actionProgram.some(other => other !== candidate && other.predicate.display &&
-                other.span.start <= selectedStart && frame.span.end <= other.span.end &&
-                other.predicate.semanticClass === frame.predicate.semanticClass &&
-                other.polarity === frame.polarity && (frame.modality === undefined || other.modality === frame.modality))) return false;
-            // The selected valence may divide a provisional nominal into Site,
-            // Material and Time; the shared fact owner has preserved its typed facts.
-            return true;
-          }) ?? frame;
-          if (frames.indexOf(semantic) < 0) frames.push(semantic);
-        }
-        if (frames.length !== instruction.frames.length || frames.some((frame, index) => frame !== instruction.frames![index])) {
-          selected = { ...instruction, frames };
-          const previous = instruction.frames.length === 1 ? instruction.frames[0] : undefined;
-          const refined = frames.length === 1 ? frames[0] : undefined;
-          if (previous && refined && previous.modality === undefined && refined.modality !== undefined &&
-              refined.span.start <= previous.span.start && previous.span.end <= refined.span.end) {
-            // The same selected native directive that supplies the newly owned
-            // modality also supplies its complete standard-field wording.
-            const source = refined.sourceText.trim();
-            if (source) selected.text = source.charAt(0).toUpperCase() + source.slice(1);
-          }
-        }
-      }
-      if (!coding?.code && selected.frames?.length) {
+    if (!instruction.coding?.code) {
+      const selected = instruction;
+      if (selected.frames?.length) {
         const scopedFrames = relations?.length
           ? scopeAdviceCodingFrames(selected.frames, conditionRelationsFromHpsgScopes(clause, input, selected.frames))
           : selected.frames;
@@ -981,6 +900,8 @@ function reconcileComposedAdviceCoding(
             if (covered.has(frame)) {
               for (const instruction of coded) if (instruction.frames![0] === frame) reconciled.push(instruction);
             } else reconciled.push({
+              ...selected,
+              coding: undefined,
               text: realizeSelectedInstructionAction(frame, "en", scopedGraph),
               frames: [frame]
             });
@@ -991,70 +912,36 @@ function reconcileComposedAdviceCoding(
       reconciled.push(selected);
       continue;
     }
-    // Preserve source and the correctly scoped predicate rather than retaining
-    // the preliminary parser's misleading positive-coded paraphrase.
-    const semantic = actionProgram.find((frame) =>
-      instruction.frames?.some((candidate) =>
-        frame.span.start < candidate.span.end &&
-        candidate.span.start < frame.span.end &&
-        frame.predicate.lemma === candidate.predicate.lemma
-      )
-    );
-    const codingSemantic = semantic && codingProgram[actionProgram.indexOf(semantic)];
-    if (provenCodes.has(`${coding.system ?? SNOMED_SYSTEM}|${coding.code}`) &&
-        (!semantic || codingSemantic === semantic ||
-          composedCodedAdviceActions(codingProgram, coding).indexOf(codingSemantic!) >= 0)) {
-      reconciled.push(instruction);
-      continue;
-    }
-    // A locally parsed clinical qualifier may have a complete typed
-    // AdviceFrame even when it is NOT a standalone procedural graph action
-    // (slowly, empty-stomach, drowsiness). Absence from the procedural graph
-    // is not evidence that its original, structurally parsed coding was false.
-    // Only a real overlapping composed action can supersede that candidate.
-    if (!semantic) { reconciled.push(instruction); continue; }
-    // An opaque nominal in a larger action cannot disprove the same local
-    // constituent's typed lexical coding. Only a changed/scoped meaning may
-    // replace it with the whole action and its independent medication amount.
-    const retainsTypedNominal = instruction.frames?.some(provisional => {
-      const argument = provisional.args.length === 1 ? provisional.args[0] : undefined;
-      return argument?.conceptId && argument.normalized && provisional.polarity === semantic.polarity &&
-        provisional.modality === semantic.modality && provisional.relation === codingSemantic!.relation &&
-        semantic.span.start <= provisional.span.start && provisional.span.end <= semantic.span.end &&
-        semantic.args.some(candidate => candidate.role === AdviceArgumentRole.Object &&
-          !candidate.conceptId && candidate.normalized === argument.normalized);
-    });
-    if (retainsTypedNominal) { reconciled.push(instruction); continue; }
-    reconciled.push({
-      ...instruction,
-      text: realizeSelectedInstructionAction(semantic, "en", scopedGraph),
-      i18n: { ...(instruction.i18n ?? {}), th: realizeSelectedInstructionAction(semantic, "th", scopedGraph) },
-      coding: undefined,
-      frames: [semantic]
-    });
+    // A coding already selected with its lexical/phrase daughter keeps that
+    // authority. A different overlapping action cannot retract or replace it.
+    reconciled.push(instruction);
   }
-  for (const definition of proven) {
+  const sameCoding = (instruction: CanonicalAdditionalInstructionExpr, coding: FhirCoding) =>
+    instruction.coding?.code === coding.code &&
+    (instruction.coding?.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM);
+  for (const definition of matchComposedAdviceCodings(codingProgram)) {
     const coding = definition.coding;
     if (!coding?.code) continue;
-    if (reconciled.some((instruction) =>
-      instruction.coding?.code === coding.code &&
-      (instruction.coding?.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM)
-    )) continue;
-    reconciled.push({
-      text: definition.text,
-      i18n: definition.i18n ? { ...definition.i18n } : undefined,
-      coding: {
-        ...definition.coding,
-        i18n: definition.i18n ? { ...definition.i18n } : undefined
-      }
-    });
+    const supporting = composedCodedAdviceActions(codingProgram, coding);
+    if (!supporting.length) continue;
+    // Independent repetitions lower separately. A genuinely composite coding
+    // retains the matcher's exact selected daughter set as one occurrence.
+    const groups = supporting.every(frame => composedCodedAdviceActions([frame], coding).indexOf(frame) >= 0)
+      ? supporting.map(frame => [frame]) : [supporting];
+    for (const group of groups) {
+      const frames = group.map(frame => actionProgram[codingProgram.indexOf(frame)]);
+      if (frames.every(frame => reconciled.some(instruction => sameCoding(instruction, coding) &&
+          instruction.frames?.some(candidate => selectedActionOrigin(candidate) === selectedActionOrigin(frame))))) continue;
+      reconciled.push({
+        text: definition.text,
+        i18n: definition.i18n ? { ...definition.i18n } : undefined,
+        coding: { ...coding, i18n: definition.i18n ? { ...definition.i18n } : undefined },
+        frames,
+        attachment: "independent"
+      });
+    }
   }
-  // Empty reconciliation is still a semantic change: the only preliminary
-  // "Take without chewing" frame may have been superseded by a true negated
-  // subordinate action. Do not preserve that invalid positive instruction.
-  if (reconciled.length || clause.additionalInstructions?.length) {
-    clause.additionalInstructions = reconciled;
-  }
+  if (reconciled.length || clause.additionalInstructions?.length) clause.additionalInstructions = reconciled;
 }
 
 export function buildInstructionGraph(
@@ -1066,7 +953,7 @@ export function buildInstructionGraph(
   selection: {
     primaryAdministrationSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
-    dose?: { frame: AdviceFrame; argument: AdviceArgument; administration?: AdviceFrame };
+    dose?: { frame: AdviceFrame; argument: AdviceArgument; administration?: AdviceFrame; nominal?: AdviceArgument };
     relations?: readonly HpsgInstructionRelation[];
   }
 ): CanonicalInstructionGraph | undefined {
@@ -1081,10 +968,18 @@ export function buildInstructionGraph(
   // by its source program, including when that program contains no frames.
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
-  reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
+  lowerSelectedAdviceCodings(clause, fullInputFrames, input, sourceLocale);
   const primaryAdministrationSpan = selection.primaryAdministrationSpan;
   const selectedPrimaryAction = fullInputFrames.find(frame => primaryAdministrationSpan &&
     frame.span.start <= primaryAdministrationSpan.start && primaryAdministrationSpan.end <= frame.span.end) ?? null;
+  const consumingOrigin = selection.dose?.administration &&
+    selectedActionOrigin(selection.dose.administration) !== selectedActionOrigin(selection.dose.frame)
+    ? selectedActionOrigin(selection.dose.administration) : undefined;
+  const consumesSelectedPreparation = (frame: AdviceFrame): boolean =>
+    consumingOrigin !== undefined && selectedActionOrigin(frame) === consumingOrigin;
+  const measuredNominalOrigin = selection.dose?.nominal ? selectedActionOrigin(selection.dose.frame) : undefined;
+  const ownsSelectedMeasuredNominal = (frame: AdviceFrame): boolean =>
+    measuredNominalOrigin !== undefined && selectedActionOrigin(frame) === measuredNominalOrigin;
   // A source noun between the typed administration head and its matching
   // amount belongs to that primary action's object slot. It is still retained
   // verbatim by clause.rawText and graph.sourceText, but must not be promoted
@@ -1167,7 +1062,7 @@ export function buildInstructionGraph(
       range.start <= frame.span.start && frame.span.end <= range.end
     )) continue;
     if (
-      frameIsProcedural(frame, options) ||
+      consumesSelectedPreparation(frame) || ownsSelectedMeasuredNominal(frame) || frameIsProcedural(frame, options) ||
       frameIsSecondaryAdministration(frame, clause, options, primaryAdministrationSpan) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, options) ||
       ownsTemporalEdge(frame)
@@ -1213,7 +1108,7 @@ export function buildInstructionGraph(
           span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction)
     );
     if (
-      !ownsTemporalEdge(actions[index]) && (
+      !consumesSelectedPreparation(actions[index]) && !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
         actionContainedInCanonicalNominal(actions[index], clause) ||
         // A procedural step remains part of a multi-action workflow even
@@ -2771,6 +2666,10 @@ function collectGraphInstructionOwnership(
     if (definition && stockWording && !codingGraph) codingGraph = { actions: scopeAdviceCodingFrames(graph.actions,
       (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)) };
     let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
+    if (!codingProved && stockWording && coding?.code && actionIndices.length) {
+      const selected = actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]);
+      codingProved = composedCodedAdviceActions(selected, coding).length > 0;
+    }
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
     const stockFrames = instruction.coding?.code && actionIndices.length
       ? actionIndices.map(index => (definition && stockWording ? codingGraph! : graph).actions[index]) : undefined;

@@ -27,17 +27,43 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedScheduleSourceLength(sign: HpsgSign): number {
-  let length = 0;
-  for (const range of sign.synsem.head.schedule?.sourceRanges ?? []) {
-    length += Math.max(0, range.end - range.start);
+function ownedTemporalSourceLength(sign: HpsgSign): number {
+  const scheduleRanges = sign.synsem.head.schedule?.sourceRanges;
+  const events = sign.synsem.cont.eventSelections;
+  const clinical = sign.synsem.cont.clinicalAdjunct;
+  const scoped = sign.synsem.cont.scopedAdministrations;
+  if (!events?.length && !clinical && !scoped?.length) {
+    if (!scheduleRanges?.length) return 0;
+    if (scheduleRanges.length === 1)
+      return Math.max(0, scheduleRanges[0].end - scheduleRanges[0].start);
   }
-  for (const event of sign.synsem.cont.eventSelections ?? []) {
-    // A completed event valence owns its entire nominal/coordination, including
-    // authored alternatives that intentionally supply no executable clock.
-    const sourceLength = Math.max(0, event.source.end - event.source.start);
-    if (!sign.synsem.head.schedule?.sourceRanges?.some(range =>
-        range.start <= event.source.start && event.source.end <= range.end)) length += sourceLength;
+  const ranges = scheduleRanges ? [...scheduleRanges] : [];
+  // A completed temporal daughter owns its whole selected extent, including
+  // non-recurring events, course bounds, pauses and calendar exclusions.
+  for (const event of events ?? []) ranges.push(event.source);
+  const addClinical = (adjunct: HpsgSign["synsem"]["cont"]["clinicalAdjunct"]) => {
+    if (!adjunct) return;
+    for (const evidence of adjunct.evidence) {
+      const selected = evidence.kind === "course-boundary" && (adjunct.courseStart || adjunct.courseEnd) ||
+        evidence.kind === "treatment-pause" && adjunct.treatmentPause ||
+        evidence.kind === "calendar-exclusion" &&
+          (adjunct.excludedDates?.length || adjunct.excludedWeekdays?.length || adjunct.conditionTarget);
+      // The first range is the actual clinical daughter; later ranges retain
+      // ancillary source and do not supply another semantic extent.
+      if (selected && evidence.ranges[0]) ranges.push(evidence.ranges[0]);
+    }
+  };
+  addClinical(clinical);
+  for (const member of scoped ?? []) addClinical(member.clinicalAdjunct);
+  if (!ranges.length) return 0;
+  // Parent and daughter evidence can overlap. Count each source position once,
+  // without mutating any caller-owned range array or changing candidate order.
+  ranges.sort((left, right) => left.start - right.start || left.end - right.end);
+  let length = 0, coveredUntil = ranges[0].start;
+  for (const range of ranges) {
+    const start = Math.max(coveredUntil, range.start);
+    if (range.end > start) length += range.end - start;
+    if (range.end > coveredUntil) coveredUntil = range.end;
   }
   return length;
 }
@@ -86,8 +112,8 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   }
   // Equal-span constructions that retain typed schedule ownership are more
   // specific than decompositions that cover the same tokens generically.
-  const candidateOwnedSource = ownedScheduleSourceLength(candidate);
-  const bestOwnedSource = ownedScheduleSourceLength(best);
+  const candidateOwnedSource = ownedTemporalSourceLength(candidate);
+  const bestOwnedSource = ownedTemporalSourceLength(best);
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
   }
@@ -180,10 +206,21 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     : Math.max(192, limit * limit * 4);
   const signs: HpsgSign[] = [];
   const cells = new Map<string, ChartCell>();
+  // Selected typed daughters are immutable; their hashes live only for this parse.
+  const meaningHashes = new WeakMap<object, number>();
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
   const byStart = new Map<number, ChartEntry[]>();
   const byEnd = new Map<number, ChartEntry[]>();
+  const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
+  const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
+  const partialRules = grammar.phraseRules.filter(rule => rule.acrossUnparsed);
+  const lexicalCoverage = partialRules.length ? new Uint8Array(limit) : undefined;
+  const nextAfterUnparsed = new Map<number, number>();
+  const beforeUnparsed = new Map<number, number>();
+  const requestedDaughters = new Map<number, {
+    owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
+  }[]>();
 
   function chartKey(sign: HpsgSign): string {
     const { type, span } = sign;
@@ -203,7 +240,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     const cell = cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
-    const hash = indexed ? hashStructuredValue(sign.synsem) : 0;
+    const hash = indexed ? hashStructuredValue(sign.synsem, meaningHashes) : 0;
     const bucket = flat ? cell : indexed?.get(hash);
     let slot = signs.length;
     let replacement = -1;
@@ -232,12 +269,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       bucket[replacement] = entry;
     } else {
       bucket.push(entry);
-      // Most cells have just one or two meanings. Keep their comparison
-      // bounded and pay for structural hashing only in wider cells.
-      if (flat && bucket.length === 3) {
+      // Small cells are cheaper to compare directly than to recursively hash.
+      // Keep at most seven meanings flat; wider cells use exact hash buckets.
+      if (flat && bucket.length === 8) {
         const byMeaning = new Map<number, ChartEntry[]>();
         for (const member of bucket) {
-          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem), member);
+          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem, meaningHashes), member);
         }
         cells.set(key, byMeaning);
       }
@@ -251,28 +288,61 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     for (const rule of grammar.lexicalRules) {
       for (const sign of rule.match(context, index)) {
         enqueue(sign);
+        if (lexicalCoverage) for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
       }
     }
   }
+  // This index records only absent lexical daughters, without interpreting their
+  // source. A partial construction retains those tokens as unconsumed evidence.
+  if (lexicalCoverage) for (let index = 0; index < limit;) {
+    if (lexicalCoverage[index]) { index++; continue; }
+    const start = index;
+    while (index < limit && !lexicalCoverage[index]) index++;
+    if (start > 0 && index < limit) {
+      nextAfterUnparsed.set(start, index);
+      beforeUnparsed.set(index, start);
+    }
+  }
 
-  const combinePair = (left: HpsgSign, right: HpsgSign) => {
-    if (left.span.end !== right.span.start) {
-      return;
-    }
-    for (const rule of grammar.phraseRules) {
-      if (!canCombine(rule, left, right)) {
-        continue;
-      }
-      const combined = rule.combine(context, left, right);
-      if (combined) {
-        enqueue(combined);
-      }
-    }
+  const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
+    if (!canCombine(rule, left, right)) return;
+    const combined = rule.combine(context, left, right);
+    if (combined) enqueue(combined);
+  };
+  const combinePair = (
+    left: HpsgSign, right: HpsgSign, rules: readonly HpsgPhraseRule<TContext>[]
+  ) => {
+    for (const rule of rules) combineRule(rule, left, right);
   };
 
   while (agendaCursor < agenda.length && agendaCursor < maxAgendaItems) {
     const current = agenda[agendaCursor++];
     if (current.slot < 0) continue;
+
+    // A selected head requests an exact daughter span once. Later daughters
+    // satisfy the indexed request; earlier daughters are already in the chart.
+    // All licensed mothers re-enter this same agenda and compete normally.
+    const requests = requestedDaughters.get(current.sign.span.start);
+    if (requests) for (const request of requests) {
+      if (request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
+          request.end === current.sign.span.end)
+        combineRule(request.rule, request.owner.sign, current.sign);
+    }
+    for (const rule of selectedRules) {
+      if (!typeMatches(current.sign.type, rule.left)) continue;
+      for (const span of rule.selectedDaughters!(context, current.sign)) {
+        const earlier = byStart.get(span.start);
+        if (earlier) for (const daughter of earlier) {
+          if (daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
+              daughter.sign.span.end === span.end)
+            combineRule(rule, current.sign, daughter.sign);
+        }
+        const request = { owner: current, rule, end: span.end };
+        const bucket = requestedDaughters.get(span.start);
+        if (bucket) bucket.push(request);
+        else requestedDaughters.set(span.start, [request]);
+      }
+    }
 
     // Both directions see pairs. Keep the first visit, including its order.
     // Earlier entries could only visit neighbors already queued when their
@@ -283,8 +353,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (let index = 0, count = left.length; index < count; index++) {
         const neighbor = left[index];
         if (neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
-          combinePair(neighbor.sign, current.sign);
+          combinePair(neighbor.sign, current.sign, adjacentRules);
       }
+    }
+
+    const priorBoundary = beforeUnparsed.get(current.sign.span.start);
+    const prior = priorBoundary === undefined ? undefined : byEnd.get(priorBoundary);
+    if (prior) for (let index = 0, count = prior.length; index < count; index++) {
+      const neighbor = prior[index];
+      if (neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
+        combinePair(neighbor.sign, current.sign, partialRules);
     }
 
     current.rightVisitedUntil = agenda.length;
@@ -293,8 +371,15 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (let index = 0, count = right.length; index < count; index++) {
         const neighbor = right[index];
         if (neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
-          combinePair(current.sign, neighbor.sign);
+          combinePair(current.sign, neighbor.sign, adjacentRules);
       }
+    }
+    const followingBoundary = nextAfterUnparsed.get(current.sign.span.end);
+    const following = followingBoundary === undefined ? undefined : byStart.get(followingBoundary);
+    if (following) for (let index = 0, count = following.length; index < count; index++) {
+      const neighbor = following[index];
+      if (neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
+        combinePair(current.sign, neighbor.sign, partialRules);
     }
   }
 
