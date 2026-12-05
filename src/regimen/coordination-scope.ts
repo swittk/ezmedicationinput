@@ -1504,9 +1504,10 @@ function selectedConditionAnchors(
  * @param target Existing dose-nominal selection supplied by the HPSG frame.
  * @param donorIndex Source state carrying the selective instruction.
  */
-function cloneConditionTargetState(state: ParserState): ParserState {
+function cloneConditionTargetState(state: ParserState, schedule?: CanonicalScheduleExpr): ParserState {
   const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
-  Object.assign(selected.primaryClause, cloneStructuredValue(state.primaryClause));
+  Object.assign(selected.primaryClause, cloneStructuredValue(schedule
+    ? { ...state.primaryClause, schedule } : state.primaryClause));
   selected.consumed = new Set(state.consumed);
   selected.siteLookups = cloneStructuredValue(state.siteLookups);
   selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
@@ -1706,8 +1707,7 @@ function partitionConditionTargetStates(
       });
       if (matches.some(Boolean)) {
         const daughters = projections.map((projection, projectionIndex) => {
-          const daughter = cloneConditionTargetState(original);
-          daughter.primaryClause.schedule = projection.schedule;
+          const daughter = cloneConditionTargetState(original, projection.schedule);
           daughter.primaryClause.sourceProjectionVerified = false;
           daughter.eventAlternativeProjection = {
             source: sourceAlternative, alternativeIndex: projection.alternativeIndex
