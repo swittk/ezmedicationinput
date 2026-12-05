@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  parseSig, parseSigAsync, lintSig, importCanonicalCourse, nextDueDosesDetailed,
+  parseSig, parseSigAsync, lintSig, importCanonicalCourse, projectCanonicalCourse, nextDueDosesDetailed,
   calculateTotalUnits, formatSig, toFhirR5Dosages, FhirPeriodUnit,
   AdviceArgumentRole, evaluateMedicationCondition
 } from "../src";
@@ -240,6 +240,31 @@ describe("site-qualified withholding retains the original timing choice", () => 
     for (const locale of ["en", "th"] as const) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(locale === "en" ? /Choose one:/g : /เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(1);
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });
+});
+
+
+describe("a selected meal hold within a shared event list", () => {
+  it.each(["native", "r5", "r6"] as const)("keeps a before-breakfast hold off the dinner remainder in %s", view => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner. Hold the before-breakfast dose if systolic BP is over 100");
+    const input = view === "native" ? parsed.meta.canonical.course!
+      : view === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    const dinner = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACV"))!;
+    const breakfast = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACM"))!;
+    expect(breakfast.predicate).toBeDefined();
+    expect(dinner.predicate).toBeUndefined();
+    expect(dinner.patientInstruction).toBeUndefined();
+    expect(dinner.syntax?.instructionGraph?.actions.some(action => action.predicate.semanticClass === "withhold-administration")).not.toBe(true);
+    const rows = projectCanonicalCourse(course).fhir;
+    const dinnerRow = rows.find(row => row.timing?.repeat?.when?.includes("ACV"))!;
+    const breakfastRow = rows.find(row => row.timing?.repeat?.when?.includes("ACM"))!;
+    for (const locale of ["en", "th"] as const) {
+      expect(formatSig(dinnerRow, "long", { locale, realizationMode: "normalized" })).not.toMatch(/hold|100|งด|เว้นแต่/i);
+      expect(formatSig(breakfastRow, "long", { locale, realizationMode: "normalized" })).toContain("100");
     }
     expect(JSON.stringify(input)).toBe(saved);
   });

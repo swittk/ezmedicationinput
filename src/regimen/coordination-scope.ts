@@ -131,20 +131,22 @@ function inheritEllipticEventAnchor(
 /** Lower the selected event options without transferring their offsets to
  * independently authored clocks or events. The source alternatives stay immutable. */
 export function eventAlternativeScheduleProjections(
-  schedule: CanonicalScheduleExpr
+  schedule: CanonicalScheduleExpr, allowanceSourceId: string, targetIndex?: number
 ): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
   const alternatives = schedule.eventAlternatives;
   if (!alternatives?.length) return undefined;
   const base = { ...schedule, eventAlternatives: undefined };
   const projections: Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> = [];
-  if (base.when?.length || base.timeOfDay?.length) projections.push({ schedule: base });
+  const independent = Boolean(base.when?.length || base.timeOfDay?.length);
+  if (independent) projections.push({ schedule: base });
   for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
-    projections.push({
-      schedule: { ...base, when: undefined, timeOfDay: undefined,
-        offset: undefined, offsetMin: undefined, offsetMax: undefined,
-        ...alternatives[alternativeIndex] },
-      alternativeIndex
-    });
+    const selected = { ...base, when: undefined, timeOfDay: undefined,
+      offset: undefined, offsetMin: undefined, offsetMax: undefined,
+      ...alternatives[alternativeIndex] };
+    // Concurrent positions and a selected option partition one administration;
+    // they do not each acquire its complete finite allowance or ceiling.
+    if (independent) sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
+    projections.push({ schedule: selected, alternativeIndex });
   }
   return projections;
 }
@@ -1543,11 +1545,12 @@ function clearPartitionedConditionTarget(
 /** The anchored daughter owns the single source tail beginning at its
  * selected conditional withholding. Keep the standing dose's primary and
  * preceding preparation, including any typed graph ownership they need. */
-function retainDirectionsBeforeWithholding(clause: CanonicalSigClause): void {
+function retainDirectionsBeforeWithholding(clause: CanonicalSigClause, source = clause): void {
   const graph = clause.instructionGraph;
   const clinical = clause.clinicalAdjuncts;
+  const condition = clinical?.condition ?? source.clinicalAdjuncts?.condition;
   if (!graph?.primaryAdministrationSpan || !graph.relations || !clinical?.localRanges?.length ||
-      clinical.condition?.kind !== 'not' || clinical.conditionTarget?.condition) return;
+      condition?.kind !== 'not' || clinical.conditionTarget?.condition) return;
   let end: number | undefined, withholdingAction: AdviceFrame | undefined;
   for (const relation of graph.relations) {
     const span = relation.span;
@@ -1706,7 +1709,9 @@ function partitionConditionTargetStates(
     if (!targetsAnchors) continue;
     const original = states[index], originalSchedule = original.primaryClause.schedule;
     const sourceAlternative = originalSchedule?.eventAlternatives?.[0];
-    const projections = sourceAlternative && eventAlternativeScheduleProjections(originalSchedule!);
+    const projections = sourceAlternative && eventAlternativeScheduleProjections(originalSchedule!,
+      `partition-count:${segments[index].start}:${segments[index].end}`,
+      selectedAdministrationTargetIndex(original.primaryClause));
     if (sourceAlternative && projections) {
       const matches = projections.map(projection => {
         const anchors = selectedConditionAnchors({ ...original.primaryClause, schedule: projection.schedule }, target);
@@ -1760,10 +1765,10 @@ function partitionConditionTargetStates(
       delete schedule.timingCode;
       delete selectedSchedule.timingCode;
     }
-    if (index === donorIndex) {
-      retainDirectionsBeforeWithholding(state.primaryClause);
-      clearPartitionedConditionTarget(state, owner);
-    }
+    // The selected daughter retains the withholding. A remainder can already
+    // have had its target cleared while the source carrier still owns the guard.
+    retainDirectionsBeforeWithholding(state.primaryClause, states[donorIndex].primaryClause);
+    if (index === donorIndex) clearPartitionedConditionTarget(state, owner);
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
     if (index <= donorIndex) donorIndex++;
