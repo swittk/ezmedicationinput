@@ -31,7 +31,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame, type MedicationCondition } from '../types';
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -431,6 +431,7 @@ class EvidenceContext {
    * The caller may take a state only once, after boundary planning finishes. */
   private readonly parsedStates = new Map<string, ParserState>();
   private inheritedAdministrationRanges?: Set<string>;
+  private inheritedSiteRanges?: Map<string, CanonicalSiteExpr>;
   private readonly actionCache = new Map<string, InstructionActionProgram>();
   private allActions?: InstructionActionProgram;
   constructor(readonly input: string, private readonly rawTokens: LexToken[],
@@ -438,17 +439,18 @@ class EvidenceContext {
     readonly metrics: PlannerMetrics, readonly cacheEnabled: boolean,
     private readonly customSiteHints?: Set<string>) {}
 
-  probe(start: number, end: number, inheritedAdministration?: true): ProbeSummary {
+  probe(start: number, end: number, inheritedAdministration?: true, inheritedSite?: CanonicalSiteExpr): ProbeSummary {
     while (start < end && /\s/u.test(this.input[start])) start++;
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
     const sourceKey = `${start}:${end}`;
-    const key = inheritedAdministration ? sourceKey + ":administration" : sourceKey;
+    const key = inheritedSite ? sourceKey + ":site:" + inheritedSite.coding?.code
+      : inheritedAdministration ? sourceKey + ":administration" : sourceKey;
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
     const probeSource = this.input.slice(start, end);
     const state = parseClauseState(
       probeSource, this.options, this.customSiteHints, this.zeroBasedActionProgram(sourceKey, start, probeSource),
-      this.fullSourceTokens(start, end), inheritedAdministration
+      this.fullSourceTokens(start, end), inheritedAdministration, inheritedSite
     );
     if (this.cacheEnabled) this.parsedStates.set(key, state);
     this.metrics.clauseProbes++; this.metrics.probedTokens += state.tokens.length;
@@ -529,10 +531,27 @@ class EvidenceContext {
     (this.inheritedAdministrationRanges ?? (this.inheritedAdministrationRanges = new Set())).add(probe.start + ":" + probe.end);
   }
 
+  admitInheritedSite(probe: ProbeSummary, site: CanonicalSiteExpr): void {
+    (this.inheritedSiteRanges ?? (this.inheritedSiteRanges = new Map())).set(probe.start + ":" + probe.end, site);
+  }
+
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
     const sourceKey = start + ":" + end;
     const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
-    const key = inheritedAdministration ? sourceKey + ":administration" : sourceKey;
+    let inheritedSite = this.inheritedSiteRanges?.get(sourceKey);
+    if (!inheritedSite && this.inheritedSiteRanges) {
+      // A selected daughter probe may end before terminal punctuation that the
+      // final source segment retains. Only that unchanged boundary can reuse its
+      // anatomical context; never extend it across another authored constituent.
+      let contextEnd = end;
+      while (contextEnd > start && /[\s.,;:!?]/u.test(this.input[contextEnd - 1])) {
+        contextEnd--;
+        inheritedSite = this.inheritedSiteRanges.get(start + ":" + contextEnd);
+        if (inheritedSite) break;
+      }
+    }
+    const key = inheritedSite ? sourceKey + ":site:" + inheritedSite.coding?.code
+      : inheritedAdministration ? sourceKey + ":administration" : sourceKey;
     const state = this.parsedStates.get(key);
     if (state && state.input === text) {
       this.parsedStates.delete(key);
@@ -540,9 +559,9 @@ class EvidenceContext {
     }
     const program = this.zeroBasedActionProgram(sourceKey, start, text);
     const rawTokens = text === this.input ? this.fullSourceTokens(start, end) : undefined;
-    if (inheritedAdministration || rawTokens || (program && text.length === end && this.input.startsWith(text))) {
+    if (inheritedSite || inheritedAdministration || rawTokens || (program && text.length === end && this.input.startsWith(text))) {
       if (program) this.actionCache.delete(sourceKey);
-      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens, inheritedAdministration);
+      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens, inheritedAdministration, inheritedSite);
     }
     return undefined;
   }
@@ -1263,6 +1282,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     metrics.candidates++;
     const proposals: Proposal[] = [];
     let inheritedActivityProbe: ProbeSummary | undefined;
+    let inheritedSiteProbe: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
     const rejected: RejectedConstruction[] | undefined = experiment.trace ? [] : undefined;
     const ordinalWeekStage = site.kind === 'sequence'
       ? ordinalWeekStageByToken.get(site.rightIndex)
@@ -1535,6 +1555,33 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start)); },
           get right() {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            const selectedSite = right.clause.site;
+            const mayInheritSite = !selectedSite?.coding && !selectedSite?.i18n && right.hasDose && !right.method &&
+              site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction';
+            let lateralTarget = mayInheritSite && LATERAL_MODIFIER_WORDS.has(lexeme(tokens[site.rightIndex]));
+            if (mayInheritSite && !lateralTarget && selectedSite?.range) {
+              const range = selectedSite.range;
+              for (let cursor = site.rightIndex; cursor < tokens.length; cursor++) {
+                const token = tokens[cursor];
+                if (token.sourceStart > right.start + range.start) break;
+                if (token.sourceStart === right.start + range.start &&
+                    token.sourceEnd === right.start + range.end) {
+                  lateralTarget = LATERAL_MODIFIER_WORDS.has(lexeme(token));
+                  break;
+                }
+              }
+            }
+            if (lateralTarget) {
+              const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+              const anatomy = left.clause.site;
+              if (left.complete && left.hasDose && anatomy?.coding?.code) {
+                const contextual = evidence.probe(rightStart, end, undefined, anatomy);
+                if (contextual.complete && contextual.hasDose && contextual.clause.site?.coding?.code) {
+                  inheritedSiteProbe = { probe: contextual, site: anatomy };
+                  return rightValue = contextual;
+                }
+              }
+            }
             if ((right.complete && right.hasSchedule) || right.hasDose || right.method ||
                 site.kind !== 'coordination' || semanticConnectorKind(site) !== 'disjunction') return right;
             const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
@@ -1675,6 +1722,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         decision.selected.inheritFollowingDuration === true
       );
       if (hasPredecessor) {
+        if (inheritedSiteProbe && (decision.selected.semanticLicense === 'dose-continuation' ||
+            decision.selected.semanticLicense === 'target-transition')) {
+          evidence.admitInheritedSite(inheritedSiteProbe.probe, inheritedSiteProbe.site);
+        }
         if (inheritedActivityProbe && decision.selected.semanticLicense === 'event-timing-ellipsis') {
           evidence.admitInheritedAdministration(inheritedActivityProbe);
         }

@@ -73,7 +73,12 @@ function runSiteCodingResolutionSync(
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
+    // A typed ellipsis may already select the complete registered nominal while
+    // the lookup retains its shorter authored source. Preserve that proven
+    // wording only for stock fallback; explicit provider resolutions own theirs.
+    resolution = internal.siteText && internal.siteText !== request.text &&
+      normalizeBodySiteKey(internal.siteText) === canonical
+      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
   }
 
   if (resolution) {
@@ -144,7 +149,12 @@ async function runSiteCodingResolutionAsync(
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
+    // A typed ellipsis may already select the complete registered nominal while
+    // the lookup retains its shorter authored source. Preserve that proven
+    // wording only for stock fallback; explicit provider resolutions own theirs.
+    resolution = internal.siteText && internal.siteText !== request.text &&
+      normalizeBodySiteKey(internal.siteText) === canonical
+      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
   }
 
   if (resolution) {

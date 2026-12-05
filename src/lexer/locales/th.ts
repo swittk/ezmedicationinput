@@ -366,6 +366,8 @@ const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
 const THAI_PHRASES: readonly LocalePhrase[] = [
   ...THAI_WEEKDAY_RECURRENCE_PHRASES,
   ...getRelationLocalePhrases("th"),
+  { parts: ["ข้าง", "ซ้าย"], canonical: "left" },
+  { parts: ["ข้าง", "ขวา"], canonical: "right" },
   { parts: ["วัน", "นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
   { parts: ["นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
   { parts: ["วัน", "นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },

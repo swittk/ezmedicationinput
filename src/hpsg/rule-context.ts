@@ -13,7 +13,7 @@ import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -79,6 +79,8 @@ export interface HpsgClauseContext {
   options?: ParseOptions;
   /** A selected regimen daughter may inherit a proved administration governor. */
   inheritedAdministration?: true;
+  /** Selected left anatomy for a licensed coordinated lateral-site daughter. */
+  inheritedSite?: CanonicalSiteExpr;
   dateSpans: MedicationDateListMatch[];
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;

@@ -1,4 +1,4 @@
-import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan } from "./types";
+import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
 import type { InstructionActionProgram } from "./instruction-action-parser";
@@ -540,7 +540,8 @@ function parseTypedClauseSign(
   rawTokens: LexToken[],
   options: ParseOptions | undefined,
   project: boolean,
-  inheritedAdministration?: true
+  inheritedAdministration?: true,
+  inheritedSite?: CanonicalSiteExpr
 ) {
   return parseHpsgClause({
     state,
@@ -553,6 +554,7 @@ function parseTypedClauseSign(
     limit: state.tokens.length,
     clinicalCache: {},
     inheritedAdministration,
+    inheritedSite,
     deps: {
       addDayOfWeekList,
       addWhen,
@@ -581,13 +583,14 @@ export function parseClauseState(
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
   plannedProgram?: InstructionActionProgram,
   rawTokens = lexInput(input, options),
-  inheritedAdministration?: true
+  inheritedAdministration?: true,
+  inheritedSite?: CanonicalSiteExpr
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
   if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
-  const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration);
+  const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
 
   applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
   seedKnownRouteFromSurface(state);

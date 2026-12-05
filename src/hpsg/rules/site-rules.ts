@@ -2,6 +2,7 @@ import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rule
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
+  BODY_SITE_LATERALITIES,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -13,6 +14,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -85,6 +87,18 @@ import {
   startsMaximumCountLead,
   tokenBelongsToContextualPrnReasonLead
 } from "./prn-rules";
+
+function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
+  if (!context.inheritedSite) return undefined;
+  // An exact configured site remains selected even when its provider supplies
+  // wording without an anatomical code.
+  if (context.options?.siteCodeMap &&
+      resolveBodySiteLexeme(joinTokenText([token]), context.options.siteCodeMap)?.definition) return undefined;
+  const lower = normalizeTokenLower(token);
+  const laterality = BODY_SITE_LATERALITIES.find(value =>
+    value.textPrefix === lower && value.textPrefix !== "both");
+  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code);
+}
 
 /** Shared lexical boundaries for site attachment and site coordination. */
 function temporalRelationStarts(context: HpsgClauseContext, index: number): boolean {
@@ -827,14 +841,18 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
         !resolved?.spatialRelation?.targetCoding &&
         displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part)))) return signs;
-    const displayText = abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
+    const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
+      !resolved?.spatialRelation && displayTokens.length === 1
+      ? inheritedLateralSite(context, displayTokens[0]) : undefined;
+    const displayText = inherited?.text ?? abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
     // A registered whole Site nominal can supply wording without inventing an
     // anatomical code. Selected body-site/provider meaning keeps precedence.
     const instructionSite = !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
       !resolved?.siteI18n && !resolved?.spatialRelation
       ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
     const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
-    const canonical = resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
+    const canonical = inherited ? normalizeBodySiteKey(displayText)
+      : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
     const rawRange = rangeFromTokens(displayTokens);
     let range = rawRange;
     if (isProbe && rawRange) {
@@ -848,14 +866,14 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       }
       range = { start, end };
     }
-    const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
+    const routeHint = inherited?.routeHint ?? routeHintForSite(resolved, context.options?.siteCodeMap);
     const featureScore = resolved
       ? BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0
       : 0;
     signs.push(
       lexicalSign({
         type: "site-sign",
-        rule: "hpsg.lex.site.anchor",
+        rule: inherited ? "hpsg.lex.site.lateral-ellipsis" : "hpsg.lex.site.anchor",
         tokens: phraseTokens,
         synsem: {
           head: {
@@ -870,9 +888,9 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               text: displayText,
               i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
                 ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
-                : resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
+                : inherited?.i18n ?? resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
               source: "text",
-              coding: resolved?.coding,
+              coding: inherited?.coding ?? resolved?.coding,
               spatialRelation: resolved?.spatialRelation,
               lookupRequest: {
                 nominalModifiers: resolved?.nominalModifiers,
@@ -956,6 +974,32 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    if (start === 0 && context.inheritedSite &&
+        explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined) {
+      const definition = inheritedLateralSite(context, first);
+      if (definition) {
+        const sourceText = joinTokenText([first]), range = rangeFromTokens([first]);
+        return [lexicalSign({
+          type: "site-sign", rule: "hpsg.lex.site.lateral-ellipsis", tokens: [first],
+          synsem: {
+            head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
+            valence: { site: {
+              text: definition.text, i18n: definition.i18n, coding: definition.coding,
+              source: "text", range,
+              lookupRequest: {
+                originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
+                canonical: normalizeBodySiteKey(definition.text ?? sourceText), isProbe: false,
+                inputText: context.state.input,
+                sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
+                range
+              }
+            } },
+            cont: { clauseKind: "administration" }
+          },
+          siteTokenIndices: [first.index], score: 9
+        })];
+      }
+    }
     const firstIsBoundary = siteBoundary(first, context, true);
     const modifierNominal = isBodySiteNominalModifier(firstLower)
       ? bodySiteModifierNominalAt(context.tokens, start, context.options?.siteCodeMap, {
