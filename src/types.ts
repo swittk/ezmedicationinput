@@ -2235,8 +2235,11 @@ export type CanonicalInstructionCondition =
   | (AdviceArgument & { aspect?: "persists" | "worsens";
       /** The selected predicate's live observation fields, independent of wording. */
       measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
-  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
-  | { operator: "not"; operands: [CanonicalInstructionCondition] };
+  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[];
+      /** Complete source selected by the compound predicate mother. */
+      text?: string; span?: TextRange }
+  | { operator: "not"; operands: [CanonicalInstructionCondition];
+      text?: string; span?: TextRange };
 
 export interface CanonicalInstructionRelation {
   /** Retained wire annotations are source data, never relationship semantics. */

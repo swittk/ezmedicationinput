@@ -3634,7 +3634,7 @@ describe("fresh withholding row wording beyond complete action evidence", () => 
 });
 
 
-function freshCompoundWithholdingInput(qualified: boolean) {
+function freshCompoundWithholdingInput(qualified: boolean, completeSource = false) {
   const body = qualified ? "dizzy when standing or nauseated" : "dizzy or nauseated";
   const relationText = "If " + body;
   const source = "Take 1 tablet daily. " + relationText + ", skip.";
@@ -3652,10 +3652,13 @@ function freshCompoundWithholdingInput(qualified: boolean) {
     }], relations: [{
       kind: AdviceRelation.If, toActionIndex: 0, text: relationText,
       span: { start: source.indexOf("If"), end: source.indexOf(", skip") },
-      condition: { operator: "any", operands: [
-        { role: AdviceArgumentRole.Condition, text: "dizzy" },
-        { role: AdviceArgumentRole.Condition, text: "nauseated" }
-      ] }
+      condition: { operator: "any",
+        ...(completeSource ? { text: body,
+          span: { start: source.indexOf(body), end: source.indexOf(body) + body.length } } : {}),
+        operands: [
+          { role: AdviceArgumentRole.Condition, text: "dizzy" },
+          { role: AdviceArgumentRole.Condition, text: "nauseated" }
+        ] }
     }]
   };
   const input: FhirR6DosageInstruction = { step: [{ component: [{
@@ -3669,10 +3672,14 @@ function freshCompoundWithholdingInput(qualified: boolean) {
 }
 
 describe("fresh compound withholding relation wording coverage", () => {
-  it.each([true, false])("retains the complete independent qualifier only when present: %s", qualified => {
+  it.each([
+    { name: "independent qualified relation", qualified: true, completeSource: false },
+    { name: "original plain relation without selected source evidence", qualified: false, completeSource: false },
+    { name: "plain relation with complete selected source evidence", qualified: false, completeSource: true }
+  ])("retains authored wording unless the selected source covers it: $name", ({ qualified, completeSource }) => {
     // A fresh R6 component supplies its typed guard and graph independently;
     // neither a parse result nor a historical serialized export is edited.
-    const { input, source, predicate } = freshCompoundWithholdingInput(qualified);
+    const { input, source, predicate } = freshCompoundWithholdingInput(qualified, completeSource);
     const saved = JSON.stringify(input), native = importCanonicalCourse(input);
     const projected = projectCanonicalCourse(native);
     for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
@@ -3688,9 +3695,20 @@ describe("fresh compound withholding relation wording coverage", () => {
       expect(graph.relations?.[0].text).toBe(qualified ? "If dizzy when standing or nauseated" : "If dizzy or nauseated");
       expect(graph.relations?.[0].condition).toMatchObject({ operator: "any",
         operands: [{ text: "dizzy" }, { text: "nauseated" }] });
+      const selected = graph.relations![0].condition!;
+      if (completeSource) {
+        expect(selected.text).toBe("dizzy or nauseated");
+        expect(selected.span).toEqual({
+          start: source.indexOf("dizzy"), end: source.indexOf(", skip")
+        });
+      } else {
+        expect(selected.text).toBeUndefined();
+        expect(selected.span).toBeUndefined();
+      }
       for (const locale of ["en", "th"]) {
         const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
-        if (qualified) expect(text).toContain("If dizzy when standing or nauseated");
+        if (!completeSource) expect(text).toContain(qualified
+          ? "If dizzy when standing or nauseated" : "If dizzy or nauseated");
         else {
           expect(text).not.toContain("If dizzy or nauseated");
           expect(text).not.toMatch(/Withhold administration|งดการให้ยา/);

@@ -1252,8 +1252,16 @@ export function closedInstructionPredicate(
     proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
-  return expression ? { predicate: instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition,
-    ...(predicateTiming ? { predicateTiming } : {}) } : {};
+  if (!expression) return {};
+  const predicate = instructionConditionValue(expression, { source, cursor: start, end: predicateEnd })?.condition;
+  if (predicate && "operator" in predicate && sign?.tokens.length) {
+    // HPSG sign spans use token indices; the selected daughters retain the
+    // actual character range of this complete predicate, including its joins.
+    predicate.span = { start: sign.tokens[0].sourceStart,
+      end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+    predicate.text = source.slice(predicate.span.start, predicate.span.end);
+  }
+  return { predicate, ...(predicateTiming ? { predicateTiming } : {}) };
 }
 
 /** An opaque consequent can select a closed predicate without exporting a

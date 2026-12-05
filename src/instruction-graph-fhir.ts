@@ -925,10 +925,16 @@ function retainIncompleteSpanFields(
 }
 
 function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
-  if ("operator" in condition) return {url: "condition", extension: [
-    {url: "operator", valueCode: condition.operator},
-    ...condition.operands.map(buildConditionExtension)
-  ]};
+  if ("operator" in condition) {
+    const fields: FhirExtension[] = [{url: "operator", valueCode: condition.operator}];
+    add(fields, valueString("text", condition.text));
+    if (condition.span) {
+      add(fields, valueInteger("spanStart", condition.span.start));
+      add(fields, valueInteger("spanEnd", condition.span.end));
+    }
+    for (const operand of condition.operands) fields.push(buildConditionExtension(operand));
+    return {url: "condition", extension: fields};
+  }
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
   if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
@@ -958,14 +964,20 @@ function parseConditionExtension(extension: FhirExtension): CanonicalInstruction
   const operator = extension.extension?.find(child => child.url === "operator")?.valueCode;
   if (operator === "all" || operator === "any" || operator === "not") {
     const operands: CanonicalInstructionCondition[] = [];
+    let text: string | undefined, start: number | undefined, end: number | undefined;
     for (const field of extension.extension ?? []) {
+      if (field.url === "text") { text ??= field.valueString; continue; }
+      if (field.url === "spanStart") { start ??= field.valueInteger; continue; }
+      if (field.url === "spanEnd") { end ??= field.valueInteger; continue; }
       if (field.url !== "condition") continue;
       const child = parseConditionExtension(field);
       if (!child) return undefined;
       operands.push(child);
     }
-    if (operator === "not") return operands.length === 1 ? {operator, operands: [operands[0]]} : undefined;
-    return operands.length > 1 ? {operator, operands} : undefined;
+    const source = { ...(text !== undefined ? {text} : {}),
+      ...(start !== undefined && end !== undefined ? {span: {start, end}} : {}) };
+    if (operator === "not") return operands.length === 1 ? {...source, operator, operands: [operands[0]]} : undefined;
+    return operands.length > 1 ? {...source, operator, operands} : undefined;
   }
   const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"

@@ -16176,6 +16176,9 @@ describe("original bilingual counseling integrated condition ownership", () => {
         postpartum: [{ conceptId: "wound-redness-swelling" }, { conceptId: "pus-present" }]
       };
       expect(relation.condition).toMatchObject({ operator: "any", operands: expectedPredicates[name] });
+      expect(relation.condition!.text).toBeTruthy();
+      const selectedSpan = relation.condition!.span!;
+      expect(source.slice(selectedSpan.start, selectedSpan.end)).toBe(relation.condition!.text);
       const operands = relation.condition && "operator" in relation.condition ? relation.condition.operands : [];
       expect(operands).toHaveLength(expectedPredicates[name].length);
       for (const operand of operands) if (!("operator" in operand)) {

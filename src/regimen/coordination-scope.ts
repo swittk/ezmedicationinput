@@ -759,9 +759,10 @@ function cloneAdviceArgument<T extends AdviceArgument>(argument: T, offset: numb
 
 function cloneInstructionCondition(condition: CanonicalInstructionCondition, offset: number): CanonicalInstructionCondition {
   if (!("operator" in condition)) return cloneAdviceArgument(condition, offset);
+  const span = condition.span ? shiftedRange(condition.span, offset) : undefined;
   return condition.operator === "not"
-    ? { ...condition, operands: [cloneInstructionCondition(condition.operands[0], offset)] }
-    : { ...condition, operands: condition.operands.map(operand => cloneInstructionCondition(operand, offset)) };
+    ? { ...condition, span, operands: [cloneInstructionCondition(condition.operands[0], offset)] }
+    : { ...condition, span, operands: condition.operands.map(operand => cloneInstructionCondition(operand, offset)) };
 }
 
 function cloneAdviceFrame(frame: AdviceFrame, offset: number): AdviceFrame {
