@@ -1544,7 +1544,9 @@ function clearPartitionedConditionTarget(
 
 /** Remove only the selected conditional action from a nonowning daughter.
  * Independent preparation and directions before or after it keep their owners. */
-function retainDirectionsOutsideWithholding(clause: CanonicalSigClause, source = clause): void {
+function retainDirectionsOutsideWithholding(
+  clause: CanonicalSigClause, source = clause, preserveFollowingDirections = true
+): void {
   const graph = clause.instructionGraph;
   const clinical = clause.clinicalAdjuncts;
   const condition = clinical?.condition ?? source.clinicalAdjuncts?.condition;
@@ -1565,13 +1567,20 @@ function retainDirectionsOutsideWithholding(clause: CanonicalSigClause, source =
   }
   if (!withholdingAction || start === undefined || end === undefined ||
       start < graph.primaryAdministrationSpan.end) return;
-  const excluded = { start, end };
+  // Exclusive alternatives each need the independent directions. Concurrent
+  // anchor daughters retain the existing single owner of the authored tail.
+  const excluded = { start, end: preserveFollowingDirections ? end : Infinity };
   const outside = (span: Pick<CanonicalSourceSpan, "start" | "end">) =>
     span.end <= excluded.start || span.start >= excluded.end;
-  const removedIndex = graph.actions.indexOf(withholdingAction);
-  if (removedIndex < 0 || graph.actions.some((action, index) => index !== removedIndex && !outside(action.span))) return;
+  const removed = new Set<number>();
+  for (const [index, action] of graph.actions.entries()) {
+    if (outside(action.span)) continue;
+    if (action.span.start < start || preserveFollowingDirections && action !== withholdingAction) return;
+    removed.add(index);
+  }
   const primary = graph.primaryOwnership;
-  if (primary?.administrationActionIndex === removedIndex || primary?.dose?.actionIndex === removedIndex) return;
+  if (primary?.administrationActionIndex !== undefined && removed.has(primary.administrationActionIndex) ||
+      primary?.dose && removed.has(primary.dose.actionIndex)) return;
 
   clause.patientInstruction = directionsOutsideSourceRange(graph, clause.patientInstruction, excluded);
   const instructions = clause.additionalInstructions?.filter(row => row.unresolvedMaximum ||
@@ -1581,20 +1590,26 @@ function retainDirectionsOutsideWithholding(clause: CanonicalSigClause, source =
         (() => { const range = instructionSourceRange(graph, row.text); return range && outside(range); })()));
   clause.additionalInstructions = instructions?.length ? instructions : undefined;
 
-  const remap = (index: number) => index > removedIndex ? index - 1 : index;
-  const actions = graph.actions.filter((_, index) => index !== removedIndex);
-  const relations = graph.relations.filter(relation => relation.toActionIndex !== removedIndex &&
-    relation.fromActionIndex !== removedIndex && (!relation.span || outside(relation.span)))
-    .map(relation => ({ ...relation, toActionIndex: remap(relation.toActionIndex),
-      ...(relation.fromActionIndex === undefined ? undefined : { fromActionIndex: remap(relation.fromActionIndex) }) }));
+  const remapped = new Map<number, number>(), actions: AdviceFrame[] = [];
+  for (const [index, action] of graph.actions.entries()) if (!removed.has(index)) {
+    remapped.set(index, actions.length);
+    actions.push(action);
+  }
+  // An independently retained action can share the same condition source.
+  // Its relation still owns that guard even when the withholding is removed.
+  const relations = graph.relations.filter(relation => remapped.has(relation.toActionIndex) &&
+    (relation.fromActionIndex === undefined || remapped.has(relation.fromActionIndex)) &&
+    (preserveFollowingDirections || !relation.span || outside(relation.span)))
+    .map(relation => ({ ...relation, toActionIndex: remapped.get(relation.toActionIndex)!,
+      ...(relation.fromActionIndex === undefined ? undefined : { fromActionIndex: remapped.get(relation.fromActionIndex)! }) }));
   const opaqueSpans = graph.opaqueSpans?.filter(outside);
   if (!actions.length && !opaqueSpans?.length) {
     delete clause.instructionGraph;
     return;
   }
   if (primary?.administrationActionIndex !== undefined)
-    primary.administrationActionIndex = remap(primary.administrationActionIndex);
-  if (primary?.dose) primary.dose.actionIndex = remap(primary.dose.actionIndex);
+    primary.administrationActionIndex = remapped.get(primary.administrationActionIndex);
+  if (primary?.dose) primary.dose.actionIndex = remapped.get(primary.dose.actionIndex)!;
   graph.actions = actions;
   graph.relations = relations.length ? relations : undefined;
   graph.opaqueSpans = opaqueSpans?.length ? opaqueSpans : undefined;
@@ -1778,7 +1793,7 @@ function partitionConditionTargetStates(
     }
     // The selected daughter retains the withholding. A remainder can already
     // have had its target cleared while the source carrier still owns the guard.
-    retainDirectionsOutsideWithholding(state.primaryClause, states[donorIndex].primaryClause);
+    retainDirectionsOutsideWithholding(state.primaryClause, states[donorIndex].primaryClause, false);
     if (index === donorIndex) clearPartitionedConditionTarget(state, owner);
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);

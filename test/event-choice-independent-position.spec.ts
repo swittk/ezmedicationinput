@@ -174,3 +174,26 @@ it.each([{ words: "daily", frequency: 1 }, { words: "twice daily", frequency: 2 
       expect(JSON.stringify(input)).toBe(saved);
     }
   });
+
+it.each(["native", "r5", "r6"] as const)(
+  "retains a shared conditional follow-up on the alternative without the hold in %s", view => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast. If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.");
+    const native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    const input = view === "native" ? native : view === "r5" ? fresh(projected.fhir) : fresh(projected.fhirNext);
+    const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members.map(member => Boolean(member.predicate))).toEqual([true, false]);
+    for (const member of members) {
+      const graph = member.syntax?.instructionGraph!;
+      const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+      expect(call).toBeGreaterThanOrEqual(0);
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: call, text: expect.stringMatching(/systolic BP is over 100/u)
+      }));
+      const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
+      const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("call the clinic");
+      expect(en.toLowerCase()).toContain("swallow whole");
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });
