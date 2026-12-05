@@ -1398,14 +1398,20 @@ function daypartEventAdjunctSynsem(
         for (const frame of instruction.frames ?? [])
           if (frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
             mealStateSpans.push(frame.span);
-    const bridge = [...daypartSign.tokens, ...eventSign.tokens].filter(token =>
-      token.sourceStart >= start && token.sourceEnd <= end);
-    if (!mealStateSpans.length || !bridge.length || bridge.some(token => {
-      const lower = token.canonical ?? token.lower;
-      return coordinationConnectorKind(lower) !== "unknown" ||
-        !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
-        !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end);
-    })) return undefined;
+    if (!mealStateSpans.length) return undefined;
+    let sawBridge = false;
+    for (const sign of [daypartSign, eventSign]) {
+      for (const token of sign.tokens) {
+        if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
+        sawBridge = true;
+        const lower = token.canonical ?? token.lower;
+        if (coordinationConnectorKind(lower) !== "unknown" ||
+            !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
+            !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))
+          return undefined;
+      }
+    }
+    if (!sawBridge) return undefined;
   }
   return { ...daypartSign.synsem, head: { ...daypartSign.synsem.head,
     schedule: { ...daypart, when: undefined } } };
