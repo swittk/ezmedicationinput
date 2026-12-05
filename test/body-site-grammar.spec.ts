@@ -861,8 +861,10 @@ describe("reviewd548 precise site identity and modifiers", () => {
       ]) {
         const course = bodySitePublic.importCanonicalCourse(input);
         const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
-        expect(row.site?.text).toBe(selectedSite);
+        expect(row.site?.text).toBe(selectedSite + " only");
         expect(row.site?.coding?.[0]).toMatchObject({ system: snomed, code: selectedCode });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Apply 1 g once daily to the " + selectedSite + " only.");
         expect(course.instruction).toBe(source);
         expect(course.stages[0].administrations[0].siteSpatialRelation?.sourceText).toBe(sourceSite);
       }
@@ -954,6 +956,35 @@ describe("review5564 selected anatomy and localized focus", () => {
           .toBe("Apply 1 g twice daily to the left hand only.");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
           .toContain("มือซ้ายเท่านั้น");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it("retains authored focus beside selected Thai anatomy without the modifier capability", () => {
+    const source = "Instill 1 drop in the left eye only at bedtime";
+    const options = { siteCodeSelections: { text: "left eye only", resolution: {
+      text: "ตาซ้าย", coding: { system: snomed, code: "1290031003" }
+    } } };
+    const savedOptions = JSON.stringify(options), stock = getInstructionActionLocaleAdapter("th");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const parsed = bodySitePublic.parseSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(course.instruction).toBe(source);
+        expect(row.site?.text).toContain("only");
+        expect(row.site?.coding?.[0]).toMatchObject({ system: snomed, code: "1290031003" });
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(row.timing?.repeat?.when).toEqual(["HS"]);
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toMatch(/only|เท่านั้น/u);
+        }
         expect(JSON.stringify(input)).toBe(before);
       }
       expect(JSON.stringify(parsed)).toBe(saved);

@@ -2445,6 +2445,36 @@ describe("selected optional action meaning", () => {
     expect(clause.instructionGraph).toBe(graph);
   });
 
+  it.each([
+    { name: "registered wording", text: "the usual time", en: "at the usual time", th: "ตามเวลาปกติ" },
+    { name: "authored qualifier", text: "at the usual time on non-dialysis days",
+      en: "at the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" }
+  ])("retains the complete coded Time instruction: $name", fixture => {
+    const coding = medicationInstructionConceptCodings(getInternalInstructionConcept("usual-regimen-time")!)[0];
+    const row: FhirDosage = {
+      route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      additionalInstruction: [{ text: fixture.text, coding: [coding] }]
+    };
+    const original = JSON.stringify(row), native = importCanonicalCourse(row);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(current.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const exported = projectCanonicalCourse(current).fhir[0];
+      expect(exported.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tablet" });
+      expect(exported.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(exported.additionalInstruction).toContainEqual(expect.objectContaining({ text: fixture.text,
+        coding: expect.arrayContaining([expect.objectContaining({ system: coding.system, code: coding.code })]) }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.th);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
   it("retains advice annotations and the code-only template beside an uncoded selected frame", () => {
     const source = "Apply ointment; may cover with occlusive dressing";
     const native = parsePublicSig(source).meta.canonical.course!;

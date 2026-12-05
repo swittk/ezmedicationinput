@@ -147,8 +147,13 @@ export function localizedTemporalInstruction(
   if (!coding?.code || !coding.system) return undefined;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
+  const selectedWording = localizedValue(instruction.i18n, locale);
+  // A concept identifies the time head, not every authored qualification.
+  // Keep complete supplied wording when exact registered wording does not cover it.
+  if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) return selectedWording;
+  if (instruction.text && resolveMedicationInstructionConcept(instruction.text) !== concept) return instruction.text;
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
-  const time = localizedValue(instruction.i18n, locale) ?? localizedValue(argument.i18n, locale);
+  const time = selectedWording ?? localizedValue(argument.i18n, locale);
   return time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
 }
 

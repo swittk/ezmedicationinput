@@ -276,13 +276,13 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
-    const focusedText = selectedText && composeBodySiteNominalModifiers(
-      selectedText, modifiers.filter(modifier => !selectedWords?.has(modifier))
-    );
-    // A missing wording capability must not undo the selected anatomy.
+    const remainingModifiers = modifiers.filter(modifier => !selectedWords?.has(modifier));
+    const focusedText = selectedText && composeBodySiteNominalModifiers(selectedText, remainingModifiers);
+    // Without the optional wording capability, retain both the selected anatomy
+    // and its already recognized modifiers as authored words.
     internal.siteText = focusedText
       ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
-      : selectedText ?? internal.siteLookupRequest.text;
+      : selectedText ? [selectedText, ...remainingModifiers].join(" ") : internal.siteLookupRequest.text;
   } else if (selectedText) {
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
