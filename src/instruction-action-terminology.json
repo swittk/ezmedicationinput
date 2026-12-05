@@ -703,7 +703,9 @@
         {
           "lead": "เอา",
           "particle": "ออก"
-        }
+        },
+        { "lead": "ลอก", "particle": "ออก" },
+        { "lead": "แกะ", "particle": "ออก" }
       ]
     },
     {
@@ -766,8 +768,8 @@
       "semanticClass": "course",
       "display": "Resume insertion",
       "i18n": { "th": "เหน็บยาต่อ" },
-      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ"],
-      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ"] },
+      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ", "เหน็บต่อ"],
+      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ", "เหน็บ ต่อ"] },
       "semanticComponents": [
         { "role": "operation", "coding": { "system": "http://hl7.org/fhir/uv/cpg/CodeSystem/cpg-activity-type-cs", "code": "resume-activity", "display": "Resume an activity currently on hold" } },
         { "role": "operation", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert - dosing instruction imperative" } }
@@ -2233,7 +2235,7 @@
       "semanticClass": "administration_pattern",
       "display": "Double",
       "i18n": { "th": "เพิ่มเป็นสองเท่า" },
-      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า"],
+      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า", "กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า"],
       "procedural": true,
       "realizer": "default"
     },
@@ -2401,7 +2403,8 @@
         "ทำซ้ำ",
         "กินซ้ำ",
         "รับประทานซ้ำ",
-        "ใช้ซ้ำ"
+        "ใช้ซ้ำ",
+        "อมซ้ำ"
       ],
       "procedural": true,
       "realizer": "relation-duration"
@@ -2665,7 +2668,8 @@
         "th": "เปิด"
       },
       "aliases": [
-        "open"
+        "open",
+        "แกะ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",

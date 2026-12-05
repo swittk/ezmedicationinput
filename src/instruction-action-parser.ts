@@ -127,6 +127,7 @@ import {
   resolveMedicationInstructionAction,
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
+  hasMedicationInstructionSeparableActionLead,
   medicationInstructionActionSpanLimit
 } from "./instruction-action-terminology";
 import {
@@ -281,6 +282,20 @@ export function isInstructionConditionActivity(
   return false;
 }
 
+function separableActionMatchAt(
+  parts: Lexeme[], index: number, options?: ParseOptions
+): ActionMatch | undefined {
+  const lead = parts[index]?.original ?? "";
+  if (!hasMedicationInstructionSeparableActionLead(lead, options)) return undefined;
+  for (let particleIndex = index + 1; particleIndex < Math.min(parts.length, index + 9); particleIndex += 1) {
+    const particle = parts[particleIndex];
+    if (!particle || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
+    const definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
+    if (definition) return { definition, length: 1, separableParticleIndex: particleIndex };
+  }
+  return undefined;
+}
+
 export function actionMatchAt(
   parts: Lexeme[],
   index: number,
@@ -398,18 +413,16 @@ export function actionMatchAt(
             continue;
           }
         }
-        return { definition, length: headLength };
+        // A selected particle completes a separable action before its bare head
+        // can select a different action (open the patch versus take it off).
+        const separable = headLength === 1 && (!options?.instructionActionMap ||
+          getMedicationInstructionAction(definition.code) === definition)
+          ? separableActionMatchAt(parts, index, options) : undefined;
+        return separable ?? { definition, length: headLength };
       }
     }
   }
-  const lead = key(current);
-  for (let particleIndex = index + 1; particleIndex < Math.min(parts.length, index + 9); particleIndex += 1) {
-    const particle = parts[particleIndex];
-    if (!particle || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
-    const definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
-    if (definition) return { definition, length: 1, separableParticleIndex: particleIndex };
-  }
-  return undefined;
+  return separableActionMatchAt(parts, index, options);
 }
 function sourceFor(parts: Lexeme[], start: number, endExclusive: number, input: string): string {
   const first = parts.slice(start, start + 1)[0];

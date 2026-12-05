@@ -1196,3 +1196,122 @@ describe("Thai complete paired duration bridge", () => {
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
 });
+
+
+describe("Thai selected action directive ownership", () => {
+  // Exact saved owner witnesses and their original companions; no generated variants.
+  it.each([
+    { id: "A03-A-control", source: "เหน็บช่องคลอดครั้งละ 1 เม็ด วันละครั้งก่อนนอน หากมีประจำเดือนให้หยุดยา เริ่มเหน็บต่อหลังประจำเดือนหมด" },
+    { id: "A03-B-short", source: "เหน็บยา 1 เม็ด ทางช่องคลอดก่อนนอนทุกวัน ถ้ามีประจำเดือนให้เว้นยา แล้วเหน็บต่อเมื่อประจำเดือนหมด" },
+    { id: "A03-C-control", source: "ใช้ครั้งละ 1-2 มล. วันละ 2 ครั้ง เช้าและเย็น ห้ามสวนล้างช่องคลอด เขย่าขวดก่อนใช้ เทผลิตภัณฑ์ลงฝ่ามือ ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด" },
+    { id: "missed-formal", source: "รับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง ก่อนอาหาร 30 นาที หากลืมรับประทานยา ห้ามรับประทานเพิ่มเป็นสองเท่า" },
+    { id: "missed-en-control", source: "Take 1 tablet three times daily 30 minutes before meals. Do not double the dose if you forget to take a dose." },
+    { id: "missed-short", source: "กินยา 1 เม็ด วันละ 3 ครั้ง หากลืมกินยาห้ามกินเพิ่มเป็นสองเท่า" },
+    { id: "missed-known-control", source: "กินยา 1 เม็ด วันละ 3 ครั้ง หากลืมใช้ยา ห้ามเพิ่มขนาดยาเป็นสองเท่า" },
+    { id: "patch-en-control", source: "Apply 1 patch to the chest every morning. Remove the patch at bedtime. Rotate the application site." },
+    { id: "patch-peel", source: "แปะแผ่นยาที่หน้าอก 1 แผ่น ทุกเช้า ลอกแผ่นยาออกก่อนนอน สลับตำแหน่งที่แปะ" },
+    { id: "patch-remove-control", source: "แปะยา 1 แผ่น บริเวณหน้าอก ทุกเช้า เอาแผ่นยาออกก่อนนอน" },
+    { id: "patch-open-off", source: "แปะยา 1 แผ่น ทุกเช้า แกะแผ่นแปะออกก่อนนอน" },
+    { id: "crush-coordinated", source: "กลืนยาทั้งแคปซูลครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะ บด หรือเคี้ยวยา" },
+    { id: "crush-separate", source: "กลืนครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะแคปซูล ห้ามบด ห้ามเคี้ยว" },
+    { id: "crush-known-control", source: "กลืนยา 1 แคปซูล ทุกเช้า ห้ามบดหรือเคี้ยว" },
+    { id: "sublingual-en-control", source: "Place 1 tablet under the tongue as needed for chest pain. Repeat every 5 minutes if needed, up to 3 doses." },
+    { id: "sublingual-repeat", source: "อมใต้ลิ้นครั้งละ 1 เม็ด เมื่อเจ็บหน้าอก ถ้ายังเจ็บให้อมซ้ำทุก 5 นาที ไม่เกิน 3 ครั้ง" },
+    { id: "sublingual-short", source: "อมยาใต้ลิ้น 1 เม็ด เมื่อเจ็บหน้าอก" },
+  ])("preserves the complete action and its clinical owner for $id", ({ id, source }) => {
+    const parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of inputs) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], clause = member.syntax;
+      const graph = clause?.instructionGraph, actions = graph?.actions ?? [];
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (id.startsWith("A03-")) {
+        if (id === "A03-C-control") {
+          expect(member.amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", anchors: ["MORN", "EVE"] });
+          expect(actions.map(action => action.predicate.lemma)).toEqual(["douche", "shake", "pour", "mix", "rub", "clean", "rinse"]);
+          expect(actions[0].polarity).toBe("negate");
+          expect(en).toContain("Do not douche the vagina");
+          expect(th).toContain("ห้ามสวนล้างช่องคลอด");
+        } else {
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Per vagina"] }));
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: ["HS"] });
+          expect(actions.map(action => action.predicate.lemma)).toEqual(["stop", "resume-insertion"]);
+          expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+          if (id === "A03-B-short") expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "when", toActionIndex: 1 }));
+          else expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", conceptId: "menstruation-end", relation: "after" }));
+          expect(en).toBe(`Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop; then resume insertion ${id === "A03-B-short" ? "when" : "after"} menstruation ends.`);
+          expect(th.match(/เหน็บยาต่อ/g)).toHaveLength(1);
+        }
+      } else if (id.startsWith("missed-")) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
+        expect(clause?.clinicalAdjuncts?.condition).toBeUndefined();
+        expect(actions).toHaveLength(1);
+        expect(actions[0]).toMatchObject({ predicate: { lemma: "double" }, polarity: "negate" });
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+        if (id !== "missed-en-control") {
+          expect(graph?.relations?.find(relation => relation.kind === "if")?.condition)
+            .toMatchObject({ conceptId: "missed-medication-dose" });
+          expect(en).toContain("If you miss a dose, do not double.");
+        } else expect(en).toContain("Do not double the dose if you forget to take a dose.");
+        if (id === "missed-formal" || id === "missed-en-control")
+          expect(member.schedule?.recurrence).toMatchObject({ anchors: ["AC"], offset: 30 });
+        expect(en).not.toMatch(/unless|then double/i);
+        expect(th).toMatch(/ห้าม.*สองเท่า/);
+      } else if (id.startsWith("patch-")) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "patch" });
+        expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["MORN"] });
+        const removal = actions.find(action => action.predicate.lemma === "remove");
+        expect(removal).toBeDefined();
+        expect(removal?.polarity).not.toBe("negate");
+        expect(removal?.args).toContainEqual(expect.objectContaining({ role: "time", text: id === "patch-en-control" ? "bedtime" : "นอน" }));
+        expect(actions.some(action => action.predicate.lemma === "open")).toBe(false);
+        expect(en).toMatch(/remove .+ (?:before sleep|at bedtime)/i);
+        expect(th).toMatch(/เอา.+ออกก่อนนอน/);
+      } else if (id.startsWith("crush-")) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+        expect(member.method?.coding).toContainEqual(expect.objectContaining({ code: "738995006" }));
+        expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["MORN"] });
+        for (const lemma of id === "crush-known-control" ? ["crush", "chew"] : ["open", "crush", "chew"]) {
+          const governed = actions.filter(action => action.predicate.lemma === lemma);
+          expect(governed).toHaveLength(1);
+          expect(governed[0].polarity).toBe("negate");
+          expect(en).toContain(`Do not ${lemma}`);
+        }
+        expect(th).toContain("ห้ามบด");
+        expect(th).toContain("ห้ามเคี้ยว");
+      } else {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        if (id !== "sublingual-en-control")
+          expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Sublingual route"] }));
+        if (id === "sublingual-short") {
+          expect(member.asNeeded).toBe(true);
+          expect(en).toBe("Suck 1 tablet sublingually as needed for chest pain.");
+          expect(th).toBe("อมครั้งละ 1 เม็ด ใต้ลิ้น ใช้เมื่อเจ็บหน้าอก.");
+        } else {
+          expect(member.schedule?.recurrence).toMatchObject({ countMax: 3, period: 5, periodUnit: "min" });
+          if (id === "sublingual-repeat") {
+            expect(clause?.prn?.reason?.coding?.code).toBe("29857009");
+            expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", condition: expect.objectContaining({ aspect: "persists" }) }));
+            expect(en).toContain("as needed for chest pain");
+            expect(en).toMatch(/if pain persists/i);
+          }
+        }
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

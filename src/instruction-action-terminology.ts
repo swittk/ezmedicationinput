@@ -489,6 +489,21 @@ export function resolveMedicationInstructionSequenceAction(
   return undefined;
 }
 
+export function hasMedicationInstructionSeparableActionLead(
+  surface: string,
+  options?: ParseOptions
+): boolean {
+  const lead = normalizeActionSurface(surface);
+  if (DEFAULT_SEPARABLE_BY_LEAD.has(lead)) return true;
+  const map = options?.instructionActionMap;
+  if (map) {
+    for (const key of Object.keys(map)) {
+      if ((map[key].separableAliases ?? []).some(alias => normalizeActionSurface(alias.lead) === lead)) return true;
+    }
+  }
+  return false;
+}
+
 export function resolveMedicationInstructionSeparableAction(
   lead: string,
   particle: string,

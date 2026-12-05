@@ -263,6 +263,8 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
+  // An independently selected conditional advice keeps its own antecedent.
+  if (hasReason && conditionalAdviceOwnerAt(context, cursor)) return true;
   if (hasReason && (ACTION_SEQUENCE_MARKERS.has(lower) ||
       PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction")) {
     const next = context.tokens[cursor + 1];
