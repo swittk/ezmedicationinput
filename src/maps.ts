@@ -2240,8 +2240,11 @@ export function getDoseQuantityUnit(
 
 /** Resolve a known dosage unit without changing its display or numerical value.
  * @param unit Canonical unit or supported synonym, including dimensional rates.
+ * @param acceptUcumLabel Optional coverage check for the canonical whole label or
+ * each registered rate factor; physical coding alone may omit an authored qualifier.
  */
-export function getStandardDoseUnitCoding(unit: string | undefined):
+export function getStandardDoseUnitCoding(unit: string | undefined,
+  acceptUcumLabel?: (unit: string, code: string) => boolean):
   { system: string; code: string } | undefined {
   if (!unit) return undefined;
   const canonical = DEFAULT_UNIT_SYNONYMS[unit.toLowerCase()] ?? unit;
@@ -2261,14 +2264,15 @@ export function getStandardDoseUnitCoding(unit: string | undefined):
     system: "http://snomed.info/sct", code: snomedDoseUnit
   };
   const measurable = UCUM_DOSE_UNIT_CODES[canonical];
-  if (measurable) return { system: "http://unitsofmeasure.org", code: measurable };
+  if (measurable) return !acceptUcumLabel || acceptUcumLabel(canonical, measurable)
+    ? { system: "http://unitsofmeasure.org", code: measurable } : undefined;
   if (!unit.includes("/")) return undefined;
   const terms = unit.split("/");
   const codes: string[] = [];
   for (const term of terms) {
     const normalized = DEFAULT_UNIT_SYNONYMS[term.toLowerCase()] ?? term;
     const code = UCUM_DOSE_UNIT_CODES[normalized];
-    if (!code) return undefined;
+    if (!code || acceptUcumLabel && !acceptUcumLabel(normalized, code)) return undefined;
     codes.push(code);
   }
   return { system: "http://unitsofmeasure.org", code: codes.join("/") };

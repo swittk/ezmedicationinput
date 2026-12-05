@@ -184,6 +184,9 @@ export interface SigDoseScope {
 
 export interface SigLocalization {
   readonly locale: string;
+  /** Complete unit labels used by this locale's dose wording, keyed by the
+   * lower-case unit or registered alias. Lookup does not render a dosage. */
+  readonly doseUnitLabels?: Readonly<Record<string, { readonly short: string; readonly long: string }>>;
   /** Optional language-pack facet for whole-course text. Clinical facts stay
    * in canonical code; adding a language never edits the course algorithm. */
   readonly course?: CourseLanguage;
@@ -251,7 +254,7 @@ export function getRegisteredSigLocalizations(): SigLocalization[] {
 function registeredLocalization(key: string | undefined): SigLocalization | undefined {
   if (!key) return undefined;
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
-  if (exact?.formatShort && exact.formatLong && exact.course && exact.formatDose) return exact;
+  if (exact?.formatShort && exact.formatLong && exact.course && exact.formatDose && exact.doseUnitLabels) return exact;
   const separator = key.indexOf("-");
   if (separator < 0) return exact;
   const base = REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
@@ -262,6 +265,7 @@ function registeredLocalization(key: string | undefined): SigLocalization | unde
     locale: exact.locale,
     [NATIVE_CLAUSE_RENDERING]: REGISTERED_LOCALIZATIONS.get(key)?.native ??
       (base as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.native,
+    doseUnitLabels: exact.doseUnitLabels ?? base.doseUnitLabels,
     formatDose: exact.formatDose ?? base.formatDose,
     formatShort: exact.formatShort ?? base.formatShort,
     formatLong: exact.formatLong ?? base.formatLong,
@@ -323,6 +327,7 @@ export function resolveSigLocalization(
   const inheritedCourse = inherited?.course ?? (inherited ? registeredNativeClauseRendering(inherited)?.course : undefined);
   const result: NativeLocalization = {
     locale: resolvedLocale,
+    doseUnitLabels: config?.doseUnitLabels ?? inherited?.doseUnitLabels ?? base?.doseUnitLabels,
     [NATIVE_CLAUSE_RENDERING]: (config as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ??
       registeredNativeClauseRendering(inherited) ?? registeredNativeClauseRendering(base) ?? ENGLISH_NATIVE_RENDERING,
     ...(config?.course ?? inheritedCourse ?? base?.course
@@ -395,9 +400,62 @@ export function resolveSigTranslation(
   return resolveSigLocalization(locale, config);
 }
 
+const THAI_DOSE_UNIT_LABELS: NonNullable<SigLocalization["doseUnitLabels"]> = {
+  tab: { short: "เม็ด", long: "เม็ด" },
+  tablet: { short: "เม็ด", long: "เม็ด" },
+  cap: { short: "แคปซูล", long: "แคปซูล" },
+  capsule: { short: "แคปซูล", long: "แคปซูล" },
+  "cm ribbon": { short: "ซม.", long: "ซม." },
+  "cm strip": { short: "ซม.", long: "ซม." },
+  "cm line": { short: "ซม.", long: "ซม." },
+  "inch ribbon": { short: "นิ้ว", long: "นิ้ว" },
+  "inch strip": { short: "นิ้ว", long: "นิ้ว" },
+  "inch line": { short: "นิ้ว", long: "นิ้ว" },
+  ml: { short: "มล.", long: "มิลลิลิตร" },
+  milliliter: { short: "มล.", long: "มิลลิลิตร" },
+  milliliters: { short: "มล.", long: "มิลลิลิตร" },
+  mg: { short: "มก.", long: "มิลลิกรัม" },
+  mcg: { short: "ไมโครกรัม", long: "ไมโครกรัม" },
+  ug: { short: "ไมโครกรัม", long: "ไมโครกรัม" },
+  u: { short: "ยูนิต", long: "ยูนิต" },
+  puff: { short: "พัฟ", long: "พัฟ" },
+  puffs: { short: "พัฟ", long: "พัฟ" },
+  spray: { short: "พ่น", long: "พ่น" },
+  sprays: { short: "พ่น", long: "พ่น" },
+  drop: { short: "หยด", long: "หยด" },
+  drops: { short: "หยด", long: "หยด" },
+  pump: { short: "ปั๊ม", long: "ปั๊ม" },
+  pumps: { short: "ปั๊ม", long: "ปั๊ม" },
+  actuation: { short: "ครั้ง", long: "ครั้ง" },
+  ftu: { short: "FTU", long: "FTU" },
+  patch: { short: "แผ่น", long: "แผ่นแปะ" },
+  patches: { short: "แผ่น", long: "แผ่นแปะ" },
+  ring: { short: "วง", long: "วง" },
+  implant: { short: "ชิ้น", long: "ชิ้น" },
+  dose: { short: "ครั้ง", long: "ครั้ง" },
+  applicatorful: { short: "แอปพลิเคเตอร์", long: "แอปพลิเคเตอร์" },
+  capful: { short: "ฝา", long: "ฝา" },
+  scoop: { short: "ช้อนตวง", long: "ช้อนตวง" },
+  "pea-sized amount": { short: "ขนาดเท่าเม็ดถั่ว", long: "ขนาดเท่าเม็ดถั่ว" },
+  palm: { short: "ฝ่ามือ", long: "ฝ่ามือ" },
+  handprint: { short: "หนึ่งฝ่ามือ", long: "หนึ่งฝ่ามือ" },
+  "shot glass": { short: "แก้วช็อต", long: "แก้วช็อต" },
+  "finger length": { short: "ความยาวนิ้ว", long: "ความยาวนิ้ว" },
+  click: { short: "คลิก", long: "คลิก" },
+  vial: { short: "ขวด", long: "ขวด" },
+  ampule: { short: "แอมพูล", long: "แอมพูล" },
+  packet: { short: "ซอง", long: "ซอง" },
+  sachet: { short: "ซอง", long: "ซอง" },
+  "stick-pack": { short: "ซองแท่ง", long: "ซองแท่ง" },
+  pessary: { short: "เม็ด", long: "เม็ด" },
+  suppository: { short: "ยาเหน็บ", long: "ยาเหน็บ" },
+  suppositories: { short: "ยาเหน็บ", long: "ยาเหน็บ" }
+};
+
 function createThaiLocalization(): SigLocalization {
   return {
     locale: "th",
+    doseUnitLabels: THAI_DOSE_UNIT_LABELS,
     course: THAI_COURSE,
     formatDose: (dose, style, scope) => {
       const amount = typeof dose === "string" ? dose : scope ? formatDoseThaiPerTarget(dose)
@@ -1206,58 +1264,8 @@ function perTargetSiteThai(clause: CanonicalSigClause): string | undefined {
 
 function formatUnitThai(unit: string, _value: number, style: "short" | "long"): string {
   const lower = unit.toLowerCase();
-  const mapping: Record<string, { short: string; long: string }> = {
-    tab: { short: "เม็ด", long: "เม็ด" },
-    tablet: { short: "เม็ด", long: "เม็ด" },
-    cap: { short: "แคปซูล", long: "แคปซูล" },
-    capsule: { short: "แคปซูล", long: "แคปซูล" },
-    "cm ribbon": { short: "ซม.", long: "ซม." },
-    "cm strip": { short: "ซม.", long: "ซม." },
-    "cm line": { short: "ซม.", long: "ซม." },
-    "inch ribbon": { short: "นิ้ว", long: "นิ้ว" },
-    "inch strip": { short: "นิ้ว", long: "นิ้ว" },
-    "inch line": { short: "นิ้ว", long: "นิ้ว" },
-    ml: { short: "มล.", long: "มิลลิลิตร" },
-    milliliter: { short: "มล.", long: "มิลลิลิตร" },
-    milliliters: { short: "มล.", long: "มิลลิลิตร" },
-    mg: { short: "มก.", long: "มิลลิกรัม" },
-    mcg: { short: "ไมโครกรัม", long: "ไมโครกรัม" },
-    ug: { short: "ไมโครกรัม", long: "ไมโครกรัม" },
-    u: { short: "ยูนิต", long: "ยูนิต" },
-    puff: { short: "พัฟ", long: "พัฟ" },
-    puffs: { short: "พัฟ", long: "พัฟ" },
-    spray: { short: "พ่น", long: "พ่น" },
-    sprays: { short: "พ่น", long: "พ่น" },
-    drop: { short: "หยด", long: "หยด" },
-    drops: { short: "หยด", long: "หยด" },
-    pump: { short: "ปั๊ม", long: "ปั๊ม" },
-    pumps: { short: "ปั๊ม", long: "ปั๊ม" },
-    actuation: { short: "ครั้ง", long: "ครั้ง" },
-    ftu: { short: "FTU", long: "FTU" },
-    patch: { short: "แผ่น", long: "แผ่นแปะ" },
-    patches: { short: "แผ่น", long: "แผ่นแปะ" },
-    ring: { short: "วง", long: "วง" },
-    implant: { short: "ชิ้น", long: "ชิ้น" },
-    dose: { short: "ครั้ง", long: "ครั้ง" },
-    applicatorful: { short: "แอปพลิเคเตอร์", long: "แอปพลิเคเตอร์" },
-    capful: { short: "ฝา", long: "ฝา" },
-    scoop: { short: "ช้อนตวง", long: "ช้อนตวง" },
-    "pea-sized amount": { short: "ขนาดเท่าเม็ดถั่ว", long: "ขนาดเท่าเม็ดถั่ว" },
-    palm: { short: "ฝ่ามือ", long: "ฝ่ามือ" },
-    handprint: { short: "หนึ่งฝ่ามือ", long: "หนึ่งฝ่ามือ" },
-    "shot glass": { short: "แก้วช็อต", long: "แก้วช็อต" },
-    "finger length": { short: "ความยาวนิ้ว", long: "ความยาวนิ้ว" },
-    click: { short: "คลิก", long: "คลิก" },
-    vial: { short: "ขวด", long: "ขวด" },
-    ampule: { short: "แอมพูล", long: "แอมพูล" },
-    packet: { short: "ซอง", long: "ซอง" },
-    sachet: { short: "ซอง", long: "ซอง" },
-    "stick-pack": { short: "ซองแท่ง", long: "ซองแท่ง" },
-    pessary: { short: "เม็ด", long: "เม็ด" },
-    suppository: { short: "ยาเหน็บ", long: "ยาเหน็บ" },
-    suppositories: { short: "ยาเหน็บ", long: "ยาเหน็บ" }
-  };
-  const entry = mapping[lower];
+
+  const entry = THAI_DOSE_UNIT_LABELS[lower];
   return entry ? entry[style] : unit;
 }
 

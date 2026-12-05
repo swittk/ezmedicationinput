@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  combineMultilingualDosages, FhirPeriodUnit, fromFhir, hasUntranslatedText, parseSig,
+  combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, parseSig,
   toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
-import type { FhirDosage, FhirR6DosageInstruction, MultilingualDosageInput } from "../src";
+import type { FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 const tablet = (): FhirDosage => ({
@@ -205,6 +205,89 @@ describe("hasUntranslatedText", () => {
     expect(hasUntranslatedText(parsed, "th")).toBe(true);
     Object.assign(argument, { i18n: { th: "ของเหลวที่กำหนด" } });
     expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    // A translated material name does not translate its independent unit.
+    argument.quantity.unit = "blue measuring scoop";
+    expect(hasUntranslatedText(parsed, "th")).toBe(true);
+    Object.assign(argument.quantity, { fieldMetadata: { unit: {
+      _valueString: withPrimitiveTranslation(undefined, "th", "ช้อนตวงสีฟ้า")
+    } } });
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+  });
+
+  describe("authored quantity unit labels", () => {
+    const quantitySource = (amount: FhirR6DoseAndRate): FhirR6DosageInstruction => ({
+      step: [{ component: [{ route: { coding: [{ system: SNOMED, code: "26643006" }] },
+        timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+        doseAndRate: [amount] }] }]
+    });
+    const unitViews = (source: FhirR6DosageInstruction): MultilingualDosageInput[] =>
+      [source, fresh(toFhirR5Dosages(source)), fromFhir(source)];
+    const slots: Array<[string, (q: FhirR6SimpleQuantity) => FhirR6DoseAndRate]> = [
+      ["doseQuantity", q => ({ doseQuantity: q })],
+      ["doseRange.low", q => ({ doseRange: { low: q, high: { value: 2, unit: "tab" } } })],
+      ["doseRange.high", q => ({ doseRange: { low: { value: 1, unit: "tab" }, high: q } })],
+      ["rateQuantity", q => ({ rateQuantity: q })],
+      ["rateRange.low", q => ({ rateRange: { low: q, high: { value: 2, unit: "mL/h" } } })],
+      ["rateRange.high", q => ({ rateRange: { low: { value: 1, unit: "mL/h" }, high: q } })],
+      ["rateRatio.numerator", q => ({ rateRatio: { numerator: q, denominator: { value: 1, unit: "h" } } })],
+      ["rateRatio.denominator", q => ({ rateRatio: { numerator: { value: 1, unit: "mg" }, denominator: q } })]
+    ];
+    it.each(slots)("detects an authored label in %s without rewriting it", (_slot, amount) => {
+      const source = quantitySource(amount({ value: 1, unit: "blue measuring scoop" }));
+      for (const input of unitViews(source)) {
+        const before = JSON.stringify(input);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+    it.each(["tab", "tablet", "mg", "mL", "mcg/kg/min", "scoop", "pump", "FTU"])(
+      "preserves registered units and shared metric notation: %s", unit => {
+        const source = quantitySource({ doseQuantity: { value: 1, unit } });
+        for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+      });
+
+    it.each(["% BSA", "tsp"])("keeps lexical meaning beyond the physical code: %s", unit => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit } });
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      source.step![0].component![0].doseAndRate![0].doseQuantity!._unit =
+        withPrimitiveTranslation(undefined, "th", unit === "% BSA" ? "ร้อยละของพื้นที่ผิวกาย" : "ช้อนชา");
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    });
+
+    it("shares the existing Thai unit labels with dose wording", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "scoop" } });
+      for (const locale of ["th", "th-TH"]) {
+        expect(hasUntranslatedText(source, locale)).toBe(false);
+        expect(formatSig(source, "long", { locale })).toContain("ช้อนตวง");
+      }
+      const authored = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop" } });
+      expect(formatSig(authored, "long", { locale: "th" })).toContain("blue measuring scoop");
+      expect(hasUntranslatedText(authored, "th")).toBe(true);
+    });
+
+    it("honors an explicit unit translation through native and fresh wire inputs", () => {
+      const quantity = { value: 1, unit: "blue measuring scoop",
+        _unit: withPrimitiveTranslation(undefined, "th", "ช้อนตวงสีฟ้า") };
+      for (const [, amount] of slots)
+        for (const input of unitViews(quantitySource(amount(quantity))))
+          expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    });
+
+    it("respects the authored unit's explicit language", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop",
+        _unit: withPrimitiveLanguage(undefined, "en") } });
+      for (const input of unitViews(source)) {
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
+    });
+
+    it("does not let a recognized unit code hide an authored qualifier", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop",
+        system: "http://unitsofmeasure.org", code: "mL" } });
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    });
   });
 
   it("reuses the parsed canonical course without touching the projected dosage or source", () => {

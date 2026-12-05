@@ -1,11 +1,11 @@
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
-import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression } from "./canonical/course";
+import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { adviceUsesStockWording, prnUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, ROUTE_TEXT } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -14,7 +14,7 @@ import { getPrnReasonTextFallbackI18n, resolveWholePrnSymptom } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
-import { normalizeUnit } from "./unit-lexicon";
+import { getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
 import { FHIR_GTS_TIMING_CODES, isCompactIntervalTimingCode } from "./timing-summary";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
@@ -92,10 +92,37 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   return Boolean(text || coding?.display?.trim());
 }
 
+function untranslatedUnit(unit: string | undefined, locale: string,
+  element?: FhirR6PrimitiveElement): boolean {
+  const text = unit?.trim();
+  if (!text || suppliedTranslation(locale, element)) return false;
+  const normalized = normalizeUnit(text);
+  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
+  if (label?.long.trim() || label?.short.trim()) return false;
+  // Reuse the registered whole/factor lookup, retaining lexical qualifications
+  // that physical UCUM coding alone cannot cover (for example "% BSA").
+  if (getStandardDoseUnitCoding(text, (canonical, code) => {
+    const factorLabel = labels?.[canonical.toLowerCase()];
+    if (factorLabel?.long.trim() || factorLabel?.short.trim() || baseLanguageTag(locale) === "en") return true;
+    const kind = getDoseUnitKind(canonical);
+    return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
+      !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
+  })?.system === "http://unitsofmeasure.org") return false;
+  return !(baseLanguageTag(locale) === "en" && (normalized || getDoseUnitKind(text)));
+}
+
+function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  return Boolean(measure && untranslatedUnit(measure.unit, locale,
+    (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit));
+}
+
 function untranslatedArgument(argument: AdviceArgument, locale: string, sourceLocale?: string): boolean {
-  if (suppliedTranslation(locale, undefined, argument.i18n, sourceLocale)) return false;
+  if (compatibleLocale(sourceLocale, locale)) return false;
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
+    if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
+      return true;
     const nominal = argument.normalized;
     const entity = argument.role === "destination" || argument.role === "substance" ||
       argument.role === "object" || argument.role === "theme" ||
@@ -107,6 +134,7 @@ function untranslatedArgument(argument: AdviceArgument, locale: string, sourceLo
         locale, "concept", argument.i18n, sourceLocale);
     return false;
   }
+  if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.
   if (definition && resolveMedicationInstructionConcept(argument.text)?.code === definition.code &&
@@ -177,7 +205,8 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
   for (const limit of limits ?? []) {
     const metadata = limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined;
     if (limit.text?.trim() && !suppliedTranslation(locale, metadata?._text) ||
-        untranslatedExpression(limit.expression, locale)) return true;
+        untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
+        untranslatedMeasure(limit.period, locale)) return true;
   }
   return false;
 }
@@ -260,7 +289,13 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
   for (const amount of a.amounts ?? [])
     if (untranslatedWording(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
-        untranslatedExpression(amount.rateExpression, locale)) return true;
+        untranslatedExpression(amount.rateExpression, locale) ||
+        untranslatedMeasure(amount.quantity, locale) ||
+        untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale) ||
+        untranslatedMeasure(amount.rate, locale) ||
+        untranslatedMeasure(amount.rateRange?.low, locale) || untranslatedMeasure(amount.rateRange?.high, locale) ||
+        untranslatedMeasure(amount.rateRatio?.numerator, locale) ||
+        untranslatedMeasure(amount.rateRatio?.denominator, locale)) return true;
   return false;
 }
 
