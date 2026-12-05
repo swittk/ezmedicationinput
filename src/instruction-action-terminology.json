@@ -2262,6 +2262,8 @@
     {
       "code": "apply_patch",
       "semanticClass": "administration",
+      "acceptsAmount": true,
+      "definesDose": true,
       "display": "Apply patch",
       "i18n": {
         "th": "แปะ"

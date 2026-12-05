@@ -16360,3 +16360,50 @@ describe("selected diluent nominal composition ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("saved capsule and patch selected nominal fidelity", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const dueOptions = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([["crush-coordinated", "กลืนยาทั้งแคปซูลครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะ บด หรือเคี้ยวยา"], ["crush-separate", "กลืนครั้งละ 1 แคปซูล ทุกเช้า ห้ามแกะแคปซูล ห้ามบด ห้ามเคี้ยว"], ["crush-known-control", "กลืนยา 1 แคปซูล ทุกเช้า ห้ามบดหรือเคี้ยว"], ["patch-peel", "แปะแผ่นยาที่หน้าอก 1 แผ่น ทุกเช้า ลอกแผ่นยาออกก่อนนอน สลับตำแหน่งที่แปะ"], ["patch-remove-control", "แปะยา 1 แผ่น บริเวณหน้าอก ทุกเช้า เอาแผ่นยาออกก่อนนอน"]] as const)("keeps the same selected dose and nominal across strict wires: %s", (id, source) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const capsule = id.startsWith("crush");
+    for (const input of [parsed.meta.canonical.course, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: capsule ? "cap" : "patch" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["MORN"] });
+      expect(nextDueDoses(input, dueOptions)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...dueOptions, dosage: input, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+      const graph = members[0].syntax?.instructionGraph;
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (capsule) {
+        const negative = graph?.actions.filter(action => action.polarity === "negate");
+        expect(negative?.map(action => action.predicate.lemma)).toEqual(id === "crush-known-control" ? ["crush", "chew"] : ["open", "crush", "chew"]);
+        if (id === "crush-coordinated") {
+          const swallow = graph?.actions.find(action => action.predicate.lemma === "swallow");
+          expect(swallow?.args).toContainEqual(expect.objectContaining({ role: "manner", conceptId: "whole" }));
+          expect(en.split(".")[0]).toBe("Swallow 1 capsule whole daily in the morning");
+          expect(th.split(".")[0]).toContain("1 แคปซูลทั้งแคปซูล");
+        } else {
+          expect(en.split(".")[0]).toBe("Swallow 1 capsule daily in the morning");
+          expect(th.split(".")[0]).toBe("กลืนครั้งละ 1 แคปซูล ทุกวัน ตอนเช้า");
+        }
+        if (id === "crush-separate") expect(negative?.[0].args[0]).toMatchObject({ conceptId: "medication-capsule" });
+      } else {
+        const remove = graph?.actions.find(action => action.predicate.lemma === "remove");
+        expect(remove?.args).toContainEqual(expect.objectContaining({ role: "object", conceptId: "patch" }));
+        expect(remove?.args).toContainEqual(expect.objectContaining({ role: "time", normalized: "HS", relation: "before" }));
+        expect(graph?.opaqueSpans?.some(span => span.text === "แผ่น")).not.toBe(true);
+        expect(en).toContain("remove patch before sleep");
+        expect(th).toContain("แผ่นแปะ");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

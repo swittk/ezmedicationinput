@@ -1717,6 +1717,31 @@ function qualifiedInstructionObject(c: ActionArgumentParseContext, start: number
   { object?: AdviceArgument; manner: AdviceArgument } | undefined {
   if (start + 1 >= end) return undefined;
   const { parts, input, offset, options, definition, amount } = c;
+  // A registered postnominal manner can precede the selected Amount. Neutral
+  // dose connectors do not turn that complete head + manner into opaque prose.
+  const amountStart = amount?.span?.end === offset + parts[end - 1].sourceEnd
+    ? partIndexForAbsoluteSourceStart(parts, amount.span.start, offset) : undefined;
+  if (amountStart !== undefined && amountStart > start + 1) {
+    let nominalEnd = amountStart;
+    while (nominalEnd > start && CONNECTORS.has(key(parts[nominalEnd - 1])) &&
+        !ACTION_COORDINATION_CONNECTORS.has(key(parts[nominalEnd - 1]))) nominalEnd--;
+    const modifierIndex = nominalEnd - 1;
+    const modifier = modifierIndex > start
+      ? resolveMedicationInstructionConcept(key(parts[modifierIndex]), options) : undefined;
+    const head = modifier?.role === AdviceArgumentRole.Manner &&
+      (definition.methodBoundMannerConcepts?.indexOf(modifier.code) ?? -1) >= 0
+      ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, modifierIndex), options) : undefined;
+    if (head && (head.role === AdviceArgumentRole.Object || head.role === AdviceArgumentRole.Theme)) {
+      const manner = argumentFromConceptDefinition(modifier!, sourceFor(parts, modifierIndex, nominalEnd, input));
+      manner.span = rangeFor(parts, modifierIndex, nominalEnd, offset);
+      const genericHead = modifierIndex === start + 1 && MEDICATION_OBJECT_FILLERS.has(key(parts[start])) &&
+        head === getMedicationInstructionConcept(head.code);
+      if (genericHead) return { manner };
+      const object = argumentFromConceptDefinition(head, sourceFor(parts, start, modifierIndex, input));
+      object.span = rangeFor(parts, start, modifierIndex, offset);
+      return { object, manner };
+    }
+  }
   const selectedAmount = amount?.span?.start === offset + parts[start].sourceStart &&
     amount.span.end === offset + parts[end - 1].sourceEnd && doseNumberValue(parts[start]) !== undefined;
   if (selectedAmount) start++;

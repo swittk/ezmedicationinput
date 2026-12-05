@@ -376,11 +376,23 @@ function freeArgumentCoveredByCanonicalAdministration(
   const normalized = normalizeActionSurface(text);
   if (represented.some(candidate =>
     normalizeActionSurface(candidate.text) === normalized)) return true;
-  if (clause.sourceProjectionVerified === false) return false;
-  const local = instructionSourceRange(sourceFrame, text);
-  if (!local) return false;
-  const start = sourceFrame.span.start + local.start;
-  const end = sourceFrame.span.start + local.end;
+  // Fresh wire views retain the selected graph's exact argument and neutral
+  // connector spans even when the generated preview is not source replay.
+  // That stored proof is usable only beside the same current typed Amount.
+  const selectedSpan = arg.span && arg.span.start >= sourceFrame.span.start &&
+    arg.span.end <= sourceFrame.span.end && sourceFrame.sourceText.slice(
+    arg.span.start - sourceFrame.span.start, arg.span.end - sourceFrame.span.start) === arg.text
+    ? arg.span : undefined;
+  const storedAmountProof = selectedSpan && represented.some(candidate =>
+    candidate.role === AdviceArgumentRole.Amount && candidate.span &&
+    candidate.span.start >= sourceFrame.span.start && candidate.span.end <= sourceFrame.span.end &&
+    sourceFrame.sourceText.slice(candidate.span.start - sourceFrame.span.start,
+      candidate.span.end - sourceFrame.span.start) === candidate.text);
+  if (clause.sourceProjectionVerified === false && !storedAmountProof) return false;
+  const local = selectedSpan ? undefined : instructionSourceRange(sourceFrame, text);
+  if (!selectedSpan && !local) return false;
+  const start = selectedSpan?.start ?? sourceFrame.span.start + local!.start;
+  const end = selectedSpan?.end ?? sourceFrame.span.start + local!.end;
   const covered: TextRange[] = [];
   for (const candidate of represented) {
     let range = candidate.span;
@@ -398,6 +410,11 @@ function freeArgumentCoveredByCanonicalAdministration(
       if (sourceFrame.sourceText.slice(span.start - sourceFrame.span.start,
           span.end - sourceFrame.span.start) === span.text) covered.push(span);
     }
+  }
+  if (storedAmountProof) for (const span of clause.instructionGraph?.connectorSpans ?? []) {
+    if (span.start < start || span.end > end) continue;
+    if (sourceFrame.sourceText.slice(span.start - sourceFrame.span.start,
+        span.end - sourceFrame.span.start) === span.text) covered.push(span);
   }
   return sourceRangeCoveredByOwners(sourceFrame, start, end, covered);
 }

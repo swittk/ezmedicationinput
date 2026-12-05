@@ -262,7 +262,7 @@
       "role": "object",
       "display": "capsule",
       "i18n": { "th": "ยาแคปซูล" },
-      "aliases": ["ยาแคปซูล", "capsule", "capsules"]
+      "aliases": ["ยาแคปซูล", "แคปซูล", "capsule", "capsules"]
     },
     {
       "code": "whole",
@@ -443,7 +443,8 @@
       },
       "aliases": [
         "patch",
-        "แผ่นแปะ"
+        "แผ่นแปะ",
+        "แผ่นยา"
       ]
     },
     {
