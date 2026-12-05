@@ -823,7 +823,7 @@ function hasClinicalCompactNumericNeighbor(original: string): boolean {
   const nonNumericParts = original
     .split(/[0-9๐-๙]+(?:\.[0-9๐-๙]+)?/u)
     .filter(Boolean);
-  return nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part)));
+  return nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part) ?? normalizeUnit(part)));
 }
 
 function fragmentToken(token: LexToken, input: string, start: number, end: number, value?: number): LexToken {

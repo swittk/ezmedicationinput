@@ -1057,8 +1057,11 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   const administrationReference = priorActivity?.role === AdviceArgumentRole.Activity &&
     medicationInstructionConceptCodings(priorActivity).some(coding =>
       coding.code === activity?.coding?.code && coding.system === activity?.coding?.system);
+  // A comma before this complete temporal daughter fronts the following
+  // procedure. Unpunctuated post-dose timing keeps its administration owner.
+  const frontedAtBoundary = context.tokens[start - 1]?.original === ",";
   if (followingProcedureOwnsTemporalAdjunct(context, range.start, range.end, administrationReference) &&
-      (!precedingAdministration && !precedingAmount || administrationReference)) return undefined;
+      (!precedingAdministration && !precedingAmount || administrationReference || frontedAtBoundary)) return undefined;
   return lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.activityTiming.registeredNoun",

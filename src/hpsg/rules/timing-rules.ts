@@ -3780,6 +3780,25 @@ function eventCourseBoundarySign(
   });
 }
 
+/** A selected event boundary owns the same trailing clock at either edge. */
+function eventBoundaryClockAt(context: HpsgClauseContext, endIndex: number, lead: Token) {
+  const trailingLead = context.tokens[endIndex];
+  const clockLeadLength = trailingLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(trailingLead)) ? 1 : 0;
+  const candidate = courseEndClockAt(context.tokens, endIndex + clockLeadLength, context.limit, lead);
+  return candidate && (!candidate.event || clockLeadLength || candidate.relation)
+    ? { clock: candidate, endIndex: endIndex + clockLeadLength + candidate.tokens.length } : undefined;
+}
+
+/** Complete event wording owns the clock; the selected head keeps its labels. */
+function clockQualifiedBoundaryActivity(
+  activity: NonNullable<ReturnType<typeof activityEventNominalAt>>["activity"], text: string
+) {
+  return activity ? { ...activity, display: text, i18n: undefined,
+    coding: activity.coding ? { ...activity.coding, display: activity.coding.display ?? activity.display,
+      i18n: activity.coding.i18n ?? activity.i18n } : undefined
+  } : undefined;
+}
+
 function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
   if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
@@ -3788,12 +3807,16 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
   const nominal = activityEventNominalAt(context, next);
   if (!nominal || !nominal.activity && !nominal.hasEventPhase) return undefined;
-  const end = context.tokens[nominal.end - 1].sourceEnd;
+  const trailing = eventBoundaryClockAt(context, nominal.end, lead);
+  const endIndex = trailing?.endIndex ?? nominal.end;
+  const end = context.tokens[endIndex - 1].sourceEnd;
   if (preparedUseOwnsActivity(context, lead.sourceStart, end) ||
       sourceRangeAttachmentClass(context, lead.sourceStart, end) !== "administration" ||
       followingProcedureOwnsTemporalAdjunct(context, lead.sourceStart, end)) return undefined;
-  return eventCourseBoundarySign(context, start, nominal.end, "Start",
-    nominal.hasEventPhase ? undefined : nominal.activity);
+  const activity = nominal.hasEventPhase ? undefined : nominal.activity;
+  return eventCourseBoundarySign(context, start, endIndex, "Start", trailing
+    ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(context.tokens[next].sourceStart, end))
+    : activity);
 }
 
 function codedCourseEndCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
@@ -3839,14 +3862,9 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   }
   // Every selected end nominal owns the same optional clock complement. It
   // remains part of the ending instruction, never a new recurring dose clock.
-  let endIndex = next + nominalLength;
-  const trailingLead = context.tokens[endIndex];
-  const clockLeadLength = trailingLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(trailingLead)) ? 1 : 0;
-  const clockStart = endIndex + clockLeadLength;
-  const candidateClock = courseEndClockAt(context.tokens, clockStart, context.limit, lead);
-  const trailingClock = candidateClock && (!candidateClock.event || clockLeadLength || candidateClock.relation)
-    ? candidateClock : undefined;
-  if (trailingClock) endIndex += clockLeadLength + trailingClock.tokens.length;
+  const trailing = eventBoundaryClockAt(context, next + nominalLength, lead);
+  const trailingClock = trailing?.clock;
+  const endIndex = trailing?.endIndex ?? next + nominalLength;
   const tokens = tokensAvailable(context, start, endIndex - start);
   if (!tokens) return undefined;
   const end = tokens[tokens.length - 1].sourceEnd;
@@ -3856,13 +3874,8 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     const activity = event.hasEventPhase ? undefined : event.activity;
     // A clock qualifies the complete event text, not its selected concept.
     // Head labels stay with the coding; they cannot replace the full nominal.
-    const qualifiedActivity = activity && (clock || trailingClock) ? {
-      ...activity, display: context.state.input.slice(lead.sourceEnd, end).trim(), i18n: undefined,
-      coding: activity.coding ? {
-        ...activity.coding, display: activity.coding.display ?? activity.display,
-        i18n: activity.coding.i18n ?? activity.i18n
-      } : undefined
-    } : activity;
+    const qualifiedActivity = clock || trailingClock
+      ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(lead.sourceEnd, end).trim()) : activity;
     return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
   }
   const endClock = clock ?? trailingClock;

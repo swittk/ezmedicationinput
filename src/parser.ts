@@ -596,10 +596,18 @@ export function parseClauseState(
   seedKnownRouteFromSurface(state);
   seedKnownSiteCoding(state);
   const schedule = sign?.synsem.head.schedule;
-  finalizeClause(
-    state,
-    options,
-    schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined
-  );
+  let semanticOwnershipRanges = schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined;
+  const clinical = state.primaryClause.clinicalAdjuncts;
+  if (clinical?.courseStart || clinical?.courseEnd) {
+    let selectedRanges: TextRange[] | undefined;
+    for (const evidence of clinical.evidence ?? []) {
+      if (evidence.clinicalKind !== "course-boundary") continue;
+      // The selected boundary owns its event nominal. A verb inside that
+      // daughter cannot be recovered as an independent commanded action.
+      (selectedRanges ??= semanticOwnershipRanges?.slice() ?? []).push(...evidence.spans);
+    }
+    semanticOwnershipRanges = selectedRanges ?? semanticOwnershipRanges;
+  }
+  finalizeClause(state, options, semanticOwnershipRanges);
   return state;
 }

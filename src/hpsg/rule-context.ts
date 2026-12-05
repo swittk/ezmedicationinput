@@ -65,7 +65,7 @@ import {
   NEXT_DAY_START_LEADS,
   WORKFLOW_NOUNS,
   WORKFLOW_EVENT_PHASE_VERBS,
-  WORKFLOW_EVENT_PHASE_NOMINAL_LEADS
+  WORKFLOW_EVENT_PHASE_CONNECTORS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import { HpsgLexicalRule, HpsgSign } from "./signature";
@@ -383,20 +383,16 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
   let activity = activityConceptAt(context, start);
   let nounStart = start, hasEventPhase = false;
-  // A complete selected Activity keeps priority over a compositional phase.
-  if (!activity) {
-    const first = quantityTokenAvailable(context, start) ? normalizeTokenLower(context.tokens[start]) : undefined;
-    for (const lead of WORKFLOW_EVENT_PHASE_NOMINAL_LEADS) {
-      if (lead[0] !== first) continue;
-      let length = 1;
-      while (length < lead.length && quantityTokenAvailable(context, start + length) &&
-          normalizeTokenLower(context.tokens[start + length]) === lead[length]) length++;
-      if (length !== lead.length) continue;
-      nounStart += length;
-      activity = activityConceptAt(context, nounStart);
-      hasEventPhase = true;
-      break;
-    }
+  // A complete registered activity keeps lexical precedence. Otherwise a
+  // prefixed phase owns the existing registered or declared workflow nominal.
+  if (!activity && quantityTokenAvailable(context, start + 1) &&
+      WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(context.tokens[start])) &&
+      WORKFLOW_EVENT_PHASE_CONNECTORS.has(normalizeTokenLower(context.tokens[start + 1]))) {
+    nounStart = start + 2;
+    if (quantityTokenAvailable(context, nounStart) &&
+        EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[nounStart]))) nounStart++;
+    activity = activityConceptAt(context, nounStart);
+    hasEventPhase = true;
   }
   let end = nounStart + (activity?.length ?? 0);
   if (!activity) {

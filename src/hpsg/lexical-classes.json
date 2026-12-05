@@ -1634,8 +1634,8 @@
     "shake",
     "mix"
   ],
-  "workflowEventPhaseNominalLeads": [
-    ["end", "of"]
+  "workflowEventPhaseConnectors": [
+    "of"
   ],
   "workflowEventPhaseVerbs": [
     "end",

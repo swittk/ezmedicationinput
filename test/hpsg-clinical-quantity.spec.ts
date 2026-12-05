@@ -9558,3 +9558,29 @@ describe("registered FTU bilateral-hand scheduled and PRN phases", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("FULL6201939459 Thai registered numeric units and caps", () => {
+  it.each(["1หน่วยปลายนิ้ว", "1 หน่วยปลายนิ้ว"])("keeps the registered FTU quantity in %s", amount => {
+    const source = `ทา ${amount} วันละ 2 ครั้ง`, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input), [member] = course.stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "FTU" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("1 FTU");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+  it.each(["ไม่เกิน 2 ครั้งต่อวัน", "ไม่เกิน 2 ครั้งต่อ วัน"])("preserves the already-supported complete cap: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 2, period: 1, periodUnit: "d" });
+      expect(member.amounts).toBeUndefined();
+    }
+  });
+});
