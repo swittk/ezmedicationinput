@@ -155,7 +155,7 @@ import {
 } from "./regimen/parallel-course";
 import {
   applyCoordinatedCadenceScopes, composeCoordinatedTimingAnchors,
-  materializeTypedContinueCourseDuration,
+  materializeTypedContinueCourseDuration, eventAlternativeScheduleProjections,
   scopeTrailingSharedDuration,
   scopeTrailingSharedNegativeInstructions, scopeMedicationConditionTargets
 } from "./regimen/coordination-scope";
@@ -783,15 +783,18 @@ function projectCanonicalMembers(
   sourceMember = 0
 ): CanonicalMemberProjection[] {
   const targets = administrationTargetProjections(state.clauses);
-  const alternatives = state.primaryClause.schedule?.eventAlternatives;
+  const selected = state.eventAlternativeProjection;
+  const schedule = state.primaryClause.schedule;
+  const alternatives = !selected && schedule ? eventAlternativeScheduleProjections(schedule) : undefined;
   const projections: CanonicalMemberProjection[] = [];
   for (let index = 0; index < (alternatives?.length || 1); index++) {
     const alternative = alternatives?.[index];
-    // An event option remains inside its original conditional branch, so
-    // concurrent administrations share that parent selection.
-    const eventChoice = alternative ? {
+    const alternativeIndex = selected ? selected.alternativeIndex : alternative?.alternativeIndex;
+    // Independent positions remain concurrent within the parent choice; only
+    // the selected event daughter acquires its nested event-choice membership.
+    const eventChoice = alternativeIndex !== undefined ? {
       groupId: "event-choice-" + (sourceMember + 1),
-      branchId: "branch-" + (index + 1)
+      branchId: "branch-" + (alternativeIndex + 1)
     } : undefined;
     const membership = choice && eventChoice
       ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
@@ -799,7 +802,7 @@ function projectCanonicalMembers(
       const clauses = projectAdministrationTargetClauses(state.clauses, target);
       projections.push({
         clauses: alternative ? clauses.map(clause => clause.schedule?.eventAlternatives
-          ? { ...clause, schedule: { ...clause.schedule, eventAlternatives: undefined, ...alternative } }
+          ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule } }
           : clause) : clauses,
         choice: membership
       });
@@ -817,7 +820,8 @@ function projectCanonicalBatchMembers(
 ): CanonicalMemberProjection[][] {
   let sourceChoices: WeakMap<object, number> | undefined;
   return states.map((state, index) => {
-    const sourceChoice = state.primaryClause.schedule?.eventAlternatives?.[0];
+    const sourceChoice = state.eventAlternativeProjection?.source ??
+      state.primaryClause.schedule?.eventAlternatives?.[0];
     let sourceMember = index;
     if (sourceChoice && states.length > 1) {
       sourceChoices ??= new WeakMap();
