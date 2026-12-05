@@ -19,8 +19,8 @@ import {
 } from "../src/index";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { corpus as obgynOriginalCorpus } from "./obgyn-original-corpus.fixture";
-import { AdviceArgumentRole, FhirDosage } from "../src/types";
-import { getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
+import { AdviceArgumentRole, AdviceForce, FhirDosage } from "../src/types";
+import { DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
 import { getCourseCycleCount } from "../src/dosage-course";
 import { formatParseBatch } from "../src/index";
 import { formatSigBatch } from "../src/index";
@@ -5158,6 +5158,114 @@ describe("selected withholding occurrence realization", () => {
         expect.soft(en.toLowerCase()).toContain("call clinic if fever");
         expect.soft(administration.syntax?.instructionGraph?.actions).toHaveLength(2);
       }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { condition: "SBP < 90 mmHg or HR < 60 bpm", operator: "any", units: true, connector: "or", thConnector: "หรือ" },
+    { condition: "SBP < 90 or HR < 60", operator: "any", units: false, connector: "or", thConnector: "หรือ" },
+    { condition: "SBP < 90 mmHg and HR < 60 bpm", operator: "all", units: true, connector: "and", thConnector: "และ" }
+  ] as const)("realizes a complete compound observation hold once: $condition", fixture => {
+    const source = "1 tab PO every morning; hold if " + fixture.condition;
+    const parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    const conditionText = "SBP < 90" + (fixture.units ? " mmHg" : "") + " " + fixture.connector + " HR < 60" + (fixture.units ? " bpm" : "");
+    const thaiConditionText = "SBP < 90" + (fixture.units ? " mmHg" : "") + " " + fixture.thConnector + " HR < 60" + (fixture.units ? " bpm" : "");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect.soft(course.stages).toHaveLength(1);
+      expect.soft(course.stages[0].administrations).toHaveLength(1);
+      const administration = course.stages[0].administrations[0];
+      expect.soft(administration.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(administration.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["MORN"] });
+      expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: {
+        kind: fixture.operator, conditions: [
+          { kind: "measurement", name: "sbp", operation: "lt", value: 90, ...(fixture.units ? { unit: "mmHg" } : {}) },
+          { kind: "measurement", name: "hr", operation: "lt", value: 60, ...(fixture.units ? { unit: "bpm" } : {}) }
+        ]
+      } });
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally daily in the morning unless " + conditionText + ".");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด ทุกวัน ตอนเช้า เว้นแต่ " + thaiConditionText + ".");
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", eventClock: { MORN: "08:00" } };
+      expect.soft(nextDueDoses(input, { ...query, limit: 2,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 95, hr: 70 })
+      })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      for (const [observed, expected] of [
+        [{ sbp: 95, hr: 70 }, 1],
+        [{ sbp: 85, hr: 70 }, fixture.operator === "any" ? 0 : 1],
+        [{ sbp: 85, hr: 55 }, 0]
+      ] as const) {
+        expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d",
+          evaluateCondition: condition => evaluateMedicationCondition(condition, observed)
+        }).totalUnits).toBe(expected);
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { relation: AdviceRelation.On, en: "", th: "" },
+    { relation: AdviceRelation.Before, en: " Hold before Monday.", th: " งดการให้ยาก่อนวันจันทร์." },
+    { relation: AdviceRelation.After, en: " Hold after Monday.", th: " งดการให้ยาหลังวันจันทร์." }
+  ])("shares only equivalent weekday exclusion advice: $relation", fixture => {
+    const source = "Take 1 tablet daily except Mondays; hold " + fixture.relation + " Monday.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      expect.soft(administration.excludedWeekdays).toEqual(["mon"]);
+      expect.soft(administration.schedule?.recurrence?.dayOfWeek).toEqual(["tue", "wed", "thu", "fri", "sat", "sun"]);
+      expect.soft(administration.syntax?.instructionGraph?.actions).toMatchObject([{
+        relation: fixture.relation, args: [{ role: AdviceArgumentRole.Time, relation: fixture.relation, normalized: "mon" }]
+      }]);
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily except Monday." + fixture.en);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ยกเว้นวันจันทร์." + fixture.th);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an independent FHIR weekday Until qualifier beside a recurring exclusion", () => {
+    const source = "Take 1 tablet daily except Mondays; hold until Monday.";
+    const row: FhirDosage = { text: source,
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [
+        { url: DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, extension: [{ url: "day", valueCode: "mon" }] },
+        buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+          primaryAdministrationSpan: { start: 0, end: 4 }, actions: [{
+          force: AdviceForce.Instruction, span: { start: 36, end: 53 }, sourceText: "hold until Monday", sequenceIndex: 0,
+          predicate: { lemma: "hold", semanticClass: "withhold-administration", display: "Hold",
+            i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+          relation: AdviceRelation.Until,
+          args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, text: "Monday", normalized: "mon" }]
+        }] })!
+      ]
+    };
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    for (const input of [native,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))) as typeof projected.fhir,
+      JSON.parse(JSON.stringify(projected.fhirNext)) as typeof projected.fhirNext]) {
+      const before = JSON.stringify(input), administration = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(administration.excludedWeekdays).toEqual(["mon"]);
+      expect.soft(administration.syntax?.instructionGraph?.actions).toMatchObject([{
+        relation: AdviceRelation.Until,
+        args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, normalized: "mon" }]
+      }]);
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดการให้ยา.*จน(?:ถึง|กว่า).*วันจันทร์/);
       expect.soft(JSON.stringify(input)).toBe(before);
     }
   });

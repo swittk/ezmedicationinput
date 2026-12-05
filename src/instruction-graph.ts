@@ -2822,18 +2822,64 @@ function canonicalWithholdingOccurrence(
   if ((!frame.args.length || selectedMedicationTarget) && clinical.condition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
-    const body = conditionRelationBody(relation.text, relation.kind);
-    return Boolean(body && primaryConditionOwnsSource(clinical.condition!,
-      normalizedInstructionSurface(body), relation.kind !== AdviceRelation.Unless));
+    return primaryConditionOwnsRelation(clinical.condition!, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
-  // Complete normalized weekday daughters can share the existing exclusion.
+  // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
   const days = clinical.excludedWeekdays;
   if (!incoming.length && days?.length && frame.args.length &&
+      (frame.relation === undefined || frame.relation === AdviceRelation.On) &&
       frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
+        (argument.relation === undefined || argument.relation === AdviceRelation.On) &&
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
       days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
   return undefined;
+}
+
+/** A compound occurrence owns its complete selected tree, not the full
+ * source phrase repeated against each individual leaf. Keep scalar and
+ * partial-coverage behavior in the existing source-occurrence check. */
+function primaryConditionOwnsRelation(
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
+): boolean {
+  const selected = relation.condition;
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative)) return true;
+  const body = conditionRelationBody(relation.text!, relation.kind);
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
+}
+
+/** Compare the two already-selected representations in one paired walk.
+ * Neither Boolean topology nor the polarity of a daughter is flattened. */
+function samePrimaryConditionOccurrence(
+  condition: MedicationCondition, selected: CanonicalInstructionCondition, negative: boolean
+): boolean {
+  let conditionNegative = false;
+  while (condition.kind === "not") {
+    conditionNegative = !conditionNegative;
+    condition = condition.condition;
+  }
+  let selectedNegative = false;
+  while ("operator" in selected && selected.operator === "not") {
+    selectedNegative = !selectedNegative;
+    selected = selected.operands[0];
+  }
+  if ("conditions" in condition || "operator" in selected) {
+    if (!("conditions" in condition) || !("operator" in selected) ||
+        condition.kind !== selected.operator || (conditionNegative !== selectedNegative) !== negative ||
+        !condition.conditions.length || condition.conditions.length !== selected.operands.length) return false;
+    for (let index = 0; index < condition.conditions.length; index++) {
+      if (!samePrimaryConditionOccurrence(condition.conditions[index], selected.operands[index], false)) return false;
+    }
+    return true;
+  }
+  const negativeLeaf = conditionNegative !== (condition.kind === "state" && !condition.expected);
+  if ((negativeLeaf !== selectedNegative) !== negative) return false;
+  if (condition.kind === "measurement") {
+    const measurement = selected.measurement;
+    if (!measurement || condition.name !== measurement.name || condition.operation !== measurement.operation ||
+        condition.value !== measurement.value || condition.unit !== measurement.unit) return false;
+  }
+  return normalizedInstructionSurface(condition.text) === normalizedInstructionSurface(selected.text);
 }
 
 /** A live guard subsumes retained graph wording only when every permitted
@@ -3857,9 +3903,7 @@ function realizeInstructionGraphInternal(
     const currentCondition = options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition;
     if (currentCondition && relation.toActionIndex === coveredPrimaryAction &&
         relationHasSemanticClass(relation.kind, "conditional")) {
-      const sourceBody = conditionRelationBody(relation.text, relation.kind);
-      if (sourceBody && primaryConditionOwnsSource(currentCondition,
-          normalizedInstructionSurface(sourceBody), relation.kind === AdviceRelation.Unless)) {
+      if (primaryConditionOwnsRelation(currentCondition, relation, relation.kind === AdviceRelation.Unless)) {
         if (relation.span) coveredRanges?.push(relation.span);
         coveredConditions?.add(relation);
         continue;
