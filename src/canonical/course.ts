@@ -192,6 +192,17 @@ export function isPreviousPhaseAnchor(
 export interface CanonicalChoice {
   groupId: string;
   branchId: string;
+  /** An independent exclusive choice required within this selected branch. */
+  nested?: CanonicalChoice;
+}
+
+/** A member is selected only when every enclosing choice membership is selected. */
+export function canonicalChoiceSelected(
+  choice: CanonicalChoice | undefined, selections?: Readonly<Record<string, string>>
+): boolean {
+  for (let membership = choice; membership; membership = membership.nested)
+    if (selections?.[membership.groupId] !== membership.branchId) return false;
+  return true;
 }
 /** Known external resource identity semantics. Extra foreign Reference
  * annotations are opaque source metadata, not additional clinical fields. */

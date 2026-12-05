@@ -48,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -1088,7 +1088,7 @@ function requireExactAdministrationOffset(
   if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
   // The engine owns missing/unknown group choices. Only an explicitly
   // selected member can require its qualified offset to be executable.
-  if (a.choice && alternativeChoices?.[a.choice.groupId] !== a.choice.branchId) return a;
+  if (!canonicalChoiceSelected(a.choice, alternativeChoices)) return a;
   const source = a.provenance.data as Partial<FhirR6Dosage>;
   const retained = a.provenance.retained;
   const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;

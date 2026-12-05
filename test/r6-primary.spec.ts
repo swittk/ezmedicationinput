@@ -1,6 +1,6 @@
 import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM } from "../src/instruction-concept-terminology";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
-import type { CanonicalCourse, CanonicalAdministration } from "../src/canonical/course";
+import { canonicalChoiceSelected, type CanonicalCourse, type CanonicalAdministration } from "../src/canonical/course";
 import { parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { encodeR6SourceMetadata, decodeR6SourceMetadata } from "../src/dosage-course";
@@ -838,6 +838,76 @@ describe("typed alternative-choice FHIR membership", () => {
     }
   });
 
+  it("preserves nested choice membership in native and fresh R5/R6", () => {
+    const original = alternativeCourse();
+    const nested: FhirR6Extension = { url: "nested", extension: [
+      { url: "groupId", valueString: "event-time" }, { url: "branchId", valueString: "breakfast" },
+      { url: "selectionBehavior", valueCode: "exactly-one" },
+      { url: "urn:clinic:choice-note", valueString: "retain nested annotation" }
+    ] };
+    original.step[0].component[0].modifierExtension![0].extension!.push(nested);
+    const before = JSON.stringify(original), native = importCanonicalCourse(original);
+    const expected = { groupId: "choice-0", branchId: "0", nested: { groupId: "event-time", branchId: "breakfast" } };
+    expect(getDosageAlternativeChoice(original.step[0].component[0])).toMatchObject(expected);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const saved = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(current.stages[0].administrations[0].choice).toMatchObject(expected);
+      expect(current.stages[0].administrations[1].choice).toMatchObject({ groupId: "choice-0", branchId: "1" });
+      const output = projectCanonicalCourse(current);
+      for (const row of [output.fhir[0], output.fhirNext.step[0].component[0]]) {
+        expect(getDosageAlternativeChoice(row)).toMatchObject(expected);
+        expect(row.modifierExtension?.find(value => value.url === DOSAGE_ALTERNATIVE_CHOICE_URL)?.extension)
+          .toContainEqual(nested);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "puff" });
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(original)).toBe(before);
+  });
+
+  it("writes every nested choice membership through the existing modifier owner", () => {
+    const component: FhirR6Dosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    const choice = { groupId: "regimen", branchId: "active", selectionBehavior: "exactly-one" as const,
+      nested: { groupId: "event", branchId: "morning", nested: { groupId: "timing", branchId: "before" } } };
+    setDosageAlternativeChoice(component, choice);
+    expect(getDosageAlternativeChoice(component)).toMatchObject(choice);
+    expect(canonicalChoiceSelected(undefined)).toBe(true);
+    expect(canonicalChoiceSelected(choice, { regimen: "active" })).toBe(false);
+    expect(canonicalChoiceSelected(choice, { regimen: "active", event: "morning", timing: "before" })).toBe(true);
+    expect(canonicalChoiceSelected(choice, { regimen: "active", event: "morning", timing: "after" })).toBe(false);
+    const parent = component.modifierExtension!.find(value => value.url === DOSAGE_ALTERNATIVE_CHOICE_URL)!;
+    const child = parent.extension!.find(value => value.url === "nested")!;
+    expect(child.extension).toContainEqual({ url: "groupId", valueString: "event" });
+    expect(child.extension).toContainEqual({ url: "nested", extension: [
+      { url: "groupId", valueString: "timing" }, { url: "branchId", valueString: "before" },
+      { url: "selectionBehavior", valueCode: "exactly-one" }
+    ] });
+  });
+
+  it("retains malformed nested choice as a choice issue with its original modifier", () => {
+    const original = alternativeCourse();
+    original.step[0].component[0].modifierExtension![0].extension!.push({
+      url: "nested", extension: [
+        { url: "groupId", valueString: "event-time" },
+        { url: "selectionBehavior", valueCode: "exactly-one" }
+      ]
+    });
+    const marker = original.step[0].component[0].modifierExtension![0], before = JSON.stringify(original);
+    expect(getDosageAlternativeChoice(original.step[0].component[0])).toBeUndefined();
+    for (const input of [original, JSON.parse(JSON.stringify(toFhirR5Dosages(original)))]) {
+      const saved = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(current.stages[0].administrations[0].choice).toBeUndefined();
+      expect(current.stages[0].administrations[0].choiceIssue).toBe(true);
+      const output = projectCanonicalCourse(current);
+      expect(output.fhir[0].modifierExtension).toContainEqual(marker);
+      expect(output.fhirNext.step[0].component[0].modifierExtension).toContainEqual(marker);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(original)).toBe(before);
+  });
+
   it("supports three alternatives without assuming a binary pair or changing their quantities", () => {
     const original = alternativeCourse();
     const third: FhirR6Dosage = {
@@ -955,6 +1025,8 @@ describe("typed alternative-choice FHIR membership", () => {
       id: "Extension.extension:selectionBehavior.value[x]", fixedCode: "exactly-one"
     }));
     expect(elements).toContainEqual(expect.objectContaining({ id: "Extension.value[x]", max: "0" }));
+    expect(elements).toContainEqual(expect.objectContaining({ id: "Extension.extension:nested", min: 0, max: "1",
+      type: [{ code: "Extension" }] }));
   });
 });
 
