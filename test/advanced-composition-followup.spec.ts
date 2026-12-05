@@ -6867,6 +6867,8 @@ describe("bounded whole-medication pronoun association", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th).toMatch(/ห้ามเคี้ยว\s*ยานี้/u);
         expect(th).not.toMatch(/\bit\b/u);
+        expect(th).toMatch(/กลืน\s*ยาเม็ด\s*ทั้งเม็ด/u);
+        expect(th).not.toMatch(/กลืน\s*ยาเม็ด\s*และ\s*ทั้งเม็ด/u);
       }
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);

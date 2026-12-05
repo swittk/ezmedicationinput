@@ -2616,7 +2616,11 @@ function translateCoordinatedActivityWindowThai(text: string): string | undefine
 
 function realizeAdviceFramesThai(frames: AdviceFrame[]): string | undefined {
   const selected = frames.length === 1 ? frames[0] : undefined;
+  // A selected object and manner are distinct valence roles even when the
+  // action uses the default realizer; the legacy argument list would conjoin them.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
+      selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&
+        selected.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&
         selected.args.some(arg => arg.role === AdviceArgumentRole.Free)))
     return realizeInstructionAction(selected, "th");
