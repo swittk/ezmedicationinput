@@ -226,7 +226,7 @@ describe("cadence and guard after a dotted dose unit", () => {
   } as const;
   const thai = {
     locale: "th", dose: "รับประทาน 5 มล.", guard: "ถ้าความดันตัวบนมากกว่า 100", measurement: "ความดันตัวบน",
-    predicateName: "ความดันตัวบน", measurementText: "ความดันตัวบน"
+    predicateName: "sbp", measurementText: "SBP"
   } as const;
   const twiceDaily = { frequency: 2, period: 1, periodUnit: "d" };
   const everyEightHours = { period: 8, periodUnit: "h" };

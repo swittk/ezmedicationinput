@@ -1632,7 +1632,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
     { source: "Take 2 tablets once if pulse < 60, then take 1 tablet 7 days after the first dose for severe pain.",
       predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: true, purpose },
     { source: "รับประทาน 2 เม็ด ครั้งเดียว ถ้าความดันตัวบน > 160 แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน",
-      predicateText: "ความดันตัวบน > 160", name: "ความดันตัวบน", operation: "gt", value: 160, governsInitial: true },
+      predicateText: "ความดันตัวบน > 160", name: "sbp", operation: "gt", value: 160, governsInitial: true },
     { source: "Take 2 tablets once; if pulse < 60, take 1 tablet 7 days after the first dose for severe pain.",
       predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: false, purpose }
   ])("keeps the measured guard with its authored dose: $source", fixture => {
