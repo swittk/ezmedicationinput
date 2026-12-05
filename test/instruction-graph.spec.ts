@@ -1372,6 +1372,38 @@ describe("source-backed duration valence for procedural rinsing", () => {
 
 
 describe("selected bilingual conditional safety actions", () => {
+
+  it.each([
+    { source: "Contact the clinic if the rash worsens", action: "contact" },
+    { source: "ติดต่อคลินิกหากผื่นแย่ลง", action: "contact" },
+    { source: "Call the clinic if the rash worsens", action: "call" },
+    { source: "โทรหาคลินิกหากผื่นแย่ลง", action: "call" }
+  ])("keeps the authored communication channel: $source", ({ source, action }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe(action);
+      expect(actions[0].predicate.codings?.some(coding => coding.system === "http://snomed.info/sct" &&
+        coding.code === "420942008")).toBe(action === "call");
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.If, toActionIndex: 0, condition: expect.objectContaining({ role: AdviceArgumentRole.Condition })
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(action === "contact" ? /contact (?:the )?clinic/iu : /call (?:the )?clinic/iu);
+      if (action === "contact") expect(en).not.toMatch(/call (?:the )?clinic/iu);
+      expect(th).toContain("ติดต่อคลินิก");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
   const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
     timeZone: "UTC", limit: 4, eventClock: { MORN: "08:00", HS: "22:00" } };
   it.each([
@@ -1391,7 +1423,7 @@ describe("selected bilingual conditional safety actions", () => {
         "กินยา 1 เม็ด เช้า และ 1 เม็ด ก่อนนอน หาก SBP < 90 ให้งดยามื้อเช้า",
         false
     ]
-] as const)("keeps the morning-only SBP hold and its conditional successor: %s", (source, hasCall) => {
+] as const)("keeps the morning-only SBP hold and its conditional successor: %s", (source, hasContact) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -1411,9 +1443,9 @@ describe("selected bilingual conditional safety actions", () => {
         .toMatch(/(?:hold|withhold|avoid) the morning dose/iu);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toMatch(/งด(?:การให้ยา)?มื้อเช้า/u);
-      expect(graph.actions).toHaveLength(hasCall ? 2 : 1);
-      if (hasCall) {
-        expect(graph.actions[1].predicate.lemma).toBe("call");
+      expect(graph.actions).toHaveLength(hasContact ? 2 : 1);
+      if (hasContact) {
+        expect(graph.actions[1].predicate.lemma).toBe("contact");
         expect(graph.actions[1].polarity).not.toBe(AdvicePolarity.Negate);
       }
       for (let index = 0; index < graph.actions.length; index++) {
@@ -15057,7 +15089,7 @@ describe("unowned clauses beside selected procedural valence", () => {
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
         const before = JSON.stringify(input), course = importCanonicalCourse(input);
         const actions = course.stages.flatMap(stage => stage.administrations).flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
-        expect.soft(actions.some(action => action.predicate.lemma === "call")).toBe(false);
+        expect.soft(actions.some(action => ["call", "contact"].includes(action.predicate.lemma))).toBe(false);
         expect.soft(actions.some(action => action.predicate.codings?.some(coding => coding.code === "420942008"))).toBe(false);
         for (const locale of ["en", "th"]) {
           const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
@@ -15080,10 +15112,10 @@ describe("unowned clauses beside selected procedural valence", () => {
       const source = "Apply 1 g cream BID; " + direction, parsed = parsePublicSig(source);
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
         const course = importCanonicalCourse(input);
-        const calls = course.stages[0].administrations[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "call");
-        expect(calls).toHaveLength(1);
-        expect(calls?.[0].polarity).toBe(direction.startsWith("do not") ? AdvicePolarity.Negate : undefined);
-        expect(calls?.[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "your doctor" }));
+        const contacts = course.stages[0].administrations[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "contact");
+        expect(contacts).toHaveLength(1);
+        expect(contacts?.[0].polarity).toBe(direction.startsWith("do not") ? AdvicePolarity.Negate : undefined);
+        expect(contacts?.[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "your doctor" }));
       }
     });
 
@@ -15549,14 +15581,14 @@ describe("qualified avoidance nominals retain their temporal complements", () =>
     ["avoid skin contact until dry", "skin contact"],
     ["avoid eye contact before bedtime", "eye contact"],
     ["avoid eye contact while using this cream", "eye contact"]
-  ])("retains the whole qualified nominal without inventing Call: %s", (warning, nominal) => {
+  ])("retains the whole qualified nominal without inventing a communication command: %s", (warning, nominal) => {
     const source = "Apply 1 g cream BID; " + warning, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
-    expect(parseInstructionActionProgram(source).frames.some(frame => frame.predicate.lemma === "call")).toBe(false);
+    expect(parseInstructionActionProgram(source).frames.some(frame => ["call", "contact"].includes(frame.predicate.lemma))).toBe(false);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1); expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.actions.some(frame => frame.predicate.lemma === "call")).toBe(false);
+      expect(graph.actions.some(frame => ["call", "contact"].includes(frame.predicate.lemma))).toBe(false);
       const retained = [...(graph.opaqueSpans?.map(span => span.text) ?? []), ...graph.actions.map(frame => frame.sourceText ?? "")];
       expect(retained.some(text => text.toLowerCase() === warning)).toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
@@ -15575,10 +15607,10 @@ describe("qualified avoidance nominals retain their temporal complements", () =>
   });
 
   it.each([
-    { warning: "avoid skin contact and contact your doctor", action: "call", negative: false },
+    { warning: "avoid skin contact and contact your doctor", action: "contact", negative: false },
     { warning: "avoid eye contact and wash hands", action: "wash", negative: false },
-    { warning: "contact your doctor", action: "call", negative: false },
-    { warning: "do not contact your doctor", action: "call", negative: true }
+    { warning: "contact your doctor", action: "contact", negative: false },
+    { warning: "do not contact your doctor", action: "contact", negative: true }
   ])("preserves an independently selected command and its own recipient: $warning", fixture => {
     const source = "Apply 1 g cream BID; " + fixture.warning, parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

@@ -10,46 +10,62 @@ const fixtures = [
   {
     "id": "en-fingers-site-first",
     "source": "Apply 1 g between the fingers twice daily for 3 days.",
-    "interval": false
+    "interval": false,
+    "englishSite": "between (?:the )?fingers",
+    "thaiAnatomy": "นิ้วมือ"
   },
   {
     "id": "th-fingers-site-first",
     "source": "ทา 1 กรัม ระหว่างนิ้วมือ วันละ 2 ครั้ง นาน 3 วัน",
-    "interval": false
+    "interval": false,
+    "englishSite": "between (?:the )?fingers",
+    "thaiAnatomy": "นิ้วมือ"
   },
   {
     "id": "en-toes-interval",
     "source": "Apply 1 g between the toes every 12 hours for 3 days.",
-    "interval": true
+    "interval": true,
+    "englishSite": "between (?:the )?toes",
+    "thaiAnatomy": "นิ้วเท้า"
   },
   {
     "id": "th-toes-interval",
     "source": "ทา 1 กรัม ระหว่างนิ้วเท้า ทุก 12 ชั่วโมง นาน 3 วัน",
-    "interval": true
+    "interval": true,
+    "englishSite": "between (?:the )?toes",
+    "thaiAnatomy": "นิ้วเท้า"
   },
   {
     "id": "en-fingers-frequency-first",
     "source": "Apply 1 g twice daily between the fingers for 3 days.",
-    "interval": false
+    "interval": false,
+    "englishSite": "between (?:the )?fingers",
+    "thaiAnatomy": "นิ้วมือ"
   },
   {
     "id": "en-toes-clock-control",
     "source": "Apply 1 g between the toes at 08:00 and 18:00 for 3 days.",
-    "interval": false
+    "interval": false,
+    "englishSite": "between (?:the )?toes",
+    "thaiAnatomy": "นิ้วเท้า"
   },
   {
     "id": "en-appositive-measured",
     "source": "Apply 1 g between the toes twice daily, morning and evening, for 3 days.",
-    "interval": false
+    "interval": false,
+    "englishSite": "between (?:the )?toes",
+    "thaiAnatomy": "นิ้วเท้า"
   },
   {
     "id": "th-appositive-measured",
     "source": "ทา 1 กรัม ระหว่างร่องนิ้ว วันละ 2 ครั้ง, เช้าและเย็น นาน 3 วัน",
-    "interval": false
+    "interval": false,
+    "englishSite": "interdigital spaces",
+    "thaiAnatomy": "ร่องนิ้ว"
   }
 ];
 describe("spatial site followed by independently selected cadence", () => {
-  it.each(fixtures)("retains complete site and schedule: $id", ({ source, interval }) => {
+  it.each(fixtures)("retains complete site and schedule: $id", ({ source, interval, englishSite, thaiAnatomy }) => {
     const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -64,8 +80,9 @@ describe("spatial site followed by independently selected cadence", () => {
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        expect.soft(en).toMatch(source.includes("ร่องนิ้ว") ? /interdigital spaces/u : /between (?:the )?(?:fingers|toes)/u);
+        expect.soft(en).toMatch(new RegExp(englishSite, "u"));
         expect.soft(th).toContain("ระหว่าง");
+        expect.soft(th).toContain(thaiAnatomy);
         expect.soft(en).not.toMatch(/[\u0E00-\u0E7F]/u);
       }
       expect.soft(course.instruction).toBe(source);

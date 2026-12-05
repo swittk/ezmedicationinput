@@ -1277,7 +1277,8 @@
           "th": "ตกขาว"
         },
         "conditionI18n": {
-          "en": "you have vaginal discharge"
+          "en": "you have vaginal discharge",
+          "th": "ตกขาว"
         }
       }
     },
@@ -1322,7 +1323,8 @@
           "th": "คันช่องคลอด"
         },
         "conditionI18n": {
-          "en": "you have vaginal itching"
+          "en": "you have vaginal itching",
+          "th": "คันช่องคลอด"
         }
       }
     },
@@ -2457,7 +2459,8 @@
           "th": "เลือดออกผิดปกติทางช่องคลอด"
         },
         "conditionI18n": {
-          "en": "you have abnormal vaginal bleeding"
+          "en": "you have abnormal vaginal bleeding",
+          "th": "เลือดออกผิดปกติทางช่องคลอด"
         }
       }
     }
