@@ -1229,11 +1229,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
-    // A separator and a complete lexical action are distinct daughters.
-    // An unmatched head still needs its whole opaque complement; vocabulary
-    // alone cannot release that complement's duration into medication timing.
-    if (consumed.length && sequenceLead && getProceduralFrames(context).some(frame =>
-        frame.span.start === sequenceLead.sourceStart)) return [];
+    // A separator and an available action head are distinct daughters. A course
+    // head whose medication complement is incomplete must keep the whole opaque
+    // complement instead of releasing its activity duration into medication timing.
+    const sequenceAction = consumed.length && sequenceLead
+      ? actionMatchAt(context.tokens, cursor, context.options) : undefined;
+    if (sequenceAction && (sequenceAction.definition.semanticClass !== "course" ||
+        getProceduralFrames(context).some(frame => frame.span.start === sequenceLead.sourceStart))) return [];
     // An explicit sequence marker and a complete measured daughter compose in
     // the chart; generic prose cannot claim that same closed dose constituent.
     if (sequenceLead && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequenceLead)) &&
