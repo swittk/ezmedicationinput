@@ -90,6 +90,7 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
     ...(directive.dependent ? { DEPENDENT: featureAtom(true, "boolean") } : {}),
     ...(directive.activityForm ? { FORM: featureAtom(directive.activityForm, "string") } : {}),
+    ...(directive.directObjectRole ? { DIRECT_OBJECT_ROLE: featureAtom(directive.directObjectRole, "string") } : {}),
     ...(directive.complementRelation ? { RELATION: featureAtom(directive.complementRelation, "string") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
     }));

@@ -319,6 +319,8 @@ export interface HpsgInstructionDirective {
   activityForm?: "nonfinite" | "dual-use";
   /** A complete registered head supplies its own complement. */
   implicitComplement?: true;
+  /** Declared direct nominal role of this actual intrinsic lexical head. */
+  directObjectRole?: import("../types").AdviceArgumentRole.Object;
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected
    * administration mother closes one; the procedural nominal remains intact. */
   accompanimentAmounts?: readonly {

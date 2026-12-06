@@ -370,11 +370,12 @@ export function scopeSelectedSite(
     if (recipient.owner && recipient.argument?.span)
       site = { ...site, actionOwner: recipient.owner };
   }
-  // The selected action already owns this exact nominal as a Material or Object.
-  // Its lexical Site daughter contributes no independent recipient.
+  // A selected Material or an intrinsically declared Object owns this nominal.
+  // A provisional raw Object does not discharge a complete lexical Site.
   if (site.range && actions) for (const action of actions) for (const argument of action.args) {
     if ((argument.role === AdviceArgumentRole.Material ||
          argument.role === AdviceArgumentRole.Object &&
+         intrinsicActionDirective(action)?.directObjectRole === AdviceArgumentRole.Object &&
          (!site.actionOwner || selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action))) &&
         argument.span && sameRange(site.range, argument.span)) return undefined;
     if ((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Container) &&

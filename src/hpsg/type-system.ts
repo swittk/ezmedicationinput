@@ -544,6 +544,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" },
     EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" }, FORM: { valueType: "string" },
     IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" },
+    DIRECT_OBJECT_ROLE: { valueType: "string" },
     COORDINATE: { valueType: "selected-action-feature" }, COORDINATION: { valueType: "string" }
   } },
   { name: "instruction-site-ellipsis-feature", parents: ["top"], features: {

@@ -5311,6 +5311,7 @@ export function instructionActionLexicalCandidates(
     const { frame, accompanimentAmounts } = built;
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
+    const directObjectRole = definition.argumentParserConfig?.directObjectRole;
     registerIntrinsicActionDirective(frame, {
       head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
       ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
@@ -5318,6 +5319,7 @@ export function instructionActionLexicalCandidates(
       ...(activityForm ? { activityForm } : {}),
       ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
       ...(requiredPolarity ? { requiredPolarity } : {}),
+      ...(directObjectRole ? { directObjectRole } : {}),
       ...(accompanimentAmounts ? { accompanimentAmounts } : {})
     });
     frames.push(frame);
