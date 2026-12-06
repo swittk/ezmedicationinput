@@ -617,8 +617,8 @@ type PreviewSharedGroup = {
   shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">;
   firstStage: number;
   acrossStages: boolean;
-  unconditional?: boolean;
-  choiceGroups?: Set<string>;
+  members?: number;
+  choiceGroups?: Map<string, number>;
   sourceOrigin?: CanonicalMeasure;
 };
 // Numeric source-member identities stay separate from authored string group IDs.
@@ -650,8 +650,11 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
             firstStage: index, acrossStages: false
           });
           if (shared) {
-            if (choice) (group.choiceGroups ??= new Set()).add(choice.groupId);
-            else group.unconditional = true;
+            group.members = (group.members ?? 0) + 1;
+            for (let selected = choice; selected; selected = selected.nested) {
+              const membership = group.choiceGroups ??= new Map();
+              membership.set(selected.groupId, (membership.get(selected.groupId) ?? 0) + 1);
+            }
           }
         }
       }
@@ -1536,11 +1539,15 @@ export function formatCanonicalCourse(
   let sharedLabels: Map<string | number, string> | undefined;
   const sharedPreambles: string[] = [];
   for (const [groupId, group] of sharedGroups ?? []) {
-    // A mixed choice cannot be enclosed by an unconditional member's label:
-    // only its participating arm shares that same finite allowance.
+    // A mixed choice cannot enclose members outside its own choice scope.
+    // This also applies inside an outer branch: a nested arm and its sibling
+    // administration may share one allowance without sharing every choice.
     let needsLabel = group.acrossStages;
-    if (!needsLabel && group.unconditional) for (const choice of group.choiceGroups ?? []) {
-      if (groups.get(choice)?.mixedSharedGroups) { needsLabel = true; break; }
+    if (!needsLabel) for (const [choice, members] of group.choiceGroups ?? []) {
+      if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
+        needsLabel = true;
+        break;
+      }
     }
     if (!needsLabel) continue;
     const label = String(labelIndex++);

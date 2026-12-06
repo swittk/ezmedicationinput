@@ -783,3 +783,50 @@ describe("FULL621116 projected pair opportunity ownership", () => {
       expect(JSON.stringify(parsed)).toBe(original);
     });
 });
+
+
+describe("FULL621167 concurrent timing directions", () => {
+  it.each(["native", "r5", "r6"] as const)(
+    "retains independent swallowing outside the held concurrent timing in %s", view => {
+      for (const dependent of [false, true]) {
+        const source = "Take 1 tablet before breakfast and dinner. " + (dependent
+          ? "Hold the before-breakfast dose if dizzy; then call your doctor. Swallow whole."
+          : "Hold the before-breakfast dose if systolic BP is over 100. Swallow whole.");
+        const parsed = parseSig(source), before = JSON.stringify(parsed);
+        const input = view === "native" ? parsed.meta.canonical.course! : view === "r5"
+          ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+        const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(2);
+        const dinner = members.find(member => member.schedule?.recurrence?.anchors?.[0] === "ACV")!;
+        const breakfast = members.find(member => member.schedule?.recurrence?.anchors?.[0] === "ACM")!;
+        expect(dinner.predicate).toBeUndefined();
+        expect(breakfast.predicate).toBeDefined();
+        for (const member of members) {
+          expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).toBe(true);
+          expect(member.additionalInstructions?.some(row => row.text === "Swallow whole")).toBe(true);
+          const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
+          expect(formatSig(single, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("swallow whole");
+          expect(formatSig(single, "long", { locale: "th", realizationMode: "normalized" })).toContain("กลืนทั้งเม็ด");
+        }
+        expect(dinner.syntax?.instructionGraph?.actions.some(action =>
+          action.predicate.semanticClass === "withhold-administration" || action.predicate.lemma === "call")).toBe(false);
+        if (dependent) expect(breakfast.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "call")).toBe(true);
+        for (const held of [false, true]) {
+          const options = {
+            orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+            eventClock: { CM: "08:00", CV: "18:00" }, limit: 2,
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { sbp: held ? 101 : 100, dizzy: held })
+          };
+          expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(held
+            ? ["2027-01-01T18:00:00+00:00", "2027-01-02T18:00:00+00:00"]
+            : ["2027-01-01T08:00:00+00:00", "2027-01-01T18:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: held ? 3 : 6, unit: "tab" });
+        }
+        expect(JSON.stringify(input)).toBe(saved);
+        expect(JSON.stringify(parsed)).toBe(before);
+      }
+    });
+});

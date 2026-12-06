@@ -170,8 +170,16 @@ describe("nested choice membership owns inherited stage starts", () => {
     const wire = boundedNestedWire();
     const input = view === "r5" ? fresh(toFhirR5Dosages(wire)) : fresh(wire);
     const options = { ...query, alternativeChoices: { "dose-plan": "loading", "start-plan": "delayed" } };
-    expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
+    const due = nextDueDosesDetailed(input, options);
+    expect(due.map(dose => dose.time))
       .toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+    expect(due.map(dose => ({
+      stage: dose.source?.stageIndex, administration: dose.source?.administrationIndex,
+      branch: dose.administration.choice?.nested?.branchId
+    }))).toEqual([
+      { stage: 1, administration: 0, branch: "delayed" },
+      { stage: 1, administration: 0, branch: "delayed" }
+    ]);
     const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en).not.toContain("From 3 days after treatment start");
@@ -316,4 +324,61 @@ describe("FULL6203855486 shared unmeasured and measured meal alternatives", () =
     expect(course.instruction).toBe(source);
     expect(JSON.stringify(input)).toBe(before);
   });
+});
+
+
+describe("FULL621167 nested shared allowance", () => {
+  it.each(["native", "r5", "r6"] as const)(
+    "labels one shared allowance across a mixed nested event choice in %s", view => {
+      const shared = { url: "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count", extension: [
+        { url: "groupId", valueString: "shared-three" }, { url: "count", valueInteger: 3 }
+      ] };
+      const member = (id: string, when: string, branch: string, nested?: string, shares = false, count?: number) => {
+        const row = {
+          id, method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+          timing: { repeat: { when: [when], ...(count === undefined ? {} : { count }),
+            ...(shares ? { extension: [fresh(shared)] } : {}) } }
+        };
+        setDosageAlternativeChoice(row, { groupId: "dose-plan", branchId: branch,
+          nested: nested ? { groupId: "event-plan", branchId: nested } : undefined });
+        return row;
+      };
+      const wire = { step: [{ component: [
+        member("bedtime", "HS", "A", undefined, true),
+        member("independent", "ACM", "A", "one", false, 1),
+        member("participating", "PCM", "A", "shared", true),
+        member("other-plan", "MORN", "B")
+      ] }] } as FhirR6DosageInstruction;
+      const input = view === "native" ? importCanonicalCourse(wire)
+        : view === "r5" ? fresh(toFhirR5Dosages(wire)) : fresh(wire);
+      const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members[0].schedule?.recurrence?.sharedCount).toEqual({ groupId: "shared-three", count: 3 });
+      expect(members[1].schedule?.recurrence?.count).toBe(1);
+      expect(members[1].schedule?.recurrence?.sharedCount).toBeUndefined();
+      expect(members[2].schedule?.recurrence?.sharedCount).toEqual(members[0].schedule?.recurrence?.sharedCount);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
+        expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
+        expect(en).toContain(style === "short" ? "x1" : "once only");
+        expect(th).toContain(style === "short" ? "x1" : "ครั้งเดียว");
+        // The shared label identifies exactly bedtime and the participating arm.
+        expect(en.match(/\(1\)/g)).toHaveLength(3);
+        expect(th.match(/\(1\)/g)).toHaveLength(3);
+      }
+      for (const branch of ["one", "shared"]) {
+        const options = {
+          ...query, limit: 6, eventClock: { CM: "08:00", HS: "22:00" },
+          alternativeChoices: { "dose-plan": "A", "event-plan": branch }
+        };
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(branch === "one"
+          ? ["2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00",
+              "2027-01-02T22:00:00+00:00", "2027-01-03T22:00:00+00:00"]
+          : ["2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: branch === "one" ? 4 : 3, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    });
 });

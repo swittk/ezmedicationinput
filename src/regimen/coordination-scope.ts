@@ -1581,9 +1581,22 @@ function retainDirectionsOutsideWithholding(
 
   // Concurrent timing daughters share one authored tail. Every alternative
   // retains independent directions, including after a nested anchor split.
-  const firstRemovedStart = Math.min(...[...removed].map(index => graph.actions[index].span.start));
-  if (!preserveFollowingDirections) for (const [index, action] of graph.actions.entries())
-    if (action.span.start >= firstRemovedStart) removed.add(index);
+  if (!preserveFollowingDirections && graph.connectorSpans?.length) {
+    const sequels = new Map<number, number[]>();
+    for (const edge of graph.relations) {
+      if (edge.kind !== AdviceRelation.Then || edge.fromActionIndex === undefined || !edge.span ||
+          !graph.connectorSpans.some(span => edge.span!.start <= span.start && span.end <= edge.span!.end)) continue;
+      const following = sequels.get(edge.fromActionIndex);
+      if (following) following.push(edge.toActionIndex);
+      else sequels.set(edge.fromActionIndex, [edge.toActionIndex]);
+    }
+    const pending = [...removed];
+    for (let index = 0; index < pending.length; index++) for (const sequel of sequels.get(pending[index]) ?? []) {
+      if (removed.has(sequel)) continue;
+      removed.add(sequel);
+      pending.push(sequel);
+    }
+  }
 
   const retainedRelations = graph.relations.filter(relation => !removed.has(relation.toActionIndex) &&
     (relation.fromActionIndex === undefined || !removed.has(relation.fromActionIndex)));
@@ -1605,7 +1618,6 @@ function retainDirectionsOutsideWithholding(
   }
   const excluded: Array<Pick<CanonicalSourceSpan, "start" | "end">> =
     graph.actions.filter((_, index) => removed.has(index)).map(action => action.span);
-  if (!preserveFollowingDirections) excluded.push({ start: firstRemovedStart, end: Infinity });
   for (const relation of graph.relations) {
     if (!relation.span || !removed.has(relation.toActionIndex) ||
         !relationHasGrammarFeature(relation.kind, 'conditionScope')) continue;
