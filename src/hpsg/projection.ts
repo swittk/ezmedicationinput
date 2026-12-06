@@ -109,6 +109,9 @@ function applySchedule(
   if (schedule.durationUnit !== undefined) {
     state.durationUnit = schedule.durationUnit;
   }
+  if (schedule.durationComparator !== undefined) {
+    (state.primaryClause.schedule ??= {}).durationComparator = schedule.durationComparator;
+  }
   if (schedule.administrationDuration !== undefined) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.administrationDuration = schedule.administrationDuration;
