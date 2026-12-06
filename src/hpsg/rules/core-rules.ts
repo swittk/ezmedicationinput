@@ -111,7 +111,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } from "../signature";
 import { combineSigns } from "../unification";
-import { signFeatureStructure } from "../feature-structure";
+import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
 import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
@@ -415,7 +415,40 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       },
       score: 10
     });
-    return [sign];
+    const signs = [sign];
+    // A positive method can select its already bound direct nominal without
+    // acquiring the negative-only warning-list alternative. Keep Time and
+    // measured Amount as their own daughters; only this actual head and its
+    // adjacent complete nominal form the positive complement construction.
+    const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
+      ? actionValence?.complements.find(complement => {
+        const argument = complement.argument;
+        return !argument.relation && !argument.quantity && complement.span &&
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length || argument.components?.length) &&
+          complement.span.start === context.tokens[sign.span.end]?.sourceStart;
+      }) : undefined;
+    if (selectedAction && nominal?.span) {
+      const members: Token[] = [];
+      for (let index = sign.span.end; index < context.limit; index++) {
+        const member = context.tokens[index];
+        if (!member || nominal.span.end < member.sourceEnd || context.state.consumed.has(member.index)) break;
+        members.push(member);
+      }
+      if (members.length && members[members.length - 1].sourceEnd === nominal.span.end) {
+        const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
+          lexicalCategory: "instruction", tokens: members,
+          synsem: { head: {}, valence: { nominalArgument: nominal.argument }, cont: {} }, score: members.length });
+        const fs = combineSignFeatureStructures(sign.fs, noun.fs, "head-complement-phrase", "left", sign.synsem);
+        if (fs) signs.push({ ...sign, type: "head-complement-phrase", fs,
+          tokens: [...sign.tokens, ...noun.tokens], span: { start: sign.span.start, end: noun.span.end },
+          consumedTokenIndices: [...sign.consumedTokenIndices, ...noun.consumedTokenIndices],
+          evidence: [...sign.evidence, ...noun.evidence], score: sign.score + noun.score,
+          construction: { kind: "head-complement", operation: "unify", headSide: "left",
+            leftType: sign.type, rightType: noun.type } });
+      }
+    }
+    return signs;
   });
 }
 

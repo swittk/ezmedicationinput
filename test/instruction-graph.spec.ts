@@ -917,10 +917,8 @@ describe("procedural instruction graph", () => {
   });
 
   it("models Thai separable patch replacement as a scoped procedural program rather than PRN", () => {
-    const parsed = parseSig(
-      "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอนแล้วแปะแผ่นใหม่ตอนเช้า",
-      { locale: "th" }
-    );
+    const source = "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอนแล้วแปะแผ่นใหม่ตอนเช้า";
+    const parsed = parseSig(source, { locale: "th" });
     const clause = parsed.meta.canonical.clauses[0];
     const graph = clause?.instructionGraph;
     expect(parsed.fhir.asNeeded).not.toBe(true);
@@ -954,6 +952,40 @@ describe("procedural instruction graph", () => {
       JSON.parse(JSON.stringify([buildInstructionGraphExtension(typed)!]))
     )!;
     expect(realizeInstructionGraph(restored, "th")).toBe(expected);
+
+    const native = parsePublicSig(source, { locale: "th" }).meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], selected = member.syntax!.instructionGraph!;
+      expect(member.method).toBeUndefined();
+      expect(member.route).toBeUndefined();
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.asNeeded).toBeUndefined();
+      expect(selected.actions.map(action => action.predicate.lemma)).toEqual(["remove", "apply_patch"]);
+      expect(selected.actions.every(action => action.polarity !== AdvicePolarity.Negate)).toBe(true);
+      expect(selected.relations?.filter(relation => relation.kind === AdviceRelation.If)
+        .map(relation => relation.toActionIndex)).toEqual([0, 1]);
+      expect(selected.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1 })
+      ]));
+      expect(selected.actions[1].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ conceptId: "new_patch", span: { start: 42, end: 50 } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "morning" })
+      ]));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(expected + ".");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/If ฝันชัดเจน.*remove.*before.*then.*new patch.*morning/u);
+      expect(en).not.toContain("transdermally");
+      expect(nextDueDosesDetailed(input, { orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 })).toEqual([]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("keeps the selected MIX medication amount distinct from its local reconstitution vehicle", () => {

@@ -2612,6 +2612,31 @@ export function combineSigns(
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
+  // A fronted condition takes the complete explicitly sequenced program.
+  // Do not close it over only the left action and then reintroduce the actual
+  // selected successor as an independent administration. The sequence first
+  // forms its ordinary mother, which the same antecedent can then select.
+  if (synsem.cont.scopedAdministrations?.length && synsem.cont.instructionRelations?.length) {
+    const tokens = [...left.tokens, ...right.tokens];
+    for (const scope of synsem.cont.scopedAdministrations) {
+      const condition = scope.condition;
+      if (scope.head.dose || condition.sourceEnd > condition.targetStart ||
+          condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) continue;
+      const owns = (frame: AdviceFrame) => condition.frames.some(selected =>
+        selectedActionOrigin(selected) === selectedActionOrigin(frame));
+      for (const relation of synsem.cont.instructionRelations) {
+        const from = relation.from.action, to = relation.to.action;
+        if (relation.implicit || relation.kind !== AdviceRelation.Then || !from || !to ||
+            !owns(from) || owns(to) || tokens.some(token =>
+              condition.sourceEnd <= token.sourceStart && token.sourceEnd <= to.span.start &&
+              /^[;.!?]$/u.test(token.original))) continue;
+        const selected = tokens.filter(token => to.span.start <= token.sourceStart && token.sourceEnd <= to.span.end);
+        if (selected.length && selected[0].sourceStart === to.span.start &&
+            selected[selected.length - 1].sourceEnd === to.span.end &&
+            selected.every((token, index) => !index || selected[index - 1].index + 1 === token.index)) return undefined;
+      }
+    }
+  }
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
