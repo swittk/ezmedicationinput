@@ -87,25 +87,31 @@ export function localizedValue(
   locale: string | undefined
 ): string | undefined {
   if (!i18n) return undefined;
-  const chain = localeFallbackChain(locale);
-  for (const candidate of chain) {
-    for (const key of Object.keys(i18n)) {
-      if (normalizeLocaleTag(key) !== candidate) continue;
-      const value = i18n[key]?.trim();
-      if (value) return value;
-    }
-  }
-  const target = chain[0];
+  const target = normalizeLocaleTag(locale);
   if (!target) return undefined;
-  for (const key of Object.keys(i18n)) {
+  const base = baseLanguageTagFromNormalized(target);
+  let baseValue: string | undefined, compatibleValue: string | undefined;
+  // Preserve own-key order within each priority while examining a key once.
+  // A later exact label always wins over an earlier fallback.
+  for (const key in i18n) {
+    if (!Object.prototype.hasOwnProperty.call(i18n, key)) continue;
     const normalizedKey = normalizeLocaleTag(key);
-    if (!normalizedKey || normalizedKey === target) continue;
-    if (target.startsWith(`${normalizedKey}-`) || normalizedKey.startsWith(`${target}-`)) {
+    if (!normalizedKey) continue;
+    if (normalizedKey === target) {
       const value = i18n[key]?.trim();
       if (value) return value;
+    } else if (base !== target && normalizedKey === base) {
+      if (baseValue === undefined) {
+        const value = i18n[key]?.trim();
+        if (value) baseValue = value;
+      }
+    } else if (compatibleValue === undefined &&
+        (target.startsWith(normalizedKey + "-") || normalizedKey.startsWith(target + "-"))) {
+      const value = i18n[key]?.trim();
+      if (value) compatibleValue = value;
     }
   }
-  return undefined;
+  return baseValue ?? compatibleValue;
 }
 
 export function localizedConfig<T>(
