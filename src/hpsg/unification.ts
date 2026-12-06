@@ -516,7 +516,10 @@ function mergeTemporalValence(
     singleDayOnset: left.singleDayOnset ?? right.singleDayOnset,
     independentPhaseOrigin: left.independentPhaseOrigin ?? right.independentPhaseOrigin,
     weeklySelectorFrequency: left.weeklySelectorFrequency ?? right.weeklySelectorFrequency,
-    independentFrequency: left.independentFrequency ?? right.independentFrequency
+    independentFrequency: left.independentFrequency ?? right.independentFrequency,
+    countCadences: left.countCadences && right.countCadences
+      ? appendUniqueStructured(left.countCadences, right.countCadences)
+      : left.countCadences ?? right.countCadences
   };
 }
 
@@ -2486,6 +2489,23 @@ function actionCoordinationSynsem(
     context);
 }
 
+/** A bare cardinal before a count-selecting cadence is an occurrence count.
+ * The competing unitless Amount remains admissible only with its open action
+ * binding or an already selected administration head; existing binding closure
+ * still requires that exact head in the completed mother. */
+function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign): boolean {
+  const dose = amount.synsem.head.dose;
+  if (!dose || dose.unit || dose.actionBinding || amount.synsem.head.method ||
+      amount.tokens.length !== 1 || amount.span.end !== cadence.span.start ||
+      !cadence.synsem.valence.temporal?.countCadences?.some(range =>
+        range.start === cadence.tokens[0]?.sourceStart)) return true;
+  if (dose.comparator || dose.clinicalQuantity || dose.divisionCount !== undefined || dose.allocation) return true;
+  const low = dose.value ?? dose.range?.low;
+  const high = dose.range?.high;
+  return low === undefined || !Number.isInteger(low) || low < 0 ||
+    (high === undefined ? low === 0 : !Number.isInteger(high) || high <= 0 || high < low);
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -2530,6 +2550,11 @@ export function combineSigns(
     cont: { ...right.synsem.cont, condition: rightCondition, scopeClosed: undefined } } } : right;
   const selectedConstruction = selectHpsgConstruction(selectedLeftSign, selectedRightSign);
   if (!selectedConstruction) return undefined;
+  if (selectedConstruction.construction.operation === "unify" &&
+      (selectedRightSign.synsem.valence.temporal?.countCadences &&
+        !selectedCountCadenceAcceptsAmount(selectedLeftSign, selectedRightSign) ||
+       selectedLeftSign.synsem.valence.temporal?.countCadences &&
+        !selectedCountCadenceAcceptsAmount(selectedRightSign, selectedLeftSign))) return undefined;
   const leftHeads = selectedConstruction.construction.headSide === "left";
   const target = leftHeads ? selectedLeftSign : selectedRightSign;
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;

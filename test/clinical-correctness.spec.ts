@@ -101,14 +101,28 @@ describe("clinical SIG correctness and boundary promotion", () => {
 
   it("never substitutes a daily maximum for a separately prescribed bare dose", () => {
     const instruction = "take 2 daily maximum 4 tablets per day";
-    const parsed = parseSig(instruction);
+    const parsed = parseBatch(instruction), saved = JSON.stringify(parsed);
     expect(parsed.items).toHaveLength(1);
-    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
-    expect(parsed.fhir.maxDosePerPeriod?.[0]?.numerator?.value).toBe(4);
-    expect(parsed.fhir.maxDosePerPeriod?.[0]?.denominator).toMatchObject({
+    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
+    expect(parsed.fhir[0].maxDosePerPeriod?.[0]?.numerator?.value).toBe(4);
+    expect(parsed.fhir[0].maxDosePerPeriod?.[0]?.denominator).toMatchObject({
       value: 1, code: "d"
     });
-    expect(parsed.fhir.text).toContain(instruction);
+    expect(parsed.fhir[0].text).toContain(instruction);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 2 } }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].limits).toMatchObject([{ scope: "period", amount: { value: 4, unit: "tab" } }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Take 2");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ครั้งละ 2");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it("preserves trailing maximum-dose constraints rather than merging them away", () => {
@@ -551,10 +565,56 @@ describe("clinical SIG correctness and boundary promotion", () => {
     ["eye drops", RouteCode["Ocular route (qualifier value)"], "drop"],
     ["transdermal patch", RouteCode["Transdermal route"], "patch"]
   ] as const)("lets dosage-form context outrank generic apply for %s", (dosageForm, route, unit) => {
-    const parsed = parseSig("apply 1 daily", { context: { dosageForm } });
-    expect(parsed.fhir.route?.coding?.[0]?.code).toBe(route);
-    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit });
+    const parsed = parseBatch("apply 1 daily", { context: { dosageForm } }), saved = JSON.stringify(parsed);
+    expect(parsed.fhir[0].route?.coding?.[0]?.code).toBe(route);
+    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit });
     expect(parsed.warnings).toEqual([]);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit } }]);
+      expect(members[0].route?.coding?.[0]?.code).toBe(route);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe("apply 1 daily");
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains a configured primary method with the original unitless amount", () => {
+    const options: ParseOptions = { context: { dosageForm: "transdermal patch" },
+      instructionActionMap: { apply: { code: "local-apply", display: "Local apply",
+        primaryAdministrationHead: true, administrationMethod: { system: "urn:clinic:method", code: "local-apply" } } } };
+    const parsed = parseBatch("apply 1 daily", options);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "patch" } }]);
+      expect(member.method?.coding).toContainEqual(expect.objectContaining({ system: "urn:clinic:method", code: "local-apply" }));
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+    expect(parsed.input).toBe("apply 1 daily");
+  });
+
+  it.each(["Take 2 times daily", "2 daily"])("preserves an explicit or standalone counted cadence: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[0].dose?.value).toBeUndefined();
+    expect(parsed.fhir[0].doseAndRate).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it("keeps an explicit route over conflicting dosage-form context and warns", () => {

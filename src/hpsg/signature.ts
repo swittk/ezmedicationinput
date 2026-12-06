@@ -171,6 +171,8 @@ export interface HpsgTemporalValence {
   clocks?: HpsgClockDaughter[];
   weeklySelectorFrequency?: true;
   independentFrequency?: true;
+  /** Uncounted cadence daughters that admit a preceding cardinal frequency. */
+  countCadences?: TextRange[];
   /** Exact event values selected by lexical or phrase daughters, with their source owner. */
   eventAnchors?: Array<{
     event: EventTiming;

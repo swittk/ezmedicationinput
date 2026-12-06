@@ -410,16 +410,28 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
   });
 
   it("round-trips the normalized Thai per-target nasal dose surface", () => {
-    const first = parseSig("2 sprays each nostril daily", {
+    const first = parseCompleteSig("2 sprays each nostril daily", {
       context: { dosageForm: "nasal spray, solution" }
     });
     const thai = formatSig(first.fhir, "long", { locale: "th" });
     expect(thai).toBe("พ่นเข้ารูจมูกข้างละ 2 ครั้ง วันละครั้ง.");
-    const reparsed = parseSig(thai, { locale: "th" });
+    const reparsed = parseCompleteSig(thai, { locale: "th" }), saved = JSON.stringify(reparsed);
     expect(reparsed.meta.leftoverText).toBeUndefined();
-    expect(reparsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "spray" });
-    expect(reparsed.fhir.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-    expect(reparsed.fhir.site?.text).toBe("both nostrils");
+    expect(reparsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "spray" });
+    expect(reparsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(reparsed.fhir[0].site?.text).toBe("both nostrils");
+    for (const input of [reparsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(reparsed.fhir, reparsed.course))),
+      JSON.parse(JSON.stringify(reparsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 2, unit: "spray" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.target?.text).toBe("both nostrils");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(reparsed.input).toBe(thai);
+    expect(JSON.stringify(reparsed)).toBe(saved);
   });
 
   it("normalizes Thai insulin ยูนิต through the shared unit terminology", () => {

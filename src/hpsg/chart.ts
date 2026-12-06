@@ -73,14 +73,24 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
     ranges.push({ start: member.condition.sourceStart, end: member.condition.sourceEnd });
   }
   if (!ranges.length) return 0;
-  if (ranges.length === 1) return Math.max(0, ranges[0].end - ranges[0].start);
-  // Parent and daughter evidence can overlap. Count each source position once,
-  // without mutating any caller-owned range array or changing candidate order.
-  ranges.sort((left, right) => left.start - right.start || left.end - right.end);
-  let length = 0, coveredUntil = ranges[0].start;
+  // Compare owned lexical source, excluding spaces between daughter tokens.
+  // A compound alias cannot gain meaning merely by spanning their whitespace.
+  if (ranges.length > 1) ranges.sort((left, right) => left.start - right.start || left.end - right.end);
+  let length = 0, coveredUntil = ranges[0].start, tokenIndex = 0;
   for (const range of ranges) {
-    const start = Math.max(coveredUntil, range.start);
-    if (range.end > start) length += range.end - start;
+    let start = Math.max(coveredUntil, range.start);
+    while (start < range.end && tokenIndex < sign.tokens.length) {
+      const token = sign.tokens[tokenIndex];
+      if (token.sourceStart >= range.end) break;
+      const ownedStart = Math.max(start, token.sourceStart);
+      const ownedEnd = Math.min(range.end, token.sourceEnd);
+      if (ownedEnd > ownedStart) {
+        length += ownedEnd - ownedStart;
+        start = ownedEnd;
+      }
+      if (token.sourceEnd <= range.end) tokenIndex++;
+      else break;
+    }
     if (range.end > coveredUntil) coveredUntil = range.end;
   }
   return length;

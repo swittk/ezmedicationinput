@@ -1289,10 +1289,11 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       })];
     }
     const descriptor = timingAbbreviationAt(token, lower);
+    const countCadenceUnit = mapFrequencyAdverb(lower);
     const followingCount = context.tokens[start + 1];
     const followingTimes = context.tokens[start + 2];
     const beginsCadenceFirstFrequency = Boolean(
-      mapFrequencyAdverb(lower) &&
+      countCadenceUnit &&
       exactCountCardinalValue(followingCount) !== undefined &&
       followingTimes &&
       FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(followingTimes))
@@ -1315,9 +1316,11 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 when: descriptor.when ? descriptor.when.slice() : undefined
               }
             },
-            valence: { ...(descriptor.when?.length ? { temporal: {
-              eventAnchors: descriptor.when.map(event => ({ event, ...eventTimingNominalFacts(event),
-                sourceRange: { start: token.sourceStart, end: token.sourceEnd } }))
+            valence: { ...(descriptor.when?.length || countCadenceUnit ? { temporal: {
+              ...(descriptor.when?.length ? { eventAnchors: descriptor.when.map(event => ({
+                event, ...eventTimingNominalFacts(event),
+                sourceRange: { start: token.sourceStart, end: token.sourceEnd } })) } : {}),
+              ...(countCadenceUnit ? { countCadences: [{ start: token.sourceStart, end: token.sourceEnd }] } : {})
             } } : {}) },
             cont: { clauseKind: "administration" }
           },
@@ -1370,7 +1373,9 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 periodUnit: wordFrequency.periodUnit
               }
             },
-            valence: {},
+            valence: countCadenceUnit ? {
+              temporal: { countCadences: [{ start: token.sourceStart, end: token.sourceEnd }] }
+            } : {},
             cont: { clauseKind: "administration" }
           },
           score: 7

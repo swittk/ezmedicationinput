@@ -1282,31 +1282,46 @@ function comparativeDoseAt(
  * Quantitative constructions with their own partition/rate semantics retain
  * their existing representation instead of being replaced by a scalar. */
 export function selectedDoseArgumentBinding(
-  context: HpsgClauseContext, dose: HpsgDoseFeature | undefined, sourceStart: number, sourceEnd: number
+  context: HpsgClauseContext, dose: HpsgDoseFeature | undefined, sourceStart: number, sourceEnd: number,
+  sourceTokenStart?: number
 ): HpsgDoseFeature | undefined {
   if (!dose || dose.actionBinding || dose.attachmentClass === "procedure" ||
       dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
-  const action = selectedActionValenceAt(context, sourceStart, sourceEnd);
+  let action = selectedActionValenceAt(context, sourceStart, sourceEnd);
+  let unfilledHead = false;
+  // The numeric grammar can supply a unitless Amount even when the lexical
+  // action reader ended at the following cadence. Its adjacent lexical head
+  // supplies an open argument; the chart must still select that same head.
+  if (!action && !dose.unit && sourceTokenStart !== undefined && sourceTokenStart > 0) {
+    const previous = context.tokens[sourceTokenStart - 1];
+    const candidate = previous && selectedActionValenceAt(context, previous.sourceStart, previous.sourceEnd);
+    if (candidate && candidate.frame.span.end === previous.sourceEnd && !candidate.frame.args.length) {
+      action = candidate;
+      unfilledHead = true;
+    }
+  }
   const complement = action?.complements.find(candidate =>
     candidate.argument.role === AdviceArgumentRole.Amount &&
     candidate.argument.quantity && candidate.span?.start === sourceStart && candidate.span.end === sourceEnd);
   if (!action) return dose;
   const binding = action.dose?.actionBinding;
   if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
-  // A caller may declare an exact primary method without a lexical amount
-  // parser. The real dose daughter can fill that head's still-untyped nominal;
+  // A declared dose head or caller's exact primary method can accept this
+  // actual quantity without a unit. Defaults remain the separate unit owner;
   // no registered material or independently owned noun is replaced.
-  if (!action.definition?.primaryAdministrationHead || !action.definition.administrationMethod ||
-      action.attachmentClass !== "administration" || !dose.unit ||
+  if ((!action.definition?.primaryAdministrationHead && !action.definition?.definesDose) ||
+      !action.definition.administrationMethod || action.attachmentClass !== "administration" ||
       dose.value === undefined && !dose.range) return dose;
   const nominal = action.complements.find(candidate => candidate.span?.start === sourceStart &&
     candidate.span.end === sourceEnd &&
     (candidate.argument.role === AdviceArgumentRole.Object || candidate.argument.role === AdviceArgumentRole.Theme) &&
     !candidate.argument.conceptId && !candidate.argument.coding && !candidate.argument.codings?.length &&
     !candidate.argument.components?.length && !candidate.argument.relation);
-  if (!nominal) return dose;
+  if (!nominal && !unfilledHead) return dose;
   const argument: AdviceArgument = {
-    ...nominal.argument, role: AdviceArgumentRole.Amount, normalized: dose.unit,
+    ...(nominal?.argument ?? { text: context.state.input.slice(sourceStart, sourceEnd),
+      span: { start: sourceStart, end: sourceEnd } }),
+    role: AdviceArgumentRole.Amount, normalized: dose.unit ?? nominal?.argument.normalized,
     quantity: { value: dose.value, range: dose.range, unit: dose.unit,
       ...(dose.comparator ? { comparator: dose.comparator } : {}) }
   };
@@ -1337,7 +1352,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         if (!amount.synsem.head.dose || marker.span.end !== amount.span.start) continue;
         const range = rangeFromTokens(amount.tokens);
         if (!range) continue;
-        const selectedDose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end);
+        const selectedDose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end, amount.span.start);
         const dose = distributivePrefixes && selectedDose
           ? { ...selectedDose, allocation: "per-target" as const } : selectedDose;
         const synsem = { ...amount.synsem, head: { ...amount.synsem.head, dose } };

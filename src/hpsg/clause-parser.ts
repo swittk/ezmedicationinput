@@ -97,7 +97,7 @@ function withLexicalArguments(
         // These are plain immutable feature records. Native shallow copies
         // retain every field without per-property descriptor construction.
         const head = Object.assign({}, sign.synsem.head);
-        head.dose = selectedDoseArgumentBinding(context, head.dose, sourceStart, sourceEnd);
+        head.dose = selectedDoseArgumentBinding(context, head.dose, sourceStart, sourceEnd, sign.span.start);
         const valence = Object.assign({}, sign.synsem.valence);
         if (valence.instructionActions?.length && !valence.instructionWithholding?.length) {
           const candidates = valence.instructionActions.map(frame => selectedWithholdingDaughter(context, frame, Boolean(head.method)))
