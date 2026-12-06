@@ -873,6 +873,18 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         ? { ...head, start: left.span.start, quantity: l.quantity } : head);
       return eventMother(context, left, right, "event-head-phrase", { ...r, heads }, "right");
     }
+    // The actual final directional head can govern two complete measures.
+    // Each selected quantity remains its own alternative under that head.
+    if (l.kind === "measure" && r.kind === "tail" && r.coordination === "disjunction" &&
+        r.daughter.kind === "head" && r.daughter.heads.length === 1) {
+      const shared = r.daughter.heads[0];
+      if (shared.quantity && (shared.relation === "before" || shared.relation === "after"))
+        return eventMother(context, left, right, "event-head-phrase", {
+          kind: "head", coordination: "disjunction", heads: [
+            { ...shared, start: left.span.start, end: left.span.end, quantity: l.quantity }, shared
+          ]
+        }, "right");
+    }
     if (l.kind === "head" && r.kind === "tail" && r.daughter.kind === "head")
       return eventMother(context, left, right, "event-head-phrase", {
         kind: "head", heads: [...l.heads, ...r.daughter.heads], coordination: r.coordination

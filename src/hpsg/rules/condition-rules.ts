@@ -30,10 +30,11 @@ import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, co
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { eventOffsetMinutes } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
-import { normalizeUnit } from "../../unit-lexicon";
+import { getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
 import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
@@ -536,7 +537,10 @@ function withholdingDoseTarget(
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
-  const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean; selectedNominal: boolean }> = [];
+  const nominalSpans: Array<AdviceFrame["span"] & {
+    allowsSite: boolean; selectedNominal: boolean;
+    measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax">;
+  }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
@@ -564,12 +568,30 @@ function withholdingDoseTarget(
       // Its actual schedule daughter must still select this head at composition.
       if (calendar && !calendar.alternative && calendar.end === tokens.length) continue;
     }
-    if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
-      selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n) });
+    if (span) {
+      let measuredEvent: typeof nominalSpans[number]["measuredEvent"];
+      if (argument.role === AdviceArgumentRole.Time && argument.quantity &&
+          (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After)) {
+        const event = argumentEventTiming(argument);
+        const when = event && MEAL_TIMING_BY_RELATION.get(argument.relation)?.get(event);
+        const quantity = argument.quantity, unit = getQuantityDurationUnit(quantity);
+        const minutes = unit && quantity.value !== undefined && !quantity.range
+          ? eventOffsetMinutes(quantity.value, unit) : undefined;
+        if (when && minutes !== undefined &&
+            (quantity.comparator === undefined || quantity.comparator === ">=" || quantity.comparator === "<=")) {
+          measuredEvent = { when: [when],
+            ...(quantity.comparator === ">=" ? { offsetMin: minutes }
+              : quantity.comparator === "<=" ? { offsetMax: minutes } : { offset: minutes }) };
+        }
+      }
+      nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
+        selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n), measuredEvent });
+    }
   }
-  // Wider, earlier nominals own their complete event phrase before overlapping
-  // Time arguments can contribute a less-specific token from the same source.
-  nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+  // A selected measured Time owns its quantity and event before the enclosing
+  // dose noun. Other wider nominals still precede less-specific Time tokens.
+  nominalSpans.sort((a, b) => Number(Boolean(b.measuredEvent)) - Number(Boolean(a.measuredEvent)) ||
+    a.start - b.start || b.end - a.end);
   const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
   let targetLexicon: MedicationConditionLexicalFeatures | undefined;
@@ -579,6 +601,12 @@ function withholdingDoseTarget(
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+    if (span.measuredEvent) {
+      Object.assign(target, span.measuredEvent);
+      selectors.push({ ...span.measuredEvent });
+      for (let index = start; index < end; index++) qualifierTokens.add(index);
+      continue;
+    }
     // A physical unit establishes quantity, while the generic dose-slot noun
     // does not turn a recognized dotted clock into a numeric dose count.
     const amountAt = (index: number) => {
