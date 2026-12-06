@@ -2345,8 +2345,12 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {
       const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
-      if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId)
-        pushArgument(args, governedActionComplement(tail, relation, rangeFor(parts, tailStart, segmentEnd, offset)));
+      if (relationHasSemanticClass(relation, "locative") ||
+          relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) {
+        const bounds = semanticArgumentBounds(parts, tailStart, segmentEnd);
+        pushArgument(args, governedActionComplement(tail, relation,
+          rangeFor(parts, bounds.start, bounds.endExclusive, offset)));
+      }
     }
   }
   return { args };

@@ -283,6 +283,12 @@ export function scopeSelectedSite(
   route?: HpsgRouteFeature
 ): HpsgSiteFeature | undefined {
   if (!site) return site;
+  // The selected action already owns this exact nominal as a Material.
+  // Its lexical Site daughter contributes no independent recipient.
+  if (site.range && actions) for (const action of actions) for (const argument of action.args) {
+    if (argument.role === AdviceArgumentRole.Material && argument.span &&
+        sameRange(site.range, argument.span)) return undefined;
+  }
   if (!site.actionOwner) {
     // Route and site from the same lexical daughter share its selected scope.
     // An already admitted site needs no redundant administration record.
