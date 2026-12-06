@@ -393,9 +393,17 @@ function modifiedBodySiteDefinition(
     // Focus restrictors preserve their selected anatomy in every lexical
     // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
-    const head = words.slice(start, end).join(" ");
+    let head = words.slice(start, end).join(" ");
     let definition = lookupDefinitionForCanonical(head, customSiteMap) ??
       coordinatedLateralityDefinition(head, customSiteMap);
+    if (!definition) {
+      const nominal = withoutBodySiteNominalArticles(head);
+      if (nominal !== head) {
+        definition = lookupDefinitionForCanonical(nominal, customSiteMap) ??
+          coordinatedLateralityDefinition(nominal, customSiteMap);
+        if (definition) head = nominal;
+      }
+    }
     if (definition && modifiers.some(word =>
         !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) && !BODY_SITE_BARE_NOMINAL_PREFIXES.has(word))) {
       // A clinical or directional qualifier preserves the complete authored
