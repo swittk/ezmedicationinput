@@ -686,7 +686,8 @@ export function selectedActionEventsCompatible(
       if (argument.role === "activity" && !measuredEvent &&
           event.arguments?.some(selected => selected.role === "time" && selected.authoredPhrase &&
             selected.span?.end === argument.span!.end && selected.span.start <= argument.span!.start)) return false;
-      const material = argument.role === "material" || argument.role === "substance";
+      const material = argument.role === "material" || argument.role === "substance" ||
+        argument.role === "destination" && argument.relation === "with";
       const qualitativeAmount = argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
         Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length);
       if (!(material || qualitativeAmount || argument.role === "time" && argument.quantity)) continue;

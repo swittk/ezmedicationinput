@@ -524,13 +524,21 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           // governor with the head; only the nominal is an open daughter.
           if (withholdingDaughters.length && argument.relation === AdviceRelation.Until)
             temporalStart = nominalStart;
-          if (withholdingDaughters.length) {
+          const followingComplement = frame.args.some(candidate => candidate !== argument &&
+            candidate.role !== AdviceArgumentRole.Time && candidate.span &&
+            argument.span!.end <= candidate.span.start);
+          if (withholdingDaughters.length || followingComplement) {
             let temporal: SelectedScheduleDaughterBuilder | undefined;
             for (const member of tokens.slice(temporalStart)) if (member.sourceEnd <= argument.span.end)
               temporal = appendSelectedScheduleDaughterToken(temporal, member);
             if (temporal) (selectedScheduleDaughters ??= []).push(temporal);
           }
-          tokens = tokens.slice(0, temporalStart);
+          // An interleaved Time opens only its own daughter. The selected
+          // action still owns a later complete local argument, such as Material.
+          const temporalSourceStart = tokens[temporalStart].sourceStart;
+          tokens = followingComplement
+            ? tokens.filter(token => token.sourceEnd <= temporalSourceStart || token.sourceStart >= argument.span!.end)
+            : tokens.slice(0, temporalStart);
           break;
         }
       }
