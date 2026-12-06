@@ -77,6 +77,21 @@ export async function applyPrnReasonCodingAsync(
   await runPrnReasonResolutionAsync(internal, options);
 }
 
+/** Exact definition wording can own its identical qualified Coding display.
+ * Apply this before inference, which preserves reason text separately from the
+ * newly located Coding and must never acquire a bare-focus translation. */
+function selectedDefinitionCodingTranslation(
+  definition: PrnReasonDefinition | undefined
+): PrnReasonDefinition | undefined {
+  const coding = definition?.coding;
+  if (!definition?.i18n || coding?.i18n || !coding?.code ||
+      codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
+      !hasSnomedFindingSitePostcoordination(coding.code) ||
+      !definition.text || !coding.display ||
+      normalizePrnReasonKey(definition.text) !== normalizePrnReasonKey(coding.display)) return definition;
+  return { ...definition, coding: { ...coding, i18n: definition.i18n } };
+}
+
 function buildPostcoordinatedPrnReasonDefinition(
   request: PrnReasonLookupRequest,
   definition: PrnReasonDefinition | undefined,
@@ -90,7 +105,7 @@ function buildPostcoordinatedPrnReasonDefinition(
     !request.headCanonical ||
     (!request.locativeSiteCanonical && !request.locativeSiteCoding?.code)
   ) {
-    return definition;
+    return selectedDefinitionCodingTranslation(definition);
   }
 
   const coding = buildSnomedFindingSiteCoding({
@@ -206,7 +221,7 @@ function inferSiteSpecificPrnReasonDefinition(
     }
     const exactDefinition = lookupDefaultPrnReasonDefinition(siteCanonical + " itch");
     if (exactDefinition) {
-      return exactDefinition;
+      return selectedDefinitionCodingTranslation(exactDefinition);
     }
   }
 
@@ -278,7 +293,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
 ): PrnReasonDefinition | undefined {
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
-    return selection;
+    return selectedDefinitionCodingTranslation(selection);
   }
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
@@ -313,7 +328,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
       );
     }
     if (result) {
-      return result;
+      return selectedDefinitionCodingTranslation(result);
     }
   }
   return buildPostcoordinatedPrnReasonDefinition(
@@ -330,7 +345,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
 ): Promise<PrnReasonDefinition | undefined> {
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
-    return selection;
+    return selectedDefinitionCodingTranslation(selection);
   }
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
@@ -360,7 +375,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   for (const resolver of toArray(options?.prnReasonResolvers)) {
     const result = await resolver(request);
     if (result) {
-      return result;
+      return selectedDefinitionCodingTranslation(result);
     }
   }
   return buildPostcoordinatedPrnReasonDefinition(

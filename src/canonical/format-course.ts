@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import type { FormatBatchOptions, FormatOptions, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
+import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
   CanonicalBoundary,
@@ -356,6 +356,16 @@ function treatmentBoundaryRangeText(
     ? words.relativeEvent(range, words.treatmentDayStart, false) : afterCourseStart(range, words, cycleStart);
 }
 
+/** Select the actual display label before falling back to a code identifier. */
+export function boundaryContextCoding(boundary: CanonicalBoundary | undefined): FhirCoding | undefined {
+  let fallback: FhirCoding | undefined;
+  for (const coding of boundary?.contextCode?.coding ?? []) {
+    if (coding.display?.trim()) return coding;
+    if (!fallback && coding.code?.trim()) fallback = coding;
+  }
+  return fallback;
+}
+
 /** Show a known external event and displacement without inventing its date. */
 function boundaryEventText(
   boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
@@ -365,8 +375,7 @@ function boundaryEventText(
   if (!boundary || boundary.anchor === "treatment-start" &&
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  const selectedCoding = boundary.contextCode?.coding?.find(coding => coding.display?.trim()) ??
-    boundary.contextCode?.coding?.find(coding => coding.code?.trim());
+  const selectedCoding = boundaryContextCoding(boundary);
   let context = localizedInstructionConceptText({
     text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
@@ -383,6 +392,7 @@ function boundaryEventText(
     : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
     : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
     : context ??
+    getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale) ??
     boundary.contextReference?.display ?? boundary.contextReference?.reference ??
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
@@ -885,6 +895,11 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
     !!r.activityTiming?.length || !!r.occurrenceCap || !!r.clockWindow || !!r.eventWindow ||
     !!r.startOffset || !!r.endOffset);
 }
+/** Retained directions are displayed as source only when structured facts do not replace them. */
+export function sourceOnlyAdministrationText(a: CanonicalAdministration): string | undefined {
+  return a.text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? a.text : undefined;
+}
+
 /** A selected primary and separate, fully retained opaque advice can own
  * default wording without interpreting the unknown advice as a clinical fact. */
 function administrationRetainsOpaqueAdvice(
@@ -1052,19 +1067,21 @@ function formatCanonicalBaseNative(
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
   const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
-  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() &&
-    !administrationHasClinicalFacts(source, false, false, false);
+  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() && sourceOnlyAdministrationText(source);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
-  if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
-      !a.additionalInstructions?.length && !a.patientInstruction) return a.text!;
   const env = environment ?? courseEnvironment(options),
     words = env.words;
+  const authoredText = authoredDirectionsOnly
+    ? getPrimitiveTranslation(a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text!
+    : undefined;
+  if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
+      !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
   const clause = compiled ?? clauseForAdministration(a, options);
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || a.patientInstruction
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([a.text!, advice].filter(Boolean)), a.limits, style, env, undefined, a.safety?.ifExceeded);
+    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, a.safety?.ifExceeded);
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
