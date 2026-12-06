@@ -2,8 +2,8 @@ import { equalStructuredValues } from "../stable-structure";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming } from "../types";
-import type { HpsgClauseContext } from "./rule-context";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit } from "../types";
+import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedDirectiveClosure, unifySynsem } from "./unification";
@@ -69,6 +69,13 @@ function administration(sign: HpsgSign): boolean {
   // inventing a numeric Amount. The bare lexical head is not yet complete.
   const closure = selectedDirectiveClosure(sign), origin = selectedActionOrigin(reference.frame);
   return closure.closed && closure.heads.some(directive => selectedActionOrigin(directive.frame) === origin);
+}
+/** A selected anatomical complement can retain an omitted administration head.
+ * Its actual preceding Wait/Then daughter must discharge that obligation. */
+function recipientFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose &&
+    Boolean(s.valence.site?.range && s.valence.site.attachmentClass !== "procedure");
 }
 function eventFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
@@ -207,6 +214,7 @@ function makeMother(
     value = closeRelativeDayTransitions(value, context);
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
+    value = closeDelayedRecipientTransitions(value, context);
   }
   const synsem: HpsgSynsem = { head: {}, valence: {}, cont: { utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
@@ -474,6 +482,101 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
     }
   }
   return changed ? { ...value, members } : value;
+}
+/** Only the terminal positive Wait already bound to this selected Amount
+ * supplies an elapsed interval to the actual following THEN daughter. */
+function selectedRecipientDelay(
+  predecessor: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>
+): { administration: AdviceFrame; wait: AdviceFrame; duration: AdviceArgument; minutes: number } | undefined {
+  if (connective.kind !== "sequence" || connective.implicit || connective.condition) return undefined;
+  const s = predecessor.synsem, binding = s.head.dose?.actionBinding, method = s.head.method;
+  if (!binding || !method || method.headClass !== "administration") return undefined;
+  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  const administration = s.valence.instructionActions?.find(action => selectedActionOrigin(action) === origin);
+  if (!administration || administration.polarity === AdvicePolarity.Negate ||
+      !selectedActionOwnsMethod(administration, method)) return undefined;
+  for (const relation of s.cont.instructionRelations ?? []) {
+    const wait = relation.to.action;
+    if (relation.kind !== AdviceRelation.Then || !relation.from.action || !wait ||
+        selectedActionOrigin(relation.from.action) !== origin ||
+        wait.predicate.semanticClass !== "wait" || wait.polarity === AdvicePolarity.Negate ||
+        wait.span.end !== predecessor.sourceRange.end || wait.span.end > connective.sourceRange.start ||
+        !s.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(wait)))
+      continue;
+    const durations = wait.args.filter(argument => argument.role === AdviceArgumentRole.Duration);
+    if (durations.length !== 1) continue;
+    const duration = durations[0], quantity = duration.quantity;
+    if (!duration.span || !quantity || quantity.range || quantity.comparator ||
+        typeof quantity.value !== "number" || !Number.isFinite(quantity.value) || quantity.value < 0 ||
+        !quantity.unit || duration.span.start < wait.span.start || duration.span.end > wait.span.end) continue;
+    const minutes = elapsedDurationInUnit(quantity.value, quantity.unit as FhirPeriodUnit, FhirPeriodUnit.Minute);
+    if (minutes !== undefined) return { administration, wait, duration, minutes };
+  }
+  return undefined;
+}
+
+/** A complete selected Wait/Then recipient construction inherits only missing
+ * Time. Closing after all source daughters preserves a later local Clock/Event. */
+function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
+  let phases: Map<number, number> | undefined;
+  for (const link of value.links) {
+    const donor = members[link.from], target = members[link.to];
+    const delay = selectedRecipientDelay(donor, link), source = donor.synsem.head.schedule;
+    const schedule = target.synsem.head.schedule, temporal = target.synsem.valence.temporal;
+    if (!delay || !target.synsem.head.dose || target.synsem.head.method?.headClass !== "administration" ||
+        !target.synsem.valence.site?.range || !equalStructuredValues(donor.choice, target.choice) ||
+        !source || source.attachmentClass === "procedure" || !hasScheduleKeys(source, CONTINUATION_TIME) ||
+        hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule) ||
+        temporal?.independentPhaseOrigin || temporal?.independentFrequency || target.synsem.valence.relativeInterval ||
+        schedule?.administrationOffsetMinutes !== undefined || schedule?.phaseStartReference !== undefined ||
+        schedule?.treatmentStartOffsetDays !== undefined) continue;
+    const origin = selectedActionOrigin(delay.administration);
+    const actualTime = donor.synsem.valence.temporal?.clocks?.some(clock =>
+      clock.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === origin) ||
+      donor.synsem.cont.eventSelections?.some(event => event.representation === "schedule" && event.timing &&
+        event.owner && selectedActionOrigin(event.owner) === origin);
+    if (!actualTime) continue;
+    const inherited = shareSchedule(target, donor, CONTINUATION_TIME, context);
+    if (inherited === target) continue;
+    const original = memberSigns.get(inherited)!;
+    const range = delay.duration.span!;
+    const interval = { kind: "relative-interval" as const, relation: AdviceRelation.After, sourceRange: range };
+    const synsem: HpsgSynsem = { ...inherited.synsem,
+      head: { ...inherited.synsem.head, schedule: { ...inherited.synsem.head.schedule,
+        administrationOffsetMinutes: delay.minutes,
+        relativeAdministrationInterval: { value: delay.duration.quantity!.value!, unit: delay.duration.quantity!.unit as FhirPeriodUnit },
+        sourceRanges: [...(inherited.synsem.head.schedule?.sourceRanges ?? []), range] } },
+      valence: { ...inherited.synsem.valence, relativeInterval: interval,
+        temporal: { ...inherited.synsem.valence.temporal,
+          durations: [...(inherited.synsem.valence.temporal?.durations ?? []), interval] } } };
+    const proof = { rule: "hpsg.cx.utterance.delayed-recipient",
+      tokenIndices: context.tokens.filter(token =>
+        delay.wait.span.start <= token.sourceStart && token.sourceEnd <= delay.wait.span.end ||
+        link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end).map(token => token.index) };
+    if (!changed) { changed = members.slice(); members = changed; }
+    changed[link.to] = changedMember(inherited, synsem, { ...original, evidence: [...original.evidence, proof] });
+    phases ??= new Map(value.members.map(item => [item.phase, item.phase]));
+    const from = phases.get(donor.phase)!, to = phases.get(target.phase)!;
+    if (from !== to) for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
+  }
+  if (!changed || !phases) return value;
+  const selectedPhases = phases;
+  const order = [...new Set(selectedPhases.values())].sort((a, b) => a - b);
+  members = members.map(item => {
+    const phase = order.indexOf(selectedPhases.get(item.phase)!);
+    return phase === item.phase ? item : changedMember(item, item.synsem, undefined, phase);
+  });
+  const links = value.links.map(link => {
+    if (!link.phaseBoundary || members[link.from].phase !== members[link.to].phase) return link;
+    const selected = { ...link }, daughter = connectiveSigns.get(link);
+    delete selected.phaseBoundary;
+    if (daughter) connectiveSigns.set(selected, daughter);
+    return selected;
+  });
+  return { ...value, members, links };
 }
 function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, eventEllipsis = false
@@ -1578,7 +1681,9 @@ function join(
   const alternativeEvent = connective.kind === "alternative" && eventFragment(memberSigns.get(successor)!) &&
     Boolean(successor.synsem.cont.eventSelections?.length &&
       successor.synsem.cont.eventSelections.every(event => event.timing));
-  if (eventEllipsis && !cadenceEllipsis && !alternativeEvent && !separateEventOffsets(predecessor, successor) &&
+  const recipientEllipsis = sequential && recipientFragment(memberSigns.get(successor)!) &&
+    Boolean(selectedRecipientDelay(predecessor, connective));
+  if (eventEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const separate = sequential && !clockSequenceWithinPhase(predecessor, successor) || connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
@@ -1929,7 +2034,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
-        connective.kind === "sequence" && cadenceFragment(right) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
