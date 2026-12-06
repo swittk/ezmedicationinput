@@ -954,7 +954,7 @@ function retainIncompleteSpanFields(
   return source;
 }
 
-function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
+export function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
   if ("operator" in condition) {
     const fields: FhirExtension[] = [{url: "operator", valueCode: condition.operator}];
     add(fields, valueString("text", condition.text));
@@ -990,7 +990,7 @@ function buildConditionExtension(condition: CanonicalInstructionCondition): Fhir
   return {...leaf, url: "condition", extension: nested};
 }
 
-function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
+export function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
   const operator = extension.extension?.find(child => child.url === "operator")?.valueCode;
   if (operator === "all" || operator === "any" || operator === "not") {
     const operands: CanonicalInstructionCondition[] = [];

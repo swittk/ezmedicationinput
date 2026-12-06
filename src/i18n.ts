@@ -66,7 +66,7 @@ import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
 } from "./hpsg/lexical-classes";
-import {
+import { realizeCodedCondition,
   instructionGraphPrimaryAdministrationModality,
   instructionGraphRichPrimaryAction,
   realizeRichPrimaryWithCanonicalDose,
@@ -76,7 +76,6 @@ import {
   realizeInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
-  instructionGraphPrimaryConditionBody,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
 import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
@@ -109,7 +108,7 @@ import {
 } from "./timing-summary";
 import { injectionSiteConveysRoute } from "./instruction-graph-ownership";
 
-function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage): string {
+function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string): string {
   switch (condition.kind) {
     case "measurement": {
       // Live typed predicate values own the generated instruction. Its
@@ -118,23 +117,25 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     }
     case "state": {
       const finding = condition.finding;
-      const definition = finding && words.conditionFindingName &&
+      const definition = !condition.wording && finding && words.conditionFindingName &&
         findSymptomDefinitionByCoding(finding.system, finding.code);
-      const name = definition
-        ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text) ?? condition.name
-        : condition.name;
+      const name = condition.wording
+        ? realizeCodedCondition(condition.wording, locale, words) ?? condition.name
+        : definition
+          ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text) ?? condition.name
+          : condition.name;
       return condition.expected ? name : words.notPrefix + name;
     }
     case "text":
       return condition.text;
     case "not":
-      return words.notPrefix + "(" + medicationConditionBody(condition.condition, words) + ")";
+      return words.notPrefix + "(" + medicationConditionBody(condition.condition, words, locale) + ")";
     case "all":
     case "any": {
       let result = "";
       const separator = condition.kind === "all" ? words.allSeparator : words.anySeparator;
       for (const value of condition.conditions) {
-        const body = medicationConditionBody(value, words);
+        const body = medicationConditionBody(value, words, locale);
         // Preserve Boolean grouping. Only the outer NOT licenses 'unless'.
         const grouped = (value.kind === "all" || value.kind === "any") && value.kind !== condition.kind;
         if (result) result += separator;
@@ -145,9 +146,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
   }
 }
 /** Compose the existing typed guard with its selected administration text. */
-export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, selectedBody?: string): string {
+export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, locale = "en"): string {
   const negated = condition.kind === "not";
-  const body = selectedBody ?? medicationConditionBody(negated ? condition.condition : condition, words);
+  const body = medicationConditionBody(negated ? condition.condition : condition, words, locale);
   const trimmed = text.trim().replace(/[.!?]+$/u, "");
   return (trimmed ? trimmed + " " : "") + (negated ? words.unless : words.onlyIf) + " " + body + ".";
 }
@@ -2302,8 +2303,6 @@ function formatLongThai(
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
-  const conditionBody = clause.clinicalAdjuncts?.condition &&
-    instructionGraphPrimaryConditionBody(clause, clause.clinicalAdjuncts.condition, adviceLocale, words);
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
@@ -2578,7 +2577,7 @@ function formatLongThai(
     if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
         clause.clinicalAdjuncts?.excludedWeekdays?.length) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
-        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
+        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, adviceLocale);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
@@ -2592,13 +2591,13 @@ function formatLongThai(
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
     return clause.clinicalAdjuncts?.condition
-      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, conditionBody) : text;
+      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, adviceLocale) : text;
   }
 
   let administrationText = richGraphAdministrationText ??
     joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix));
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
-    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionBody);
+    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, adviceLocale);
   // Current amount fragments retain punctuation supplied by their qualifiers.
   if (!deferredDirections?.current) administrationText = administrationText.replace(/[.!?]+$/u, "");
   // Independent graph conditions remain alongside the structured guard.

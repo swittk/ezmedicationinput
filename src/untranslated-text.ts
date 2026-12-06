@@ -199,6 +199,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
       return coding?.system !== "http://unitsofmeasure.org" || coding.code !== unit;
     }
     case "state": {
+      if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
       const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
       if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations

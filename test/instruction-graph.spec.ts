@@ -17,7 +17,7 @@ import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
 import { buildInstructionGraph, refreshInstructionGraphDerivedState, instructionGraphAdministrationTechnique, realizeInstructionAction, instructionGraphRichPrimaryAction,
-  instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose, instructionGraphPrimaryConditionBody
+  instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose
 } from "../src/instruction-graph";
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
@@ -16627,19 +16627,6 @@ describe("selected primary condition label wording", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it("requires agreement with an explicit caller finding before selecting richer wording", () => {
-    const parsed = parsePublicSig("1 tab PO every morning; hold if rash persists");
-    const clause = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!;
-    const before = JSON.stringify(clause), words = resolveCourseLanguage("en");
-    const condition = (code: string): MedicationCondition => ({ kind: "not", condition: {
-      kind: "state", name: "observed-finding", text: "rash persists", expected: true,
-      finding: { system: "http://snomed.info/sct", code }
-    } });
-    expect(instructionGraphPrimaryConditionBody(clause, condition("271807003"), "en", words)).toBe("rash persists");
-    expect(instructionGraphPrimaryConditionBody(clause, condition("267038008"), "en", words)).toBeUndefined();
-    expect(JSON.stringify(clause)).toBe(before);
-  });
-
   it("keeps standalone caller state keys when no selected condition graph owns their wording", () => {
     const row: FhirDosage = {
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
@@ -17158,26 +17145,7 @@ describe("selected bound medication target primary condition label wording", () 
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it.each([fixtures[0], fixtures[4]])("does not borrow another action's binding proof or an independent condition time: $id", fixture => {
-    const parsed = parsePublicSig(fixture.source);
-    const member = parsed.meta.canonical.course!.stages[0].administrations[1];
-    const clause = member.syntax!, graph = clause.instructionGraph!;
-    const before = JSON.stringify(clause), words = resolveCourseLanguage("th");
-    const time = importCanonicalCourse([independentTimedConditionRow()]).stages[0]
-      .administrations[0].syntax!.instructionGraph!.relations![0].conditionTiming!;
-    for (const independentTime of [false, true]) {
-      const supplied: CanonicalSigClause = { ...clause, instructionGraph: { ...graph,
-        relations: graph.relations!.map(relation => {
-          const action = graph.actions[relation.toActionIndex];
-          const target = action.polarity === AdvicePolarity.Negate || action.predicate.semanticClass === "withhold-administration";
-          return { ...relation, targetBindingComplete: target ? independentTime || undefined : true,
-            conditionTiming: target && independentTime ? time : relation.conditionTiming };
-        })
-      } };
-      expect(instructionGraphPrimaryConditionBody(supplied, member.predicate!, "th", words)).toBeUndefined();
-    }
-    expect(JSON.stringify(clause)).toBe(before);
-  });
+
 });
 
 
@@ -17398,6 +17366,162 @@ describe("fresh graph measurement wording and primitive presence", () => {
       expect.soft(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("independent structured condition display agreement", () => {
+  const system = "http://snomed.info/sct";
+  const left = { system, code: "22253000:363698007=1290031003", display: "left eye pain" };
+  const right = { system, code: "22253000:363698007=1290032005", display: "right eye pain" };
+  const nausea = { system, code: "422587007", display: "nausea" };
+
+  function independentRow(guard: MedicationCondition, selected: NonNullable<CanonicalInstructionRelation["condition"]>,
+    body: string, primary = false): FhirDosage {
+    const row: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [buildInstructionGraphExtension({
+        actions: [{
+          force: AdviceForce.Instruction, span: { start: 0, end: primary ? 13 : 4 },
+          sourceText: primary ? "Take 1 tablet" : "hold", sequenceIndex: 0,
+          predicate: primary ? { lemma: "take", semanticClass: "administration", display: "Take",
+            i18n: { th: "รับประทาน" }, realizer: "default" } :
+            { lemma: "hold", semanticClass: "withhold-administration", display: "Hold",
+              i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+          args: primary ? [{ role: AdviceArgumentRole.Amount, text: "1 tablet",
+            quantity: { value: 1, unit: "tab" } }] : []
+        }],
+        ...(primary ? { primaryAdministrationSpan: { start: 0, end: 13 },
+          primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } } } : {}),
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if " + body,
+          span: { start: 14, end: 17 + body.length }, condition: selected }]
+      })!]
+    };
+    setDosageCondition(row, guard);
+    return row;
+  }
+
+  function inputs(row: FhirDosage) {
+    const native = importCanonicalCourse([row]), wire = projectCanonicalCourse(native);
+    return [native, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))];
+  }
+
+  it.each([
+    { id: "uncoded guard", guardCoding: undefined, selectedCoding: left, independent: true },
+    { id: "different coded guard", guardCoding: right, selectedCoding: left, independent: true },
+    { id: "same coded guard", guardCoding: left, selectedCoding: left, independent: false },
+    { id: "same uncoded guard", guardCoding: undefined, selectedCoding: undefined, independent: false }
+  ])("preserves the independently supplied withholding finding: $id", fixture => {
+    const guard: MedicationCondition = { kind: "not", condition: { kind: "state",
+      name: "eye pain", text: "eye pain", expected: true, finding: fixture.guardCoding } };
+    const row = independentRow(guard, { role: AdviceArgumentRole.Condition, text: "eye pain",
+      coding: fixture.selectedCoding, i18n: fixture.selectedCoding ? { en: "left eye pain", th: "ปวดตาซ้าย" } : undefined
+    }, "eye pain");
+    const original = JSON.stringify(row);
+    for (const input of inputs(row)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.predicate).toEqual(guard);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        if (fixture.independent && style === "long") {
+          expect.soft(en).toContain("Hold if eye pain");
+          expect.soft(th).toContain("ปวดตาซ้าย");
+        } else if (!fixture.independent) {
+          expect.soft(en).not.toMatch(/\bhold\b/iu);
+          expect.soft(th).not.toContain("งดการให้ยา");
+        }
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+  it.each([false, true])("requires finding agreement on a compound primary relation: matching=%s", matching => {
+    const finding = matching ? left : right;
+    const guard: MedicationCondition = { kind: "any", conditions: [
+      { kind: "state", name: matching ? "left eye pain" : "right eye pain", text: "eye pain", expected: true, finding },
+      { kind: "state", name: "nausea", text: "nausea", expected: true, finding: nausea }
+    ] };
+    const row = independentRow(guard, { operator: "any", operands: [
+      { role: AdviceArgumentRole.Condition, text: "eye pain", coding: left,
+        i18n: { en: "left eye pain", th: "ปวดตาซ้าย" }, span: { start: 17, end: 25 } },
+      { role: AdviceArgumentRole.Condition, text: "nausea", coding: nausea,
+        i18n: { en: "nausea", th: "คลื่นไส้" }, span: { start: 29, end: 35 } }
+    ], text: "eye pain or nausea", span: { start: 17, end: 35 } }, "eye pain or nausea", true);
+    for (const input of inputs(row)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.predicate).toEqual(guard);
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        if (matching) expect.soft(en.match(/left eye pain/giu)).toHaveLength(1);
+        else {
+          expect.soft(en).toContain("right eye pain");
+          if (style === "long") {
+            expect.soft(en).toContain("If eye pain or nausea");
+            expect.soft(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+              .toContain("ปวดตาซ้าย");
+          }
+        }
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains a positive guard's own selected wording across native and wire forms", () => {
+    const guard: MedicationCondition = { kind: "state", name: "rash persists", text: "rash persists", expected: true,
+      wording: { role: AdviceArgumentRole.Condition, text: "rash persists", normalized: "Rash", aspect: "persists",
+        coding: { system, code: "271807003", display: "Eruption of skin" }, i18n: { th: "มีผื่น" } } };
+    const row: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    setDosageCondition(row, guard);
+    const original = JSON.stringify(row);
+    for (const input of inputs(row)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.predicate).toMatchObject(guard);
+      if (member.predicate?.kind === "state") expect.soft(member.predicate.wording?.codings).toEqual([]);
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(evaluateMedicationCondition(member.predicate!, { "rash persists": true })).toBe(true);
+      expect.soft(evaluateMedicationCondition(member.predicate!, { "rash persists": false })).toBe(false);
+      for (const style of ["short", "long"] as const) {
+        expect.soft(formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/only if rash persists/iu);
+        expect.soft(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain("ยังมีผื่น");
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+  it("keeps the executable guard separate from an independent persistence warning", () => {
+    const finding = { system, code: "404640003", display: "Dizziness" };
+    const guard: MedicationCondition = { kind: "not", condition: {
+      kind: "state", name: "dizziness", text: "dizziness", expected: true, finding
+    } };
+    const row = independentRow(guard, { role: AdviceArgumentRole.Condition, text: "dizziness",
+      coding: finding, aspect: "persists", i18n: { en: "dizziness", th: "เวียนศีรษะ" }
+    }, "dizziness persists");
+    for (const input of inputs(row)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.predicate).toEqual(guard);
+      expect.soft(evaluateMedicationCondition(member.predicate!, { dizziness: true })).toBe(false);
+      expect.soft(evaluateMedicationCondition(member.predicate!, { dizziness: false })).toBe(true);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect.soft(en).toMatch(/unless dizziness[.,;]/iu);
+        if (style === "long") expect.soft(en).toContain("Hold if dizziness persists");
+        expect.soft(en).not.toMatch(/unless dizziness persists/iu);
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect.soft(th).not.toContain("เว้นแต่ ยังเวียนศีรษะ");
+        if (style === "long") expect.soft(th).toContain("ยังเวียนศีรษะ");
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
   });
 });
 

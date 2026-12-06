@@ -2827,11 +2827,10 @@ function conditionRelationBody(text: string, kind: AdviceRelation): string | und
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
 function canonicalWithholdingOccurrence(
-  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause,
-  conditionForWording?: MedicationCondition
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
-  const currentCondition = conditionForWording ?? clinical?.condition;
+  const currentCondition = clinical?.condition;
   if (!clinical || !currentCondition && !clinical.excludedWeekdays?.length) return undefined;
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
@@ -2855,17 +2854,11 @@ function canonicalWithholdingOccurrence(
   const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
-  // An eligible action's bound target can lend labels without covering its
-  // explicit action or arguments in the ordinary advice-suppression path.
-  const selectedTargetForWording = Boolean(conditionForWording && frame.args.length);
-  if ((!frame.args.length || selectedMedicationTarget || selectedTargetForWording) &&
+  if ((!frame.args.length || selectedMedicationTarget) &&
       currentCondition && incoming.length && incoming.every(relation => {
-    if ((selectedMedicationTarget || selectedTargetForWording) && relation.targetBindingComplete !== true) return false;
+    if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
-    return conditionForWording
-      ? Boolean(relation.condition && !relation.conditionTiming &&
-          samePrimaryConditionOccurrence(currentCondition, relation.condition, relation.kind !== AdviceRelation.Unless, true))
-      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless, true);
+    return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2877,28 +2870,6 @@ function canonicalWithholdingOccurrence(
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
       days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
   return undefined;
-}
-
-/** A unique selected withholding occurrence can supply richer display wording
- * without renaming its executable observation keys or borrowing an independent time. */
-export function instructionGraphPrimaryConditionBody(
-  clause: CanonicalSigClause, condition: MedicationCondition, locale: string, words: CourseLanguage
-): string | undefined {
-  const graph = clause.instructionGraph;
-  if (!graph?.relations?.length) return undefined;
-  const body = condition.kind === "not" ? condition.condition : condition;
-  let selected: CanonicalInstructionCondition | undefined;
-  for (const relation of graph.relations) {
-    if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
-        relation.conditionTiming || !relation.condition || !instructionConditionHasAspect(relation.condition) ||
-        !samePrimaryConditionOccurrence(body, relation.condition, false, true)) continue;
-    const occurrence = canonicalWithholdingOccurrence(graph, relation.toActionIndex, clause, condition);
-    if (occurrence?.length !== 1 || occurrence[0] !== relation) continue;
-    // Multiple candidate owners do not license choosing one set of labels.
-    if (selected) return undefined;
-    selected = relation.condition;
-  }
-  return selected && realizeCodedCondition(selected, locale, words);
 }
 
 /** The selected mother retains the source it actually owns. Imported partial
@@ -2915,17 +2886,16 @@ function selectedConditionCoversRelationSource(relation: CanonicalInstructionRel
 /** Equal selected trees prove the shared predicate, not coverage of an
  * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
-  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean,
-  requireFindingAgreement = false
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
 ): boolean {
   const selected = relation.condition;
   // Timing and symptom aspect remain owned by the richer instruction relation;
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
-  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, requireFindingAgreement))
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, true))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireFindingAgreement));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
 }
 
 function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
@@ -2961,7 +2931,7 @@ function samePrimaryConditionOccurrence(
   }
   const negativeLeaf = conditionNegative !== (condition.kind === "state" && !condition.expected);
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
-  if (requireFindingAgreement && condition.kind === "state" && condition.finding &&
+  if (requireFindingAgreement && condition.kind === "state" && (condition.finding || selected.coding) &&
       !codingEquivalent(condition.finding, selected.coding)) return false;
   if (selected.measurement && condition.kind !== "measurement") return false;
   if (condition.kind === "measurement") {
@@ -2977,19 +2947,19 @@ function samePrimaryConditionOccurrence(
  * matching authored descriptions alone cannot cover different measurements. */
 function primaryConditionOwnsSource(
   condition: MedicationCondition, source: string, negative: boolean, negated = false,
-  selected?: CanonicalInstructionCondition, requireFindingAgreement = false
+  selected?: CanonicalInstructionCondition
 ): boolean {
   if (condition.kind === "not")
-    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected, requireFindingAgreement);
+    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected);
   if ("conditions" in condition) {
     if (!condition.conditions.length) return false;
-    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected, requireFindingAgreement);
+    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected);
     const conjunction = (condition.kind === "all") !== negated;
     return conjunction ? condition.conditions.some(owns) : condition.conditions.every(owns);
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
-    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, requireFindingAgreement));
+    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
 }
 
 function sameCountedInstructionConditionScope(
@@ -3003,7 +2973,7 @@ function sameCountedInstructionConditionScope(
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
 }
 
-function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
+export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
     if (!words && !adapter.joinConditionOperands) return undefined;

@@ -1,5 +1,5 @@
 import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { buildConditionExtension, parseConditionExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -13,7 +13,7 @@ import { findSymptomDefinitionByCoding } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
 import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
 export { retainField, readRetainedField } from "./fhir-quantity-operator";
-import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
+import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, CanonicalInstructionCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
 
 /** R5 and R6 tim-8 requires the lower-count Element beside countMax, not a numeric
  * minimum. Preserve authored companions; an absent minimum remains unknown. */
@@ -526,7 +526,7 @@ function replacementExtensions(
 
 const CONDITION_FIELDS={
   measurement:new Set(["kind","name","operation","value","unit","text"]),
-  state:new Set(["kind","name","text","expected","finding"]),
+  state:new Set(["kind","name","text","expected","finding","wording"]),
   text:new Set(["kind","text"]),
   not:new Set(["kind","condition"]),
   multiple:new Set(["kind","conditions"])
@@ -550,10 +550,13 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
         typeof candidate.text === "string" && candidate.text.length > 0;
     case "state": {
       const finding = candidate.finding as { system?: unknown; code?: unknown } | null | undefined;
+      const wording = candidate.wording as { role?: unknown; text?: unknown; aspect?: unknown } | null | undefined;
       return hasOnlyKeys(candidate, CONDITION_FIELDS.state) &&
         typeof candidate.name === "string" && candidate.name.length > 0 &&
         typeof candidate.text === "string" && candidate.text.length > 0 &&
         typeof candidate.expected === "boolean" &&
+        (wording === undefined || wording !== null && wording.role === "condition" &&
+          typeof wording.text === "string" && (wording.aspect === undefined || wording.aspect === "persists" || wording.aspect === "worsens")) &&
         (finding === undefined || finding !== null && typeof finding.system === "string" && typeof finding.code === "string");
     }
     case "text":
@@ -863,7 +866,9 @@ export function conditionToR6(condition: MedicationCondition, context?: {
       details: { text: condition.name, ...(condition.finding ? { coding: [condition.finding] } : {}) },
       operation: "eq",
       valueBoolean: condition.expected,
-      text: condition.text
+      text: condition.text,
+      ...(condition.wording ? { extension: [{ url: DOSAGE_CONDITION_R6_LOGIC_URL,
+        extension: [encodeConditionPredicate(condition)] }] } : {})
     };
   }
   // FHIR R6 condition[] is OR. A whole Boolean expression must stay ONE
@@ -873,7 +878,7 @@ export function conditionToR6(condition: MedicationCondition, context?: {
     const sourceLocale = context?.extension?.find(value => value.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
       ?.extension?.find(value => value.url === "sourceLocale")?.valueCode;
     const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(context?.text || conditionSourceText(condition));
-    text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale));
+    text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale);
   }
   return {
     code: { coding: [{ system: INTERNAL_CONDITION_CODE_SYSTEM, code: "expression",
@@ -2583,6 +2588,7 @@ interface BridgeField {
   repeated?: boolean;
   extension?: boolean;
   quantity?: true | "simple";
+  instructionCondition?: boolean;
 }
 type BridgeShape = Readonly<Record<string, BridgeField>>;
 
@@ -2751,7 +2757,8 @@ const PREDICATE: Record<string, BridgeField> = {
   kind: { value: "valueCode" }, name: { value: "valueString" },
   operation: { value: "valueCode" }, value: { value: "valueDecimal" },
   unit: { value: "valueString" }, text: { value: "valueString" },
-  expected: { value: "valueBoolean" }, finding: { value: "valueCoding" }
+  expected: { value: "valueBoolean" }, finding: { value: "valueCoding" },
+  wording: { instructionCondition: true }
 };
 PREDICATE.condition = { fields: PREDICATE };
 PREDICATE.conditions = { fields: PREDICATE, repeated: true };
@@ -2806,6 +2813,8 @@ function encodeFields(
         children.push({ url: key, extension: [
           (snapshot ? cloneStructuredValue(extension) : extension) as FhirExtension,
         ] });
+      } else if (field.instructionCondition) {
+        children.push({ ...buildConditionExtension(item as CanonicalInstructionCondition), url: key });
       } else if (field.fields) {
         children.push({ url: key, extension: encodeFields(item as object, field.fields, snapshot, preserveQuantityWire) });
       } else if (field.quantity) {
@@ -2870,6 +2879,8 @@ function decodeFields(
       const extensions = child.extension && !preserveQuantityWire
         ? quantityAnnotationExtensions(child.extension, "r6") : child.extension;
       value = extensions?.[0] && cloneStructuredValue(extensions[0]);
+    } else if (field.instructionCondition) {
+      value = parseConditionExtension(child as FhirExtension);
     } else if (field.fields) {
       // Older saved rateRatio bridges used FHIR Extension.valueRatio.
       // New nested field shapes take precedence when both are present.
