@@ -50,12 +50,17 @@ function administration(sign: HpsgSign): boolean {
 function eventFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return closed(sign) && !s.head.method && !s.head.dose && !s.valence.site &&
-    Boolean(s.cont.eventSelections?.length && s.cont.eventSelections.every(event => event.representation === "schedule"));
+    Boolean(s.head.schedule?.calendarEvents?.length || s.head.schedule?.dayOfWeek?.length ||
+      s.cont.eventSelections?.length && s.cont.eventSelections.every(event => event.representation === "schedule"));
 }
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   const a = left.synsem.head.schedule, b = right.synsem.head.schedule;
-  return Boolean(left.synsem.head.dose && a && b && left.synsem.cont.eventSelections?.length &&
-    right.synsem.cont.eventSelections?.length &&
+  if (!left.synsem.head.dose || !a || !b) return false;
+  // Actual calendar daughters keep their own clocks and recurrence domain.
+  // Their shared administration head is supplied by this coordination.
+  if (a.calendarEvents?.length && (b.calendarEvents?.length || b.dayOfWeek?.length) ||
+      b.calendarEvents?.length && a.dayOfWeek?.length) return true;
+  return Boolean(left.synsem.cont.eventSelections?.length && right.synsem.cont.eventSelections?.length &&
     (a.offset !== b.offset || a.offsetMin !== b.offsetMin || a.offsetMax !== b.offsetMax));
 }
 function member(sign: HpsgSign): HpsgUtteranceMember {

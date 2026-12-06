@@ -926,6 +926,13 @@ function mergeSchedule(
   if (left.when?.length && right.when?.length &&
       (left.offset !== right.offset || left.offsetMin !== right.offsetMin ||
         left.offsetMax !== right.offsetMax)) return undefined;
+  // A completed date/clock association cannot flatten a different dated
+  // daughter into independent date and clock sets. Atomic date lists and
+  // shared clock lists still combine before this association is complete.
+  if (left.calendarEvents?.length && right.calendarEvents?.length &&
+      (left.timeOfDay?.length || right.timeOfDay?.length) &&
+      !equalStructuredValues(left.calendarEvents, right.calendarEvents) &&
+      !equalStructuredValues(left.timeOfDay, right.timeOfDay)) return undefined;
   const cycleConstraint = left.cycleDayConstraint && right.cycleDayConstraint
     ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
     : left.cycleDayConstraint ?? right.cycleDayConstraint;

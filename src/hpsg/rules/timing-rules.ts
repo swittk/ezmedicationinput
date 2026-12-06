@@ -2664,15 +2664,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     let cursor = start;
     const consumed: Token[] = [];
-    while (cursor < context.limit) {
-      const connector = context.tokens[cursor];
-      const lower = connector ? normalizeTokenLower(connector) : "";
-      if (!connector || context.state.consumed.has(connector.index) || !isClockListSeparator(lower)) {
-        break;
-      }
-      consumed.push(connector);
-      cursor += 1;
-    }
+    // A leading coordinator belongs to the phrase grammar. The clock list
+    // below owns only separators between its actual clock daughters.
     const lead = context.tokens[cursor];
     if (!lead || context.state.consumed.has(lead.index)) {
       return [];
