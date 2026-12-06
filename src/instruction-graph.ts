@@ -2581,10 +2581,16 @@ function realizeAction(
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
-  if (realizerKey === "site-relation" && amount && amountArgument && themeArg && theme &&
-      (theme === themeArg.text || theme === themeArg.normalized)) {
-    const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
-    if (nominal !== themeArg) theme = nominal ? argumentText(nominal) : undefined;
+  if (realizerKey === "site-relation" && amount && amountArgument && themeArg && theme) {
+    // A measured Theme already realizes its quantity. The selected source
+    // occurrence proves when that quantity also supplies the standalone Amount.
+    if (themeArg.quantity && (themeArg.quantity.value !== undefined ||
+        themeArg.quantity.range?.low !== undefined || themeArg.quantity.range?.high !== undefined) &&
+        argumentContainsAmountOccurrence(themeArg, amountArgument)) amount = undefined;
+    else if (theme === themeArg.text || theme === themeArg.normalized) {
+      const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
+      if (nominal !== themeArg) theme = nominal ? argumentText(nominal) : undefined;
+    }
   }
   if (defaultArguments?.additionalObjects?.length)
     theme = [theme, ...defaultArguments.additionalObjects.map(arg => argumentText(arg))].filter(Boolean).join(" ");
@@ -4500,12 +4506,14 @@ function realizeInstructionGraphInternal(
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
         if (!explicitRelation && previous.understood && node.understood &&
-            !previous.warning && !node.warning && previous.actionIndex !== undefined && ownerIndex !== undefined) {
+            previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
           const gap = left.span.end <= right.span.start ? graph.sourceText.slice(left.span.end, right.span.start) : "";
           if (!/[.;!?]/u.test(gap)) {
-            const kind = selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
-              coordinationConnectorKind(normalizedInstructionSurface(gap));
+            const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
+            const kind = !previous.warning && !node.warning
+              ? selectedKind ?? coordinationConnectorKind(normalizedInstructionSurface(gap))
+              : previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
           }
