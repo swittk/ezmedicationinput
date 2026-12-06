@@ -132,4 +132,31 @@ describe("coordinated lateral-site ellipsis", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it("keeps the selected anatomy through a second lateral conjunction", () => {
+    const source = "Instill 1 drop in the left eye each morning and right 2 drops each morning and left 1 drop at bedtime";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "drop" }, { value: 2, unit: "drop" }, { value: 1, unit: "drop" }
+      ]);
+      expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005", "1290031003"]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["MORN"], ["HS"]]);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00", "2026-01-05T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
+        expect(text).toContain(locale === "en" ? "right eye" : "ตาขวา");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
 });

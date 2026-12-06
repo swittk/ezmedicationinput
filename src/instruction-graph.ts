@@ -3215,7 +3215,10 @@ export function instructionGraphAdviceAssociation(
       ? buildAdditionalInstructionFramesFromCoding(instruction.coding.system ?? SNOMED_SYSTEM, instruction.coding.code)
       : undefined;
   const representedActionIndices = representedFrames?.length ? actionIndices.filter(index =>
-    representedFrames.some(frame => sameTypedWarning(frame, graph.actions[index]))) : [];
+    representedFrames.some(frame => sameTypedWarning(frame, graph.actions[index]) ||
+      // An exact registered row can add stock Coding metadata absent from a
+      // supplied graph. Keep every supplied qualifier and the complete graph.
+      codingProved && onlyCodedTemplate && sameTypedWarning(graph.actions[index], frame))) : [];
   return { actionIndices, representedActionIndices, codingProved };
 }
 

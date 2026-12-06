@@ -448,8 +448,8 @@ class EvidenceContext {
     while (start < end && /\s/u.test(this.input[start])) start++;
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
     const sourceKey = `${start}:${end}`;
-    const key = inheritedSite ? sourceKey + ":site:" + inheritedSite.coding?.code
-      : inheritedAdministration ? sourceKey + ":administration" : sourceKey;
+    const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
+      (inheritedSite ? ":site:" + inheritedSite.coding?.code : "");
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
     const probeSource = this.input.slice(start, end);
@@ -555,8 +555,8 @@ class EvidenceContext {
         if (inheritedSite) break;
       }
     }
-    const key = inheritedSite ? sourceKey + ":site:" + inheritedSite.coding?.code
-      : inheritedAdministration ? sourceKey + ":administration" : sourceKey;
+    const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
+      (inheritedSite ? ":site:" + inheritedSite.coding?.code : "");
     const state = this.parsedStates.get(key);
     if (state && state.input === text) {
       this.parsedStates.delete(key);
@@ -1519,7 +1519,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         // No negative vocabulary guess can suppress a licensed grammatical construction.
         const selectedLeftActivity = selectedActivityContext && selectedActivityContext.end <= site.start
           ? true : undefined;
-        let leftValue: ProbeSummary | undefined = selectedLeftActivity ? undefined : adjacentHead?.left;
+        const selectedLeftSite = selectedSiteContext && selectedSiteContext.probe.start >= start &&
+          !input.slice(start, selectedSiteContext.probe.start).trim() ? selectedSiteContext.site : undefined;
+        let leftValue: ProbeSummary | undefined = selectedLeftActivity || selectedLeftSite ? undefined : adjacentHead?.left;
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
@@ -1527,7 +1529,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           TREATMENT_PERIOD_START_LEADS.has(lexeme(tokens[site.rightIndex]))
           ? treatmentRelativePeriodStartAt(tokens, site.rightIndex) : undefined;
         if (sourceOnset) {
-          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
           const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
           // A postposed onset completes the same dose, retaining any local
           // runtime or delay. An independent head or established recurrence/
@@ -1542,7 +1544,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         // clause when its actual administration is the later daughter.
         if (site.kind === 'sequence' || site.kind === 'coordination' &&
             semanticConnectorKind(site) === 'conjunction') {
-          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
           const graph = left.clause.instructionGraph;
           const owner = graph && canReceivePostposedOnset(left)
             ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
@@ -1560,7 +1562,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           }
         }
         if (site.kind === 'sequence' && phaseAdjustmentAt(tokens, site.rightIndex)) {
-          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
+          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
           if (!prefix.hasHead && !prefix.hasDose &&
               (prefix.relativeAdministrationInterval || prefix.clause.schedule?.administrationOffsetMinutes !== undefined)) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
@@ -1579,7 +1581,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           rightDateSpan: claims.some(c => c.kind === 'calendar-date-list' && c.start >= rightStart && c.end <= end),
           leftTargetCue: targetCue(start, site.start),
           rightTargetCue: targetCue(rightStart, end),
-          get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity)); },
+          get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite)); },
           get right() {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             const selectedSite = right.clause.site;
@@ -1599,7 +1601,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               }
             }
             if (lateralTarget) {
-              const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
+              const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
               const anatomy = left.clause.site;
               if (left.complete && left.hasDose && anatomy?.coding?.code) {
                 const contextual = evidence.probe(rightStart, end, undefined, anatomy);
@@ -1611,7 +1613,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             }
             if ((right.complete && right.hasSchedule) || right.hasDose || right.method ||
                 site.kind !== 'coordination' || semanticConnectorKind(site) !== 'disjunction') return right;
-            const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
+            const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
             if (!left.complete || !left.hasDose || !left.hasSchedule) return right;
             // The whole selected administration must already own this Activity.
             // Its elliptical daughter gains a governor, never a synthetic dose

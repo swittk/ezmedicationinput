@@ -464,11 +464,13 @@ function elapsedProcedureConditionOwner(
   // from the measured procedure.
   if (next && (next.polarity === AdvicePolarity.Negate ||
       hasConditionalAdviceBoundary(context, reasonEnd, next.span.start))) return "procedure-prn";
-  // A following conditional directive can use this known symptom as its
-  // own antecedent. An expel step completes the measured oral procedure.
+  // An overt licensed directive can use this known symptom as its own
+  // antecedent; punctuation alone does not select that conditional owner.
+  // An expel step completes the measured oral procedure.
   return !next || frame.predicate.semanticClass === "cleanse" &&
     next.predicate.semanticClass === "expel" && next.polarity !== AdvicePolarity.Negate ||
-    !instructionActionsAreSequenced(context, reasonEnd, next.span.start) ? "procedure-prn" : next;
+    !instructionActionsAreSequenced(context, reasonEnd, next.span.start) ||
+    !actionFrameHasExplicitDirective(context.tokens, next, context.options) ? "procedure-prn" : next;
 }
 
 /** One source ownership map shared by PRN, timing and conditional-advice

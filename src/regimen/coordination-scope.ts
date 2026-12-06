@@ -1906,6 +1906,7 @@ export function scopeMedicationConditionTargets(
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
       let opportunities = 0, administrations = 0, consistentOpportunities = true;
+      let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"], Map<number, number>> | undefined;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!connectedTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
@@ -1936,10 +1937,26 @@ export function scopeMedicationConditionTargets(
               }
             }
           }
-          opportunities += count;
+          const projection = member.quantifier === "both" ? states[index].eventAlternativeProjection : undefined;
+          if (projection) {
+            const groups = projectedOpportunities ??= new Map();
+            let branches = groups.get(projection.source);
+            if (!branches) groups.set(projection.source, branches = new Map());
+            branches.set(projection.alternativeIndex, (branches.get(projection.alternativeIndex) ?? 0) + count);
+          } else opportunities += count;
         }
         administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         selected.push(index);
+      }
+      // Earlier selective holds can partition one alternative into several
+      // daughters. Sum its positions, then count the exclusive source once.
+      if (projectedOpportunities) for (const branches of projectedOpportunities.values()) {
+        let positions: number | undefined;
+        for (const count of branches.values()) {
+          if (positions !== undefined && positions !== count) consistentOpportunities = false;
+          positions ??= count;
+        }
+        opportunities += positions ?? 0;
       }
       // Selection is complete across the related regimen. A missing dose or
       // site target is unresolved just like a missing named clock.

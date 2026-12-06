@@ -17,7 +17,8 @@ const query = {
 describe("complete clinical owners after measured and selected nominals", () => {
   it.each([
     { tail: ", then do not swallow the rinse.", negative: true },
-    { tail: ", if bleeding continues call your doctor.", negative: false }
+    { tail: ", if bleeding continues call your doctor.", negative: false },
+    { tail: ", then call your doctor if bleeding continues.", negative: false }
   ])("retains the rinse indication before $tail", ({ tail, negative }) => {
     const source = "Rinse 10 mL twice daily for 30 seconds when pain starts" + tail;
     const parsed = parseSig(source);
@@ -107,6 +108,46 @@ describe("complete clinical owners after measured and selected nominals", () => 
           expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
             .toMatchObject({ totalUnits: omitted ? 0 : 2, unit: "tab" });
         }
+      }
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("binds a later both hold across an existing event choice and evening dose", () => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before breakfast; hold the dose 30 minutes before breakfast if dizzy; take 2 tablets at bedtime and hold both doses if nausea";
+    const parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60, undefined]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["ACM"], ["HS"]]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      expect(members[2].choice).toBeUndefined();
+      for (const member of members) {
+        expect(member.predicate).toBeDefined();
+        expect(evaluateMedicationCondition(member.predicate!, { dizzy: false, nausea: true })).toBe(false);
+      }
+      for (const member of members.slice(0, 2)) for (const state of [
+        { nausea: true, dizzy: false }, { nausea: false, dizzy: false }, { nausea: false, dizzy: true }
+      ]) {
+        const choice = member.choice!, offset = member.schedule!.recurrence!.offset!;
+        const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, state) };
+        const omitMorning = state.dizzy && offset === 30;
+        const clock = offset === 30 ? "07:30" : "07:00";
+        const expected = state.nausea ? [] : omitMorning
+          ? ["01", "02", "03", "04"].map(day => "2027-01-" + day + "T22:00:00+00:00")
+          : ["01", "02"].flatMap(day => ["2027-01-" + day + "T" + clock + ":00+00:00", "2027-01-" + day + "T22:00:00+00:00"]);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: state.nausea ? 0 : omitMorning ? 2 : 3, unit: "tab" });
       }
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
       expect(course.instruction).toBe(source);

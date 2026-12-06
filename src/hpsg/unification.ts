@@ -1439,9 +1439,9 @@ function daypartEventAdjunctSynsem(
       for (const token of sign.tokens) {
         if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
         sawBridge = true;
-        const lower = token.canonical ?? token.lower;
-        if (coordinationConnectorKind(lower) !== "unknown" ||
-            !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
+        const lower = token.canonical;
+        if (coordinationConnectorKind(lower ?? token.lower) !== "unknown" ||
+            (!lower || !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower)) &&
             !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))
           return undefined;
       }

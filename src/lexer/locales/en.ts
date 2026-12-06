@@ -1,4 +1,5 @@
 import { getRelationLocalePhrases } from "../../relation-terminology";
+import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
@@ -18,8 +19,8 @@ for (const phrase of getRelationLocalePhrases("en")) {
   else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
 }
 
-/** Match one registered phrase at the current provider cursor. Selected
- * canonical members retain precedence; the merged token keeps the full source. */
+/** Match registered phrases and English grammar particles at the provider
+ * cursor. Selected canonical members keep precedence and source spans. */
 export function englishRelationPhraseAt(
   tokens: readonly LexToken[], cursor: number, input: string
 ): { token: LexToken; length: number } | undefined {
@@ -29,10 +30,14 @@ export function englishRelationPhraseAt(
       const member = tokens[cursor + offset];
       return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;
     }));
-  return phrase ? {
+  if (!phrase) {
+    if (token.canonical || !EVENT_PREPOSITIONS.has(token.lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(token.lower)) return undefined;
+    return { token: { ...token, canonical: token.lower }, length: 1 };
+  }
+  return {
     token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),
     length: phrase.parts.length
-  } : undefined;
+  };
 }
 
 export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
