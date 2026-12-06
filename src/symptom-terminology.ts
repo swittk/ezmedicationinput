@@ -119,14 +119,32 @@ export function resolveSymptomDefinition(
   return definition ? cloneDefinition(definition) : undefined;
 }
 
+function defaultSymptomDefinitionByCoding(system: string, code: string): SymptomDefinition | undefined {
+  for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
+    const coding = symptom.definition.coding;
+    if (coding?.system === system && coding.code === code) return symptom.definition;
+  }
+  return undefined;
+}
+
 export function findSymptomDefinitionByCoding(
   system: string,
   code: string
 ): SymptomDefinition | undefined {
-  const definition = DEFAULT_SYMPTOM_SOURCE.find((symptom) =>
-    symptom.definition.coding?.system === system && symptom.definition.coding?.code === code
-  )?.definition;
+  const definition = defaultSymptomDefinitionByCoding(system, code);
   return definition ? cloneDefinition(definition) : undefined;
+}
+
+/** Internal translation view; the importer creates its own output map.
+ * A supplied complete label must name the same finding before stock fallback. */
+export function defaultSymptomTextTranslations(
+  system: string | undefined, code: string | undefined, wording: string | undefined
+): Readonly<Record<string, string>> | undefined {
+  if (system === undefined || !code) return undefined;
+  const definition = wording ? DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(wording)]
+    : defaultSymptomDefinitionByCoding(system, code);
+  return definition?.coding?.system === system && definition.coding.code === code
+    ? definition.i18n : undefined;
 }
 
 export function listSymptomDefinitions(): SymptomDefinition[] {

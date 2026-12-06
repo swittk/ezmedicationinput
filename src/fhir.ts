@@ -43,7 +43,7 @@ import { buildActionExtension, buildInstructionCoverageExtension, buildInstructi
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { defaultSymptomTextTranslations } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
   ROUTE_SNOMED,
@@ -1293,16 +1293,8 @@ function codeableConceptTranslationI18n(
 function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): CanonicalPrnReasonExpr {
   const coding = selectFirstCodingWithCode(concept);
   const system = codingSystemWithSnomedDefault(coding);
-  const defaultDef = coding?.code && system !== undefined
-    ? findPrnReasonDefinitionByCoding(system, coding.code)
-    : undefined;
   const authoredText = concept.text?.trim() || coding?.display?.trim();
-  const authoredDefinition = authoredText ? resolveSymptomDefinition(authoredText) : undefined;
-  // A focus label is only a fallback for the same complete registered text.
-  // Supplied translations retain precedence over this optional stock fallback.
-  const fallback = !authoredText ? defaultDef?.i18n
-    : authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
-      authoredDefinition?.coding?.system === defaultDef?.coding?.system ? authoredDefinition?.i18n : undefined;
+  const fallback = defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
