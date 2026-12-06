@@ -96,7 +96,7 @@ function readCoding(value: FhirCoding | undefined): FhirCoding | undefined {
   const translations = getPrimitiveTranslations(value._display);
   if (!translations) return value;
   const coding = { ...value };
-  coding.i18n = { ...value.i18n, ...translations };
+  coding.i18n = value.i18n ? { ...value.i18n, ...translations } : translations;
   return coding;
 }
 
