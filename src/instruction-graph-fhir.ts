@@ -761,13 +761,17 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     modality:FhirExtension|undefined,relation:FhirExtension|undefined,relationCoding:FhirExtension|undefined,
     display:FhirExtension|undefined,semanticClass:FhirExtension|undefined,realizer:FhirExtension|undefined,
     sequence:FhirExtension|undefined,legacyFallback:FhirExtension|undefined;
-  const args:AdviceArgument[]=[],codings:FhirCoding[]=[],legacyActivities:string[]=[];
-  const semanticComponents:NonNullable<AdviceFrame["predicate"]["semanticComponents"]>=[];
+  const args:AdviceArgument[]=[],codings:FhirCoding[]=[];
+  let legacyActivities:string[]|undefined;
+  let semanticComponents:AdviceFrame["predicate"]["semanticComponents"];
   let translations:Record<string,string>|undefined;
   let locales:NonNullable<AdviceFrame["predicate"]["realizerConfig"]>["locales"]|undefined;
   let sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
-  for(const field of extension.extension??[])switch(field.url){
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    switch(field.url){
     case "predicateLemma":
       if(!lemma)lemma=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
@@ -861,7 +865,7 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     case "predicateRealizerThaiSuppressActivityConcept": {
       const fallback = field.url === "predicateRealizerThaiFallbackObject";
       if (fallback) { if (!legacyFallback) legacyFallback = field; }
-      else if (field.valueString) legacyActivities.push(field.valueString);
+      else if (field.valueString) (legacyActivities??=[]).push(field.valueString);
       // The normalized locale field owns both the value and its annotations.
       // Keeping a second active legacy field would let it override that owner.
       if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push({
@@ -888,25 +892,30 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
       const value=role?.valueCode,code=readCoding(coding?.valueCoding);
       if((value==="activity"||value==="technique"||value==="target-state"||value==="target-site"||
         value==="target-object"||value==="operation"||value==="orientation"||value==="mechanism"||value==="situation")&&code?.system&&code.code)
-        semanticComponents.push({role:value,coding:code,...(field.id?{sourceId:field.id}:{}),
+        (semanticComponents??=[]).push({role:value,coding:code,...(field.id?{sourceId:field.id}:{}),
           ...(componentSource?{sourceExtensions:componentSource}:{})});
       else (sourceExtensions??=[]).push(field);
       break;
     }
     default:(sourceExtensions??=[]).push(field);break;
+    }
   }
   if(!lemma?.valueString||start?.valueInteger===undefined||end?.valueInteger===undefined||(!source||(source.valueString===undefined&&source._valueString===undefined))||!force?.valueCode)return undefined;
-  if(legacyFallback?.valueString||legacyActivities.length){
+  if(legacyFallback?.valueString||legacyActivities?.length){
     locales??={};locales.th={...locales.th,fallbackObject:legacyFallback?.valueString??locales.th?.fallbackObject,
-      suppressActivityConcepts:legacyActivities.length?legacyActivities:locales.th?.suppressActivityConcepts};
+      suppressActivityConcepts:legacyActivities?.length?legacyActivities:locales.th?.suppressActivityConcepts};
   }
+  const predicate: AdviceFrame["predicate"] = {
+    lemma:lemma.valueString,display:display?.valueString,i18n:translations,
+    semanticClass:semanticClass?.valueString,realizer:realizer?.valueCode as AdviceFrame["predicate"]["realizer"],
+    realizerConfig:locales?{locales}:undefined,codings
+  };
+  if (semanticComponents) predicate.semanticComponents = semanticComponents;
   const frame:AdviceFrame = {force:force.valueCode as AdviceForce,origin:origin?.valueCode as AdviceFrame["origin"],
     confidence:confidence?.valueDecimal,polarity:polarity?.valueCode as AdvicePolarity,
     polaritySource:polaritySource?.valueCode==="shared"?"shared":undefined,
     modality:modality?.valueCode as AdviceModality,relation:firstRelation(relationCoding?.valueCoding,relation?.valueCode),
-    predicate:{lemma:lemma.valueString,display:display?.valueString,i18n:translations,
-      semanticClass:semanticClass?.valueString,realizer:realizer?.valueCode as AdviceFrame["predicate"]["realizer"],
-      realizerConfig:locales?{locales}:undefined,codings,...(semanticComponents.length?{semanticComponents}:{})},
+    predicate,
     args,span:{start:start.valueInteger,end:end.valueInteger},sourceText:source.valueString??"",sequenceIndex:sequence?.valueInteger};
   if(extension.id!==undefined)frame.sourceId=extension.id;
   if(relationCoding?.valueCoding)frame.sourceRelationCoding=readCoding(relationCoding.valueCoding);
