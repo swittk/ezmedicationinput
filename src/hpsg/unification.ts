@@ -2189,7 +2189,8 @@ function siteCoordinationSynsem(
 
 /** A completed action event keeps its real administration daughter available.
  * A prior recurrence on the governing procedure makes the event local; otherwise
- * a measured administration inside that event supplies its own clinical head. */
+ * an explicitly selected administration inside that event supplies its own
+ * clinical head, with its measured Amount when one is present. */
 function selectedActionEventDaughters(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
@@ -2200,8 +2201,10 @@ function selectedActionEventDaughters(
       if (!event.owner || event.daughters.length !== 1) continue;
       const nominal = event.daughters[0].nominal, inner = nominal.actionSynsem;
       const innerAction = nominal.action, binding = inner?.head.dose?.actionBinding;
-      if (!inner || !innerAction || !binding || !inner.head.method ||
-          selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(innerAction) ||
+      if (!inner || !innerAction || !inner.head.method ||
+          (binding
+            ? selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(innerAction)
+            : inner.head.method.headClass !== "administration" || inner.head.method.procedureHead) ||
           !selectedActionOwnsMethod(innerAction, inner.head.method)) continue;
       const origin = selectedActionOrigin(event.owner);
       if (origin === selectedActionOrigin(innerAction)) continue;
@@ -2212,7 +2215,9 @@ function selectedActionEventDaughters(
         selectedActionOrigin(daughter.head.dose.actionBinding.administration ?? daughter.head.dose.actionBinding.frame) === origin)?.head.dose;
       const outerMethod = sources.find(daughter => daughter.head.method &&
         selectedActionOwnsMethod(event.owner!, daughter.head.method))?.head.method;
-      if (outerDose && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
+      // An unmeasured inner administration replaces only a selected procedure
+      // head; it cannot displace another unmeasured medication administration.
+      if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
       const localize = (daughter: HpsgSynsem): HpsgSynsem => {
         const dose = daughter.head.dose, actual = dose?.actionBinding;
         const ownDose = actual && selectedActionOrigin(actual.administration ?? actual.frame) === origin;

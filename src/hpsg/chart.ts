@@ -1,4 +1,6 @@
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { AdviceArgumentRole } from "../types";
+import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -32,7 +34,7 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedClinicalSourceLength(sign: HpsgSign): number {
+function ownedClinicalSourceLength(sign: HpsgSign, tokens: readonly Token[]): number {
   const scheduleRanges = sign.synsem.head.schedule?.sourceRanges;
   const events = sign.synsem.cont.eventSelections;
   const clinical = sign.synsem.cont.clinicalAdjunct;
@@ -45,7 +47,15 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   if (head.method?.sourceRanges) ranges.push(...head.method.sourceRanges);
   else if (head.method?.sourceRange) ranges.push(head.method.sourceRange);
   if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
-  if (valence.site?.range) ranges.push(valence.site.range);
+  const siteRange = valence.site?.range;
+  if (siteRange) ranges.push(siteRange);
+  // Selected procedural Sites remain meaning-bearing when another actual
+  // administration daughter supplies the canonical Site slot.
+  if (sign.siteTokenIndices) for (const index of sign.siteTokenIndices) {
+    const token = tokens[index];
+    if (!siteRange || token.sourceStart < siteRange.start || token.sourceEnd > siteRange.end)
+      ranges.push({ start: token.sourceStart, end: token.sourceEnd });
+  }
   if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
   for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
   if (head.dose) {
@@ -124,12 +134,46 @@ function countSynsemFeatures(sign: HpsgSign): number {
 function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
   const events = other.synsem.cont.eventSelections;
   if (!events?.length) return false;
-  const competing = (source: { start: number; end: number }, relation: string | undefined, owner?: import("../types").AdviceFrame) =>
-    events.some(event => !event.condition && (!event.owner || event.representation === "schedule") &&
-      !(owner && event.owner && selectedActionOrigin(owner) === selectedActionOrigin(event.owner)) &&
-      event.source.start === source.start && event.source.end === source.end &&
-      event.daughters.length === 1 && event.daughters[0].nominal.kind === "activity" &&
-      event.daughters[0].relation === relation);
+  const competing = (source: { start: number; end: number }, relation: string | undefined,
+    owner?: import("../types").AdviceFrame, actual?: HpsgEventComplement) =>
+    events.some(event => {
+      if (event.condition || event.source.start !== source.start || event.source.end !== source.end ||
+          event.daughters.length !== 1 || event.daughters[0].nominal.kind !== "activity" ||
+          event.daughters[0].relation !== relation) return false;
+      if (!(owner && event.owner && selectedActionOrigin(owner) === selectedActionOrigin(event.owner)))
+        return !event.owner || event.representation === "schedule";
+      const daughter = event.daughters[0], nominal = daughter.nominal, selected = actual?.nominal;
+      const action = selected?.action, method = selected?.actionSynsem?.head.method;
+      const site = selected?.actionSynsem?.valence.site;
+      // A complete selected Action may contain this generic Activity and its
+      // one Site. Preserve caller-selected nominals (specificity 4), independent
+      // qualifiers and any argument whose complete meaning is not represented.
+      if (!action || !method?.sourceRange || !site?.range || !site.actionOwner ||
+          !sign.synsem.head.method || !selectedActionOwnsMethod(action, sign.synsem.head.method) ||
+          selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
+          daughter.quantity !== actual!.quantity || daughter.cadence !== actual!.cadence ||
+          daughter.recurring !== actual!.recurring || daughter.unresolved !== actual!.unresolved ||
+          daughter.nominalRelation !== actual!.nominalRelation || daughter.argumentRelation !== actual!.argumentRelation ||
+          nominal.actionSynsem || nominal.specificity === 4 || nominal.start !== selected!.start ||
+          nominal.end !== selected!.end || nominal.lead !== selected!.lead ||
+          nominal.temporalActivity || nominal.adjuncts?.length || nominal.locations?.length !== 1 ||
+          nominal.argument?.role !== AdviceArgumentRole.Activity || nominal.argument.quantity ||
+          nominal.argument.components?.length || nominal.argument.relation ||
+          method.sourceRange.start !== action.span.start ||
+          nominal.argument.text !== action.sourceText.slice(0, method.sourceRange.end - action.span.start)) return false;
+      const location = nominal.locations[0].site, range = nominal.locations[0].source;
+      return range.start === site.range.start && range.end === site.range.end &&
+        action.args.some(argument => argument.role === AdviceArgumentRole.Site &&
+          argument.span?.start === range.start && argument.span.end === range.end) &&
+        site.text === location.text && site.routeHint === location.routeHint &&
+        site.administrationTargetCount === location.administrationTargetCount &&
+        site.treatmentLocus === location.treatmentLocus &&
+        equalStructuredValues(site.coding, location.coding) && equalStructuredValues(site.i18n, location.i18n) &&
+        equalStructuredValues(site.spatialRelation, location.spatialRelation) &&
+        equalStructuredValues(site.restrictions, location.restrictions) &&
+        equalStructuredValues(site.coordination, location.coordination) &&
+        equalStructuredValues(site.lookupRequest?.nominalModifiers, location.lookupRequest?.nominalModifiers);
+    });
   if (sign.synsem.cont.scopedAdministrations?.some(scope => {
     const condition = scope.condition;
     return condition.predicateTiming?.role === "activity" && condition.frames.length > 0 &&
@@ -137,7 +181,8 @@ function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
   })) return true;
   return Boolean(sign.synsem.cont.eventSelections?.some(event => event.owner &&
     event.representation === "instruction" && event.daughters.length === 1 &&
-    event.daughters[0].nominal.kind === "activity" && competing(event.source, event.daughters[0].relation, event.owner)));
+    event.daughters[0].nominal.kind === "activity" &&
+    competing(event.source, event.daughters[0].relation, event.owner, event.daughters[0])));
 }
 
 function isBetterSign(
@@ -503,7 +548,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const ownedSource = (sign: HpsgSign): number => {
     const previous = sourceCoverage.get(sign);
     if (previous !== undefined) return previous;
-    const length = ownedClinicalSourceLength(sign);
+    const length = ownedClinicalSourceLength(sign, context.tokens);
     sourceCoverage.set(sign, length);
     return length;
   };
