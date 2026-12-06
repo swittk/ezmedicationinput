@@ -50,7 +50,7 @@ export function selectedInstructionDirectivesCompatible(synsem: HpsgSynsem): boo
   return true;
 }
 
-function temporalArgument(argument: AdviceArgument, frame: AdviceFrame): boolean {
+export function temporalArgument(argument: AdviceArgument, frame: AdviceFrame): boolean {
   return argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
     (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
       relationHasSemanticClass(argument.relation ?? frame.relation, "temporal");

@@ -2,13 +2,13 @@ import { equalStructuredValues } from "../stable-structure";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit } from "../types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { hasOpenInstructionDirective } from "./action-directives";
+import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters } from "./action-scope";
 import type { HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -1340,24 +1340,62 @@ function fuseReferencedMembers(
   const followUp = b.head.dose?.actionBinding;
   const preparation = binding?.preparation && !binding.administration && !b.head.dose &&
     b.head.method?.sourceRange && (link.kind === "coordination" || link.kind === "sequence" || link.kind === "independent");
+  const preparedAction = binding?.preparation && !binding.administration
+    ? a.valence.instructionActions?.find(action =>
+      selectedActionOrigin(action) === selectedActionOrigin(binding.frame)) : undefined;
+  const amountRange = followUp ? followUp.argument.span
+    : b.valence.temporal?.doseRanges?.length === 1 ? b.valence.temporal.doseRanges[0] : undefined;
+  // An untimed preparation can accompany a different, authored Amount. The
+  // ordinary daughter unifier must retain that administration's actual owner.
+  const independentPreparation = Boolean(preparedAction && b.head.dose && amountRange &&
+    right.sourceRange.start <= amountRange.start && amountRange.end <= right.sourceRange.end &&
+    !a.head.method && !a.head.schedule && !a.valence.prn && !a.cont.guard &&
+    !a.cont.clinicalAdjunct && !a.cont.scopedAdministrations?.length &&
+    preparedAction.polarity !== AdvicePolarity.Negate && !preparedAction.modality &&
+    preparedAction.force !== AdviceForce.Warning && preparedAction.force !== AdviceForce.Caution &&
+    !a.valence.instructionActions?.some(action => action.args.some(argument => temporalArgument(argument, action))) &&
+    b.head.dose.attachmentClass !== "procedure" && b.head.method?.headClass !== "procedure" &&
+    (followUp ? b.head.method?.sourceRange &&
+      selectedActionOwnsMethod(followUp.administration ?? followUp.frame, b.head.method)
+      : !b.head.method && !b.head.dose.defaulted && b.head.dose.unit &&
+        b.head.route?.sourceRange && b.head.route.attachmentClass !== "procedure") &&
+    (link.kind === "sequence" || link.kind === "coordination"));
   const reference = (link.kind === "sequence" || link.kind === "independent") && binding && followUp &&
     b.valence.instructionReferences?.some(value => selectedActionOrigin(value.frame) ===
       selectedActionOrigin(followUp.administration ?? followUp.frame));
-  if (!binding || (!preparation && !reference) || !equalStructuredValues(left.choice, right.choice)) return undefined;
+  if (!binding || (!preparation && !independentPreparation && !reference) ||
+      !equalStructuredValues(left.choice, right.choice)) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      independentPreparation && (!closed(first) || !closed(second))) return undefined;
   const markedSynsem = unifySynsem(connector.synsem, second.synsem, context.deps);
   const marked = markedSynsem && clauseMother(connector, second, markedSynsem,
-    "hpsg.cx.utterance.marked-reference-action");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.referenced-action");
+    independentPreparation ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
+  const selected = marked && combineSigns(first, marked, context.deps,
+    independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action");
   const primary = selected?.synsem.head.dose?.actionBinding;
-  if (!selected || !closed(selected) || !primary) return undefined;
-  if (preparation) {
-    if (!primary.preparation || !primary.administration ||
-        selectedActionOrigin(primary.frame) !== selectedActionOrigin(binding.frame) ||
-        !selectedActionOwnsMethod(primary.administration, b.head.method!)) return undefined;
-  } else if (selectedActionOrigin(primary.administration ?? primary.frame) !==
-      selectedActionOrigin(binding.administration ?? binding.frame)) return undefined;
+  if (!selected || !closed(selected)) return undefined;
+  if (independentPreparation) {
+    const dose = selected.synsem.head.dose, method = selected.synsem.head.method;
+    if (!dose || dose !== b.head.dose || (followUp
+      ? !primary || primary.argument !== followUp.argument ||
+        selectedActionOrigin(primary.administration ?? primary.frame) !==
+          selectedActionOrigin(followUp.administration ?? followUp.frame) ||
+        !method || !selectedActionOwnsMethod(followUp.administration ?? followUp.frame, method)
+      : method !== undefined)) return undefined;
+    if (!a.valence.instructionActions?.every(action =>
+      selected.synsem.valence.instructionActions?.some(retained =>
+        selectedActionOrigin(retained) === selectedActionOrigin(action) &&
+        action.args.every(argument => retained.args.indexOf(argument) >= 0)))) return undefined;
+  } else {
+    if (!primary) return undefined;
+    if (preparation) {
+      if (!primary.preparation || !primary.administration ||
+          selectedActionOrigin(primary.frame) !== selectedActionOrigin(binding.frame) ||
+          !selectedActionOwnsMethod(primary.administration, b.head.method!)) return undefined;
+    } else if (selectedActionOrigin(primary.administration ?? primary.frame) !==
+        selectedActionOrigin(binding.administration ?? binding.frame)) return undefined;
+  }
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
