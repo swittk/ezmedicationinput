@@ -1040,7 +1040,11 @@ export function knownPrnNominalEndBefore(
       request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
       request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)));
   });
-  if (!complete) return undefined;
+  if (!complete) {
+    const onset = symptomOnsetMatch(context, start);
+    const end = onset?.tokens[onset.tokens.length - 1].sourceEnd;
+    return end !== undefined && end <= boundary ? end : undefined;
+  }
   (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
   return complete.tokens[complete.tokens.length - 1].sourceEnd;
 }

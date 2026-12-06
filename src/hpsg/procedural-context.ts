@@ -449,23 +449,22 @@ const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] |
 /** The existing schedule and amount license a complete adjacent indication
  * on this measured action. Numeric guards and unknown clauses keep their
  * conditional production. Reuse the admitted PRN nominal at chart selection. */
-function elapsedProcedureOwnsPrn(
+function elapsedProcedureConditionOwner(
   context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram
-): boolean {
+): AdviceFrame | "procedure-prn" | undefined {
   const cadence = program.interleavedCadences?.get(frame);
-  if (!cadence || frame.polarity === AdvicePolarity.Negate || !frameHasQuantifiedAmount(frame)) return false;
+  if (!cadence || frame.polarity === AdvicePolarity.Negate || !frameHasQuantifiedAmount(frame)) return undefined;
   const end = cadence.measuredReference?.end ?? frame.span.end;
   const lead = context.tokens[index].sourceStart;
-  if (end > lead || context.state.input.slice(end, lead).trim()) return false;
+  if (end > lead || context.state.input.slice(end, lead).trim()) return undefined;
   const reasonEnd = knownPrnNominalEndBefore(context, index, context.state.input.length);
-  if (reasonEnd === undefined) return false;
-  if (!cadence.measuredReference) return true;
+  if (reasonEnd === undefined) return undefined;
   const next = program.frames.find(candidate => candidate.span.start >= reasonEnd);
   // A following conditional directive can use this known symptom as its
   // own antecedent. An expel step completes the measured oral procedure.
   return !next || frame.predicate.semanticClass === "cleanse" &&
     next.predicate.semanticClass === "expel" && next.polarity !== AdvicePolarity.Negate ||
-    !instructionActionsAreSequenced(context, reasonEnd, next.span.start);
+    !instructionActionsAreSequenced(context, reasonEnd, next.span.start) ? "procedure-prn" : next;
 }
 
 /** One source ownership map shared by PRN, timing and conditional-advice
@@ -506,12 +505,16 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // A recognized onset directly after a quantified administration modifies
     // that dose. A procedural action with selected independent recurrence
     // likewise licenses a complete, adjacent indication for its own dose.
-    if (selectedProgram.interleavedCadences?.size && frames.some(previous =>
-        elapsedProcedureOwnsPrn(context, previous, index, selectedProgram))) {
-      owners.set(token.index, "procedure-prn");
+    let elapsedOwner: AdviceFrame | "procedure-prn" | undefined;
+    if (selectedProgram.interleavedCadences?.size) for (const previous of frames) {
+      elapsedOwner = elapsedProcedureConditionOwner(context, previous, index, selectedProgram);
+      if (elapsedOwner) break;
+    }
+    if (elapsedOwner === "procedure-prn") {
+      owners.set(token.index, elapsedOwner);
       continue;
     }
-    if (relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, index) &&
+    if (!elapsedOwner && relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, index) &&
         frames.some(previous => {
           if (previous.polarity === AdvicePolarity.Negate || previous.span.end > token.sourceStart ||
               context.state.input.slice(previous.span.end, token.sourceStart).trim()) return false;
@@ -543,7 +546,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     }
     const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
     let overtConsequent = false;
-    const following = frames.find(candidate => {
+    const following = elapsedOwner ?? frames.find(candidate => {
       if (candidate.span.start < predicateEnd ||
           ownsGuardMarker && guard.alternative && candidate.span.start >= guard.alternative.start ||
           hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) return false;
@@ -556,7 +559,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
         measuredFollowUpAfterPostfixGuard(context, frames, following, index, guard.start, predicateEnd)) continue;
     // An overt directive closes the fronted condition even beside a prior
     // procedure; a delimited measured follow-up keeps its existing license.
-    if (following && (overtConsequent || measuredFollowUp &&
+    if (following && (following === elapsedOwner || overtConsequent || measuredFollowUp &&
         instructionActionsAreSequenced(context, predicateEnd, following.span.start))) {
       frame = following;
       postfix = false;

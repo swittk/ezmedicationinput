@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, formatSig,
-  parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
+  parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits, toFhirR5Dosages } from "../src/index";
 import { canonicalToFhir } from "../src/fhir";
 import { getProceduralActionProgram } from "../src/hpsg/procedural-context";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
@@ -1212,5 +1212,66 @@ describe("measured procedure sequel ownership", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("measured rinse with elapsed duration and an independent conditional call", () => {
+  it("keeps the rinse amount and elapsed seconds in separate clinical roles", () => {
+    const source = "Rinse 10 mL twice daily for 30 seconds when pain starts, please call your doctor";
+    const parsed = parsePublicSig(source);
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const inputs = [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+    const query = {
+      from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+      frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+    };
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toHaveLength(1);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(member.route).toBeUndefined();
+      expect(member.site).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.sourceText).toBe(source);
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["rinse", "call"]);
+      const rinse = graph!.actions[0];
+      expect(rinse.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([
+        expect.objectContaining({ quantity: { value: 10, unit: "mL" }, text: "10 mL" })
+      ]);
+      expect(rinse.args.filter(arg => arg.role === AdviceArgumentRole.Duration)).toEqual([
+        expect.objectContaining({ quantity: { value: 30, unit: "s" }, text: "for 30 seconds",
+          relation: AdviceRelation.For, span: { start: 24, end: 38 } })
+      ]);
+      expect(rinse.args.some(arg => arg.role === AdviceArgumentRole.Site)).toBe(false);
+      expect(graph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.When, toActionIndex: 1,
+          condition: expect.objectContaining({ text: "pain starts, please" }) })
+      ]));
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english.split("10 mL")).toHaveLength(2);
+      expect(english.split("30 seconds")).toHaveLength(2);
+      expect(english).toContain("call your doctor");
+      expect(thai).toContain("10 มิลลิลิตร");
+      expect(thai).toContain("30 วินาที");
+      expect(thai).toContain("โทรติดต่อแพทย์ของคุณ");
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 20, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

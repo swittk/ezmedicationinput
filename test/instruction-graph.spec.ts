@@ -10671,10 +10671,13 @@ describe("review6c supported instruction owners", () => {
       definesDose: true, acceptsAmount: true
     } } };
     const parsed = parsePublicSig(surface + " 5 mL", options);
-    if (surface === "Oral rinse") {
-      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 5, unit: "mL" });
-      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
-    } else expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 5, unit: "mL" });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+    const selected = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0].predicate.codings ?? [];
+    expect(selected[0]).toMatchObject(surface === "Oral rinse"
+      ? { system: "urn:clinic:actions", code: "oral-rinse" }
+      : { system: "http://snomed.info/sct", code: "782155003" });
+    expect(selected.some(coding => coding.system === "urn:clinic:actions")).toBe(surface === "Oral rinse");
   });
 });
 

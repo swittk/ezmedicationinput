@@ -1614,6 +1614,7 @@ interface ActionArgumentParseContext {
   accompaniment?: AdviceArgument;
   amount?: AdviceArgument;
   duration?: AdviceArgument;
+  interleavedCadence?: TextRange;
   firstAdministrationTime?: AdviceArgument;
   separableParticleIndex?: number;
 }
@@ -2618,10 +2619,12 @@ function nominalAccompanimentArgument(
   return companion;
 }
 
-/** A dose-defining procedure may use its present measured material as the
- * dose. An excluded material or an instrument keeps its own quantity. */
+/** The amount-duration valence may use its present measured material as the
+ * dose. Site-relation material, excluded material, and instruments keep
+ * their own quantities. */
 function doseDefiningAccompaniment(definition: ActionDefinition, argument?: AdviceArgument): boolean {
-  return Boolean(definition.definesDose && argument?.quantity && argument.relation === AdviceRelation.With &&
+  return Boolean(definition.definesDose && definition.argumentParser === "amount-duration" &&
+    argument?.quantity && argument.relation === AdviceRelation.With &&
     (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
 }
 
@@ -3103,7 +3106,9 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const semanticEnd = resultTail?.lead ?? segmentEnd;
   // A temporal relation without a selected duration stays inside the
   // nominal span. A registered anatomical daughter can select its other sense.
-  const nominalEnd = relIndex >= 0 ? Math.min(relIndex, semanticEnd) : semanticEnd;
+  const cadenceStart = c.interleavedCadence
+    ? partIndexForAbsoluteSourceStart(parts, c.interleavedCadence.start, c.offset) : undefined;
+  const nominalEnd = Math.min(semanticEnd, relIndex >= 0 ? relIndex : semanticEnd, cadenceStart ?? semanticEnd);
   const lead = c.polarity === AdvicePolarity.Negate && argumentStart + 1 < nominalEnd
     ? key(parts[argumentStart]) : undefined;
   const siteRelation = lead && relationHasGrammarFeature(actionArgumentRelation(lead), "includeDuration")
@@ -3117,12 +3122,15 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     pushArgument(args, site);
   } else if (relIndex > argumentStart && relIndex < semanticEnd) {
     const localTarget = argumentFromParts(
-      parts, argumentStart, relIndex, input, AdviceArgumentRole.Site, options);
+      parts, argumentStart, nominalEnd, input, AdviceArgumentRole.Site, options);
     if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
     else {
-      const nominal = argumentFromParts(parts, argumentStart, relIndex, input, undefined, options);
-      pushArgument(args, nominal && unresolvedObjectArgument(nominal)
-        ? selectDeterminedAdviceObject(c, nominal, argumentStart, relIndex) : nominal);
+      const nominal = argumentFromParts(parts, argumentStart, nominalEnd, input, undefined, options);
+      // The selected Amount owns this exact untyped nominal; complete provider
+      // objects and any additional target wording keep their existing priority.
+      if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, nominalEnd))
+        pushArgument(args, nominal && unresolvedObjectArgument(nominal)
+          ? selectDeterminedAdviceObject(c, nominal, argumentStart, nominalEnd) : nominal);
     }
   }
   // An explicit duration complement has its own typed bound,
@@ -3154,10 +3162,11 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   else if (!selectedSite) {
     const durationStart = c.duration?.span
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
-    const nominalEnd = durationStart === undefined ? semanticEnd : Math.min(semanticEnd, durationStart);
-    const nominal = argumentFromParts(parts, argumentStart, nominalEnd, input, preferredRinseRole(relation), options);
-    pushArgument(args, nominal && unresolvedObjectArgument(nominal)
-      ? selectDeterminedAdviceObject(c, nominal, argumentStart, nominalEnd) : nominal);
+    const directEnd = durationStart === undefined ? nominalEnd : Math.min(nominalEnd, durationStart);
+    const nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
+    if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, directEnd))
+      pushArgument(args, nominal && unresolvedObjectArgument(nominal)
+        ? selectDeterminedAdviceObject(c, nominal, argumentStart, directEnd) : nominal);
   }
   // A material or time complement does not consume the selected elapsed duration.
   if (!elapsed) pushArgument(args, c.duration);
@@ -3316,6 +3325,7 @@ const ACTION_ARGUMENT_PARSERS: Record<MedicationInstructionActionArgumentParser,
 };
 interface SelectedElapsedArguments {
   duration: AdviceArgument;
+  cadence?: TextRange;
   temporalAdjunct?: AdviceArgument;
 }
 
@@ -3496,6 +3506,7 @@ function buildActionFrame(
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
+    interleavedCadence: selectedElapsed?.cadence,
     firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&
       firstAdministrationTime.span.end <= offset + parts[semanticEnd - 1].sourceEnd ? firstAdministrationTime : undefined,
     separableParticleIndex: actionMatch.separableParticleIndex
@@ -5097,7 +5108,8 @@ export function parseInstructionActionProgram(
     let localWithoutGovernor = false;
     let nominalComplementOwned = false;
     let firstAdministrationTime: AdviceArgument | undefined;
-    const admitsInterleavedElapsed = startingMatch?.definition.argumentParser === "amount-duration" &&
+    const admitsInterleavedElapsed = (startingMatch?.definition.argumentParser === "amount-duration" ||
+      startingMatch?.definition.argumentParser === "site-relation" && startingMatch.definition.acceptsAmount) &&
       !negative && !scopedWithout && !activeWithout;
     let interleaved: ReturnType<typeof elapsedAfterCadence>;
     let selectedElapsed: SelectedElapsedArguments | undefined;
