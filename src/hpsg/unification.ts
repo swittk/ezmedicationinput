@@ -1331,7 +1331,7 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     if (!prn) return undefined;
     return { ...target, valence: { ...target.valence, prn,
       instructionCondition: undefined, instructionConditionAntecedents: conditionAntecedents },
-      cont: { ...target.cont, scopeClosed: true } };
+      cont: { ...target.cont, coordinationMarker: undefined, scopeClosed: true } };
   }
   if (predicateDaughter?.clinicalCondition && target.valence.instructionWithholding?.length) {
     const selected = target.valence.instructionWithholding
