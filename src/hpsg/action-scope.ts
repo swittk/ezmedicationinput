@@ -615,6 +615,16 @@ export function selectedInstructionCondition(
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  const conditionBinding = conditionSign.synsem.head.dose?.actionBinding;
+  if (daughter.alternative && conditionBinding) {
+    const owner = conditionBinding.administration ?? conditionBinding.frame;
+    // The alternative's selected positive administration is its consequent,
+    // not part of the predicate daughter selecting a later warning instead.
+    // An earlier administration in the antecedent remains available normally.
+    if (owner.polarity !== AdvicePolarity.Negate && daughter.sourceEnd <= owner.span.start &&
+        owner.span.end <= first.sourceStart && conditionSign.synsem.valence.instructionActions?.some(frame =>
+          selectedActionOrigin(frame) === selectedActionOrigin(owner))) return undefined;
+  }
   const gapStart = daughter.sourceEnd <= first.sourceStart ? daughter.sourceEnd : last.sourceEnd;
   const gapEnd = daughter.sourceEnd <= first.sourceStart ? first.sourceStart : daughter.sourceStart;
   // A sentence boundary separates the selected predicate and its target in

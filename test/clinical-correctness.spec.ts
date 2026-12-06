@@ -7259,10 +7259,16 @@ describe("independent administrations between shared warning scopes", () => {
       expect(row.asNeeded).not.toBe(true);
       expect(row.additionalInstruction?.flatMap(item => item.coding?.map(code => code.code) ?? []) ?? [])
         .not.toContain("418991002");
-      const action = members[0].syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === fixture.warning);
+      const graph = members[0].syntax?.instructionGraph;
+      const warningIndex = graph?.actions.findIndex(frame => frame.predicate.lemma === fixture.warning);
+      const action = warningIndex === undefined ? undefined : graph?.actions[warningIndex];
       expect(action?.polarity).toBe(AdvicePolarity.Negate);
+      expect(graph?.relations?.filter(relation => relation.toActionIndex === warningIndex &&
+        (relation.kind === AdviceRelation.If || relation.kind === AdviceRelation.Unless)) ?? []).toHaveLength(0);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("do not " + fixture.warning);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(fixture.warning === "chew" ? "ห้ามเคี้ยว" : "ห้ามบด");
       for (const pulse of [50, 80]) {
         const options = {
           orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
