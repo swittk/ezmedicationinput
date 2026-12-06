@@ -2695,6 +2695,53 @@ export function additionalInstructionHasAdministrationAmount(system: string, cod
   return false;
 }
 
+/** Compare the existing materialized template without allocating source-bound frames. */
+export function additionalInstructionFramesMatchTemplate(
+  frames: readonly AdviceFrame[],
+  system: string,
+  code: string,
+  sourceText: string,
+  span: TextRange
+): boolean {
+  const templates = findRuleByCoding(system, code)?.frames;
+  if (!templates || frames.length !== templates.length) return false;
+  for (let index = 0; index < templates.length; index++) {
+    const frame = frames[index], template = templates[index];
+    if (frame.force !== template.force || frame.polarity !== template.polarity ||
+        frame.modality !== template.modality || frame.relation !== template.relation ||
+        frame.sequenceIndex !== index || frame.sourceText !== sourceText ||
+        !equalStructuredValues(frame.span, span) ||
+        !equalStructuredValues(frame.predicate, template.predicate) ||
+        frame.args.length !== template.args.length) return false;
+    // A qualified supplied frame must not become a code-only stock row.
+    for (const key in frame) {
+      if (!Object.prototype.hasOwnProperty.call(frame, key) ||
+          frame[key as keyof AdviceFrame] === undefined) continue;
+      switch (key) {
+        case "force": case "polarity": case "modality": case "relation":
+        case "sequenceIndex": case "sourceText": case "span": case "predicate": case "args":
+          break;
+        default: return false;
+      }
+    }
+    for (let argumentIndex = 0; argumentIndex < template.args.length; argumentIndex++) {
+      const argument = frame.args[argumentIndex], expected = template.args[argumentIndex];
+      // instantiateTemplateFrames deliberately materializes these four fields;
+      // the private template's extra concept facts belong to representation proof.
+      if (argument.role !== expected.role || argument.text !== expected.text ||
+          argument.normalized !== expected.normalized || argument.conceptId !== expected.conceptId)
+        return false;
+      for (const key in argument) {
+        if (!Object.prototype.hasOwnProperty.call(argument, key) ||
+            argument[key as keyof AdviceArgument] === undefined) continue;
+        if (key !== "role" && key !== "text" && key !== "normalized" && key !== "conceptId")
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function buildAdditionalInstructionFramesFromCoding(
   system: string,
   code: string,

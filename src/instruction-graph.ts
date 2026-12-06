@@ -5,6 +5,7 @@ import {
   adviceTemplateRepresentedActions,
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
+  additionalInstructionFramesMatchTemplate,
   matchComposedAdviceCodings,
   preservesAdviceFrameFacts,
   hasAdviceArgumentFacts,
@@ -3190,10 +3191,9 @@ export function instructionGraphAdviceAssociation(
   // of projecting it to a source string and finding that occurrence again.
   let codingProved = false;
   const firstFrame = instruction.frames?.[0];
-  const templateFrames = !actionIndices.length && firstFrame && instruction.coding?.code && !instruction.evidence?.length
-    ? buildAdditionalInstructionFramesFromCoding(instruction.coding.system ?? SNOMED_SYSTEM,
-      instruction.coding.code, firstFrame.sourceText, firstFrame.span) : undefined;
-  const onlyCodedTemplate = templateFrames && equalStructuredValues(instruction.frames, templateFrames);
+  const onlyCodedTemplate = !actionIndices.length && firstFrame && instruction.coding?.code && !instruction.evidence?.length
+    ? additionalInstructionFramesMatchTemplate(instruction.frames!, instruction.coding.system ?? SNOMED_SYSTEM,
+      instruction.coding.code, firstFrame.sourceText, firstFrame.span) : false;
   if (!actionIndices.length && (!instruction.frames?.length || onlyCodedTemplate) && instruction.coding?.code) {
     let supporting = composedCodedAdviceActions(graph.actions, instruction.coding);
     if (!supporting.length && !graph.relations?.length &&

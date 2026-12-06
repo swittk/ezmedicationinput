@@ -857,7 +857,8 @@ function baseAdministration(
       input.excludedDates ??
       (datesMarker ? getDosageExcludedDates({ modifierExtension: [datesMarker] }) : undefined),
     excludedWeekdays: weekdaysMarker ? getDosageExcludedWeekdays({ extension: [weekdaysMarker] }) : undefined,
-    safety: safetyFromWire(input.safety),
+    // R5 safety is assigned after reconciliation in administrationFromR5.
+    safety: format === "r6" ? safetyFromWire(input.safety) : undefined,
     choice,
     choiceIssue: !choice && Boolean(choiceMarker),
     phaseOrigin,
@@ -912,6 +913,8 @@ function baseAdministration(
         (sourceMaxima ??= []).push(marker);
         continue;
       }
+      // Retained R5 safety replaces these limits; keep only source-only markers here.
+      if (input.safety) continue;
       (limits ??= []).push({
         scope: "period",
         amount: measureFromR5(maximum.numerator),
@@ -922,12 +925,12 @@ function baseAdministration(
     if (sourceMaxima) output.provenance!.data = {
       ...raw, extension: [...(raw.extension ?? []), ...sourceMaxima],
     };
-    if (input.maxDosePerAdministration)
+    if (!input.safety && input.maxDosePerAdministration)
       (limits ??= []).push({
         scope: "administration",
         amount: measureFromR5(input.maxDosePerAdministration),
       });
-    if (input.maxDosePerLifetime)
+    if (!input.safety && input.maxDosePerLifetime)
       (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
     if (limits) output.limits = limits;
   }
