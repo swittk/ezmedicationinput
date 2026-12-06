@@ -632,6 +632,15 @@ describe("clinical SIG correctness and boundary promotion", () => {
     const parsed = parseSig(source, { context: { dosageForm } });
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe(route);
     expect(parsed.warnings).not.toContainEqual(expect.stringContaining("conflicts with dosage-form context"));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].route?.coding).toContainEqual(expect.objectContaining({ code: route }));
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
     expect(parsed.input).toBe(source);
   });
 
@@ -2179,6 +2188,7 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     });
   it("keeps a route adjective inside a quantified dosage-form phrase", () => {
     const parsed = parseSig("Insert one vaginal tablet and lie down for 15 minutes");
+    expect(parsed.fhir.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Per vagina"] }));
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
     expect(parsed.fhir.site?.text).toBe("vagina");

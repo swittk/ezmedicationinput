@@ -1729,8 +1729,10 @@ export function unifySynsem(
   eventSelections = bound.events ?? eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
   const rightRouteSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
-  const leftRoute = scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite, instructionActions, dose);
-  const rightRoute = scopeSelectedRoute(right.head.route, rightMethod, rightRouteSite, instructionActions, dose);
+  // A nominal route can select the actual head from the opposite daughter.
+  // A daughter's own method still keeps its independent local scope.
+  const leftRoute = scopeSelectedRoute(left.head.route, leftMethod ?? method, leftRouteSite, instructionActions, dose);
+  const rightRoute = scopeSelectedRoute(right.head.route, rightMethod ?? method, rightRouteSite, instructionActions, dose);
   instructionActions = bindSelectedRouteArgument(instructionActions, leftRoute, method);
   instructionActions = bindSelectedRouteArgument(instructionActions, rightRoute, method);
   const route = mergeRoute(leftRoute, rightRoute, context);
