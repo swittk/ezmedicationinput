@@ -1,4 +1,4 @@
-import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { AdviceArgumentRole } from "../types";
 import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
@@ -34,7 +34,7 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedClinicalSourceLength(sign: HpsgSign, tokens: readonly Token[]): number {
+function ownedClinicalSourceLength(sign: HpsgSign): number {
   const scheduleRanges = sign.synsem.head.schedule?.sourceRanges;
   const events = sign.synsem.cont.eventSelections;
   const clinical = sign.synsem.cont.clinicalAdjunct;
@@ -49,12 +49,16 @@ function ownedClinicalSourceLength(sign: HpsgSign, tokens: readonly Token[]): nu
   if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
   const siteRange = valence.site?.range;
   if (siteRange) ranges.push(siteRange);
-  // Selected procedural Sites remain meaning-bearing when another actual
-  // administration daughter supplies the canonical Site slot.
-  if (sign.siteTokenIndices) for (const index of sign.siteTokenIndices) {
-    const token = tokens[index];
-    if (!siteRange || token.sourceStart < siteRange.start || token.sourceEnd > siteRange.end)
-      ranges.push({ start: token.sourceStart, end: token.sourceEnd });
+  // A selected instruction retains its own head and Sites when another
+  // administration supplies the primary slots. Lexical Site tokens alone do
+  // not prove that their meaning survived in this selected constituent.
+  for (const action of valence.instructionActions ?? []) {
+    const headRange = intrinsicActionDirective(action)?.head;
+    if (headRange) ranges.push(headRange);
+    for (const argument of action.args) {
+      if (argument.role === AdviceArgumentRole.Site && argument.span)
+        ranges.push(argument.span);
+    }
   }
   if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
   for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
@@ -548,7 +552,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const ownedSource = (sign: HpsgSign): number => {
     const previous = sourceCoverage.get(sign);
     if (previous !== undefined) return previous;
-    const length = ownedClinicalSourceLength(sign, context.tokens);
+    const length = ownedClinicalSourceLength(sign);
     sourceCoverage.set(sign, length);
     return length;
   };
