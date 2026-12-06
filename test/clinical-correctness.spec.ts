@@ -5903,11 +5903,22 @@ describe("review47c shared lexical and guard owners", () => {
     "If taken with alcohol, may cause drowsiness."
   ])("retains an incoming condition in the exported warning: %s", warning => {
     const parsed = parseBatch("Take 1 tablet daily. " + warning);
-    const instructions = parsed.fhir.flatMap(row => row.additionalInstruction ?? []);
-    expect(instructions.some(row => /if taken with alcohol/i.test(row.text ?? "") &&
-      /drowsiness/i.test(row.text ?? ""))).toBe(true);
-    expect(instructions.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).not.toContain("418639000");
-    expect(instructions.some(row => /^(?:may )?causes? drowsiness$/i.test(row.text ?? ""))).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toBeUndefined();
+      expect(member.asNeeded).not.toBe(true);
+      const instructions = projectCanonicalCourse(course).fhir.flatMap(row => row.additionalInstruction ?? []);
+      expect(instructions.some(row => /if taken with alcohol/i.test(row.text ?? "") &&
+        /drowsiness/i.test(row.text ?? ""))).toBe(true);
+      expect(instructions.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).not.toContain("418639000");
+      expect(instructions.some(row => /^(?:may )?causes? drowsiness$/i.test(row.text ?? ""))).toBe(false);
+      expect(instructions.some(row => /^take with alcohol$/i.test(row.text ?? ""))).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("preserves the existing unconditional coded warning", () => {

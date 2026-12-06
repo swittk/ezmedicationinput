@@ -698,6 +698,13 @@ export function selectedInstructionCondition(
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
   const administration = conditionTargetIsAdministration(targetSign.synsem, frames);
   if (administration && !daughter.clinicalGuard && !daughter.prnReading) return undefined;
+  // An unresolved indication nominal can license a medication PRN reading,
+  // but cannot close an advice predicate before its remaining complements.
+  // The complete procedural condition daughter owns that opaque wording.
+  const predicate = daughter.predicate;
+  if (!administration && daughter.prnReading && !daughter.clinicalGuard &&
+      !("operator" in predicate) && !predicate.coding && !predicate.codings?.length &&
+      !predicate.conceptId && !predicate.measurement && !predicate.aspect && !predicate.i18n) return undefined;
   const delimiter = daughter.sourceEnd <= first.sourceStart
     ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => /^[,:]$/u.test(token.original) &&
       daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
