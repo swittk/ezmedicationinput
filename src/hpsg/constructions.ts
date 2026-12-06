@@ -992,7 +992,10 @@ function guardPredicateConstituent(
     // repeated heads have already composed with their own predicate above.
     if (guard.expression?.kind === "predicate" && guard.expression.value.kind === "measurement" &&
         medicationGuardLeadLexeme(text, true, context.lexicon)) return undefined;
-    if (context.proceduralList && guard.expression?.kind === "predicate" &&
+    // Known predicate coding and aspect are intrinsic lexical facts in both
+    // medication guards and procedural conditions. The selected mother owns
+    // their scope; neither path needs to reconstruct these facts afterward.
+    if (guard.expression?.kind === "predicate" &&
         (guard.expression.value.kind === "state" || guard.expression.value.kind === "text")) {
       const instruction = selected ?? selectInstructionCondition(text, context.options,
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);

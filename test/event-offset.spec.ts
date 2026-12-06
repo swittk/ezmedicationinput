@@ -1537,7 +1537,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
     { source: prefix + " for 3 days.", duration: true },
     { source: prefix + " with water for 3 days.", duration: true },
     { source: prefix + " for 3 days only if nausea persists.", duration: true,
-      condition: "if nausea persists", authoredCondition: "only if nausea persists" },
+      condition: "if nausea persists", authoredCondition: "only if nausea persists", persistentNausea: true },
     { source: "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน นาน 3 วัน", duration: true }
   ])("preserves the initial dose and selected follow-up: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
@@ -1567,6 +1567,10 @@ describe("selected measured follow-up qualifiers remain local", () => {
         const relation = graph?.relations?.find(item => item.text?.includes(fixture.condition!));
         expect(relation).toBeDefined();
         expect(graph?.actions[relation!.toActionIndex!]?.predicate.lemma).toBe(fixture.fronted ? "call" : "take");
+        if (fixture.persistentNausea) expect(relation?.condition).toMatchObject({
+          coding: { system: "http://snomed.info/sct", code: "422587007" }, aspect: "persists",
+          components: [{ role: "qualifier", coding: { code: "130965009" } }]
+        });
       }
       for (const value of [false, true]) {
         expect(nextDueDoses(input, { ...query, limit: 4, evaluateCondition: () => value }))
@@ -1581,6 +1585,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
       if (fixture.duration) expect(en.match(/3 days/gu)).toHaveLength(1);
       if (fixture.authoredCondition) expect(en).toContain(fixture.authoredCondition);
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.persistentNausea) expect(th).toContain("ถ้ายังคลื่นไส้");
       if (fixture.attribution) {
         const start = fixture.source.indexOf(fixture.attribution);
         const selected = followUp?.args.filter(arg => arg.text === fixture.attribution);
