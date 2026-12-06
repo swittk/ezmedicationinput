@@ -36,6 +36,7 @@ export function filterLocalizedWhenEvents(
   schedule: CanonicalScheduleExpr | undefined
 ): EventTiming[] {
   const unique = uniqueWhenEvents(schedule);
+  if (!unique.length) return unique;
   const specificAfter = new Set<EventTiming>();
   const specificBefore = new Set<EventTiming>();
   const specificWith = new Set<EventTiming>();
@@ -109,7 +110,7 @@ export function collectLocalizedWhenPhrases(
 ): string[] {
   const filtered = filterLocalizedWhenEvents(schedule);
   if (!filtered.length) {
-    return [];
+    return filtered;
   }
 
   const mealGroup = getMealTimingGroup(filtered, options);

@@ -134,6 +134,8 @@ export function getLocalizedCanonicalPrnReasonText(
   conjunction?: string,
   realizeReason?: (reason: CanonicalPrnReasonExpr, localizedText: string | undefined) => string | undefined
 ): string | undefined {
+  const list = reasons?.length ? reasons : reason ? [reason] : undefined;
+  if (!list) return undefined;
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
@@ -156,8 +158,6 @@ export function getLocalizedCanonicalPrnReasonText(
       return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     return text;
   };
-  const list = reasons?.length ? reasons : reason ? [reason] : [];
-  if (!list.length) return undefined;
   const texts = list.map(realizeReason ? item => realizeReason(item, localized(item)) : localized)
     .filter((value): value is string => Boolean(value?.trim()));
   if (!texts.length) return undefined;
