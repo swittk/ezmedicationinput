@@ -1130,11 +1130,15 @@ export function refreshInstructionGraphDerivedState(
 function promoteDoseFromDefiningAction(
   clause: CanonicalSigClause,
   actions: AdviceFrame[],
+  primaryAdministrationSpan: TextRange | undefined,
   options?: ParseOptions
 ): void {
   if (clause.dose?.value !== undefined || clause.dose?.range) return;
   let first: AdviceArgument["quantity"];
   for (const action of actions) {
+    // A later procedure cannot donate its amount to the selected primary head.
+    // Preserve the existing earlier preparation's dose ownership.
+    if (primaryAdministrationSpan && action.span.start >= primaryAdministrationSpan.end) continue;
     if (action.polarity === AdvicePolarity.Negate ||
         !frameActionDefinition(action, options)?.definesDose) continue;
     const quantity = action.args.find(arg =>
@@ -1755,7 +1759,7 @@ export function buildInstructionGraph(
     }
   }
   if (!actions.length && !opaqueSpans.length) return undefined;
-  promoteDoseFromDefiningAction(clause, actions, options);
+  promoteDoseFromDefiningAction(clause, actions, primaryAdministrationSpan, options);
   attachDoseToNearestAction(actions, clause, input, options);
   primaryAdministrationSpan ??= doseDefiningPrimarySpan(clause, actions, options);
   // HPSG evidence can own the entire ", but <instruction>" span while the

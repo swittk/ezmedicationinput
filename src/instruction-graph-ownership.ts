@@ -538,7 +538,10 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
   const args: AdviceArgument[] = [];
   let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
+  let frameRelationOwner: AdviceArgument | undefined, removedFrameRelationOwner = false;
   for (const arg of frame.args) {
+    // Preserve the first explicitly governed daughter selected by defaultActionArguments.
+    if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
     // The current schedule can own the identical registered activity phrase.
     // Require complete text, relation, coding and selected locale wording;
     // an independent or opaque activity keeps its original graph realization.
@@ -555,6 +558,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
             arg.i18n![locale] === timing.activity.text))) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
+      if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
       continue;
     }
@@ -570,6 +574,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
         quantity.comparator === schedule!.durationComparator && schedule!.durationMaxComparator === undefined) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
+      if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       continue;
     }
     if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
@@ -641,7 +646,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   if (!changed && clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks) return frame;
   // A consumed temporal daughter cannot donate its owned governor to an
   // unmarked survivor. Explicit surviving attachments remain on their child.
-  const relation = removedFrameRelation && !args.some(arg => arg.relation === frame.relation) ||
+  const relation = removedFrameRelationOwner || removedFrameRelation && !frameRelationOwner ||
     removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
       ? undefined : frame.relation;
   return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };

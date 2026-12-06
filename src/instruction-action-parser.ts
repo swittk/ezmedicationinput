@@ -3606,7 +3606,8 @@ function buildActionFrame(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
-    if (!selectedTemporalAdjunct) {
+    if (selectedTemporalAdjunct) pushArgument(args, selectedTemporalAdjunct);
+    else {
       const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
       const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
       for (const time of nextTimes) pushArgument(args, { ...time,
