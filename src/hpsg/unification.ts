@@ -1894,6 +1894,24 @@ export function unifySynsem(
   if (selectedWithholding?.length) {
     instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
+    // Every carrier of this authored occurrence uses the same selected head.
+    // A lexical hold/retain reading must not survive beside its completed
+    // medication-withholding reading in an additional-instruction row.
+    const rows = bound.instructions;
+    let selectedRows: typeof rows;
+    if (rows) for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (!row.frames?.length) continue;
+      let frames: AdviceFrame[] | undefined;
+      for (let position = 0; position < row.frames.length; position++) {
+        const original = row.frames[position];
+        const selected = selectedWithholding.find(frame =>
+          selectedActionOrigin(frame) === selectedActionOrigin(original));
+        if (selected && selected !== original) (frames ??= row.frames.slice())[position] = selected;
+      }
+      if (frames) (selectedRows ??= rows.slice())[index] = { ...row, frames };
+    }
+    if (selectedRows) bound.instructions = selectedRows;
     // The actual selected calendar/condition closes this withholding head.
     // Preserve each authored occurrence independently of its lexical grouping.
     for (const frame of selectedWithholding) {
