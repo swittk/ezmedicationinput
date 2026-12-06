@@ -417,14 +417,16 @@ function sameRange(left: TextRange, right: TextRange): boolean {
 }
 
 /** Preserve the order and storage of unchanged selected contributions. */
-function mapEventValues<T>(values: T[] | undefined, select: (value: T) => T | undefined): T[] | undefined {
-  let result = values;
+function mapEventValues<T>(values: T[] | undefined, select: (value: T) => T | undefined): T[] | undefined;
+function mapEventValues<T>(values: readonly T[] | undefined, select: (value: T) => T | undefined): readonly T[] | undefined;
+function mapEventValues<T>(values: readonly T[] | undefined, select: (value: T) => T | undefined): readonly T[] | undefined {
+  let result: T[] | undefined;
   if (values) for (let index = 0; index < values.length; index++) {
     const value = select(values[index]);
-    if (result === values && value !== values[index]) result = values.slice(0, index);
-    if (result !== values && value !== undefined) result!.push(value);
+    if (!result && value !== values[index]) result = values.slice(0, index);
+    if (result && value !== undefined) result.push(value);
   }
-  return result;
+  return result ?? values;
 }
 
 function sameEventAdministration(
@@ -511,7 +513,7 @@ export function selectEventDaughters(
   const events = source.cont.eventSelections;
   if (!events?.some(event => event.timing)) return source;
   let changed = false;
-  const selected = events.map(event => {
+  const selected = mapEventValues(events, event => {
     if (!event.timing) return event;
     const scope = selectedActionScope(event.source, actions, dose, method, event.owner);
     const selectedCondition = condition ?? event.condition;
@@ -560,7 +562,7 @@ export function selectEventDaughters(
       instruction: representation === "instruction" ? event.instruction ?? event.timing.instruction : undefined,
       administration: representation === "schedule" && owner ? { head: selectedActionOrigin(owner).span } : undefined
     } as HpsgEventSelection;
-  });
+  })!;
   if (!changed) return source;
   let instructions = source.valence.instructions?.filter(row =>
     !events.some((event, index) => selected[index] !== event && event.instruction === row));
@@ -659,7 +661,7 @@ export function selectDirectEventAnchors(
   actions: readonly AdviceFrame[] | undefined, dose: HpsgDoseFeature | undefined,
   method: HpsgMethodFeature | undefined
 ): EventAnchor[] | undefined {
-  return anchors?.map(anchor => {
+  return mapEventValues(anchors, anchor => {
     // The closed main-chart phrase already selected its exact representation.
     if (events?.some(event => event.timing?.anchors?.some(value =>
         value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)))) return anchor;

@@ -1698,8 +1698,10 @@ export function unifySynsem(
   const manners = left.valence.instructionManners?.length || right.valence.instructionManners?.length
     ? composeInstructionManners(left.valence.instructionManners, right.valence.instructionManners, instructionActions, method)
     : undefined;
-  let eventSelections = left.cont.eventSelections?.length || right.cont.eventSelections?.length
-    ? [...(left.cont.eventSelections ?? []), ...(right.cont.eventSelections ?? [])] : undefined;
+  const leftEvents = left.cont.eventSelections, rightEvents = right.cont.eventSelections;
+  let eventSelections = leftEvents?.length && rightEvents?.length
+    ? [...leftEvents, ...rightEvents]
+    : leftEvents?.length ? leftEvents : rightEvents?.length ? rightEvents : undefined;
   const durationDaughters = left.valence.temporal?.durations
     ? left.valence.temporal.durations.concat(right.valence.temporal?.durations ?? [])
     : right.valence.temporal?.durations;
@@ -1707,7 +1709,7 @@ export function unifySynsem(
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
     mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed), context.sourceText);
   instructionActions = bound.actions;
-  eventSelections = bound.events ? [...bound.events] : eventSelections;
+  eventSelections = bound.events ?? eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);
   const rightRouteSite = scopeSelectedSite(right.valence.site, instructionActions, dose, method);
   const leftRoute = scopeSelectedRoute(left.head.route, leftMethod, leftRouteSite, instructionActions, dose);
