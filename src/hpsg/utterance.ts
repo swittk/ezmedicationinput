@@ -495,14 +495,14 @@ function inheritHead(
   return changedMember(target, synsem);
 }
 /** A disjunctive Time complement reuses the actual selected head and Amount.
- * Its own Clock or Activity replaces the other branch's Time arguments. */
+ * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, binding = source.head.dose?.actionBinding;
   const clocks = target.synsem.valence.temporal?.clocks;
   const events = clocks?.length ? undefined : target.synsem.cont.eventSelections?.filter(event =>
-    event.timing?.schedule.activityTiming?.length);
+    event.timing && (event.representation === "schedule" || event.timing.schedule.activityTiming?.length));
   if (!binding || binding.preparation || !clocks?.length && !events?.length ||
       target.synsem.valence.instructionActions?.length) return target;
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
@@ -1575,7 +1575,10 @@ function join(
   // The selected head and target are inherited below; the new cadence stays local.
   const cadenceEllipsis = sequential && Boolean(predecessor.synsem.head.dose) &&
     cadenceFragment(memberSigns.get(successor)!);
-  if (eventEllipsis && !cadenceEllipsis && !separateEventOffsets(predecessor, successor) &&
+  const alternativeEvent = connective.kind === "alternative" && eventFragment(memberSigns.get(successor)!) &&
+    Boolean(successor.synsem.cont.eventSelections?.length &&
+      successor.synsem.cont.eventSelections.every(event => event.timing));
+  if (eventEllipsis && !cadenceEllipsis && !alternativeEvent && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const separate = sequential && !clockSequenceWithinPhase(predecessor, successor) || connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
