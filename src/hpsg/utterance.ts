@@ -170,6 +170,7 @@ function makeMother(
   // The complete utterance closes cross-clause calendar valence after every
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
+    value = closeRelativeDayTransitions(value, context);
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
   }
@@ -780,6 +781,54 @@ function selectSinglePoint(item: HpsgUtteranceMember, connective: NonNullable<Hp
   }] };
   return changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
     schedule: { ...item.synsem.head.schedule, count: 1 } } }, selected);
+}
+/** An actual sequence supplies NEXT with its preceding phase. An independently
+ * authored treatment origin already fills that slot and remains authoritative. */
+function selectNextDayOrigin(
+  item: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>,
+  context: HpsgClauseContext
+): HpsgUtteranceMember {
+  const temporal = item.synsem.valence.temporal, schedule = item.synsem.head.schedule;
+  if (!temporal?.dayOnset || temporal.independentPhaseOrigin ||
+      schedule?.phaseStartReference !== "treatment-day-start") return item;
+  // The complete selected NEXT daughter closes its occurrence valence before
+  // its open relative origin is bound to this actual preceding phase.
+  const original = selectClauseDurationValence(memberSigns.get(item)!);
+  const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule,
+    phaseStartReference: "previous-phase-next-day" };
+  delete selected.treatmentStartOffsetDays;
+  const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
+    token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
+  return changedMember(item, { ...original.synsem, head: { ...original.synsem.head, schedule: selected } },
+    { ...original, evidence: [...original.evidence, {
+      rule: "hpsg.cx.utterance.next-day-phase-origin", tokenIndices,
+      scheduleFields: ["phaseStartReference"]
+    }] });
+}
+/** A sequence remains inside any branch selected by both actual daughters.
+ * An unscoped predecessor still reaches all alternatives in its successor. */
+function compatibleSequenceBranch(target: HpsgUtteranceMember, predecessor: HpsgUtteranceMember): boolean {
+  for (let prior = predecessor.choice; prior; prior = prior.nested)
+    for (let choice = target.choice; choice; choice = choice.nested)
+      if (choice.groupId === prior.groupId && choice.branchId !== prior.branchId) return false;
+  return true;
+}
+/** Relative day valence binds after all authored adjuncts of the actual
+ * complete utterance are present, including later NEXT daughters. */
+function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
+  const members = value.members.slice();
+  let changed = false;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const phase = members[link.to].phase;
+    for (let index = 0; index < members.length; index++) {
+      if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
+      const selected = selectNextDayOrigin(members[index], link, context);
+      if (selected !== members[index]) { members[index] = selected; changed = true; }
+    }
+  }
+  return changed ? { ...value, members } : value;
 }
 /** A conditional constituent selects its actual authored clause daughters.
  * Ordinary timing coordination can remain a single administration elsewhere. */

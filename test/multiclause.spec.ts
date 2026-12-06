@@ -2107,10 +2107,13 @@ describe("round 27: next-day continuation after a finite predecessor", () => {
     expect(parsed.meta.canonical.clauses[0].schedule?.duration).toBe(5);
     expect(parsed.meta.canonical.clauses[1].schedule?.phaseStartReference).toBe("previous-phase-next-day");
     expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBeUndefined();
-    expect(nextDueDoses(parsed, options)).toEqual([
+    expect(nextDueDoses(parsed, { ...options, limit: 8 })).toEqual([
       "2026-11-21T09:00:00+00:00", "2026-11-22T09:00:00+00:00", "2026-11-23T09:00:00+00:00",
       "2026-11-24T09:00:00+00:00", "2026-11-25T09:00:00+00:00", "2026-11-26T06:00:00+00:00"
     ]);
+    expect(calculateTotalUnits({ dosage: parsed, orderedAt: options.orderedAt, from: options.from,
+      timeZone: options.timeZone, durationValue: 7, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
   });
   it("uses the same five-day endpoint when the successor omits its clock", () => {
     const parsed = parseSig("Take 1 tablet daily for 5 days then take 2 tablets the next day");
@@ -2143,8 +2146,10 @@ describe("round 27: next day follows finite administration count completion", ()
       ["2026-11-21T00:00:00Z", ["2026-11-21T09:00:00+00:00", "2026-11-22T09:00:00+00:00", "2026-11-23T09:00:00+00:00", "2026-11-24T09:00:00+00:00", "2026-11-25T09:00:00+00:00"], "2026-11-26"],
       ["2026-11-21T18:00:00Z", ["2026-11-22T09:00:00+00:00", "2026-11-23T09:00:00+00:00", "2026-11-24T09:00:00+00:00", "2026-11-25T09:00:00+00:00", "2026-11-26T09:00:00+00:00"], "2026-11-27"]
     ] as const) {
-      expect(nextDueDoses(parsed, { orderedAt, from: orderedAt, timeZone: "UTC", limit: 6 }))
+      expect(nextDueDoses(parsed, { orderedAt, from: orderedAt, timeZone: "UTC", limit: 8 }))
         .toEqual([...expectedPrior, `${expectedDate}T${clock}:00+00:00`]);
+      expect(calculateTotalUnits({ dosage: parsed, orderedAt, from: orderedAt, timeZone: "UTC",
+        durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 7, unit: "tab" });
     }
   });
   it("keeps a calendar-month predecessor governed by its complete calendar duration", () => {
@@ -6098,4 +6103,32 @@ describe("review 89b followup timing: counted cadence clocks", () => {
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.code).toEqual(foreign[0].timing?.code);
     }
   });
+});
+
+it("keeps each NEXT origin inside its authored alternative course", () => {
+  const source = "Either take 1 tablet at 20:00 then take 2 tablets at 06:00 the next morning or take 3 tablets at 08:00 the next day";
+  const { parsed, sign } = observeSelectedRegimen(source);
+  const [first, successor, alternative] = sign.synsem.cont.utterance!.members;
+  expect(successor.choice).toEqual(first.choice);
+  expect(alternative.choice?.groupId).toBe(first.choice?.groupId);
+  expect(alternative.choice?.branchId).not.toBe(first.choice?.branchId);
+  expect(successor.synsem.head.schedule?.phaseStartReference).toBe("previous-phase-next-day");
+  expect(alternative.synsem.head.schedule).toMatchObject({
+    phaseStartReference: "treatment-day-start", treatmentStartOffsetDays: 1
+  });
+  const options = { orderedAt: "2026-11-21T00:00:00Z", from: "2026-11-21T00:00:00Z", timeZone: "UTC" };
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const before = JSON.stringify(input);
+    for (const [member, expected] of [
+      [first, ["2026-11-21T20:00:00+00:00", "2026-11-22T06:00:00+00:00"]],
+      [alternative, ["2026-11-22T08:00:00+00:00"]]
+    ] as const) {
+      const alternativeChoices = { [member.choice!.groupId]: member.choice!.branchId };
+      expect(nextDueDoses(input, { ...options, alternativeChoices, limit: 6 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, alternativeChoices,
+        durationValue: 3, durationUnit: "d" })).toMatchObject({ totalUnits: 3, unit: "tab" });
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  }
 });

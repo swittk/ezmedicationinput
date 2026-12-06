@@ -109,11 +109,12 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
   const clinicalDuration = clinical?.administrationDuration;
   let result = schedule;
   const writable = () => result = result === schedule ? { ...schedule } : result!;
+  // Inherited cadence cannot turn the selected single NEXT occurrence into
+  // a continuing course. Authored recurrence keeps its own temporal valence.
   if (temporal?.singleDayOnset && schedule?.phaseStartReference === "treatment-day-start" &&
       schedule.count === undefined && schedule.countMax === undefined &&
-      schedule.frequency === undefined && schedule.frequencyMax === undefined &&
-      schedule.period === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-      !schedule.timingCode && (!schedule.timingReference || schedule.timingReference === "previous") &&
+      !temporal.independentFrequency && !temporal.recurrenceRanges?.length &&
+      (!schedule.timingReference || schedule.timingReference === "previous") &&
       !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length &&
       !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
       !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
