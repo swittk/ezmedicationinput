@@ -1,4 +1,4 @@
-import { evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
+import { evaluateMedicationCondition, nextDueDosesDetailed, hasUntranslatedText as rootConditionWordingAudit } from "../src/index";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
@@ -17631,5 +17631,132 @@ describe("independent structured activity offset coverage", () => {
       expect.soft(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(row)).toBe(original);
+  });
+});
+
+
+describe("FULL621209 root independent condition ownership", () => {
+  const system = "http://snomed.info/sct";
+  const dizziness = { system, code: "404640003", display: "Dizziness" };
+  const nausea = { system, code: "422587007", display: "Nausea" };
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  function inputs(graph: CanonicalInstructionGraph, guard?: MedicationCondition) {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      extension: [buildInstructionGraphExtension(graph)!]
+    };
+    if (guard) setDosageCondition(row, guard);
+    const native = importCanonicalCourse([row]), projected = projectCanonicalCourse(native);
+    return [native, fresh(toFhirR5Dosages(projected.fhir)), fresh(projected.fhirNext)];
+  }
+
+  it.each([AdviceRelation.If, AdviceRelation.EvenIf])("keeps the distinct withholding relation: %s", kind => {
+    const lead = kind === AdviceRelation.If ? "if" : "even if";
+    const source = "Do not take " + lead + " nausea";
+    const start = source.indexOf(lead), bodyStart = source.indexOf("nausea");
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "take", semanticClass: "administration" },
+      sourceText: "Do not take", span: { start: 0, end: 11 }, args: []
+    }], relations: [{ kind, toActionIndex: 0, text: lead + " nausea", span: { start, end: source.length },
+      condition: { role: AdviceArgumentRole.Condition, text: "nausea", coding: nausea,
+        i18n: { en: "nausea", th: "คลื่นไส้" }, span: { start: bodyStart, end: source.length } }
+    }] };
+    const guard: MedicationCondition = { kind: "not", condition: {
+      kind: "state", name: "nausea", text: "nausea", expected: true, finding: nausea
+    } };
+    for (const input of inputs(graph, guard)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].predicate).toEqual(guard);
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].kind).toBe(kind);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (kind === AdviceRelation.EvenIf) {
+        expect(en).toMatch(/do not take.*even if nausea/iu);
+        expect(th).toContain("แม้ว่า");
+        expect(th).toContain("คลื่นไส้");
+      } else {
+        expect(en).not.toMatch(/do not take/iu);
+        expect(en.match(/nausea/giu)).toHaveLength(1);
+        expect(th).not.toContain("แม้ว่า");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("retains compound source qualifications beside their own timing: %s", qualified => {
+    const conditionText = "dizziness" + (qualified ? " while standing" : "") + " or nausea";
+    const relationText = "If " + conditionText + (qualified ? " occurs" : "") + " after breakfast";
+    const source = relationText + ", call the clinic", actionStart = relationText.length + 2;
+    const firstStart = source.indexOf("dizziness"), secondStart = source.indexOf("nausea");
+    const timingStart = source.indexOf("breakfast");
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communicate",
+        display: "Call", i18n: { th: "โทรติดต่อ" }, realizer: "object-duration" },
+      sourceText: "call the clinic", span: { start: actionStart, end: source.length },
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }]
+    }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: relationText,
+      span: { start: 0, end: relationText.length },
+      condition: { operator: "any", text: "dizziness or nausea", span: { start: firstStart, end: secondStart + 6 },
+        operands: [
+          { role: AdviceArgumentRole.Condition, text: "dizziness", coding: dizziness,
+            i18n: { en: "dizziness", th: "เวียนศีรษะ" }, span: { start: firstStart, end: firstStart + 9 } },
+          { role: AdviceArgumentRole.Condition, text: "nausea", coding: nausea,
+            i18n: { en: "nausea", th: "คลื่นไส้" }, span: { start: secondStart, end: secondStart + 6 } }
+        ] },
+      conditionTiming: { role: AdviceArgumentRole.Activity, text: "breakfast", normalized: "CM",
+        relation: AdviceRelation.After, i18n: { en: "breakfast", th: "อาหารเช้า" },
+        span: { start: timingStart, end: timingStart + 9 } }
+    }] };
+    for (const input of inputs(graph)) {
+      const before = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].conditionTiming)
+        .toMatchObject({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, text: "breakfast" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(relationText);
+      expect(en.match(/breakfast/giu)).toHaveLength(1);
+      if (qualified) {
+        expect(th).toContain(relationText);
+        expect(th.match(/breakfast/giu)).toHaveLength(1);
+        expect(rootConditionWordingAudit(input, "th")).toBe(true);
+      } else {
+        expect(th).toContain("เวียนศีรษะ");
+        expect(th).toContain("คลื่นไส้");
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+        expect(th).not.toContain("dizziness");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("retains selected inline wording on one external condition occurrence: %s", supplied => {
+    const source = "Do not drive if dizziness", selected = "อาการเวียนศีรษะตามที่คลินิกระบุ";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "drive", semanticClass: "activity" }, sourceText: "Do not drive",
+      span: { start: 0, end: 12 }, args: [{ role: AdviceArgumentRole.Condition, relation: AdviceRelation.If,
+        text: "dizziness", span: { start: 16, end: source.length }, ...(supplied ? { i18n: { th: selected } } : {}) }]
+    }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if dizziness",
+      span: { start: 13, end: source.length }, condition: { role: AdviceArgumentRole.Condition,
+        text: "dizziness", coding: dizziness, i18n: { en: "dizziness", th: "เวียนศีรษะ" },
+        span: { start: 16, end: source.length } }
+    }] };
+    for (const input of inputs(graph)) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/do not drive.*if dizziness/iu);
+      expect(en.match(/dizziness/giu)).toHaveLength(1);
+      const expected = supplied ? selected : "เวียนศีรษะ";
+      expect(th).toContain(expected);
+      expect(th.split(expected)).toHaveLength(2);
+      if (supplied) expect(th.replace(selected, "")).not.toContain("เวียนศีรษะ");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const direct = realizeInstructionAction(graph.actions[0], "th", graph);
+    expect(direct).toContain(supplied ? selected : "เวียนศีรษะ");
+    expect(direct.split(supplied ? selected : "เวียนศีรษะ")).toHaveLength(2);
   });
 });

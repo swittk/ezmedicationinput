@@ -2861,7 +2861,7 @@ function canonicalWithholdingOccurrence(
   if ((!frame.args.length || selectedMedicationTarget) &&
       currentCondition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
-    if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
+    if (!relation.span || !relation.text || !relationHasSemanticClass(relation.kind, "conditional")) return false;
     return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
@@ -2884,7 +2884,16 @@ function selectedConditionCoversRelationSource(relation: CanonicalInstructionRel
   if (relation.span && (selected.span.start < relation.span.start || selected.span.end > relation.span.end))
     return false;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && normalizedInstructionSurface(body) === normalizedInstructionSurface(selected.text));
+  if (!body) return false;
+  const normalized = normalizedInstructionSurface(body);
+  if (normalized === normalizedInstructionSurface(selected.text)) return true;
+  const timing = relation.conditionTiming;
+  if (!timing?.text || !timing.span || !relation.span ||
+      selected.span.end > timing.span.start || timing.span.end > relation.span.end) return false;
+  const bridge = relation.text!.slice(selected.span.end - relation.span.start,
+    timing.span.start - relation.span.start).trim();
+  if (bridge && resolveActionRelationSurface(bridge) !== timing.relation) return false;
+  return normalized === normalizedInstructionSurface(selected.text + " " + bridge + " " + timing.text);
 }
 
 /** Equal selected trees prove the shared predicate, not coverage of an
@@ -3029,9 +3038,10 @@ export function instructionConditionRetainsAuthoredQualifier(
   relation: CanonicalInstructionRelation, sourceLocale: string
 ): boolean {
   const condition = relation.condition, timing = relation.conditionTiming;
-  if (!relation.text || !condition || !timing ||
-      timing.span && relation.span && timing.span.start >= relation.span.start &&
-        timing.span.end <= relation.span.end) return false;
+  if (!relation.text || !condition || !timing) return false;
+  if ("operator" in condition) return !selectedConditionCoversRelationSource(relation);
+  if (timing.span && relation.span && timing.span.start >= relation.span.start &&
+      timing.span.end <= relation.span.end) return false;
   let body = conditionRelationBody(relation.text, relation.kind);
   if (body && !("operator" in condition) && condition.aspect) {
     const adapter = getInstructionActionLocaleAdapter(sourceLocale);
@@ -3045,12 +3055,16 @@ export function instructionConditionRetainsAuthoredQualifier(
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
-  targetLocale: string
+  targetLocale: string,
+  selectedInlineBody?: string
 ): string | undefined {
-  const text = trimSemanticText(relation.text ?? "");
+  const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
+  const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
+    : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
   if (!text && !relation.condition) return undefined;
-  const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
+  const sourceLanguage = selectedInlineBody !== undefined ? targetLanguage
+    : baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   // The relation owns its complete wording; a separately selected timing
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
@@ -3059,14 +3073,13 @@ function localizeConditionRelationText(
   const separateTiming = timing && !sourceOwnsTiming ? joinLocalizedTokens(targetLocale, [
     timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
     translatedArgument(timing, targetLocale)]) : undefined;
-  const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))))
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
-  if (text && separateTiming && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
-    return joinLocalizedTokens(targetLocale, [text, separateTiming]);
+  if (text && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
+    return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
   // Selected daughters may cover only part of a compound relation's wording.
   // Keep any independent qualifier intact instead of translating only the tree.
   if (text && !timing && relation.condition && "operator" in relation.condition &&
@@ -3115,6 +3128,13 @@ export interface InstructionGraphPrimaryCondition {
   sourceLocale?: string;
 }
 
+function inlineConditionRelationCoversArgument(
+  relation: CanonicalInstructionRelation, argument: AdviceArgument, kind: AdviceRelation | undefined
+): boolean {
+  return kind !== undefined && relation.kind === kind &&
+    conditionRelationBody(relation.text ?? "", kind) === argument.text.trim();
+}
+
 /** A negated action's inline condition uses the same condition realizer as edges.
  * A corresponding selected edge retains its own source placement and wording. */
 function inlineInstructionConditions(
@@ -3141,8 +3161,8 @@ function inlineInstructionConditions(
     // Occurrence coverage precedes locale callbacks. Distinct typed relations
     // retain their own source order; only equally governed arguments can join.
     if (group.length === 1 && actionIndex !== undefined && relations?.some(relation =>
-        relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex && relation.kind === kind &&
-        conditionRelationBody(relation.text ?? "", kind) === group[0].text.trim())) continue;
+        relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
+        inlineConditionRelationCoversArgument(relation, group[0], kind))) continue;
     const body = getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
     if (!body) continue;
     const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
@@ -3181,7 +3201,16 @@ function instructionGraphCondition(
           arg.role === AdviceArgumentRole.Free && arg.text.trim() === body)) return undefined;
     }
   }
-  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale);
+  let selectedInlineBody: string | undefined;
+  if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
+    for (const argument of target.args) {
+      if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
+          !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
+      const selected = localizedValue(argument.i18n, targetLocale);
+      if (selected) { selectedInlineBody = selected; break; }
+    }
+  }
+  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);
   const text = localized ?? trimSemanticText(relation.text ?? "");
   return text ? {
     text,

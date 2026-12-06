@@ -169,7 +169,10 @@ describe("selected clinical wording and translation obligations", () => {
     const source = fresh(parseSig("Take 1 tablet.").fhirNext);
     for (const input of wireViews(source)) {
       const before = JSON.stringify(input);
-      for (const preview of previews(input, "th")) expect(preview).not.toContain("Take 1 tablet.");
+      for (const preview of previews(input, "th")) {
+        expect(preview).toContain("1 เม็ด");
+        expect(preview).not.toContain("Take 1 tablet.");
+      }
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -429,6 +432,7 @@ describe("FULL621116 supplied whole PRN translation ownership", () => {
       for (const preview of previews(input, "th")) {
         expect(preview).toContain(expected);
         if (text !== "Wound itching") expect(preview).not.toContain("คันแผล");
+        if (expected !== "อาการคันตามคำของคลินิก") expect(preview).not.toContain("อาการคันตามคำของคลินิก");
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].asNeededFor![0];
       expect(projected.text).toBe(text);
@@ -460,6 +464,29 @@ describe("FULL621116 supplied whole PRN translation ownership", () => {
           expect(text).not.toContain("คันแผล");
         }
       }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621209 root advice-only clinical wording", () => {
+  it.each([
+    { id: "stock only", text: undefined, dose: false },
+    { id: "complete authored wording", text: "Spread thinly over the marked patch", dose: false },
+    { id: "dose control", text: undefined, dose: true }
+  ])("retains the complete thin-layer direction: $id", ({ text, dose }) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      ...(dose ? { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }] } : {}),
+      additionalInstruction: [{ ...(text ? { text } : {}),
+        coding: [{ system: SNOMED, code: "420162004", display: "To be spread thinly" }] }]
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/spread thinly/iu);
+      if (text) expect(en).toContain(text);
+      if (dose) expect(en).toContain("1 g");
       expect(JSON.stringify(input)).toBe(before);
     }
   });

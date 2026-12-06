@@ -1259,7 +1259,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
       continue;
     }
-    if (explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
