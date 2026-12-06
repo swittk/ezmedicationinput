@@ -7097,3 +7097,87 @@ it("preserves both measured breakfast alternatives without an explicit daily tok
   }
   expect(JSON.stringify(parsed)).toBe(original);
 });
+
+describe("selected inherited Activity final segment", () => {
+  const activity = [{ relation: "after", activity: {
+    text: "dialysis", coding: { system: "http://snomed.info/sct", code: "108241001" }
+  } }];
+  const query = {
+    orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", eventClock: { ACM: "07:00" }, limit: 3
+  };
+
+  it.each(["", ".", ", with plenty of water"])(
+    "retains the selected undosed Activity through the final suffix: %s", suffix => {
+      const source = "Take 1 tablet before breakfast or after dialysis" + suffix;
+      const parsed = parseSig(source);
+      expect(parsed.input).toBe(source);
+      const views = [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))];
+      for (const input of views) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        const members = course.stages[0].administrations;
+        expect(members).toHaveLength(2);
+        expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+          { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
+        ]);
+        expect(members[0].schedule?.recurrence?.anchors).toEqual(["ACM"]);
+        expect(members[1].schedule?.recurrence?.activityTiming).toMatchObject(activity);
+        expect(members[1].schedule?.recurrence?.anchors).toBeUndefined();
+        expect(members[1].choice?.groupId).toBe(members[0].choice?.groupId);
+        expect(members[1].choice?.branchId).not.toBe(members[0].choice?.branchId);
+        const choice = members[0].choice!;
+        const alternativeChoices = { [choice.groupId]: choice.branchId };
+        expect(nextDueDoses(input, { ...query, alternativeChoices })).toEqual([
+          "2027-01-01T07:00:00+00:00", "2027-01-02T07:00:00+00:00", "2027-01-03T07:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, alternativeChoices,
+          durationValue: 14, durationUnit: "d" }).totalUnits).toBe(14);
+        expect(nextDueDoses(input, { ...query,
+          alternativeChoices: { [choice.groupId]: members[1].choice!.branchId } })).toEqual([]);
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english).toContain("after dialysis");
+        expect(thai).toContain("หลังการฟอกไต");
+        expect(thai).not.toContain("after dialysis");
+        if (suffix.includes("water")) {
+          expect(english).toContain("plenty of water");
+          expect(thai).toContain("น้ำดื่มจำนวนมาก");
+        }
+      }
+    }
+  );
+
+  it.each([false, true])("clears the selected Activity context at a later independent administration (measured %s)", measured => {
+    const offset = measured ? "30 minutes " : "";
+    const source = "Take 1 tablet " + offset + "before breakfast or " + offset + "after dialysis. Take 2 tablets at bedtime";
+    const parsed = parseSig(source);
+    expect(parsed.input).toBe(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(3);
+      expect(members[1].schedule?.recurrence?.activityTiming).toMatchObject(activity);
+      expect(members[1].schedule?.recurrence?.activityTiming?.[0].offset).toBe(measured ? 30 : undefined);
+      expect(members[2].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(members[2].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(members[2].schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(members[2].choice).toBeUndefined();
+    }
+  });
+
+  it("does not admit an unlicensed standalone Activity as administration timing", () => {
+    const parsed = parseSig("after dialysis.");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual([]);
+    }
+  });
+});
