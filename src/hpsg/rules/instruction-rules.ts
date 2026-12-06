@@ -558,7 +558,10 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // negative marker. Its selected frame owns the authored instruction row.
       const directiveInstructions: CanonicalAdditionalInstructionExpr[] =
         frame.polarity === AdvicePolarity.Negate || frame.modality
-          ? selectInstructionRows(text, directiveRange, context)
+          ? [{
+            ...selectAdditionalInstructionFromFrames(text, directiveFrames),
+            attachment: "independent"
+          }]
           : frame.predicate.semanticClass === "medical_advice"
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
       // The action definition has already selected this directive's complete
