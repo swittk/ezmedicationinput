@@ -2011,7 +2011,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       resolveCompoundAdviceNominalAt(parts, index)?.argument;
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
       // Complete registered nominals keep precedence over contained adjuncts.
-      const nominalParts = parts.slice(argumentStart, objectEnd);
+      const nominalBounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+      const nominalParts = parts.slice(nominalBounds.start, nominalBounds.endExclusive);
       const nominalWords = nominalParts.map(key);
       const slot: MedicationDoseSlotEventSelection = {};
       let completeDoseSlot = medicationDoseSlotNominalEnd(nominalWords, options, true, slot) === nominalWords.length;
@@ -2031,6 +2032,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
       if (completeDoseSlot) {
         selectedDoseSlot = slot;
+        objectEnd = nominalBounds.endExclusive;
         break;
       }
       const nominalSource = sourceFor(parts, argumentStart, objectEnd, input);

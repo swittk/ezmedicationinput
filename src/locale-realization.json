@@ -27,6 +27,7 @@
   },
   "medicationDoseSlotNominals": {
     "MORN": { "en": "the morning dose", "th": "มื้อเช้า" },
+    "EVE": { "en": "the evening dose", "th": "มื้อเย็น" },
     "HS": { "en": "the bedtime dose", "th": "ยามื้อก่อนนอน" }
   },
   "timeArguments": {

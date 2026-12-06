@@ -3325,13 +3325,31 @@ describe("quantified withholding target ownership", () => {
           { amount: { value: 10, unit: "mL" }, clock: "08:00:00" }
         ]);
         expect(english).toContain("If dizzy, do not take 5 mL at 20:00");
-        expect(english).toContain("If dizzy, do not take 10 mL at 08:00");
+        expect(english).toContain("do not take 10 mL at 08:00");
         expect(english).not.toContain("do not take 5 mL at 08:00");
         expect(english).not.toContain("do not take 10 mL at 20:00");
       }
       if (tail.includes(", and")) {
-        expect(english).toMatch(/If dizzy, do not take[^;]+; If dizzy, do not take/u);
+        expect(english).toMatch(/If dizzy, do not take[^;]+ and do not take/u);
         expect(english).not.toContain("then do not take");
+        const conditions = graph!.relations!.filter(relation => relation.kind === "if");
+        expect(conditions.map(relation => relation.toActionIndex)).toEqual([0, 1]);
+        expect(conditions.map(relation => "operator" in relation.condition! ? undefined : relation.condition!.coding?.code))
+          .toEqual(["404640003", "404640003"]);
+        expect(graph!.relations!.some(relation => relation.kind === "then")).toBe(false);
+      }
+      if (tail.includes("5-mL evening dose")) {
+        const evening = graph!.actions[0], object = evening.args.find(argument => argument.role === AdviceArgumentRole.Object)!;
+        expect(object).toMatchObject({ text: "the 5-mL evening dose",
+          i18n: { en: "the evening dose", th: "มื้อเย็น" } });
+        expect(object.coding?.code).toBeUndefined();
+        expect(graph!.sourceText!.slice(object.span!.start, object.span!.end)).toBe(object.text);
+        expect(evening.args.filter(argument => argument.role === AdviceArgumentRole.Amount))
+          .toEqual([expect.objectContaining({ quantity: { value: 5, unit: "mL" } })]);
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("ห้ามรับประทานมื้อเย็น 5 มิลลิลิตร");
+        expect(thai).toContain("ห้ามรับประทานมื้อเช้า 10 มิลลิลิตร");
+        expect(thai).not.toContain("evening dose");
       }
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
