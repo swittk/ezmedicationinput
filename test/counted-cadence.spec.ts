@@ -102,6 +102,38 @@ describe("numerical guard and prospective course", () => {
   });
 });
 
+
+describe("registered whole predicate boundaries", () => {
+  it("preserves a registered readiness condition containing a sequence word", () => {
+    const term = "able to chew then swallow";
+    const source = "Take 1 tablet daily only if " + term;
+    const options: ParseOptions = { symptomMap: { [term]: {
+      text: term, coding: { system: "urn:clinic:readiness", code: "chew-swallow-ready" },
+      i18n: { en: term, th: "สามารถเคี้ยวแล้วกลืนได้" }
+    } } };
+    const optionsBefore = JSON.stringify(options), parsed = parseSig(source, options);
+    const parsedBefore = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.localRanges).toEqual([
+      { start: source.indexOf("only if"), end: source.length }
+    ]);
+    for (const input of views(parsed)) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toMatchObject({ kind: "state", name: term, expected: true, text: term });
+      expect(member.syntax?.instructionGraph?.actions ?? []).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("only if " + term);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+  });
+});
+
 describe("counted cadence composition", () => {
   it.each([
     { locale: "en", dose: "Take 1 tablet", count: "once", interval: "every 30 minutes to 1 hour",

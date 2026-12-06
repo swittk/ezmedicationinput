@@ -887,14 +887,17 @@ function guardPredicateConstituent(
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
     }
-    // An opaque predicate is one lexical atom. A clause delimiter belongs to
-    // a selected coordination or condition/target mother, never inside that
-    // atom merely because a later delimiter offers a longer candidate.
+    // An opaque predicate is one lexical atom. A clause delimiter or an
+    // actual sequence marker and action head belongs to a selected mother,
+    // never inside that atom merely because a longer source extent is offered.
+    // Exact registered predicates and observation atoms retain their own extent.
     if (context.proceduralList && !guard.licensesBareIf &&
         guard.expression?.kind === "predicate" && !guard.expression.instruction &&
-        members.some(token => {
+        members.some((token, index) => {
           const delimiter = conditionDelimiterSourceStart(token);
-          return delimiter !== undefined && from <= delimiter && delimiter < to;
+          return delimiter !== undefined && from <= delimiter && delimiter < to ||
+            ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token)) &&
+              Boolean(actionMatchAt(members, index + 1, context.options));
         })) return undefined;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
@@ -1318,7 +1321,7 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 /** Keep a predicate's actual typed derivation; target valence remains open. */
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation
+  relation: AdviceRelation, beforeProspectiveCourse?: true
 ): HpsgSign | undefined {
   const first = context.tokens[start];
   // Retain the original lexical token even when its terminal delimiter lies
@@ -1341,6 +1344,9 @@ function intrinsicConditionSign(
   const selected = instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd,
     lexicon, context.options, marker);
   if (!selected.sign || !selected.predicate) return undefined;
+  const expression = selected.sign.synsem.cont.guard?.expression;
+  if (beforeProspectiveCourse && (!expression ||
+      guardFinalPredicateScope(expression, lexicon, context.options) !== "measurement")) return undefined;
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
   const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
@@ -1407,6 +1413,17 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
     if (token.sourceStart < markerEnd) continue;
+    // A complete prospective duration licenses an intrinsic predicate extent.
+    // Its selected main-chart daughter still owns the course and its scope;
+    // a lookback window or unresolved predicate cannot supply this boundary.
+    const header = followingCourseDurationHeaderAt(context.tokens, cursor);
+    const courseEnd = header?.prospective
+      ? clinicalDurationAt(context, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
+      : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
+    if (courseEnd !== undefined && courseEnd <= context.limit) {
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, true);
+      if (predicate) signs.push(predicate);
+    }
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
