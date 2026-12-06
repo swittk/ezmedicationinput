@@ -444,6 +444,8 @@ export type HpsgGuardExpression =
 /** Internal conditional constituent features, never a second FHIR schema. */
 export interface HpsgGuardFeature {
   expression?: HpsgGuardExpression;
+  /** Actual selected complement before this guard head applies its eligibility negation. */
+  instructionExpression?: HpsgGuardExpression;
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
   intervalEligibility?: true;

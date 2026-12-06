@@ -2853,6 +2853,13 @@ describe("condition and successor timing ownership", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].predicate).toEqual(predicate);
       expect(members[0].calendarPredicate).toBeUndefined();
+      const unless = members[0].syntax?.instructionGraph?.relations?.find(relation => relation.kind === AdviceRelation.Unless);
+      expect(unless).toMatchObject({
+        toActionIndex: 0, targetBindingComplete: true,
+        condition: { role: AdviceArgumentRole.Condition, text: predicate.text,
+          span: { start: source.indexOf(predicate.text), end: source.indexOf(predicate.text) + predicate.text.length } }
+      });
+      expect(unless?.condition).not.toHaveProperty("operator");
       expect(members[0].schedule?.recurrence).toMatchObject({
         frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"],
         courseLength: input === parsed.meta.canonical.course

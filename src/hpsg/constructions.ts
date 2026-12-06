@@ -898,14 +898,15 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
     // Explicit coordinated guard heads have already scoped each exception.
-    const condition: MedicationCondition = marker === "unless" && predicate.marker !== "unless"
-      ? { kind: "not", condition: positive } : positive;
+    const negatedByMarker = marker === "unless" && predicate.marker !== "unless";
+    const condition: MedicationCondition = negatedByMarker ? { kind: "not", condition: positive } : positive;
     const result = guardMother(left, right, "medication-guard-phrase", {
       head: {}, valence: {}, cont: { clauseKind: "administration",
         // Keep the selected predicate value for an authored alternative scope.
         // This is the same head/predicate derivation, including its negation.
-        guard: { marker, expression: marker === "unless" && predicate.marker !== "unless"
-          ? { kind: "negation", operand: predicate.expression } : predicate.expression },
+        guard: { marker, expression: negatedByMarker
+          ? { kind: "negation", operand: predicate.expression } : predicate.expression,
+          ...(negatedByMarker ? { instructionExpression: predicate.expression } : {}) },
         clinicalAdjunct: {
         condition, localRanges: [context.range],
         ...(guardExpressionHasDayDomain(predicate.expression) ? { calendarDayCondition: condition } : {}),
@@ -1317,7 +1318,8 @@ function instructionConditionValue(expression: HpsgGuardExpression,
 function instructionConditionFromSign(
   source: string, sign: HpsgSign, start: number, end: number
 ): CanonicalInstructionCondition | undefined {
-  const expression = sign.synsem.cont.guard?.expression;
+  const guard = sign.synsem.cont.guard;
+  const expression = guard?.instructionExpression ?? guard?.expression;
   const predicate = expression && instructionConditionValue(expression, { source, cursor: start, end })?.condition;
   if (predicate && "operator" in predicate) {
     let first = 0, last = sign.tokens.length - 1;
