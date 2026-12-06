@@ -1,5 +1,5 @@
 import { selectedInstructionActions } from "./instruction-relations";
-import { mergeSelectedActionReadings, selectedActionOrigin } from "./action-binding";
+import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin } from "./action-binding";
 import { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
@@ -566,7 +566,8 @@ export function projectHpsgSignToState(
           text: instruction.text,
           i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
           coding: instruction.coding,
-          frames: instruction.frames,
+          // Emitted shells receive occurrence IDs after clause projection.
+          frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
           attachment: instruction.attachment,
           evidence: instruction.evidence,
           ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})

@@ -712,6 +712,23 @@ function hasRegisteredEventAdvice(event: HpsgEventSelection): boolean {
     !!event.instruction?.coding?.code && event.instruction.frames?.length === 0;
 }
 
+/** Complete the derived row only while its selected binding is still private. */
+function completeBoundEvent(frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean): HpsgEventSelection {
+  if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
+  const instruction = event.instruction;
+  const source = instruction?.evidence?.[0]?.spans[0];
+  if (!event.arguments?.length || instruction?.attachment !== "administration" || !source) return event;
+  const local: AdviceFrame = {
+    ...frame,
+    args: event.arguments.slice(),
+    relation: event.arguments.find(argument => argument.relation)?.relation,
+    span: { ...event.source },
+    sourceText: source.text
+  };
+  preserveSelectedActionOrigin(frame, local);
+  return { ...event, instruction: { ...instruction, frames: [local] }, owner: frame };
+}
+
 function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
@@ -768,9 +785,12 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
     ...frame, args, span, relation,
     ...(provenance ? { sourceText: provenance(span.start, span.end) } : {})
   };
-  bindings.set(next, { origin: prior?.origin ?? frame,
-    events: [...(prior?.events ?? []).filter(value => value !== previous), event],
+  const selectedEvents = (prior?.events ?? []).filter(value => value !== previous);
+  bindings.set(next, { origin: prior?.origin ?? frame, events: selectedEvents,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
+  // Finish this new binding before publishing it through the original input
+  // cache key. Its row and action now retain the same completed event identity.
+  selectedEvents.push(completeBoundEvent(next, event, actionEvent));
   let cache = eventBindings.get(frame);
   if (!cache) eventBindings.set(frame, cache = new WeakMap());
   cache.set(event, next);
@@ -906,6 +926,9 @@ export function bindSelectedActionEvents(
     const measuredDose = measuredComplementDose(owner, reading);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
     const bound = bindEvent(owner, reading, sourceText);
+    // A changed or cached frame ends with the event completed by bindEvent.
+    const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
+    const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
     if (reading !== event) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
       selectedEvent === event ? reading : selectedEvent);
     if (bound !== owner) {
@@ -914,30 +937,21 @@ export function bindSelectedActionEvents(
     }
     if (actionEvent) {
       rows = rows?.filter(row => row !== event.instruction);
-      selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? { ...reading, owner: bound } : selectedEvent);
+      const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true);
+      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+        selectedEvent === reading ? completed : selectedEvent);
       continue;
     }
+    if (boundReading === reading && reading.owner === bound) continue;
     if (event.arguments?.length && rows?.length) rows = rows.map(row => {
       if (row.attachment !== "administration") return row;
       if (row !== event.instruction) return row;
-      const source = event.instruction.evidence?.[0]?.spans[0];
-      if (!source) return row;
-      const frame: AdviceFrame = {
-        ...bound,
-        args: reading.arguments!.slice(),
-        relation: reading.arguments!.find(argument => argument.relation)?.relation,
-        span: { ...event.source },
-        sourceText: source.text
-      };
-      preserveSelectedActionOrigin(bound, frame);
-      // Binding retains the selected adjunct wording. Complete headed
-      // warnings are materialized once after graph closure, using this exact
-      // action identity rather than generating a second competing row here.
-      const instruction = { ...row, frames: [frame] };
-      selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? { ...reading, instruction, owner: bound } : selectedEvent);
-      return instruction;
+      if (!event.instruction.evidence?.[0]?.spans[0]) return row;
+      const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
+      // Preserve the exact selected row, including its original source proof.
+      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+        selectedEvent === reading ? completed : selectedEvent);
+      return completed.instruction!;
     });
   }
   return { actions: selected, instructions: rows, doses, events: selectedEvents };

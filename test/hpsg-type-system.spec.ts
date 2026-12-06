@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { bindAuthoredInstructionOccurrences } from "../src/instruction-occurrence";
 import { parseMedicationGuard } from "../src/hpsg/constructions";
 import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evaluateMedicationCondition,
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
@@ -700,4 +701,22 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
     expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
   });
+});
+
+it("assigns output occurrences without mutating its selected event daughter", () => {
+  const source = "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever";
+  const state = parseClauseState(source, { locale: "en" });
+  const event = state.selectedEventConstituents?.find(value =>
+    value.arguments?.some(argument => argument.conceptId === "plenty-of-water"));
+  expect(event).toBeDefined();
+  const selectedFrame = event!.instruction?.frames?.[0];
+  expect(selectedFrame).toBeDefined();
+  const before = JSON.stringify(state.selectedEventConstituents);
+  const output = state.additionalInstructions.find(instruction =>
+    instruction.frames?.some(frame => frame.args.some(argument => argument.conceptId === "plenty-of-water")));
+  expect(output?.frames).toHaveLength(1);
+  bindAuthoredInstructionOccurrences(state.primaryClause, 100);
+  expect(output!.frames![0].authoredOccurrenceId).toBe("130:155:take");
+  expect(selectedFrame!.authoredOccurrenceId).toBeUndefined();
+  expect(JSON.stringify(state.selectedEventConstituents)).toBe(before);
 });
