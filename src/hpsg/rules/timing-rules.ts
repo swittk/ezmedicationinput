@@ -532,6 +532,8 @@ interface CadenceNominal {
   score: number;
   scheduleDefault?: HpsgSign["evidence"][number]["scheduleDefault"];
   countedIntervalStart?: number;
+  /** Complete authored timing whose event occurrences have no day interval. */
+  unresolved?: { eventStart: number };
 }
 
 /** Shared interval daughter. Only the caller that selects it builds a sign. */
@@ -938,6 +940,7 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
   if (interval) {
+    if (interval.unresolved) return interval;
     // Keep the interval's period while completing its registered event daughter.
     const event = interval.schedule.when?.length === 1 && quantityTokenAvailable(context, interval.end)
       ? eventComplementAt(context, interval.end - 1) : undefined;
@@ -998,6 +1001,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
     if (EVERY_INTERVAL_TOKENS.has(surface)) {
       const interval = countedIntervalAt(context, cursor);
       if (interval) {
+        if (interval.unresolved) return interval;
         // The complete "once EVERY N unit" already carries the same exact
         // interval. Alternatives with a different scope or lexical meaning
         // still enter the chart.
@@ -1049,7 +1053,7 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
   if (cadenceFirst) return cadenceFirst.end;
   const count = countFrequencyNominalAt(context, start);
-  if (count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
+  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
@@ -1057,9 +1061,24 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   return alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
 }
 
+function unresolvedEventCadenceHead(
+  context: HpsgClauseContext, start: number, eventStart: number, rule: string
+): HpsgSign {
+  return lexicalSign({
+    type: "event-head-sign", rule, tokens: context.tokens.slice(start, eventStart),
+    synsem: { head: {}, valence: {}, cont: { eventSyntax: {
+      kind: "head", heads: [{ start, end: eventStart, recurring: true, unresolved: true }]
+    } } }, score: 0
+  });
+}
+
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) =>
-    cadenceSigns(context.tokens, start, independentCountFrequencyAt(context, start)));
+  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
+    const nominal = independentCountFrequencyAt(context, start);
+    return nominal?.unresolved ? [unresolvedEventCadenceHead(
+      context, start, nominal.unresolved.eventStart, nominal.rule)]
+      : cadenceSigns(context.tokens, start, nominal);
+  });
 }
 
 function independentCountFrequencyAt(context: HpsgClauseContext, start: number): CadenceNominal | undefined {
@@ -1094,7 +1113,9 @@ const ALTERNATE_EVENT_CADENCE_FIRST_TOKENS = new Set(
   ALTERNATE_EVENT_CADENCES.map((definition) => definition.parts[0]).filter(Boolean)
 );
 
-function alternateEventCadenceAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
+function alternateEventCadenceAt(
+  context: QuantityLexicalContext, start: number
+): CadenceNominal | undefined {
   const first = context.tokens[start];
   if (!first || !ALTERNATE_EVENT_CADENCE_FIRST_TOKENS.has(normalizeTokenLower(first))) return undefined;
   for (const definition of ALTERNATE_EVENT_CADENCES) {
@@ -1108,6 +1129,13 @@ function alternateEventCadenceAt(context: QuantityLexicalContext, start: number)
     // Other registered templates retain their exact lexical admission.
     const event = selectsEvent ? eventComplementAt(context, start + eventOffset) : undefined;
     if (selectsEvent && (!event || event.when === EventTiming.Immediate)) continue;
+    // An unspecified meal can occur several times per day. Alternating its
+    // occurrences does not license the day interval of a named daily event.
+    if (event && (event.when === EventTiming.Meal || event.when === EventTiming["Before Meal"] ||
+        event.when === EventTiming["After Meal"])) return {
+      end: event.end, unresolved: { eventStart: start + eventOffset }, schedule: {},
+      rule: "hpsg.lex.instruction.alternateEventCadence", score: 0
+    };
     const periodUnit = mapIntervalUnit(definition.periodUnit);
     if (!periodUnit) continue;
     return {
@@ -1120,8 +1148,12 @@ function alternateEventCadenceAt(context: QuantityLexicalContext, start: number)
 }
 
 export function alternateEventCadenceRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.alternateEventCadence", (context, start) =>
-    cadenceSigns(context.tokens, start, alternateEventCadenceAt(context, start)));
+  return lexicalRule("hpsg.lex.schedule.alternateEventCadence", (context, start) => {
+    const cadence = alternateEventCadenceAt(context, start);
+    if (cadence?.unresolved) return [unresolvedEventCadenceHead(
+      context, start, cadence.unresolved.eventStart, cadence.rule)];
+    return cadenceSigns(context.tokens, start, cadence);
+  });
 }
 
 function shiftCalendarIsoDate(value: string, days: number): string | undefined {

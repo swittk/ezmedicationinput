@@ -472,6 +472,9 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   // main-chart phrase rules; generic adjacency cannot execute a partial event.
   if (left.synsem.cont.eventSyntax && left.synsem.cont.eventSyntax.kind !== "phrase" ||
       right.synsem.cont.eventSyntax && right.synsem.cont.eventSyntax.kind !== "phrase") return undefined;
+  // An adjustment head selects its following amount. A prior selected dose
+  // is an independent administration, not a left-hand argument of that head.
+  if (right.synsem.cont.regimenAdjustment && left.synsem.head.dose) return undefined;
   const leftTraits = signTraits(left);
   const rightTraits = signTraits(right);
   let ambiguousHeadedMatch = false;

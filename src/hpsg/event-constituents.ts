@@ -439,7 +439,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       { ...single.nominal.argument, relation: single.relation as AdviceRelation,
         span: sourceRange(context, single.nominal.start, single.nominal.end) }];
   }
-  if (daughters.some(daughter => daughter.quantity ||
+  if (daughters.some(daughter => daughter.unresolved || daughter.quantity ||
       (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
           daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
@@ -712,7 +712,9 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
   if (nominal.kind === "activity") return head.relation === "before" || head.relation === "after" ||
     head.relation === "with" && nominal.argument?.role === AdviceArgumentRole.Activity &&
       nominal.argument.relation === AdviceRelation.With;
-  if (head.unresolved) return Boolean(head.quantity);
+  if (head.unresolved) return Boolean(head.quantity || head.recurring && nominal.event &&
+    (nominal.event.timing === EventTiming.Meal || nominal.event.timing === EventTiming["Before Meal"] ||
+      nominal.event.timing === EventTiming["After Meal"]));
   if (head.nominalRelation) return nominal.argument?.role === AdviceArgumentRole.MealState;
   if (head.relation === "without") return nominal.kind !== "event" ||
     Boolean(nominal.event && MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.event.timing));

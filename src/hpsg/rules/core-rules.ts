@@ -268,12 +268,22 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
         }
       }
     }
+    // The lexical phase operator carries the same intrinsic head candidate
+    // as its Amount daughter. Only their actual chart mother closes that
+    // binding; the prechart candidate does not select the phase or its scope.
+    const actionHead = actionMatchAt(context.tokens, start, context.options, false, undefined, false, false, context.limit);
+    const action = actionHead?.length === tokens.length &&
+      actionHead.definition.semanticClass === "regimen-adjustment"
+      ? selectedActionValenceAt(context, tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) : undefined;
+    const selectedHead = action?.definition?.code === actionHead?.definition.code &&
+      action?.frame.span.start === tokens[0].sourceStart && action.frame.polarity !== AdvicePolarity.Negate
+      ? action.frame : undefined;
     const head = lexicalSign({
       type: "adjustment-sign",
       rule: "hpsg.lex.regimen.phaseAdjustment",
       tokens,
       synsem: {
-        head: {}, valence: {},
+        head: {}, valence: selectedHead ? { instructionActions: [selectedHead] } : {},
         cont: { regimenAdjustment: match.kind }
       },
       score: 8 + tokens.length
