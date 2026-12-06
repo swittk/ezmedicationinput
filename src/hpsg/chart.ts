@@ -341,16 +341,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (const sign of rule.match(context, index)) {
         enqueue(sign);
         const syntax = sign.synsem.cont.eventSyntax;
-        const opaqueCandidate = syntax?.kind === "modifier" ||
+        const openCandidate = hasOpenInstructionDirective(sign.synsem) || syntax?.kind === "modifier" ||
           syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
-        if (lexicalCoverage && !opaqueCandidate)
+        if (lexicalCoverage && !openCandidate)
           for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
       }
     }
   }
-  // A possible opaque nominal/modifier has no selected governor yet and does
-  // not close its source. The partial construction may retain that source as
-  // unconsumed evidence; any concrete lexical daughter still prevents a gap.
+  // An open directive or opaque nominal/modifier has no selected governor yet
+  // and does not close its source. The partial construction may retain that
+  // source as unconsumed evidence; a closed lexical daughter prevents a gap.
   if (lexicalCoverage) for (let index = 0; index < limit;) {
     if (lexicalCoverage[index]) { index++; continue; }
     const start = index;

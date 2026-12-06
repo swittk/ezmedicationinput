@@ -1372,6 +1372,10 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       instructionCondition: undefined,
       instructionConditionAntecedents: conditionAntecedents,
       instructionActions: allActions,
+      // A condition does not discharge a directive's required polarity.
+      // Retain that open valence until an actual selected negative head closes it.
+      instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
+        target.valence.instructionDirectives?.filter(directive => directive.requiredPolarity)),
       instructionSupports: supports.supports,
       instructionManners: target.valence.instructionManners,
       relativeInterval: target.valence.relativeInterval,
