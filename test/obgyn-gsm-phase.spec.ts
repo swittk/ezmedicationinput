@@ -180,6 +180,12 @@ describe("a bedtime qualifier selects one nightly occurrence", () => {
       expect(members[0].schedule?.recurrence?.anchors).toEqual(anchors);
       expect(nextDueDoses(course, query)).toEqual([7, 8].flatMap(day =>
         clocks.map(clock => `2026-12-0${day}T${clock}:00+07:00`)));
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      const detailed = nextDueDosesDetailed(course, query);
+      expect(detailed.map(dose => dose.time)).toEqual([7, 8].flatMap(day =>
+        clocks.map(clock => "2026-12-0" + day + "T" + clock + ":00+07:00")));
+      for (const dose of detailed)
+        expect(dose.administration.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
     }
   });
 });

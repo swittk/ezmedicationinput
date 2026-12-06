@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
-  hasUntranslatedText, importCanonicalCourse, parseSig, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
+  hasUntranslatedText, importCanonicalCourse, parseSig, parseSigAsync, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
   nextDueDoses, calculateTotalUnits, toFhirR5Dosages,
   type FhirDosage, type FhirR6DosageInstruction, type MultilingualDosageInput
 } from "../src";
@@ -378,6 +378,8 @@ describe("selected accompaniment and directive scope", () => {
         })]));
         expect(actions.some(frame => frame.predicate.lemma === "withhold-administration")).toBe(false);
         expect(formatSig(input, "long", { locale: "en" })).toMatch(/do not take/i);
+        if (source === "Do not take by mouth")
+          expect(formatSig(input, "long", { locale: "en" })).toContain("Do not take by mouth");
         expect(formatSig(input, "long", { locale: "th" })).toMatch(/(?:ห้าม|งด)รับประทาน/);
         expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
@@ -388,6 +390,65 @@ describe("selected accompaniment and directive scope", () => {
       expect(member.syntax!.instructionGraph!.actions[0].predicate.lemma).toBe("withhold-administration");
       expect(member.route).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en" })).toBe("Withhold administration.");
+    }
+  });
+});
+
+describe("FULL621260 complete public PRN wording and translation scope", () => {
+  it.each([
+    ["คันแผล", "wound itching", "คันแผล"],
+    ["คัน", "itching", "คัน"],
+    [undefined, "itching", "คัน"]
+  ] as const)("retains the complete independent indication for %s", (text, english, thai) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] }, asNeeded: true,
+      asNeededFor: [{ ...(text ? { text } : {}), coding: [{
+        system: "http://snomed.info/sct", code: "418363000", display: "Itching of skin"
+      }] }] };
+    const saved = structuredClone(row);
+    for (const input of [fresh(row), ...views(row)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.asNeeded).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally as needed for " + english + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด ใช้เมื่อ" + thai + ".");
+      const emitted = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0];
+      expect(emitted.text).toBe(text);
+      expect(emitted.coding![0]).toMatchObject({
+        system: "http://snomed.info/sct", code: "418363000", display: "Itching of skin"
+      });
+      expect(input).toEqual(before);
+    }
+    expect(row).toEqual(saved);
+  });
+
+  it.each(["itch", "itching"])("keeps inferred %s focus translations off the complete finding Coding", async wording => {
+    const source = "Apply 1 g to left eyebrow prn " + wording;
+    for (const parse of [parseSig, parseSigAsync]) {
+      const parsed = await parse(source), saved = structuredClone(parsed);
+      if (wording === "itching")
+        expect(parsed.meta.canonical.clauses[0].prn?.reasons?.[0].i18n).toMatchObject({ en: "itching", th: "คัน" });
+      for (const input of parseExportViews(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0], coding = member.syntax?.prn?.reason?.coding;
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "g" } }]);
+        expect(coding).toMatchObject({
+          system: "http://snomed.info/sct", code: "418363000:363698007=722011002"
+        });
+        expect(coding?.i18n).toBeUndefined();
+        const wire = projectCanonicalCourse(course);
+        for (const reason of [wire.fhir[0].asNeededFor![0], wire.fhirNext.step[0].component[0].asNeededFor![0]]) {
+          expect(reason.coding![0].code).toBe("418363000:363698007=722011002");
+          expect(reason.coding![0]._display).toBeUndefined();
+        }
+        expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("left eyebrow");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("คัน");
+        expect(course.instruction).toBe(source);
+        expect(input).toEqual(before);
+      }
+      expect(parsed).toEqual(saved);
     }
   });
 });

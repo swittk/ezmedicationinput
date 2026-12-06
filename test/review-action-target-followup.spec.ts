@@ -1027,3 +1027,44 @@ describe("FULL621209 selected Time and complement preservation", () => {
     }
   });
 });
+
+describe("FULL621260 negative measured Time ownership", () => {
+  it.each(["measured", "unmeasured", "activity"] as const)("retains the complete Reinsert prohibition with %s", kind => {
+    const time = kind === "activity" ? {
+      role: AdviceArgumentRole.Activity, text: "exercise", normalized: "exercise", conceptId: "exercise",
+      relation: AdviceRelation.Before, i18n: { en: "exercise", th: "ออกกำลังกาย" }
+    } : {
+      role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00", relation: AdviceRelation.Before,
+      ...(kind === "measured" ? { quantity: { value: 15, unit: "min" } } : {}),
+      i18n: { en: "08:00", th: "08:00" }
+    };
+    const frame: AdviceFrame = { force: AdviceForce.Instruction, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "reinsert", display: "Reinsert", semanticClass: "manipulate" },
+      relation: AdviceRelation.Before, span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the ring", normalized: "the ring",
+          i18n: { en: "the ring", th: "วงแหวน" } }, time
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    const saved = structuredClone(row);
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0]).toMatchObject({
+        polarity: AdvicePolarity.Negate, relation: AdviceRelation.Before,
+        args: expect.arrayContaining([expect.objectContaining(time)])
+      });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toBe(kind === "measured" ? "Do not reinsert the ring 15 minutes before 08:00."
+        : kind === "unmeasured" ? "Do not reinsert the ring before 08:00." : "Do not reinsert the ring before exercise.");
+      expect(th).toBe(kind === "measured" ? "ห้ามใส่กลับวงแหวน15 นาทีก่อน08:00."
+        : kind === "unmeasured" ? "ห้ามใส่กลับวงแหวนก่อน08:00." : "ห้ามใส่กลับวงแหวนก่อนออกกำลังกาย.");
+      expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 })).toEqual([]);
+      expect(input).toEqual(before);
+    }
+    expect(row).toEqual(saved);
+  });
+});

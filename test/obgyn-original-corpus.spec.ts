@@ -59,9 +59,14 @@ describe("known registered clinical condition wording", () => {
         expect(selected && !("operator" in selected)
           ? selected.components?.some(component => component.coding?.code === "130965009") ?? false : false).toBe(false);
         if (source.includes(" and ")) expect(condition).toMatchObject({
-          operator: "all", operands: [{ normalized: "Configured eruption" }, { aspect: "persists" }]
+          operator: "all", operands: [{ normalized: "Configured eruption" }, {
+            text: "swelling persists", normalized: "Edema", aspect: "persists",
+            coding: { system: "http://snomed.info/sct", code: "267038008" }
+          }]
         });
         expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ผื่นตามนิยามเฉพาะ");
+        if (source.includes(" and "))
+          expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยังมีอาการบวม");
         expect(course.instruction).toBe(source);
       }
     }

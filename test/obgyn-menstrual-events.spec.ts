@@ -193,7 +193,11 @@ describe("authored menstrual event course boundaries", () => {
       const member = members[0];
       expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
-      if (days !== undefined) expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: days });
+      if (days !== undefined) {
+        const courseLength = member.schedule?.recurrence?.courseLength;
+        expect(courseLength).toMatchObject({ value: days });
+        expect(courseLength?.code ?? courseLength?.unit).toBe("d");
+      }
       else expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
       const selectedBoundary = member[boundary] ?? (boundary === "phaseStart" ? course.stages[0].start : course.stages[0].end);
       expect(selectedBoundary).toMatchObject({ description: text });

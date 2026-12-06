@@ -1221,7 +1221,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
-  renderNegated(c, completeAction) {
+  renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText ? c.modalityText + " not " :
@@ -1251,6 +1251,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
       : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
+      if (!c.activity && c.selectedTime?.quantity) {
+        const time = realizeTimeArgument(c);
+        if (time) return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${time}`;
+      }
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const renderedTime = c.activity ? realizeTimeArgument(c) : undefined;
@@ -1437,7 +1441,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     };
   },
   render: renderThai,
-  renderNegated(c, completeAction) {
+  renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText
@@ -1459,6 +1463,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
       : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
+      if (!c.activity && c.selectedTime?.quantity) {
+        const time = realizeTimeArgument(c);
+        if (time) return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${time}`;
+      }
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
