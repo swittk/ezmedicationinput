@@ -75,7 +75,6 @@ import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-g
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { tokenize, parseClauseSign } from "../src/parser";
 import { buildRegimenGraph } from "../src/regimen/regimen";
-import { scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
 import { ParserState } from "../src/parser-state";
 import { instructionLexicalRule } from "../src/hpsg/rules/instruction-rules";

@@ -22,7 +22,6 @@ import {
   parseClauseSign,
   parseClauseState, tokenize
 } from '../src/parser';
-import { applyCoordinatedCadenceScopes } from '../src/regimen/coordination-scope';
 import { createBoundaryPlan, takeBoundaryParsedState } from '../src/regimen/planner';
 import { unifySynsem } from "../src/hpsg/unification";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
@@ -6507,57 +6506,48 @@ describe("reviewed medication nominal advice attachment", () => {
 
 
 describe("reviewed fronted guard opposing scopes", () => {
-  function selectedCoordination(
-    parsedStates: ParserState[],
-    semanticLicense: BoundaryPlan["relations"][number]["semanticLicense"] = "dose-continuation"
-  ) {
-    const source = parsedStates.map(state => state.input).join(" and ");
-    let cursor = 0;
-    const states = parsedStates.map(state => {
-      const start = cursor, end = start + state.input.length;
-      cursor = end + 5;
-      return { state, start, end };
-    });
-    const plan = {
-      segments: states.map(item => ({
-        text: item.state.input, start: item.start, end: item.end
-      })),
-      relations: states.slice(1).map((right, index) => ({
-        from: index, to: index + 1,
-        kind: "coordination", connectorKind: "conjunction",
-        rule: "fixture.selected-administration-coordination",
-        semanticLicense,
-        range: { start: states[index].end + 1, end: right.start - 1 }
-      }))
-    } as BoundaryPlan;
-    return { source, states, plan };
-  }
   it('retains otherwise source ownership while sharing only the fronted predicate', () => {
     const source =
       "Only if SBP > 160, swallow 1 tab BID, otherwise hold then call clinic";
-    const donorState = parseClauseState(source);
-    const rightState = parseClauseState("2 tablets at 20:00 daily");
-    const fixture = selectedCoordination([donorState, rightState]);
+    const rightSource = "2 tablets at 20:00 daily";
+    const joinedSource = source + " and " + rightSource;
+    const { parsed, sign, plan, states } = observeSelectedRegimen(joinedSource);
+    const parsedBefore = structuredClone(parsed);
+    const donorState = states[0];
+    const rightStart = source.length + " and ".length;
+    const recipientIndex = plan.segments.findIndex(segment =>
+      segment.start <= rightStart && rightStart < segment.end && segment.end === joinedSource.length);
+    expect(recipientIndex).toBeGreaterThan(0);
     const clinical = donorState.primaryClause.clinicalAdjuncts!;
     const predicate = structuredClone(clinical.condition);
-    const guard = parseMedicationGuard(source)!;
     const evidence = clinical.evidence!.find(item => item.clinicalKind === "condition")!;
     const originalSpans = structuredClone(evidence.spans);
+    const predicateText = "Only if SBP > 160";
 
     expect(predicate).toMatchObject({
       kind: "measurement", name: "sbp", operation: "gt", value: 160
     });
     expect(originalSpans[0]).toMatchObject({
-      start: guard.start, end: guard.end,
-      text: source.slice(guard.start, guard.end)
+      start: 0, end: predicateText.length, text: predicateText
     });
-    expect(originalSpans.slice(1).some(span =>
-      span.text.toLowerCase().includes("otherwise")
-    )).toBe(true);
+    expect(originalSpans.every(span => span.start >= 0 && span.end <= predicateText.length &&
+      joinedSource.slice(span.start, span.end) === span.text)).toBe(true);
 
-    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
+    // OTHERWISE owns its connector and governed tail; it is not predicate evidence.
+    const otherwiseStart = source.indexOf("otherwise");
+    const alternatives = selectedUtteranceSourceMembers(sign)!.flatMap(member =>
+      member.synsem.valence.instructionConditionAntecedents ?? []).filter(condition =>
+      condition.alternative && condition.sourceStart === otherwiseStart);
+    expect(alternatives.length).toBeGreaterThan(0);
+    expect(alternatives.every(condition =>
+      joinedSource.slice(condition.sourceStart, condition.sourceEnd) === "otherwise")).toBe(true);
+    const tailStart = Math.min(...alternatives.map(condition => condition.targetStart));
+    const tailEnd = Math.max(...alternatives.map(condition => condition.targetEnd));
+    expect(joinedSource.slice(tailStart, tailEnd)).toBe("hold then call clinic");
+    expect(tailEnd).toBe(source.length);
+    expect(parsed.meta.canonical.course!.instruction).toBe(joinedSource);
 
-    const recipient = rightState.primaryClause;
+    const recipient = states[recipientIndex].primaryClause;
     expect(recipient.clinicalAdjuncts?.condition).toEqual(predicate);
     expect(recipient.clinicalAdjuncts?.localRanges).toBeUndefined();
     expect(recipient.dose).toMatchObject({ value: 2, unit: "tab" });
@@ -6567,14 +6557,25 @@ describe("reviewed fronted guard opposing scopes", () => {
     )!;
     expect(inherited.spans.map(span => span.text))
       .toEqual(originalSpans.map(span => span.text));
-    expect(inherited.spans[0].start)
-      .toBe(originalSpans[0].start - fixture.states[1].start);
-
-    // Clause/clinical evidence may alias; the existing rebase owner must shift once.
-    shiftCanonicalSigClauses([recipient], fixture.states[1].start, new WeakSet<object>());
-    expect(inherited.clinicalKind).toBe("condition");
+    // Selected projection already uses full-source coordinates.
     expect(inherited.spans).toEqual(originalSpans);
+
+    // Rebase one actual projected clause once; aliased evidence must shift only once.
+    const rebased = structuredClone(recipient);
+    const offset = plan.segments[recipientIndex].start;
+    shiftCanonicalSigClauses([rebased], offset, new WeakSet<object>());
+    const shifted = rebased.clinicalAdjuncts!.evidence!.find(item =>
+      item.clinicalKind === "condition" && item.rule === evidence.rule
+    )!;
+    expect(shifted.clinicalKind).toBe("condition");
+    expect(shifted.spans).toEqual(originalSpans.map(span => ({ ...span,
+      start: span.start + offset, end: span.end + offset })));
+    expect(shifted.spans.every(span =>
+      joinedSource.slice(span.start - offset, span.end - offset) === span.text)).toBe(true);
+    expect(rebased.rawText).toBe(recipient.rawText);
     expect(evidence.spans).toEqual(originalSpans); // donor was not rebased or mutated
+    expect(inherited.spans).toEqual(originalSpans);
+    expect(parsed).toEqual(parsedBefore);
   });
   it('keeps a middle daughter local condition out of the next daughter', () => {
     const source = "Only if BP > 100, Take 1 tablet at 08:00 daily and " +

@@ -2,13 +2,21 @@ import { vi } from "vitest";
 import { parseSig } from "../../src/index";
 import * as nativeParser from "../../src/parser";
 import * as regimen from "../../src/regimen/regimen";
+import * as hpsgSignature from "../../src/hpsg/signature";
 import { selectedUtteranceClauseSigns } from "../../src/hpsg/utterance-model";
-import type { BoundaryPlan, HpsgSign } from "../../src/hpsg/signature";
+import type { BoundaryPlan, HpsgScheduleFeature, HpsgSign } from "../../src/hpsg/signature";
 import type { ParserState } from "../../src/parser-state";
 import type { ParseOptions } from "../../src/types";
 
-/** Observe the actual public parse; this fixture neither parses segments nor supplies scope. */
-export function observeSelectedRegimen(input: string, options?: ParseOptions) {
+type TypedLexicalSchedule = (
+  args: Parameters<typeof hpsgSignature.lexicalSign>[0]
+) => HpsgScheduleFeature | undefined;
+
+/** Observe one actual public parse. Optional fixture facts enter the existing
+ * lexical constructor before FS/evidence creation; the chart alone supplies scope. */
+export function observeSelectedRegimen(
+  input: string, options?: ParseOptions, typedSchedule?: TypedLexicalSchedule
+) {
   const project = nativeParser.projectSelectedClauseSign;
   const build = regimen.buildRegimenGraph;
   const projected = new Map<HpsgSign, ParserState>();
@@ -23,10 +31,17 @@ export function observeSelectedRegimen(input: string, options?: ParseOptions) {
     observed.graph = build(...args);
     return observed.graph;
   });
+  const construct = hpsgSignature.lexicalSign;
+  const lexical = typedSchedule && vi.spyOn(hpsgSignature, "lexicalSign").mockImplementation(args => {
+    const schedule = typedSchedule(args);
+    return construct(schedule ? { ...args, synsem: { ...args.synsem,
+      head: { ...args.synsem.head, schedule } } } : args);
+  });
   let parsed: ReturnType<typeof parseSig>;
   try {
     parsed = parseSig(input, options);
   } finally {
+    lexical?.mockRestore();
     projection.mockRestore();
     compilation.mockRestore();
   }

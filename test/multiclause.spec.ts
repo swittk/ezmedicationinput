@@ -22,7 +22,7 @@ import { parseInstructionActions, realizeInstructionAction, realizeInstructionGr
 import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { tokenize } from "../src/parser";
-import { buildRegimenGraph, scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
+import { buildRegimenGraph } from "../src/regimen/regimen";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
 import { ParserState } from "../src/parser-state";
 import { instructionLexicalRule } from "../src/hpsg/rules/instruction-rules";
@@ -2316,13 +2316,16 @@ describe("round 28: retained phase origins and clinical meaning", () => {
     ["", undefined, [undefined, undefined, undefined]]
   ] as const)("does not turn a %sfive-day course into exact later origins", (qualifier, comparator, expected) => {
     const source = "Take 1 tablet daily at 09:00 for 5 days then 2 tablets at 06:00 the next morning then 3 tablets at 07:00 the following morning";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    // The sequence construction accepts an already typed duration operator;
-    // recognizing a new duration wording is a separate lexical feature.
-    states[0].primaryClause.schedule!.durationComparator = comparator;
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const durationStart = source.indexOf("for 5 days");
+    // Supply the original typed operator before the real duration daughter
+    // enters the chart; recognizing new duration wording is a separate feature.
+    const { plan, states } = observeSelectedRegimen(source, undefined, args => {
+      const schedule = args.synsem.head.schedule;
+      return schedule?.duration === 5 && schedule.durationUnit === FhirPeriodUnit.Day &&
+        args.tokens[0].sourceStart >= durationStart &&
+        args.tokens[args.tokens.length - 1].sourceEnd <= durationStart + "for 5 days".length
+        ? { ...schedule, durationComparator: comparator } : undefined;
+    });
     expect(states).toHaveLength(3);
     expect(states[0].primaryClause.schedule?.durationComparator).toBe(comparator);
     expect(states.map(state => state.primaryClause.schedule?.treatmentStartOffsetDays)).toEqual(expected);
@@ -2395,11 +2398,14 @@ it("round 28: preserves a local-day origin through a finite partial-track succes
 
 it("round 28: does not carry a partial-track day origin through a qualified end", () => {
   const source = "From day 5 instill 1 drop OD daily for 3 days then instill 2 drops OD at 07:00 once; 1 drop OS BID";
-  const plan = createBoundaryPlan(source);
-  const states = plan.segments.map(segment => parseClauseState(segment.text));
-  const graph = buildRegimenGraph(plan, plan.segments);
-  states[0].primaryClause.schedule!.durationComparator = "~";
-  scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+  const durationStart = source.indexOf("for 3 days");
+  const { plan, states, graph } = observeSelectedRegimen(source, undefined, args => {
+    const schedule = args.synsem.head.schedule;
+    return schedule?.duration === 3 && schedule.durationUnit === FhirPeriodUnit.Day &&
+      args.tokens[0].sourceStart >= durationStart &&
+      args.tokens[args.tokens.length - 1].sourceEnd <= durationStart + "for 3 days".length
+      ? { ...schedule, durationComparator: "~" } : undefined;
+  });
   const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
   expect(regimen.kind).toBe("unresolved");
   if (regimen.kind !== "unresolved") throw new Error("Expected independently retained partial tracks");

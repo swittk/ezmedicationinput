@@ -13,7 +13,7 @@ import {
   buildCanonicalParallelRegimen
 } from "../src/regimen/parallel-course";
 import {
-  buildRegimenGraph, scopeSequentialPhaseSemantics
+  buildRegimenGraph
 } from "../src/regimen/regimen";
 import { normalizeClock } from "../src/execution/calendar";
 import { lexInput } from "../src/lexer/lex";
@@ -838,13 +838,16 @@ describe("concurrent independent treatment sequences", () => {
 describe("round 27: partial parallel authored onset", () => {
   it("uses an explicit day-35 onset and derives its own end from that onset", () => {
     const source = "1 drop OD QID x4wk then 1 drop OD BID x1wk; 1 drop OS QID then 1 drop OS BID";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    // Typed construction fixture: the right-eye second phase carries an
-    // authored treatment-relative onset; the other track has no cutover.
-    states[1].primaryClause.schedule!.treatmentStartOffsetDays = 35;
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const onsetStart = source.indexOf("x1wk");
+    // The original independent typed onset enters the second right-eye
+    // duration daughter before sequence composition; the other track is untouched.
+    const { plan, states, graph } = observeSelectedRegimen(source, undefined, args => {
+      const schedule = args.synsem.head.schedule;
+      return schedule?.duration === 1 && schedule.durationUnit === FhirPeriodUnit.Week &&
+        args.tokens[0].sourceStart >= onsetStart &&
+        args.tokens[args.tokens.length - 1].sourceEnd <= onsetStart + "x1wk".length
+        ? { ...schedule, treatmentStartOffsetDays: 35 } : undefined;
+    });
     const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
     expect(regimen.kind).toBe("unresolved");
     if (regimen.kind !== "unresolved") throw new Error("Expected partial independent tracks");
@@ -869,11 +872,14 @@ describe("round 27: partial parallel authored onset", () => {
 
 it("round 27: resolves next-day onset against a typed nonzero phase origin", () => {
   const source = "Take 1 tablet at 22:00 then 2 tablets at 06:00 the next morning then 3 tablets at 07:00 the following morning";
-  const plan = createBoundaryPlan(source);
-  const states = plan.segments.map(segment => parseClauseState(segment.text));
-  const graph = buildRegimenGraph(plan, plan.segments);
-  states[0].primaryClause.schedule!.treatmentStartOffsetDays = 4;
-  scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+  const clockStart = source.indexOf("at 22:00");
+  const { plan, states } = observeSelectedRegimen(source, undefined, args => {
+    const schedule = args.synsem.head.schedule;
+    return schedule?.timeOfDay?.length === 1 && schedule.timeOfDay[0] === "22:00:00" &&
+      args.tokens[0].sourceStart >= clockStart &&
+      args.tokens[args.tokens.length - 1].sourceEnd <= clockStart + "at 22:00".length
+      ? { ...schedule, treatmentStartOffsetDays: 4 } : undefined;
+  });
   expect(states.map(state => state.primaryClause.schedule?.treatmentStartOffsetDays)).toEqual([4, undefined, undefined]);
   expect(states.slice(1).map(state => state.primaryClause.schedule?.phaseStartReference))
     .toEqual(["previous-phase-next-day", "previous-phase-next-day"]);
@@ -899,12 +905,15 @@ describe("round34 partial same-track cadence cutoffs", () => {
   ] as const)("ends the old right-eye cadence at its own successor (duration %s, civil origin %s)", (duration, dayStart) => {
     const source = "1 drop OD QID" + (duration ? " x4wk" : "") +
       " then 2 drops OD BID x1wk; 3 drops OS QID then 3 drops OS BID";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    states[1].primaryClause.schedule!.treatmentStartOffsetDays = 35;
-    if (dayStart) states[1].primaryClause.schedule!.phaseStartReference = "treatment-day-start";
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const onsetStart = source.indexOf("x1wk");
+    const { plan, states, graph } = observeSelectedRegimen(source, undefined, args => {
+      const schedule = args.synsem.head.schedule;
+      return schedule?.duration === 1 && schedule.durationUnit === FhirPeriodUnit.Week &&
+        args.tokens[0].sourceStart >= onsetStart &&
+        args.tokens[args.tokens.length - 1].sourceEnd <= onsetStart + "x1wk".length
+        ? { ...schedule, treatmentStartOffsetDays: 35,
+          phaseStartReference: dayStart ? "treatment-day-start" : undefined } : undefined;
+    });
     const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
     if (regimen.kind !== "unresolved") throw new Error("Expected partial independent tracks");
     expect(regimen.tracks![0].phases[0].end).toEqual(duration ? { value: 28, unit: "d" } : undefined);
@@ -1225,19 +1234,20 @@ describe("round42 relative points and inherited cadence origins", () => {
 
   it.each([false, true])("keeps an authored onset as the inherited cadence origin (legacy offset %s)", legacy => {
     const source = "Take 1 tablet every 2 days at 08:00 through 2026-12-05, then from day 11 take 2 tablets";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments, states);
-    expect(graph.sequences[0].relation.rule).toBe("regimen.treatment-relative-phase-onset");
-    // Existing offset-only schedules (including master parser output) already
-    // count from treatment start. The new optional reference is not required.
-    if (legacy) {
-      const clause = states[1].primaryClause;
-      delete clause.schedule!.phaseStartReference;
-      for (const evidence of [...(clause.schedule!.evidence ?? []), ...clause.evidence])
-        evidence.scheduleFields = evidence.scheduleFields?.filter(field => field !== "phaseStartReference");
-    }
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const onsetStart = source.indexOf("from day 11");
+    // Offset-only typed input omits the optional reference before the existing
+    // lexical constructor derives source evidence and phase-origin valence.
+    const { plan, states, sign } = observeSelectedRegimen(source, undefined, legacy ? args => {
+      const schedule = args.synsem.head.schedule;
+      return schedule?.treatmentStartOffsetDays === 10 &&
+        args.tokens[0].sourceStart >= onsetStart &&
+        args.tokens[args.tokens.length - 1].sourceEnd <= onsetStart + "from day 11".length
+        ? { ...schedule, phaseStartReference: undefined } : undefined;
+    } : undefined);
+    const sequence = sign.synsem.cont.utterance?.links.find(link => link.kind === "sequence");
+    expect(sequence).toMatchObject({ from: 0, to: 1, kind: "sequence", phaseBoundary: true });
+    expect(source.slice(sequence!.sourceRange.start, sequence!.sourceRange.end)).toContain("then");
+    expect(sign.synsem.cont.utterance?.members[1].synsem.head.schedule?.treatmentStartOffsetDays).toBe(10);
     expect(states[1].primaryClause.schedule).toMatchObject({ treatmentStartOffsetDays: 10,
       period: 2, periodUnit: "d", timeOfDay: ["08:00:00"] });
     expect(states[1].primaryClause.schedule?.boundsStart).toBeUndefined();
