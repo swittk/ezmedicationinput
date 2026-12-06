@@ -674,3 +674,89 @@ describe("FULL621052 bounded preparation and measured Time", () => {
     }
   });
 });
+
+
+describe("FULL621116 Time anchors, resolution, and comma lists", () => {
+  it.each([
+    ["08:00:00", "08:00:00", "08:00:00", false],
+    ["08:00:00", "08:00:00", "08:00:00", true],
+    ["CM", "breakfast", "อาหารเช้า", false],
+    ["CM", "breakfast", "อาหารเช้า", true]
+  ] as const)("retains measured Before for %s (%s / %s) with complete wording=%s", (normalized, enAnchor, thAnchor, complete) => {
+    const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" },
+      i18n: { en: complete ? "15 minutes before " + enAnchor : enAnchor,
+        th: complete ? "15 นาทีก่อน" + thAnchor : thAnchor } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Time))
+        .toMatchObject(time);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toBe("Call the clinic 15 minutes before " + enAnchor + ".");
+      expect(th).toBe("โทรติดต่อคลินิก15 นาทีก่อน" + thAnchor + ".");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["the rash", "rash"])("retains the authored %s head while resolving its symptom", subject => {
+    const source = "Continue until " + subject + " subsides";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(graph.actions).toHaveLength(1);
+      const action = graph.actions[0];
+      expect(action.predicate.lemma).toBe("continue-treatment");
+      const result = action.args.find(argument => argument.role === AdviceArgumentRole.Result);
+      expect(result).toMatchObject({ text: subject + " subsides", normalized: subject + " subsides",
+        relation: AdviceRelation.Until, components: [
+          { role: "head", text: subject, coding: { system: "http://snomed.info/sct", code: "271807003" } },
+          { role: "qualifier", text: "resolved" }
+        ] });
+      expect(result!.span && source.slice(result!.span.start, result!.span.end)).toBe(subject + " subsides");
+      expect(result!.coding).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("until rash resolves");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("จนกว่าอาการผื่นจะหาย");
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("keeps an interior modifier daughter in the negative comma list: %s", immediate => {
+    const source = "Do not suck, crush, " + (immediate ? "immediately " : "") + "chew, or swallow the tablet";
+    const direct = parseInstructionActions(source);
+    expect(direct.map(action => action.predicate.lemma)).toEqual(["suck", "crush", "chew", "swallow"]);
+    expect(direct.map(action => action.polarity)).toEqual(Array(4).fill(AdvicePolarity.Negate));
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["suck", "crush", "chew", "swallow"]);
+      expect(graph.actions.map(action => action.polarity)).toEqual(Array(4).fill(AdvicePolarity.Negate));
+      const times = graph.actions.map(action => action.args.filter(argument => argument.role === AdviceArgumentRole.Time));
+      expect(times[0]).toEqual([]); expect(times[1]).toEqual([]); expect(times[3]).toEqual([]);
+      expect(times[2]).toMatchObject(immediate ? [{ conceptId: "immediacy" }] : []);
+      expect(graph.actions[3].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Object, conceptId: "medication-tablet"
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/do not/gi)).toHaveLength(4);
+      expect(th.match(/ห้าม/g)).toHaveLength(4);
+      expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

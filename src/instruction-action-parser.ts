@@ -4953,12 +4953,14 @@ function actionListCoordination(
         relationHasGrammarFeature(resolveActionRelationSurface(token), "conditionalTail")) break;
     if (token === ",") { afterComma = true; continue; }
     if (!ACTION_COORDINATION_CONNECTORS.has(token)) {
-      if (prefixedActionAt(parts, cursor, options)) break;
-      const head = bareHead || afterComma ? actionMatchAt(parts, cursor, options) : undefined;
+      const prefixed = prefixedActionAt(parts, cursor, options);
+      if (prefixed?.explicitDirective) break;
+      const head = bareHead || afterComma
+        ? prefixed?.match ?? actionMatchAt(parts, cursor, options) : undefined;
       if (head) {
-        // A further registered action is another daughter of this same list,
-        // not an object word that removes the previous daughter's license.
-        cursor += head.length - 1;
+        // A further registered action, including its selected preposed modifier,
+        // is another daughter of this list rather than an independent directive.
+        cursor = (prefixed?.actionIndex ?? cursor) + head.length - 1;
         bareHead = directObject = true;
       } else {
         // An accompaniment or an internal nominal comma owns its following

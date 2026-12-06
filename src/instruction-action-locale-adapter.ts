@@ -486,7 +486,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const supplied = localizedValue(selected.i18n, c.locale);
-      const rendered = supplied && !suppliedClockMatches(supplied, selected.normalized, c.locale)
+      const rendered = supplied && supplied !== anchor && !suppliedClockMatches(supplied, selected.normalized, c.locale)
         ? supplied : getInstructionActionLocaleAdapter(c.locale)
           .directTime?.(c.time, selected, relation, c.locale);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
@@ -1278,7 +1278,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionWorsening(body) { return `${body} worsens`; },
   parseConditionResolution(body) {
     const match = body.trim().match(/^(.+?)\s+(?:resolves?|subsides?)$/iu);
-    return match ? { subject: match[1].trim() } : undefined;
+    if (!match) return undefined;
+    const subject = match[1].trim();
+    return { subject, nominalSubject: this.qualifiedObjectNominal?.(subject, "")?.head };
   },
   renderConditionResolution(body) { return `${lowerInitial(body)} resolves`; },
   renderCountedAdviceSituation(condition) {
