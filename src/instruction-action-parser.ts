@@ -3584,7 +3584,8 @@ function buildActionFrame(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
-    if (!selectedTemporalAdjunct) {
+    if (selectedTemporalAdjunct) pushArgument(args, selectedTemporalAdjunct);
+    else {
       const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
       const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
       for (const time of nextTimes) pushArgument(args, { ...time,
@@ -4692,17 +4693,20 @@ function elapsedClockAt(
 }
 
 function referenceClocksAt(
-  parts: Lexeme[], start: number, input: string, offset: number
+  parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions
 ): { args: AdviceArgument[]; end: number; extent: number } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
+  let alternative = false;
+  const firstClockStart = CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
     const lead = key(parts[next]);
     const hasLead = CLOCK_LEAD_TOKENS.has(lead);
     const clockStart = hasLead ? next + 1 : next;
     const clock = parseClockAt(parts, clockStart);
     if (!clock) break;
+    if (args?.length && coordinationConnectorKind(key(parts[next - 1])) === "disjunction") alternative = true;
     if (hasLead) relation = actionArgumentRelation(lead);
     end = clockStart + clock.tokens.length;
     // The lexer can consume suffix punctuation outside the semantic extent.
@@ -4714,9 +4718,18 @@ function referenceClocksAt(
     });
     // A connector belongs to the list only after the next complete clock
     // has been read. A following action remains available to coordination.
-    if (!isClockListSeparator(key(parts[end]))) break;
+    if (!isClockListSeparator(key(parts[end])) &&
+        coordinationConnectorKind(key(parts[end])) !== "disjunction") break;
     next = end + 1;
-    if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) === "conjunction") next++;
+    if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) !== "unknown") next++;
+  }
+  if (alternative && args) {
+    // Keep the complete choice at the existing Time nominal owner; separate
+    // arguments would assert both clocks on this referenced Activity.
+    const complete = argumentFromParts(parts, firstClockStart, extent, input, AdviceArgumentRole.Time, options);
+    if (!complete) return undefined;
+    args = [{ ...complete, role: AdviceArgumentRole.Time, relation: args[0].relation,
+      span: rangeFor(parts, firstClockStart, extent, offset) }];
   }
   return args && { args, end, extent };
 }
@@ -4739,7 +4752,7 @@ function measuredTemporalReferenceAt(
   if (!actionActivityForm(parts, start, start + action.length, action.definition, options)) return undefined;
   const context = { tokens: parts, options };
   const leadingCadenceEnd = cadenceNominalEnd(context, doseEnd);
-  const clocks = referenceClocksAt(parts, leadingCadenceEnd ?? doseEnd, input, offset);
+  const clocks = referenceClocksAt(parts, leadingCadenceEnd ?? doseEnd, input, offset, options);
   const trailingCadenceEnd = clocks && leadingCadenceEnd === undefined ? cadenceNominalEnd(context, clocks.end) : undefined;
   let end = trailingCadenceEnd ?? clocks?.end ?? leadingCadenceEnd;
   if (end === undefined) {

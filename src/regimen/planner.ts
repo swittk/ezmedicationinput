@@ -104,7 +104,11 @@ function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[
       let members = 1;
       while (listConnector(tokens[end]) || kind === 'clock-list' && isClockListSeparator(lexeme(tokens[end]))) {
         let next = end + 1;
-        if (tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))) next++;
+        const connector = tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))
+          ? next++ : end;
+        // Disjunctive clocks belong to the regimen choice owner, not an
+        // indivisible conjunctive clock-list claim.
+        if (kind === 'clock-list' && coordinationConnectorKind(lexeme(tokens[connector])) === 'disjunction') break;
         const after = atomEnd(next);
         if (after === undefined) break;
         members++; end = after;
@@ -539,7 +543,7 @@ class EvidenceContext {
       .set(probe.start + ":" + probe.end, antecedent);
   }
 
-  admitInheritedSite(probe: ProbeSummary, site: CanonicalSiteExpr): void {
+  admitInheritedSite(probe: Range, site: CanonicalSiteExpr): void {
     (this.inheritedSiteRanges ?? (this.inheritedSiteRanges = new Map())).set(probe.start + ":" + probe.end, site);
   }
 
@@ -1136,12 +1140,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const plan: BoundaryPlan = { experimental: true, segments: [], claims, decisions: [], relations: [], metrics };
   contexts.set(plan, evidence);
   let start = 0, inheritedAdministration = false;
+  let selectedSiteContext: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
 
   const segment = (end: number, inheritTrailingDurationFromNext = false): boolean => {
     let a = start, b = end;
     while (a < b && /\s/u.test(input[a])) a++;
     while (b > a && /\s/u.test(input[b - 1])) b--;
     if (b <= a) return false;
+    // The selected daughter keeps its anatomy through retained adjuncts. Admit
+    // it under the final segment range, never a prefix lookup in another segment.
+    if (selectedSiteContext?.probe.start === a && selectedSiteContext.probe.end <= b)
+      evidence.admitInheritedSite({ start: a, end: b }, selectedSiteContext.site);
     plan.segments.push({ text: input.slice(a, b), start: a, end: b,
       inheritTrailingDurationFromNext: inheritTrailingDurationFromNext || undefined });
     return true;
@@ -1768,10 +1777,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         site.start,
         decision.selected.inheritFollowingDuration === true
       );
+      selectedSiteContext = undefined;
       if (hasPredecessor) {
         if (inheritedSiteProbe && (decision.selected.semanticLicense === 'dose-continuation' ||
             decision.selected.semanticLicense === 'target-transition')) {
-          evidence.admitInheritedSite(inheritedSiteProbe.probe, inheritedSiteProbe.site);
+          selectedSiteContext = inheritedSiteProbe;
         }
         if (inheritedActivityProbe && decision.selected.semanticLicense === 'event-timing-ellipsis') {
           evidence.admitInheritedAdministration(inheritedActivityProbe);

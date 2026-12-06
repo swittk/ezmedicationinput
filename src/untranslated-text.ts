@@ -2,6 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse, unchangedR6SourceDisplay } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
+import { boundaryContextCoding, sourceOnlyAdministrationText } from "./canonical/format-course";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -47,11 +48,11 @@ function registeredTranslation(locale: string, i18n?: Record<string, string>): b
 }
 
 function untranslatedWording(value: Wording | undefined, locale: string, kind: Kind = "concept",
-  i18n?: Record<string, string>, sourceLocale?: string): boolean {
+  i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, sourceLocale)) return false;
-  const coding = ((kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
+  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
     value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
@@ -230,7 +231,7 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  if (untranslatedWording(boundary.contextCode, locale)) return true;
+  if (untranslatedWording(boundary.contextCode, locale, "concept", undefined, undefined, boundaryContextCoding(boundary))) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
     boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
@@ -298,6 +299,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (!targetSuppliesWording && untranslatedWording({ text: reference.display, _text: reference._display },
         locale, "site", undefined, sourceLocale)) return true;
   }
+
+  const sourceOnly = sourceOnlyAdministrationText(a);
+  if (sourceOnly && !suppliedTranslation(locale,
+      a.provenance?.data._text as FhirR6PrimitiveElement | undefined, undefined, sourceLocale)) return true;
 
   const patient = a.patientInstruction;
   const patientTranslated = suppliedTranslation(locale,
