@@ -60,6 +60,11 @@ function clockFragment(sign: HpsgSign): boolean {
   return closed(sign) && !s.head.method && !s.head.dose && !s.valence.site &&
     !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length);
 }
+function cadenceFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
+    hasScheduleKeys(s.head.schedule, CADENCE);
+}
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   const a = left.synsem.head.schedule, b = right.synsem.head.schedule;
   if (!left.synsem.head.dose || !a || !b) return false;
@@ -784,9 +789,13 @@ function join(
         tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
   }
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
-  if (eventEllipsis && !separateEventOffsets(predecessor, successor) &&
-      !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const sequential = connective.kind === "sequence";
+  // An actual sequence marker licenses a new cadence for the preceding Amount.
+  // The selected head and target are inherited below; the new cadence stays local.
+  const cadenceEllipsis = sequential && Boolean(predecessor.synsem.head.dose) &&
+    cadenceFragment(memberSigns.get(successor)!);
+  if (eventEllipsis && !cadenceEllipsis && !separateEventOffsets(predecessor, successor) &&
+      !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const separate = sequential && !clockSequenceWithinPhase(predecessor, successor) || connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   let rightMembers = b.members.map(item => changedMember(item, item.synsem, undefined, item.phase + phaseOffset));
@@ -1034,6 +1043,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "alternative" && clockFragment(right) ||
+        connective.kind === "sequence" && cadenceFragment(right) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
