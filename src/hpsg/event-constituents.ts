@@ -39,6 +39,7 @@ import {
   type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
+import { registeredArticleSiteSynsem } from "./rules/site-rules";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
@@ -834,17 +835,22 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         !right.synsem.valence.instructionActions?.length &&
         !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule) {
       // The actual article selects this complete anatomical nominal. Its Site
-      // range and meaning remain the noun daughter; the mother owns the article.
+      // range and meaning remain the noun daughter unless the whole nominal has
+      // its own exact provider entry; the mother owns the actual article.
       if (l.kind === "modifier" && l.article &&
           site.range.start === context.tokens[right.span.start].sourceStart) {
-        const type = "head-marker-phrase";
-        const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", right.synsem);
+        const type = "head-marker-phrase", tokens = left.tokens.concat(right.tokens);
+        const registered = registeredArticleSiteSynsem(context, tokens);
+        const synsem = registered ? { ...right.synsem,
+          head: { ...right.synsem.head, route: registered.head.route },
+          valence: { ...right.synsem.valence, site: registered.valence.site }
+        } : right.synsem;
+        const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
         if (!fs) return undefined;
-        const tokens = left.tokens.concat(right.tokens);
         const consumedTokenIndices = Array.from(new Set([
           ...left.consumedTokenIndices, ...right.consumedTokenIndices
         ]));
-        return { ...right, type, fs, tokens,
+        return { ...right, type, fs, tokens, synsem,
           span: { start: left.span.start, end: right.span.end },
           construction: { kind: "head-marker", operation: "unify", headSide: "right",
             leftType: left.type, rightType: right.type },

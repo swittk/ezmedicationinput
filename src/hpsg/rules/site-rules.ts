@@ -14,8 +14,8 @@ import {
 import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -84,7 +84,7 @@ import {
   rangeFromTokens,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgSign, type HpsgSynsem, lexicalSign } from "../signature";
 import { actionArgumentSpan, getProceduralFrames, selectedActionValenceAt } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
@@ -940,6 +940,78 @@ function modifierNominalHasSiteGovernor(context: HpsgClauseContext, start: numbe
   return false;
 }
 
+/** Construct the same Site fact for a lexical nominal and its actual nominal daughters. */
+function bareSiteNominalSynsem(
+  context: HpsgClauseContext, resolved: ResolvedBodySitePhrase,
+  originalText: string, sourceText: string, range: TextRange | undefined,
+  isProbe: boolean, completeNominal?: AdviceArgument
+): HpsgSynsem {
+  const displayText = completeNominal?.text ?? resolved.displayText ?? sourceText;
+  const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
+  const spatialRelation = resolved.features.kind === "locative" && resolved.spatialRelation && range
+    ? { ...resolved.spatialRelation, sourceText: context.state.input.slice(range.start, range.end) }
+    : resolved.spatialRelation;
+  return {
+    head: {
+      route: shouldUseSiteRouteHint(sourceText, routeHint)
+        ? { code: routeHint }
+        : undefined
+    },
+    valence: {
+      site: {
+        text: displayText,
+        i18n: completeNominal?.i18n ?? (!resolved.coding && resolved.definition?.text === "affected area"
+          ? withMedicationSourceI18n(sourceText, resolved.definition?.i18n)
+          : resolved.siteI18n ?? resolved.definition?.i18n),
+        source: "text",
+        coding: completeNominal?.coding ?? resolved.coding,
+        routeHint,
+        treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
+        locationOnly: !completeNominal && resolved.features.kind === "locative" ? true : undefined,
+        spatialRelation,
+        lookupRequest: {
+          nominalModifiers: resolved.nominalModifiers,
+          originalText,
+          text: sourceText,
+          normalized: sourceText.toLowerCase(),
+          canonical: resolved.resolutionCanonical ?? normalizeBodySiteKey(displayText),
+          isProbe,
+          inputText: context.state.input,
+          sourceText,
+          range,
+          spatialRelation
+        },
+        administrationTargetCount: completeNominal?.administrationTargetCount ??
+          resolved.definition?.administrationTargetCount ?? getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code
+            ? { ...resolved.coding, code: resolved.coding.code } : undefined }),
+        range
+      }
+    },
+    cont: { clauseKind: "administration" }
+  };
+}
+
+/** An exact provider entry completes this selected article-bearing nominal.
+ * Without a whole entry the construction retains its actual noun Site unchanged. */
+export function registeredArticleSiteSynsem(
+  context: HpsgClauseContext, tokens: Token[]
+): HpsgSynsem | undefined {
+  const siteCodeMap = context.options?.siteCodeMap;
+  if (!siteCodeMap) return undefined;
+  const originalText = joinTokenText(tokens), rawRange = rangeFromTokens(tokens);
+  const range = trimBraceRange(context.state.input, rawRange) ?? rawRange;
+  const sourceText = (range ? context.state.input.slice(range.start, range.end) : originalText)
+    .replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+  const definition = lookupBodySiteDefinition(siteCodeMap, normalizeBodySiteKey(sourceText));
+  if (!definition) return undefined;
+  const resolved = resolveBodySiteLexeme(sourceText, siteCodeMap, {
+    bodySiteContext: context.options?.context?.bodySiteContext, nominalTokens: tokens
+  });
+  if (resolved?.definition !== definition || resolved.lookupCanonical !== resolved.resolutionCanonical) return undefined;
+  return bareSiteNominalSynsem(context, resolved, originalText, sourceText, range,
+    originalText.includes("{") || originalText.includes("}"));
+}
+
 /** Instruction fallback defers to the same typed site sign used by the chart.
  * This bounded lexical lookahead does not enter chart selection or reparse actions. */
 export function siteModifierHasSign(context: HpsgClauseContext, start: number): boolean {
@@ -1106,56 +1178,13 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       // anatomical span. Exact configured article-bearing phrases still own it.
       if (EVENT_ARTICLE_TOKENS.has(firstLower) &&
           resolved.lookupCanonical !== resolved.resolutionCanonical) continue;
-      const displayText = completeNominal?.text ?? resolved.displayText ?? sourceText;
-      const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
-      const range = trimmedRange ?? rawRange;
-      const spatialRelation = resolved.features.kind === "locative" && resolved.spatialRelation && range
-        ? { ...resolved.spatialRelation, sourceText: context.state.input.slice(range.start, range.end) }
-        : resolved.spatialRelation;
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
       signs.push(
         lexicalSign({
           type: "site-sign",
           rule: "hpsg.lex.site.bare",
           tokens,
-          synsem: {
-            head: {
-              route: shouldUseSiteRouteHint(sourceText, routeHint)
-                ? { code: routeHint }
-                : undefined
-            },
-            valence: {
-              site: {
-                text: displayText,
-                i18n: completeNominal?.i18n ?? (!resolved.coding && resolved.definition?.text === "affected area"
-                  ? withMedicationSourceI18n(sourceText, resolved.definition?.i18n)
-                  : resolved.siteI18n ?? resolved.definition?.i18n),
-                source: "text",
-                coding: completeNominal?.coding ?? resolved.coding,
-                routeHint,
-                treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
-                locationOnly: !completeNominal && resolved.features.kind === "locative" ? true : undefined,
-                spatialRelation,
-                lookupRequest: {
-                  nominalModifiers: resolved.nominalModifiers,
-                  originalText,
-                  text: sourceText,
-                  normalized: sourceText.toLowerCase(),
-                  canonical: resolved.resolutionCanonical ?? normalizeBodySiteKey(displayText),
-                  isProbe,
-                  inputText: context.state.input,
-                  sourceText,
-                  range: trimmedRange ?? rawRange,
-                  spatialRelation
-                },
-                administrationTargetCount: completeNominal?.administrationTargetCount ??
-                  resolved.definition?.administrationTargetCount ?? getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code
-                    ? { ...resolved.coding, code: resolved.coding.code } : undefined }),
-                range: trimmedRange ?? rawRange
-              }
-            },
-            cont: { clauseKind: "administration" }
-          },
+          synsem: bareSiteNominalSynsem(context, resolved, originalText, sourceText, trimmedRange ?? rawRange, isProbe, completeNominal),
           siteTokenIndices: tokens.map((token) => token.index),
           score: 8 + span + featureScore
         })
