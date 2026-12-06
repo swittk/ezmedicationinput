@@ -53,6 +53,10 @@ describe("coordinated lateral-site ellipsis", () => {
         expect.soft(en).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(th).toMatch(/รูจมูกขวา/u);
         expect.soft(th).toMatch(/รูจมูกซ้าย/u);
+        expect.soft(en).toMatch(/2\s+puffs?(?:(?!left nostril|[;.\n]).)*right nostril/iu);
+        expect.soft(en).toMatch(/1\s+puffs?(?:(?!right nostril|[;.\n]).)*left nostril/iu);
+        expect.soft(th).toMatch(/(?:2\s*พัฟ(?:(?!รูจมูกซ้าย|[;.\n]).)*รูจมูกขวา|รูจมูกขวา(?:(?!รูจมูกซ้าย|[;.\n]).)*2\s*พัฟ)/u);
+        expect.soft(th).toMatch(/(?:1\s*พัฟ(?:(?!รูจมูกขวา|[;.\n]).)*รูจมูกซ้าย|รูจมูกซ้าย(?:(?!รูจมูกขวา|[;.\n]).)*1\s*พัฟ)/u);
         expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
           .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));
         expect.soft(th.indexOf(reversed ? "รูจมูกซ้าย" : "รูจมูกขวา"))
@@ -123,6 +127,10 @@ describe("coordinated lateral-site ellipsis", () => {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("left eye"); expect(en).toContain("right eye");
         expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
+        expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
+        expect(en).toMatch(/2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
+        expect(th).toMatch(/(?:1\s*หยด(?:(?!ตาขวา|[;.\n]).)*ตาซ้าย|ตาซ้าย(?:(?!ตาขวา|[;.\n]).)*1\s*หยด)/u);
+        expect(th).toMatch(/(?:2\s*หยด(?:(?!ตาซ้าย|[;.\n]).)*ตาขวา|ตาขวา(?:(?!ตาซ้าย|[;.\n]).)*2\s*หยด)/u);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
