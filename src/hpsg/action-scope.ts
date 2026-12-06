@@ -488,6 +488,14 @@ export function selectEventDaughters(
         daughter.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
           !(event.source.start <= clock.sourceRange.start && clock.sourceRange.end <= event.source.end))));
     const unboundActivity = event.timing.schedule.activityTiming?.length && !scope.owner && !availableAdministration;
+    // A complete Activity of an unmeasured procedure remains local to that
+    // selected head. A lexical method/route alone is not a medication dose.
+    const localActivity = event.timing.schedule.activityTiming?.length &&
+      scope.argument?.role === AdviceArgumentRole.Activity && scope.owner &&
+      method?.procedureHead && !method.doseReference &&
+      selectedActionOwnsMethod(selectedActionOrigin(scope.owner), method) &&
+      !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(scope.owner)) &&
+      !scope.owner.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
     const elapsedOwner = scope.owner && selectedActionLocalDuration(scope.owner)
       ? selectedActionOrigin(scope.owner) : undefined;
     // An elapsed procedure keeps its local Time unless an actual preceding
@@ -495,7 +503,7 @@ export function selectEventDaughters(
     const localElapsedTime = elapsedOwner && ![source, sibling].some(daughter =>
       daughter?.valence.temporal?.recurrenceRanges?.some(range =>
         elapsedOwner.span.start <= range.start && range.end <= event.source.start));
-    const representation = conditional || preparedActivity || unboundActivity || localElapsedTime ||
+    const representation = conditional || preparedActivity || unboundActivity || localActivity || localElapsedTime ||
       scope.attachmentClass === "procedure" ? "instruction" : "schedule";
     const owner = scope.owner;
     const administrationSelected = representation === "schedule" && owner
