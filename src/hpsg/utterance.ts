@@ -169,9 +169,10 @@ function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
-  // The complete utterance closes cross-clause calendar valence after every
+  // The complete utterance closes cross-clause temporal valence after every
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
+    value = closeAlternativeCadence(value, context);
     value = closeRelativeDayTransitions(value, context);
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
@@ -231,6 +232,36 @@ function shareSchedule(
   const scoped = { ...result, daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) };
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
+}
+/** A completed alternative shares its bound antecedent's agreed Cadence.
+ * Close this scope after all authored branch adjuncts have composed, so a
+ * later local cadence remains authoritative in either coordination bracketing. */
+function closeAlternativeCadence(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
+  for (const scope of value.adjuncts ?? []) {
+    if (!scope.alternativeGroup) continue;
+    const condition = scope.synsem.valence.instructionCondition;
+    if (!condition?.alternative || !condition.antecedent) continue;
+    const link = value.links.find(link => link.kind === "alternative" && link.condition === condition);
+    const donor = link && members[link.from], schedule = donor?.synsem.head.schedule;
+    if (!donor || !ownsAntecedent(donor, condition) || !schedule || schedule.attachmentClass === "procedure" ||
+        !hasScheduleKeys(schedule, CADENCE)) continue;
+    const antecedents = members.slice(0, scope.from).filter(member => ownsAntecedent(member, condition));
+    if (antecedents.some(member => CADENCE.some(key =>
+        !equalStructuredValues(schedule[key], member.synsem.head.schedule?.[key])))) continue;
+    const marker = utteranceAdjunctSigns.get(scope)!;
+    const proof = { rule: "hpsg.cx.utterance.alternative-shared-cadence",
+      tokenIndices: marker.tokens.map(token => token.index) };
+    for (let index = scope.from; index <= scope.to; index++) {
+      const selected = shareSchedule(members[index], donor, CADENCE, context, proof);
+      if (selected === members[index]) continue;
+      if (!changed) { changed = members.slice(); members = changed; }
+      changed[index] = selected;
+    }
+  }
+  return changed ? { ...value, members: changed } : value;
 }
 /** A complete onset/cadence continuation can share its selected phase's Time.
  * Closing this valence at the complete source leaves every authored successor
