@@ -168,13 +168,14 @@ function markedClauseAdjunct(
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
   const limit = scheduleAdjunct(right) && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const calendar = scheduleAdjunct(right) && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
+  const course = continuationCourseAdjunct(right);
   const connective = marker(left);
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || limit && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar || !closed(right)) return undefined;
+        (conditional || (limit || course) && connective.implicit)) ||
+      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
-  const type = calendar ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
+  const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
@@ -189,7 +190,8 @@ function markedClauseAdjunct(
     evidence: [...left.evidence, ...right.evidence, {
       rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
-        : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
+        : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
+        : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
       tokenIndices: tokens.map(token => token.index)
     }], score };
 }
@@ -1615,6 +1617,22 @@ function scheduleAdjunct(sign: HpsgSign): boolean {
   return closed(sign) && Boolean(s.head.schedule) && !s.head.method && !s.head.dose && !s.valence.site &&
     !s.valence.instructionActions?.length && !s.cont.clinicalAdjunct;
 }
+/** The selected continuation head and its actual Duration share a course.
+ * The canonical action identity also admits caller-registered surface forms. */
+function continuationCourseAdjunct(sign: HpsgSign): boolean {
+  const s = sign.synsem, schedule = s.head.schedule, actions = s.valence.instructionActions;
+  if (!closed(sign) || s.head.method || s.head.dose || s.valence.site ||
+      schedule?.duration === undefined || !schedule.durationUnit || actions?.length !== 1) return false;
+  const frame = actions[0], closure = selectedDirectiveClosure(sign);
+  if (!closure.closed || frame.predicate.lemma !== "continue-treatment" ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.args.some(argument => argument.role !== AdviceArgumentRole.Duration) ||
+      !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return false;
+  return frame.args.some(argument => argument.span && argument.quantity && argument.quantity.value === schedule.duration &&
+    argument.quantity.unit === schedule.durationUnit && s.valence.temporal?.durations?.some(duration =>
+      duration.kind === "duration" && duration.sourceRange.start <= argument.span!.start &&
+      argument.span!.end <= duration.sourceRange.end));
+}
 function negativeAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.head.dose && !hasOpenInstructionDirective(s) &&
@@ -1658,7 +1676,8 @@ function extend(
     value = refineEventCalendarMembers(value, conditionalTargets);
   const edge = headSide === "left" ? value.members.length - 1 : 0;
   const phase = value.members[edge].phase;
-  const distribute = sharedAdjunct(adjunct, value, phase);
+  const course = continuationCourseAdjunct(adjunct);
+  const distribute = course || sharedAdjunct(adjunct, value, phase);
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
     hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE);
   const entirePhrase = adjunct.type === "utterance-adjunct-phrase" ||
@@ -1703,7 +1722,15 @@ function extend(
         clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct, localRanges: [] } } }
       : selected.synsem;
     const prior = members[index];
-    members[index] = changedMember(prior, synsem, selected);
+    const courseLinks = course && index !== edge ? value.links.filter(link =>
+      index <= link.from && link.to <= edge &&
+      members[link.from].phase === phase && members[link.to].phase === phase) : [];
+    const source = courseLinks.length ? { ...selected, evidence: [...selected.evidence, {
+      rule: "hpsg.cx.coordination.trailing-shared-course-duration",
+      tokenIndices: context.tokens.filter(token => courseLinks.some(link =>
+        link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end)).map(token => token.index)
+    }] } : selected;
+    members[index] = changedMember(prior, synsem, source);
     if (prior.daughters) {
       const daughters = prior.daughters.map(daughter => {
         const source = memberSigns.get(daughter)!;
