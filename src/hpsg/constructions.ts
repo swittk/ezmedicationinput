@@ -74,28 +74,31 @@ export interface HpsgTimingAnchorCoordinationSelection
   scheduleComposition: "union-anchors" | "right-interval";
 }
 
-type SignTrait =
-  | "any"
-  | "condition"
-  | "marker"
-  | "administration-head"
-  | "regimen-adjustment-head"
-  | "method-specialization"
-  | "complement"
-  | "adjunct"
-  | "clinical-adjunct"
-  | "dose"
-  | "site"
-  | "site-head"
-  | "procedure"
-  | "instruction-action"
-  | "event-adjunct"
-  | "marked-action"
-  | "scope-target"
-  | "marked"
-  | "site-relative-marker"
-  | "site-predicate"
-  | "site-relative";
+/** Intrinsic grammar facts fit in one compact mask; no source or scope is cached. */
+const SIGN_TRAIT_BITS = {
+  "any": 1 << 0,
+  "condition": 1 << 1,
+  "marker": 1 << 2,
+  "administration-head": 1 << 3,
+  "regimen-adjustment-head": 1 << 4,
+  "method-specialization": 1 << 5,
+  "complement": 1 << 6,
+  "adjunct": 1 << 7,
+  "clinical-adjunct": 1 << 8,
+  "dose": 1 << 9,
+  "site": 1 << 10,
+  "site-head": 1 << 11,
+  "procedure": 1 << 12,
+  "instruction-action": 1 << 13,
+  "event-adjunct": 1 << 14,
+  "marked-action": 1 << 15,
+  "scope-target": 1 << 16,
+  "marked": 1 << 17,
+  "site-relative-marker": 1 << 18,
+  "site-predicate": 1 << 19,
+  "site-relative": 1 << 20
+} as const;
+type SignTrait = keyof typeof SIGN_TRAIT_BITS;
 
 type HeadSource = "left" | "right" | "administration-head" | "method-specialization" | "scope-target" | "non-marker" | "none";
 
@@ -111,43 +114,47 @@ interface ConstructionSchema {
   forbidRight?: readonly SignTrait[];
 }
 
-function signTraits(sign: HpsgSign): Set<SignTrait> {
-  const traits = new Set<SignTrait>(["any"]);
-  if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits.add("condition");
-  if (sign.type === "connector-sign") traits.add("marker");
+const SIGN_TRAIT_CACHE = new WeakMap<HpsgSign, number>();
+
+function signTraits(sign: HpsgSign): number {
+  const cached = SIGN_TRAIT_CACHE.get(sign);
+  if (cached !== undefined) return cached;
+  let traits = SIGN_TRAIT_BITS.any;
+  if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
+  if (sign.type === "connector-sign") traits |= SIGN_TRAIT_BITS["marker"];
   if (sign.synsem.valence.instructionActions?.length) {
-    traits.add("instruction-action");
-    if (sign.synsem.cont.coordinationMarker) traits.add("marked-action");
+    traits |= SIGN_TRAIT_BITS["instruction-action"];
+    if (sign.synsem.cont.coordinationMarker) traits |= SIGN_TRAIT_BITS["marked-action"];
   }
-  if (sign.synsem.cont.eventSelections?.length && !sign.synsem.valence.instructionActions?.length) traits.add("event-adjunct");
-  if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits.add("regimen-adjustment-head");
-  if (sign.synsem.cont.siteRelativeMarker) traits.add("site-relative-marker");
+  if (sign.synsem.cont.eventSelections?.length && !sign.synsem.valence.instructionActions?.length) traits |= SIGN_TRAIT_BITS["event-adjunct"];
+  if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits |= SIGN_TRAIT_BITS["regimen-adjustment-head"];
+  if (sign.synsem.cont.siteRelativeMarker) traits |= SIGN_TRAIT_BITS["site-relative-marker"];
   if (sign.synsem.cont.sitePredicate) {
-    traits.add("site-predicate");
+    traits |= SIGN_TRAIT_BITS["site-predicate"];
   }
   if (sign.synsem.cont.siteRestriction) {
-    traits.add("site-relative");
+    traits |= SIGN_TRAIT_BITS["site-relative"];
   }
   if (sign.synsem.head.method) {
-    traits.add("administration-head");
-    if (sign.synsem.head.method.productFormKey) traits.add("method-specialization");
-    if (sign.synsem.head.method.headClass === "procedure") traits.add("procedure");
+    traits |= SIGN_TRAIT_BITS["administration-head"];
+    if (sign.synsem.head.method.productFormKey) traits |= SIGN_TRAIT_BITS["method-specialization"];
+    if (sign.synsem.head.method.headClass === "procedure") traits |= SIGN_TRAIT_BITS["procedure"];
   }
-  if (sign.synsem.head.route || sign.synsem.head.dose || sign.synsem.valence.site) traits.add("complement");
-  if (sign.synsem.head.dose) traits.add("dose");
-  if (sign.synsem.valence.site) traits.add("site");
+  if (sign.synsem.head.route || sign.synsem.head.dose || sign.synsem.valence.site) traits |= SIGN_TRAIT_BITS["complement"];
+  if (sign.synsem.head.dose) traits |= SIGN_TRAIT_BITS["dose"];
+  if (sign.synsem.valence.site) traits |= SIGN_TRAIT_BITS["site"];
   if (sign.type === "site-sign" || sign.type === "restricted-site-phrase") {
-    traits.add("site-head");
+    traits |= SIGN_TRAIT_BITS["site-head"];
   }
   if (
     sign.synsem.head.schedule ||
     sign.synsem.valence.prn ||
     sign.synsem.valence.instructions?.length ||
     sign.type === "adjustment-sign"
-  ) traits.add("adjunct");
+  ) traits |= SIGN_TRAIT_BITS["adjunct"];
   if (sign.synsem.cont.clinicalAdjunct) {
-    traits.add("adjunct");
-    traits.add("clinical-adjunct");
+    traits |= SIGN_TRAIT_BITS["adjunct"];
+    traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
   }
   // Procedure composition is licensed by a complete selected action, not by
   // an optional duplicate of its source in the patient-instruction field.
@@ -156,15 +163,16 @@ function signTraits(sign: HpsgSign): Set<SignTrait> {
       sign.tokens[0]?.sourceStart <= frame.span.start &&
       frame.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd);
   if (completeAction || sign.synsem.valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
-    traits.add("procedure");
+    traits |= SIGN_TRAIT_BITS["procedure"];
   }
   if (sign.synsem.valence.instructionActions?.length || sign.synsem.head.dose ||
       sign.synsem.valence.patientInstruction || sign.synsem.valence.instructions?.length) {
-    traits.add("scope-target");
+    traits |= SIGN_TRAIT_BITS["scope-target"];
   }
   if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
-    traits.add("marked");
+    traits |= SIGN_TRAIT_BITS["marked"];
   }
+  SIGN_TRAIT_CACHE.set(sign, traits);
   return traits;
 }
 
@@ -312,8 +320,44 @@ const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
   }
 ];
 
-function hasAll(actual: Set<SignTrait>, expected: readonly SignTrait[]): boolean {
-  return expected.every((trait) => actual.has(trait));
+interface IndexedConstructionSchema {
+  schema: ConstructionSchema;
+  left: number;
+  right: number;
+  forbidLeft: number;
+  forbidRight: number;
+}
+
+function traitMask(values: readonly SignTrait[] | undefined): number {
+  let mask = 0;
+  for (const value of values ?? []) mask |= SIGN_TRAIT_BITS[value];
+  return mask;
+}
+
+const INDEXED_CONSTRUCTION_SCHEMAS: readonly IndexedConstructionSchema[] = CONSTRUCTION_SCHEMAS.map(schema => ({
+  schema, left: traitMask(schema.left), right: traitMask(schema.right),
+  forbidLeft: traitMask(schema.forbidLeft), forbidRight: traitMask(schema.forbidRight)
+}));
+const CONSTRUCTIONS_BY_LEFT_TRAITS = new Map<number, readonly IndexedConstructionSchema[]>();
+
+function acceptsTraits(actual: number, required: number, forbidden: number): boolean {
+  return (actual & required) === required && !(actual & forbidden);
+}
+
+/** Preserve schema priority while indexing only daughters its declared valence admits. */
+function schemasForLeft(traits: number): readonly IndexedConstructionSchema[] {
+  let schemas = CONSTRUCTIONS_BY_LEFT_TRAITS.get(traits);
+  if (!schemas) {
+    schemas = INDEXED_CONSTRUCTION_SCHEMAS.filter(entry =>
+      acceptsTraits(traits, entry.left, entry.forbidLeft) ||
+      entry.schema.symmetric && acceptsTraits(traits, entry.right, entry.forbidRight));
+    CONSTRUCTIONS_BY_LEFT_TRAITS.set(traits, schemas);
+  }
+  return schemas;
+}
+
+function hasTrait(actual: number, trait: SignTrait): boolean {
+  return Boolean(actual & SIGN_TRAIT_BITS[trait]);
 }
 
 function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
@@ -352,34 +396,25 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   return start <= condition.targetStart && end >= condition.targetEnd;
 }
 
-function forbidden(actual: Set<SignTrait>, values: readonly SignTrait[] | undefined): boolean {
-  return Boolean(values?.some((trait) => actual.has(trait)));
-}
-
-function schemaMatches(
-  schema: ConstructionSchema,
-  leftTraits: Set<SignTrait>,
-  rightTraits: Set<SignTrait>
-): { direct: boolean; swapped: boolean } | undefined {
-  const directAllowed = !forbidden(leftTraits, schema.forbidLeft) && !forbidden(rightTraits, schema.forbidRight);
-  const direct = directAllowed && hasAll(leftTraits, schema.left) && hasAll(rightTraits, schema.right);
-  const swappedAllowed = !forbidden(leftTraits, schema.forbidRight) && !forbidden(rightTraits, schema.forbidLeft);
-  const swapped = Boolean(
-    schema.symmetric && swappedAllowed && hasAll(leftTraits, schema.right) && hasAll(rightTraits, schema.left)
-  );
-  return direct || swapped ? { direct, swapped } : undefined;
+/** Bit 1 is a direct match and bit 2 is a symmetric match. */
+function schemaMatches(entry: IndexedConstructionSchema, leftTraits: number, rightTraits: number): number {
+  const direct = acceptsTraits(leftTraits, entry.left, entry.forbidLeft) &&
+    acceptsTraits(rightTraits, entry.right, entry.forbidRight);
+  const swapped = entry.schema.symmetric && acceptsTraits(leftTraits, entry.right, entry.forbidRight) &&
+    acceptsTraits(rightTraits, entry.left, entry.forbidLeft);
+  return (direct ? 1 : 0) | (swapped ? 2 : 0);
 }
 
 function rawTraitHeadSide(
   source: HeadSource | undefined,
-  leftTraits: Set<SignTrait>,
-  rightTraits: Set<SignTrait>
+  leftTraits: number,
+  rightTraits: number
 ): "left" | "right" | undefined {
   if (!source || source === "none") return undefined;
   if (source === "left" || source === "right") return source;
   if (source === "non-marker") {
-    if (leftTraits.has("marker") !== rightTraits.has("marker")) {
-      return leftTraits.has("marker") ? "right" : "left";
+    if (hasTrait(leftTraits, "marker") !== hasTrait(rightTraits, "marker")) {
+      return hasTrait(leftTraits, "marker") ? "right" : "left";
     }
     return undefined;
   }
@@ -391,47 +426,47 @@ function rawTraitHeadSide(
         ? "scope-target"
         : undefined;
   if (!trait) return undefined;
-  const left = leftTraits.has(trait) && (source !== "scope-target" || !leftTraits.has("condition"));
-  const right = rightTraits.has(trait) && (source !== "scope-target" || !rightTraits.has("condition"));
+  const left = hasTrait(leftTraits, trait) && (source !== "scope-target" || !hasTrait(leftTraits, "condition"));
+  const right = hasTrait(rightTraits, trait) && (source !== "scope-target" || !hasTrait(rightTraits, "condition"));
   return left === right ? undefined : left ? "left" : "right";
 }
 
 function headedMatchIsAmbiguous(
   source: HeadSource | undefined,
-  match: { direct: boolean; swapped: boolean },
-  leftTraits: Set<SignTrait>,
-  rightTraits: Set<SignTrait>
+  match: number,
+  leftTraits: number,
+  rightTraits: number
 ): boolean {
   if (!source || source === "none") return false;
-  if ((source === "left" || source === "right") && match.direct && match.swapped) return true;
+  if ((source === "left" || source === "right") && match === 3) return true;
   if (source === "administration-head") {
-    return leftTraits.has("administration-head") && rightTraits.has("administration-head");
+    return hasTrait(leftTraits, "administration-head") && hasTrait(rightTraits, "administration-head");
   }
   if (source === "method-specialization") {
-    return leftTraits.has("method-specialization") && rightTraits.has("method-specialization");
+    return hasTrait(leftTraits, "method-specialization") && hasTrait(rightTraits, "method-specialization");
   }
   if (source === "scope-target") {
-    const left = leftTraits.has("scope-target") && !leftTraits.has("condition");
-    const right = rightTraits.has("scope-target") && !rightTraits.has("condition");
+    const left = hasTrait(leftTraits, "scope-target") && !hasTrait(leftTraits, "condition");
+    const right = hasTrait(rightTraits, "scope-target") && !hasTrait(rightTraits, "condition");
     return left && right;
   }
   if (source === "non-marker") {
-    return leftTraits.has("marker") && rightTraits.has("marker");
+    return hasTrait(leftTraits, "marker") && hasTrait(rightTraits, "marker");
   }
   return false;
 }
 
 function schemaTraitHeadSide(
   schema: ConstructionSchema,
-  match: { direct: boolean; swapped: boolean },
+  match: number,
   source: HeadSource | undefined,
-  leftTraits: Set<SignTrait>,
-  rightTraits: Set<SignTrait>
+  leftTraits: number,
+  rightTraits: number
 ): "left" | "right" | undefined {
   if (!source || source === "none") return undefined;
-  if (match.direct !== match.swapped) {
+  if (match !== 3) {
     const physicalSide = (schemaSide: "left" | "right"): "left" | "right" =>
-      match.direct ? schemaSide : schemaSide === "left" ? "right" : "left";
+      match === 1 ? schemaSide : schemaSide === "left" ? "right" : "left";
     if (source === "left" || source === "right") return physicalSide(source);
     const trait: SignTrait | undefined = source === "administration-head"
       ? "administration-head"
@@ -478,8 +513,9 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   const leftTraits = signTraits(left);
   const rightTraits = signTraits(right);
   let ambiguousHeadedMatch = false;
-  for (const schema of CONSTRUCTION_SCHEMAS) {
-    const match = schemaMatches(schema, leftTraits, rightTraits);
+  for (const entry of schemasForLeft(leftTraits)) {
+    const schema = entry.schema;
+    const match = schemaMatches(entry, leftTraits, rightTraits);
     if (!match) continue;
     if (schema.operation === "scope" && !scopeRequirementSatisfied(left, right)) continue;
     if (schema.operation === "coordinate-actions" && !actionCoordinationSatisfied(left, right)) continue;
