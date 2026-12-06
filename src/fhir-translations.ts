@@ -204,11 +204,12 @@ export function mergeTranslationPrimitiveElement(
 export function getTranslationParts(
   extension: FhirR6Extension
 ): { locale?: string; content?: string } {
-  const parts = extension.extension ?? [];
+  const parts = extension.extension;
   let locale: string | undefined;
   let content: string | undefined;
 
-  for (const part of parts) {
+  if (parts) for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
     switch (part.url) {
       case TRANSLATION_LANG_EXTENSION_URL:
         locale = normalizeLocaleKey(part.valueCode);
@@ -267,7 +268,9 @@ export function getPrimitiveTranslations(
     return translations;
   }
 
-  for (const extension of element.extension) {
+  const extensions = element.extension;
+  for (let index = 0; index < extensions.length; index++) {
+    const extension = extensions[index];
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) {
       continue;
     }
