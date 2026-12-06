@@ -39,6 +39,7 @@ import {
   DURATION_ARGUMENT_LEAD_TOKENS,
   INSTRUCTION_START_WORDS,
   MAXIMUM_COUNT_LEAD_TOKENS,
+  NEGATIVE_ACTION_DIRECTIVE_LEADS,
   PRN_BREAKING_COORDINATORS,
   PRN_COMPACT_REASON_SEPARATORS,
   PRN_CONTEXTUAL_REASON_LEADS,
@@ -284,8 +285,20 @@ function endsPrnReasonAt(
       PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction"
       ? cursor + 1 : cursor;
     const head = context.tokens[actionStart];
-    if (head && actionStart < context.limit && !context.state.consumed.has(head.index) &&
-        actionMatchAt(context.tokens, actionStart, context.options)?.definition.procedural) return true;
+    if (head && actionStart < context.limit && !context.state.consumed.has(head.index)) {
+      if (actionMatchAt(context.tokens, actionStart, context.options)?.definition.procedural) return true;
+      // A registered negative prefix belongs with its following action head.
+      if (NEGATIVE_ACTION_DIRECTIVE_LEADS.has(normalizeTokenLower(head))) {
+        for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
+          const body = actionStart + prefix.parts.length;
+          if (prefix.polarity !== AdvicePolarity.Negate || body >= context.limit ||
+              !prefix.parts.every((part, offset) =>
+                normalizeTokenLower(context.tokens[actionStart + offset]) === part)) continue;
+          const action = actionMatchAt(context.tokens, body, context.options, false, body);
+          if (action && body + action.length <= context.limit) return true;
+        }
+      }
+    }
   }
   if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
