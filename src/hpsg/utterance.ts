@@ -173,6 +173,7 @@ function makeMother(
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
     value = closeAlternativeCadence(value, context);
+    value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
@@ -914,6 +915,50 @@ function clockSequenceWithinPhase(left: HpsgUtteranceMember, right: HpsgUtteranc
       schedule.calendarEvents?.length || schedule.repeatCycle);
   return !hasBoundary(a) && !hasBoundary(b) &&
     a.timeOfDay.every(before => b.timeOfDay!.every(after => before < after));
+}
+/** Selected routine Event daughters recur within the same ordinary day. A
+ * count, course or authored onset instead supplies a distinct phase boundary. */
+function routineEventDay(item: HpsgUtteranceMember): boolean {
+  const schedule = item.synsem.head.schedule, temporal = item.synsem.valence.temporal;
+  return Boolean(schedule?.when?.length && !schedule.timeOfDay?.length &&
+    schedule.when.every(event => event !== EventTiming.Immediate &&
+      temporal?.eventAnchors?.some(anchor => anchor.event === event && !anchor.onset)) &&
+    !hasScheduleKeys(schedule, COURSE) && schedule.count === undefined && schedule.countMax === undefined &&
+    schedule.administrationOffsetMinutes === undefined && schedule.relativeAdministrationInterval === undefined &&
+    schedule.phaseStartReference === undefined && schedule.treatmentStartOffsetDays === undefined &&
+    !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length && !schedule.calendarEvents?.length &&
+    !schedule.repeatCycle && !temporal?.dayOnset && !temporal?.independentPhaseOrigin &&
+    !temporal?.singleDayOnset && !item.synsem.valence.relativeInterval && !item.synsem.cont.regimenAdjustment);
+}
+/** Close the actual sequence's phase valence after all authored adjuncts are
+ * present. The THEN daughter remains selected; no event clock is invented. */
+function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary &&
+      routineEventDay(value.members[link.from]) && routineEventDay(value.members[link.to]))) return value;
+  const phases = new Map(value.members.map(item => [item.phase, item.phase]));
+  let changed = false;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const from = phases.get(value.members[link.from].phase)!, to = phases.get(value.members[link.to].phase)!;
+    if (from === to || !value.members.every(item =>
+      phases.get(item.phase) !== from && phases.get(item.phase) !== to || routineEventDay(item))) continue;
+    for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
+    changed = true;
+  }
+  if (!changed) return value;
+  const order = [...new Set(phases.values())].sort((a, b) => a - b);
+  const members = value.members.map(item => {
+    const phase = order.indexOf(phases.get(item.phase)!);
+    return phase === item.phase ? item : changedMember(item, item.synsem, undefined, phase);
+  });
+  const links = value.links.map(link => {
+    if (!link.phaseBoundary || members[link.from].phase !== members[link.to].phase) return link;
+    const selected = { ...link }, daughter = connectiveSigns.get(link);
+    delete selected.phaseBoundary;
+    if (daughter) connectiveSigns.set(selected, daughter);
+    return selected;
+  });
+  return { ...value, members, links };
 }
 function unboundedPoint(item: HpsgUtteranceMember): boolean {
   const schedule = item.synsem.head.schedule;
