@@ -2008,8 +2008,13 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
   for (let index = argumentStart; index < objectEnd; index += 1) {
+    const clock = parts[index].kind === LexKind.Number ? parseClockAt(parts, index) : undefined;
+    // A registered multi-token clock is one lexical Time daughter. Its suffix
+    // cannot alone take the preceding clock hour as part of the opaque Object.
+    const clockEnd = clock && index + clock.tokens.length <= objectEnd ? index + clock.tokens.length : undefined;
     const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
-      timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
+      (clock && clockEnd !== undefined ? clockTimeArgument(parts, index, clockEnd, input, clock.value) :
+        timeArgumentFromParts(parts, index, index + 1, input, true, options, true)) ??
       resolveCompoundAdviceNominalAt(parts, index)?.argument;
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
       // Complete registered nominals keep precedence over contained adjuncts.

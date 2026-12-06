@@ -786,10 +786,29 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // Ordinary dose continuations ("take 2 now, then 1 after 12 hours") have
   // no such procedural head and remain eligible for the existing split.
   {
+    let selected: ProbeSummary | undefined;
     let frames: AdviceFrame[] | undefined;
     for (const site of sites) {
       if (site.kind !== 'adjacent-dose' && site.kind !== 'coordination') continue;
-      frames ??= evidence.actions(0, input.length);
+      selected ??= evidence.probe(0, input.length);
+      // A selected governed Activity is already one nominal daughter, including
+      // its Amount and Time. An interior numeric token cannot split that
+      // completed daughter into a second medication administration.
+      const event = selected.selectedEventConstituents?.find(event =>
+        event.representation === "instruction" && event.owner &&
+        event.daughters.some(daughter => daughter.nominal.action && daughter.nominal.actionSynsem &&
+          daughter.nominal.argument?.span &&
+          daughter.nominal.argument.span.start < site.start &&
+          site.end < daughter.nominal.argument.span.end));
+      if (event) {
+        if (!claims.some(claim => claim.kind === 'procedural-argument' &&
+            claim.start === event.source.start && claim.end === event.source.end))
+          claims.push({ id: 'procedural-argument:' + event.source.start + ':' + event.source.end,
+            kind: 'procedural-argument', start: event.source.start, end: event.source.end,
+            producer: 'hpsg.selected-event-daughter', resolved: true, policy: 'no-external-split' });
+        continue;
+      }
+      frames ??= selected.clause.instructionGraph?.actions ?? [];
       // A clock or amount inside the same prohibited object's coordinated
       // nominal remains its qualifier, not a new positive dosage.
       const owner = frames.find(frame => {
@@ -1689,6 +1708,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           if (full.complete && full.hasHead &&
               (fronted || full.conditionStarts.some(offset => offset < site.start))) {
             proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
+          } else if (full.complete && prefix.hasDose &&
+              full.temporalValence?.doseRanges?.length === 1 &&
+              full.start + full.temporalValence.doseRanges[0].end <= site.start &&
+              full.selectedEventConstituents?.some(event =>
+                event.representation === "instruction" && event.instruction?.attachment === "administration" &&
+                event.owner && full.start + event.owner.span.start === right.sourceStart)) {
+            // The selected mother already attaches this instruction to its one
+            // preceding Amount. The comma cannot create another undosed member.
+            proposals.push(keep('regimen.selected-administration-complement', 500,
+              'whole.selected-instruction-attachment', true));
           } else proposals.push({ action: 'split', rule: 'regimen.comma-administration-head', priority: 250, relation: 'independent',
             evidence: [{ feature: 'right.headLexeme', value: lexeme(right) }] });
         }
