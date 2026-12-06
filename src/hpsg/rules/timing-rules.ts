@@ -2638,6 +2638,23 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
+function clockListSign(
+  consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined
+): HpsgSign {
+  return lexicalSign({
+    type: "schedule-sign",
+    rule: "hpsg.lex.schedule.timeOfDay",
+    tokens: consumed,
+    synsem: {
+      head: { schedule: { timeOfDay } },
+      valence: { temporal: { clocks: [{ values: timeOfDay, arguments: clockArguments,
+        sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
+      cont: { clauseKind: "administration" }
+    },
+    score: 10 + timeOfDay.length
+  });
+}
+
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
@@ -2689,6 +2706,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     const clockRelation = CLOCK_LEAD_TOKENS.has(leadLower)
       ? resolveActionRelationSurface(leadLower) : undefined;
     let pendingSeparator: Token | undefined;
+    let prefixes: HpsgSign[] | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
       // Complete medication quantities own their numeric daughters, even after
@@ -2726,6 +2744,11 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           score: 11
         })];
       }
+      // A compact coordinator also licenses the complete preceding clock
+      // daughter. Its selected mother decides between a list and another dose.
+      if (pendingSeparator && COMPACT_LIST_SEPARATORS.has(normalizeTokenLower(pendingSeparator))) {
+        (prefixes ??= []).push(clockListSign(consumed.slice(), timeOfDay.slice(), clockArguments?.slice()));
+      }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.
       if (pendingSeparator) consumed.push(pendingSeparator);
@@ -2752,20 +2775,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!timeOfDay.length) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.timeOfDay",
-        tokens: consumed,
-        synsem: {
-          head: { schedule: { timeOfDay } },
-          valence: { temporal: { clocks: [{ values: timeOfDay, arguments: clockArguments,
-            sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
-          cont: { clauseKind: "administration" }
-        },
-        score: 10 + timeOfDay.length
-      })
-    ];
+    const maximal = clockListSign(consumed, timeOfDay, clockArguments);
+    return prefixes ? [maximal, ...prefixes] : [maximal];
   });
 }
 
