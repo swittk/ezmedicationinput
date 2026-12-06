@@ -1,3 +1,4 @@
+import { LexKind } from "../lexer/token-types";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
@@ -2503,7 +2504,9 @@ function actionCoordinationSynsem(
 function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign): boolean {
   const dose = amount.synsem.head.dose;
   if (!dose || dose.unit || dose.actionBinding || amount.synsem.head.method ||
-      amount.tokens.length !== 1 || amount.span.end !== cadence.span.start ||
+      amount.tokens.length !== 1 ||
+      amount.tokens[0].kind !== LexKind.Number && amount.tokens[0].kind !== LexKind.NumberRange ||
+      amount.span.end !== cadence.span.start ||
       !cadence.synsem.valence.temporal?.countCadences?.some(range =>
         range.start === cadence.tokens[0]?.sourceStart)) return true;
   if (dose.comparator || dose.clinicalQuantity || dose.divisionCount !== undefined || dose.allocation) return true;
