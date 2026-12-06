@@ -1,3 +1,4 @@
+import { parseClauseSign } from "../src/parser";
 import { resolveBodySiteLexeme } from "../src/body-site-grammar";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseAdditionalInstructions } from "../src/advice";
@@ -6414,8 +6415,15 @@ describe("typed alternate consequent condition scope", () => {
     "take 1 tablet at 08:00, take 1 tablet at 14:00, and take 2 tablets at 20:00",
   ])("binds the selected comma-coordination consequent as one branch: %s", tail => {
     const source = primary + tail;
-    expect(createBoundaryPlan(source).relations.slice(1).map(relation => [relation.kind, relation.connectorKind]))
-      .toEqual([["coordination", "conjunction"], ["coordination", "conjunction"]]);
+    const selected = parseClauseSign(source)?.synsem.cont.utterance;
+    expect(selected?.links.map(link => [link.kind, link.from, link.to]))
+      .toEqual([["alternative", 0, 1], ["coordination", 1, 2], ["coordination", 2, 3]]);
+    const condition = selected!.links[0].condition!;
+    expect(source.slice(condition.sourceStart, condition.sourceEnd)).toBe("otherwise");
+    expect(source.slice(condition.antecedent!.sourceStart, condition.antecedent!.sourceEnd))
+      .toBe("only if SBP > 100");
+    expect(selected!.members.slice(1).map(member => member.synsem.cont.clinicalAdjunct?.condition))
+      .toEqual([condition.clinicalCondition, condition.clinicalCondition, condition.clinicalCondition]);
     for (const input of inputs(source)) {
       const course = importCanonicalCourse(input), administrations = members(course);
       expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 1, 2]);
