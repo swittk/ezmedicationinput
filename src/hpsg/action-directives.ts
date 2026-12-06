@@ -277,10 +277,22 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
 export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string): HpsgSynsem {
   const coordinations = synsem.valence.instructionCoordinations;
-  const directives = synsem.valence.instructionDirectives;
-  if (!coordinations?.length || !directives?.length || !synsem.valence.instructionActions?.length) return synsem;
-  const selected = new Map(synsem.valence.instructionActions.map(frame => [selectedActionOrigin(frame), frame] as const));
-  const facts = new Map(directives.map(value => [selectedActionOrigin(value.frame), value] as const));
+  let directives = synsem.valence.instructionDirectives;
+  const actions = synsem.valence.instructionActions;
+  if (!directives?.length || !actions?.length) return synsem;
+  let references: { index: number; frame: AdviceFrame; argument: AdviceArgument }[] | undefined;
+  for (let index = 0; index < directives.length; index++) {
+    const frame = actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(directives![index].frame));
+    if (!frame || frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "ingest" ||
+        frame.args.some(argument => argument.quantity || argument.role === AdviceArgumentRole.Site ||
+          argument.role === AdviceArgumentRole.Amount)) continue;
+    const argument = frame.args.find(argument => !argument.relation &&
+      (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+      (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+        isMedicationDosageFormConcept(argument.conceptId)));
+    if (argument) (references ??= []).push({ index, frame, argument });
+  }
+  if (!coordinations?.length && !references?.length) return synsem;
   const consumed = new Set([...left.consumedTokenIndices, ...right.consumedTokenIndices]);
   const tokens = [...left.tokens, ...right.tokens];
   const actual = (argument: AdviceArgument) => {
@@ -290,6 +302,25 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     return members.length > 0 && members[0].sourceStart === span.start &&
       members[members.length - 1].sourceEnd === span.end && members.every(token => consumed.has(token.index));
   };
+  // A selected medication nominal requires its own administration head. The
+  // generic instruction and bare procedural head must retain the same pending
+  // directive as the complete nominal alternative until that head is selected.
+  let resolvedDirectives: HpsgInstructionDirective[] | undefined;
+  for (const reference of references ?? []) {
+    if (!actual(reference.argument)) continue;
+    const method = synsem.head.method;
+    const requiredPolarity = method?.headClass === "administration" &&
+      selectedActionOwnsMethod(reference.frame, method) ? undefined : AdvicePolarity.Negate;
+    if (directives[reference.index].requiredPolarity === requiredPolarity) continue;
+    (resolvedDirectives ??= directives.slice())[reference.index] = { ...directives[reference.index], requiredPolarity };
+  }
+  if (resolvedDirectives) {
+    directives = resolvedDirectives;
+    synsem = { ...synsem, valence: { ...synsem.valence, instructionDirectives: directives } };
+  }
+  if (!coordinations?.length) return synsem;
+  const selected = new Map(actions.map(frame => [selectedActionOrigin(frame), frame] as const));
+  const facts = new Map(directives.map(value => [selectedActionOrigin(value.frame), value] as const));
   let changed = false;
   const edges = coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start);
   for (const edge of edges) {
@@ -345,5 +376,5 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
   }
   if (!changed) return synsem;
   return { ...synsem, valence: { ...synsem.valence, instructions,
-    instructionActions: synsem.valence.instructionActions.map(frame => selected.get(selectedActionOrigin(frame))!) } };
+    instructionActions: actions.map(frame => selected.get(selectedActionOrigin(frame))!) } };
 }
