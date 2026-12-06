@@ -12,6 +12,7 @@ import { equalStructuredValues, hashStructuredValue } from "../stable-structure"
 import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
+  HpsgMotherAcceptance,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -1663,7 +1664,8 @@ export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
   context: HpsgUnificationContext,
-  rule: string
+  rule: string,
+  acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   const selectedConstruction = selectHpsgConstruction(left, right);
   if (!selectedConstruction) return undefined;
@@ -1681,6 +1683,17 @@ export function combineSigns(
       ? siteCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
   if (!synsem) return undefined;
+  const score = left.score + right.score +
+    (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
+  // Some conditional daughters consume a later alternative marker outside
+  // their span. Preserve the exact union rank even for adjacent sign spans.
+  const consumed = new Set(left.consumedTokenIndices);
+  for (const index of right.consumedTokenIndices) consumed.add(index);
+  if (acceptMother && !acceptMother(selectedConstruction.motherType,
+      Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
+      consumed.size, score,
+      left.evidence.length + right.evidence.length + 1 +
+        (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
@@ -1697,8 +1710,6 @@ export function combineSigns(
   if (!fs) {
     return undefined;
   }
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
   const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
   if (refinement.qualifiedDaypartTokens) {
@@ -1720,7 +1731,6 @@ export function combineSigns(
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
     warnings: appendUnique(left.warnings, right.warnings),
     evidence,
-    score: left.score + right.score +
-      (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1)
+    score
   };
 }

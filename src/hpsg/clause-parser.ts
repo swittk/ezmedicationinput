@@ -204,8 +204,8 @@ const LEXICAL_RULES = [
 const SCOPED_LEXICAL_RULES = LEXICAL_RULES.map(rule => withScopeRequirements(rule));
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
-  combine: (context, left, right) =>
-    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
+  combine: (context, left, right, acceptMother) =>
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
 }];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
