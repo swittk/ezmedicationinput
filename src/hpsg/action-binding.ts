@@ -880,9 +880,9 @@ function accompanimentDose(frame: AdviceFrame, candidate: AccompanimentAmount): 
     actionBinding: { frame: selectedActionOrigin(frame), argument: candidate.amount, nominal: candidate.nominal } };
 }
 
-/** The actual Method, measured WITH nominal and local administration cadence
- * close the head's optional Amount valence. A Material-only or elapsed-only
- * procedure keeps its original arguments; no source lookahead selects a dose. */
+/** The actual Method and measured WITH nominal close the head's registered
+ * optional Amount valence. Material-only and elapsed-only daughters cannot
+ * fill that slot; cadence retains its independent selected scope. */
 export function measuredAccompanimentDaughters(
   left: HpsgSynsem, right: HpsgSynsem
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
@@ -890,9 +890,6 @@ export function measuredAccompanimentDaughters(
     const method = target.head.method, actions = target.valence.instructionActions;
     if (!method?.sourceRange || !actions?.length || target.head.dose || adjunct.head.dose || adjunct.head.method)
       return undefined;
-    const cadence = [target, adjunct].some(daughter =>
-      daughter.valence.temporal?.recurrenceRanges?.length && hasRecurringSchedule(daughter.head.schedule, false));
-    if (method.headClass !== "administration" && !cadence) return undefined;
     const index = actions.findIndex(frame => selectedActionOwnsMethod(frame, method));
     if (index < 0) return undefined;
     const owner = actions[index], origin = selectedActionOrigin(owner);
