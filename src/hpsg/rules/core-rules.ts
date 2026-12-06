@@ -420,12 +420,16 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // acquiring the negative-only warning-list alternative. Keep Time and
     // measured Amount as their own daughters; only this actual head and its
     // adjacent complete nominal form the positive complement construction.
+    const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
     const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
       ? actionValence?.complements.find(complement => {
         const argument = complement.argument;
         return !argument.relation && !argument.quantity && complement.span &&
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-          Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length || argument.components?.length) &&
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+            argument.role === AdviceArgumentRole.Substance) &&
+          // An opaque product label can contain the independently licensed
+          // Amount. That measured daughter must remain available to its head.
+          (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
           complement.span.start === context.tokens[sign.span.end]?.sourceStart;
       }) : undefined;
     if (selectedAction && nominal?.span) {

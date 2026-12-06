@@ -2516,6 +2516,49 @@ function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign):
     (high === undefined ? low === 0 : !Number.isInteger(high) || high <= 0 || high < low);
 }
 
+type SelectedDirectiveHead = NonNullable<HpsgSynsem["valence"]["instructionDirectives"]>[number];
+interface SelectedDirectiveClosure {
+  readonly heads: readonly SelectedDirectiveHead[];
+  readonly closed: boolean;
+}
+const NO_SELECTED_DIRECTIVE_HEADS: SelectedDirectiveClosure = { heads: [], closed: true };
+const SELECTED_DIRECTIVE_CLOSURES = new WeakMap<HpsgSign, SelectedDirectiveClosure>();
+
+/** Actual head membership and authored complement closure are intrinsic to an immutable daughter. */
+function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
+  const directives = sign.synsem.valence.instructionDirectives;
+  if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
+  const cached = SELECTED_DIRECTIVE_CLOSURES.get(sign);
+  if (cached) return cached;
+  const first = sign.tokens[0]?.sourceStart, last = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  let selected: SelectedDirectiveHead[] | undefined;
+  let closed = true;
+  for (let index = 0; index < directives.length; index++) {
+    const directive = directives[index];
+    let begins = false, ends = false;
+    for (const token of sign.tokens) {
+      if (token.sourceStart === directive.head.start) begins = true;
+      if (token.sourceEnd === directive.head.end) ends = true;
+      if (begins && ends) break;
+    }
+    if (!begins || !ends) {
+      if (!selected) selected = directives.slice(0, index);
+      continue;
+    }
+    if (selected) selected.push(directive);
+    if (closed) for (const argument of directive.frame.args) {
+      if (argument.span && !(first <= argument.span.start && argument.span.end <= last)) {
+        closed = false;
+        break;
+      }
+    }
+  }
+  const heads = selected ?? directives;
+  const result = heads.length ? { heads, closed } : NO_SELECTED_DIRECTIVE_HEADS;
+  SELECTED_DIRECTIVE_CLOSURES.set(sign, result);
+  return result;
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -2526,18 +2569,18 @@ export function combineSigns(
   if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
-  // A following independent head cannot close the preceding head's nominal.
-  // The active rightmost head may still receive its own following complement;
-  // earlier heads must already be closed before another head is selected.
-  const selectedHeads = (sign: HpsgSign) => sign.synsem.valence.instructionDirectives?.filter(head =>
-    sign.tokens.some(token => token.sourceStart === head.head.start) &&
-    sign.tokens.some(token => token.sourceEnd === head.head.end)) ?? [];
-  const leftActualHeads = selectedHeads(left), rightActualHeads = selectedHeads(right);
-  if (leftActualHeads.some(a => rightActualHeads.some(b => selectedActionOrigin(a.frame) !== selectedActionOrigin(b.frame)))) {
-    const closed = (sign: HpsgSign, heads: typeof leftActualHeads) => heads.every(head => head.frame.args.every(argument =>
-      !argument.span || sign.tokens[0]?.sourceStart <= argument.span.start &&
-      argument.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd));
-    if (!closed(left, leftActualHeads)) return undefined;
+  // Independent actual heads join only after each daughter owns its authored
+  // complements. An open head still combines with its own nominal or Amount.
+  const leftActualHeads = selectedDirectiveClosure(left);
+  if (leftActualHeads.heads.length) {
+    const rightActualHeads = selectedDirectiveClosure(right);
+    if (!leftActualHeads.closed || !rightActualHeads.closed) {
+      for (const a of leftActualHeads.heads) {
+        for (const b of rightActualHeads.heads) {
+          if (selectedActionOrigin(a.frame) !== selectedActionOrigin(b.frame)) return undefined;
+        }
+      }
+    }
   }
   for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
     const prn = prnSign.synsem.valence.prn;
