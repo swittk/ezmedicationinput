@@ -2540,7 +2540,16 @@ describe("registered clinical notification advice", () => {
       expect(rows[0].asNeeded).not.toBe(true);
       expect(getDosageCondition(rows[0])).toBeUndefined();
       expect(rows[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
-      expect(rows[0].timing?.repeat?.timeOfDay).toEqual(["07:00:00", "12:00:00", "18:00:00"]);
+      expect(getTimingClocks(rows[0].timing?.repeat)).toEqual(["07:00:00", "12:00:00", "18:00:00"]);
+      expect(rows[0].timing?.repeat?.when).toEqual(["AC"]);
+      const clockQuery = {
+        orderedAt: "2027-01-01T00:00:00+07:00", from: "2027-01-01T00:00:00+07:00", timeZone: "Asia/Bangkok"
+      };
+      expect(nextDueDoses(dosage, { ...clockQuery, limit: 6 })).toEqual([
+        "2027-01-01T07:00:00+07:00", "2027-01-01T12:00:00+07:00", "2027-01-01T18:00:00+07:00",
+        "2027-01-02T07:00:00+07:00", "2027-01-02T12:00:00+07:00", "2027-01-02T18:00:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...clockQuery, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(21);
       const graph = parseInstructionGraphExtension(rows[0].extension);
       const actions = graph?.actions ?? [];
       expect(actions.some(action => action.predicate.lemma === "give")).toBe(false);
