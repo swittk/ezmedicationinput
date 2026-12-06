@@ -1969,6 +1969,27 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
 ];
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const start = "2026-01-05T00:00:00Z";
+  const expectedFindingWording = {
+    "rash persists": { normalized: "Rash", code: "271807003", display: "Eruption of skin", th: "มีผื่น" },
+    "ยังมีผื่น": { normalized: "Rash", code: "271807003", display: "Eruption of skin", th: "มีผื่น" },
+    "swelling persists": { normalized: "Edema", code: "267038008", display: "Edema", th: "มีอาการบวม" },
+    "ยังมีอาการบวม": { normalized: "Edema", code: "267038008", display: "Edema", th: "มีอาการบวม" }
+  };
+  const expectedState = (name: string) => {
+    const finding = expectedFindingWording[name as keyof typeof expectedFindingWording];
+    const coding = { system: "http://snomed.info/sct", code: finding.code, display: finding.display };
+    return {
+      kind: "state", name, text: name, expected: true,
+      wording: {
+        role: AdviceArgumentRole.Condition, text: name, normalized: finding.normalized,
+        coding, codings: [coding], i18n: { th: finding.th }, aspect: "persists",
+        components: [{
+          role: "qualifier", text: "Persistence (finding)",
+          coding: { system: "http://snomed.info/sct", code: "130965009", display: "Persistence (finding)" }
+        }]
+      }
+    };
+  };
 
   it.each(fixtures)("withholds only the complete bedtime target: $id", fixture => {
     const parsed = parsePublicSig(fixture.source);
@@ -1996,7 +2017,7 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
         kind: "not",
         condition: {
           kind: "any",
-          conditions: fixture.keys.map(name => ({ kind: "state", name, text: name, expected: true }))
+          conditions: fixture.keys.map(expectedState)
         }
       });
       const graph = members[1].syntax!.instructionGraph!;
