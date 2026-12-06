@@ -167,6 +167,11 @@ function mergeRoute(
       attachmentClass: mergedClass,
       text: mergeOptionalScalar(left.text, right.text)
     };
+    const sources = appendUniqueStructured(
+      left.sourceRanges ?? (left.sourceRange ? [left.sourceRange] : undefined),
+      right.sourceRanges ?? (right.sourceRange ? [right.sourceRange] : undefined)
+    );
+    if (sources && sources.length > 1) merged.sourceRanges = sources;
   } else if (context.isCompatibleRouteRefinement(left.code, right.code)) {
     merged = { code: right.code, attachmentClass: mergedClass, text: right.text };
   } else if (context.isCompatibleRouteRefinement(right.code, left.code)) {

@@ -3239,7 +3239,20 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const durationStart = c.duration?.span
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
     const directEnd = durationStart === undefined ? nominalEnd : Math.min(nominalEnd, durationStart);
-    const nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
+    let nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
+    // A complete Site and a terminal Route are separate daughters of an
+    // affirmative method. Whole configured nominals keep their first match.
+    if (nominal && unresolvedObjectArgument(nominal) && c.polarity !== AdvicePolarity.Negate) {
+      const { endExclusive: routeEnd } = semanticArgumentBounds(parts, argumentStart, directEnd);
+      const routePart = parts[routeEnd - 1];
+      if (routeEnd > argumentStart + 1 &&
+          (options?.routeMap?.[key(routePart)] || hasRouteMeaning(routePart)) &&
+          !internalArgument(key(routePart), routePart.original, options)) {
+        const site = argumentFromParts(parts, argumentStart, routeEnd - 1, input, undefined, options);
+        if (site?.role === AdviceArgumentRole.Site && (site.coding?.code || site.conceptId))
+          nominal = { ...site, span: rangeFor(parts, argumentStart, routeEnd - 1, c.offset) };
+      }
+    }
     if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, directEnd))
       pushArgument(args, nominal && unresolvedObjectArgument(nominal)
         ? selectDeterminedAdviceObject(c, nominal, argumentStart, directEnd) : nominal);

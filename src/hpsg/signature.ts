@@ -233,6 +233,8 @@ export interface HpsgRouteFeature {
   code: RouteCode;
   /** Source of the actual lexical route daughter, including a method/site entailment. */
   sourceRange?: TextRange;
+  /** Actual same-route daughters retained when lexical sources compose. */
+  sourceRanges?: TextRange[];
   productFormKey?: string;
   attachmentClass?: "administration" | "procedure";
   text?: string;

@@ -45,7 +45,8 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   // than its selected anatomical, method, route or quantity reading.
   if (head.method?.sourceRanges) ranges.push(...head.method.sourceRanges);
   else if (head.method?.sourceRange) ranges.push(head.method.sourceRange);
-  if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
+  if (head.route?.sourceRanges) ranges.push(...head.route.sourceRanges);
+  else if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
   const siteRange = valence.site?.range;
   if (siteRange) ranges.push(siteRange);
   // A selected instruction retains its own head and Sites when another
