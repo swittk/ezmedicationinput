@@ -2303,6 +2303,7 @@ function formatLongThai(
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
+  const conditionLocale = options?.i18n?.locale ?? options?.locale ?? requestedLocale;
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
@@ -2577,7 +2578,7 @@ function formatLongThai(
     if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
         clause.clinicalAdjuncts?.excludedWeekdays?.length) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
-        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, adviceLocale);
+        clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionLocale);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
@@ -2591,13 +2592,13 @@ function formatLongThai(
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
     return clause.clinicalAdjuncts?.condition
-      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, adviceLocale) : text;
+      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, conditionLocale) : text;
   }
 
   let administrationText = richGraphAdministrationText ??
     joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix));
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
-    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, adviceLocale);
+    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionLocale);
   // Current amount fragments retain punctuation supplied by their qualifiers.
   if (!deferredDirections?.current) administrationText = administrationText.replace(/[.!?]+$/u, "");
   // Independent graph conditions remain alongside the structured guard.

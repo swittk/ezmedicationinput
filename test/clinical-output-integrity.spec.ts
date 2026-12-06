@@ -222,6 +222,77 @@ describe("independent wording coverage", () => {
     expect(JSON.stringify(source)).toBe(original);
   });
 
+  it.each([false, true])("uses the exact requested site-reference locale with concept fallback %s", withConcept => {
+    const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark",
+      _display: withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", "Left forearm"),
+        "en-GB", "Left forearm beside the blue mark") };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(),
+      site: { ...(withConcept ? { concept: {} } : {}), reference } }] }] };
+    const original = JSON.stringify(source);
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].siteReference).toEqual(reference);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { i18n: { locale: "en-GB" }, realizationMode: "normalized" });
+        expect(text).toContain("Left forearm beside the blue mark");
+        expect(text).not.toContain(reference.display);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toMatch(/left forearm/i);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(source)).toBe(original);
+  });
+
+  it("renders a site-reference translation without a display scalar", () => {
+    const reference = { reference: "BodyStructure/forearm",
+      _display: withPrimitiveTranslation(undefined, "th", "ท่อนแขนซ้ายตรงจุดสีฟ้า") };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: { reference } }] }] };
+    const original = JSON.stringify(source);
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].siteReference).toEqual(reference);
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("ท่อนแขนซ้ายตรงจุดสีฟ้า");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(source)).toBe(original);
+  });
+
+  it.each([
+    { name: "base and regional", labels: { th: "มีผื่นทั่วไป", "th-TH": "มีผื่นเฉพาะคลินิก" }, expected: "มีผื่นเฉพาะคลินิก" },
+    { name: "regional only", labels: { "th-TH": "มีผื่นเฉพาะคลินิก" }, expected: "มีผื่นเฉพาะคลินิก" },
+    { name: "base only", labels: { th: "มีผื่นทั่วไป" }, expected: "มีผื่นทั่วไป" }
+  ])("uses the requested regional coded-condition wording with $name labels", fixture => {
+    const row = tablet();
+    setDosageCondition(row, { kind: "state", name: "rash", text: "rash", expected: true,
+      wording: { role: AdviceArgumentRole.Condition, text: "rash", normalized: "Rash",
+        coding: { system: "http://snomed.info/sct", code: "271807003", display: "Eruption of skin" },
+        i18n: fixture.labels } });
+    const original = JSON.stringify(row);
+    for (const input of views(row)) {
+      const saved = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "state", name: "rash", expected: true,
+        wording: { i18n: fixture.labels } });
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+        expect(text).toContain(fixture.expected);
+        if (fixture.name === "base and regional") expect(text).not.toContain("มีผื่นทั่วไป");
+      }
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+      for (const eligible of [true, false]) {
+        expect(nextDueDoses(input, { ...query, evaluateCondition: () => eligible }))
+          .toEqual(eligible ? ["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+          evaluateCondition: () => eligible })).toMatchObject({ totalUnits: eligible ? 2 : 0, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
   it("renders the supplied site reference translation while preserving its original display", () => {
     const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark",
       _display: withPrimitiveTranslation(undefined, "th", "ท่อนแขนซ้ายตรงจุดสีฟ้า") };

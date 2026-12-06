@@ -31,6 +31,12 @@ const ALL_DAYS = [
   FhirDayOfWeek.Sunday
 ] as const;
 
+/** Generic meals expand to the caller's configured daily positions at execution. */
+function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
+  return positions?.some(position => position === EventTiming.Meal ||
+    position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
+}
+
 export interface HpsgProjectionDeps {
   addDayOfWeekList: (state: ParserState, days: FhirDayOfWeek[]) => void;
   addWhen: (target: EventTiming[], whenCode: EventTiming) => void;
@@ -683,15 +689,17 @@ export function projectHpsgSignToState(
       !schedule.boundsEnd && sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
     // A PRN onset locates eligibility; it does not prescribe one lifetime use.
     if (!state.asNeeded) {
-      if (schedule.timingReference === "previous") {
-        // The timing anaphor resolves its positions during regimen composition.
-        // NEXT owns one civil day without guessing a lifetime count beforehand.
+      const alternatives = state.primaryClause.schedule?.eventAlternatives;
+      if (schedule.timingReference === "previous" ||
+          dividedCount === undefined && (hasGenericMealAnchor(positions) ||
+            alternatives?.some(alternative => hasGenericMealAnchor(alternative.when)))) {
+        // Anaphoric or generic meal positions are resolved after projection.
+        // NEXT owns one civil day; their cardinality is not the anchor-code count.
         state.duration = 1;
         state.durationUnit = FhirPeriodUnit.Day;
         nextDayCourseDuration = true;
       } else {
         state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
-        const alternatives = state.primaryClause.schedule?.eventAlternatives;
         if (dividedCount === undefined && alternatives?.length) {
           // NEXT locates each selected option's own positions once. Its finite
           // count is not the empty parent list's one-administration fallback.
