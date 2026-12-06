@@ -2010,6 +2010,51 @@ export function unifySynsem(
     ? composeInstructionSupports(left.valence.instructionSupports, right.valence.instructionSupports,
       left.cont.clinicalAdjunct, right.cont.clinicalAdjunct, instructionActions, dose, method) : undefined;
   if (supports) instructionActions = supports.actions;
+  let temporal = mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal);
+  if (constraints?.length || clocks?.length || eventAnchors?.length) {
+    // The selected temporal value may be a shared daughter. Override only a
+    // fresh record, retaining the existing presence of all three fields.
+    temporal = { ...temporal };
+    temporal.constraints = constraints;
+    temporal.clocks = clocks;
+    temporal.eventAnchors = eventAnchors;
+  }
+  const valence: HpsgSynsem["valence"] = {
+    site,
+    prn,
+    temporal,
+    instructionActions,
+    instructionDirectives: mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives),
+    instructionCoordinations: mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations),
+    instructionAmounts,
+    instructionReferences,
+    instructionCondition,
+    instructionConditionAntecedents,
+    instructionWithholding
+  };
+  if (supports?.supports?.length) valence.instructionSupports = supports.supports;
+  if (manners?.manners?.length) valence.instructionManners = manners.manners;
+  if (relative?.interval) valence.relativeInterval = relative.interval;
+  valence.opaqueInstruction = left.valence.opaqueInstruction ?? right.valence.opaqueInstruction;
+  valence.instructions = bound.instructions;
+  valence.patientInstruction = mergePatientInstruction(
+    left.valence.patientInstruction,
+    right.valence.patientInstruction
+  );
+  const content: HpsgSynsem["cont"] = {
+    clauseKind: left.cont.clauseKind ?? right.cont.clauseKind,
+    regimenAdjustment,
+    condition,
+    clinicalAdjunct,
+    scopedAdministrations: mergeScopeLists(
+      left.cont.scopedAdministrations,
+      right.cont.scopedAdministrations,
+      sameScopedAdministration
+    ),
+    scopeClosed: left.cont.scopeClosed || right.cont.scopeClosed ? true : undefined,
+    coordinationMarker
+  };
+  Object.assign(content, mergeInstructionRelationContent(left, right));
   const result: HpsgSynsem = {
     head: {
       method,
@@ -2017,45 +2062,8 @@ export function unifySynsem(
       dose,
       schedule
     },
-    valence: {
-      site,
-      prn,
-      temporal: constraints?.length || clocks?.length || eventAnchors?.length
-        ? { ...mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
-          constraints, clocks, eventAnchors }
-        : mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal),
-      instructionActions,
-      instructionDirectives: mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives),
-      instructionCoordinations: mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations),
-      instructionAmounts,
-      instructionReferences,
-      instructionCondition,
-      instructionConditionAntecedents,
-      instructionWithholding,
-      ...(supports?.supports?.length ? { instructionSupports: supports.supports } : {}),
-      ...(manners?.manners?.length ? { instructionManners: manners.manners } : {}),
-      ...(relative?.interval ? { relativeInterval: relative.interval } : {}),
-      opaqueInstruction: left.valence.opaqueInstruction ?? right.valence.opaqueInstruction,
-      instructions: bound.instructions,
-      patientInstruction: mergePatientInstruction(
-        left.valence.patientInstruction,
-        right.valence.patientInstruction
-      )
-    },
-    cont: {
-      clauseKind: left.cont.clauseKind ?? right.cont.clauseKind,
-      regimenAdjustment,
-      condition,
-      clinicalAdjunct,
-      scopedAdministrations: mergeScopeLists(
-        left.cont.scopedAdministrations,
-        right.cont.scopedAdministrations,
-        sameScopedAdministration
-      ),
-      scopeClosed: left.cont.scopeClosed || right.cont.scopeClosed ? true : undefined,
-      coordinationMarker,
-      ...mergeInstructionRelationContent(left, right)
-    },
+    valence,
+    cont: content,
     nonlocal: {
       scopeRequirements: mergeScopeLists(
         left.nonlocal?.scopeRequirements,
