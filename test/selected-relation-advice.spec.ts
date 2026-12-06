@@ -17,7 +17,17 @@ describe("selected relation-alternative advice lowering", () => {
     [AdviceRelation.After, AdviceRelation.With]
   ])("codes the same complete unmeasured choice in order %s / %s", (first, second) => {
     const result = resolveSelectedRelationAlternativeInstruction({ ...selected, relations: [first, second] });
+    // The relation and Substance prove meal timing; no oral action was selected.
     expect(result).toMatchObject({
+      text: "With or after food", i18n: { th: "พร้อมหรือหลังอาหาร" },
+      coding: { system: "http://snomed.info/sct", code: "311504000",
+        i18n: { th: "พร้อมหรือหลังอาหาร" } },
+      frames: []
+    });
+    const oral = resolveSelectedRelationAlternativeInstruction(
+      { ...selected, relations: [first, second] }, getMedicationInstructionAction("take")!
+    );
+    expect(oral).toMatchObject({
       text: "Take with or after food",
       coding: { system: "http://snomed.info/sct", code: "311504000",
         i18n: { th: "รับประทานพร้อมหรือหลังอาหาร" } },
