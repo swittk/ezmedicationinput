@@ -19,7 +19,7 @@ import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/paral
 import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
-  routeCodeFromCodings, routeTextForDisplay, getDoseQuantityUnit, getStandardDoseUnitCoding,
+  routeCodeFromCodings, routeDisplayForFormat, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
@@ -790,12 +790,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
-    const routeText = routeTextForDisplay(a.route, routeCode,
+    const routeDisplay = routeDisplayForFormat(a.route, routeCode,
       options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
-    const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
+    const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
+    const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
+    const same=routeCode===base?.route?.code&&routeText===base?.route?.text&&
+      codingDisplay===base?.route?.codingDisplay;
     result.route=same&&base?.route?Object.assign({},base.route):{};
     result.route.code=routeCode;
     result.route.text=routeText;
+    if (codingDisplay !== undefined) result.route.codingDisplay=codingDisplay;
   }else result.route=undefined;
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);

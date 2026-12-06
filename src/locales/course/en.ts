@@ -172,10 +172,13 @@ type RouteDisplayMatch = { code?: RouteCode } & (RetainedRouteDisplay | { kind?:
 
 /** Classify a display label once for both route grammar and authored wording. */
 export function matchRouteDisplay(
-  text: string | undefined, suppliedCode: RouteCode | undefined, includeOtic: boolean
+  text: string | undefined, suppliedCode: RouteCode | undefined, includeOtic: boolean,
+  codingDisplay?: string
 ): RouteDisplayMatch | undefined {
-  const label = text?.trim().replace(/\s+/gu, " ");
+  const label = (codingDisplay ?? text)?.trim().replace(/\s+/gu, " ");
   if (!label) return undefined;
+  if (codingDisplay !== undefined && suppliedCode)
+    return { code: suppliedCode, text: label, kind: "qualified" };
   const normalized = label.toLowerCase();
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
   const head = normalized.startsWith("via ") ? normalized.slice(4) : normalized;

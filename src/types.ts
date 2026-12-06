@@ -1985,6 +1985,8 @@ export interface CanonicalDoseExpr {
 export interface CanonicalRouteExpr {
   code?: RouteCode;
   text?: string;
+  /** Selected Coding label supplements the coded route; whole-concept text remains authoritative. */
+  codingDisplay?: string;
   inferred?: boolean;
   evidence?: CanonicalEvidence[];
 }

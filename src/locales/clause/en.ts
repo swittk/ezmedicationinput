@@ -1068,8 +1068,10 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   }
   const routeCode = clause.route?.code;
   const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true, clause.route?.codingDisplay);
   if (routeDisplay?.kind) {
+    if (clause.route?.codingDisplay !== undefined && routeCode)
+      parts.push(ROUTE_SHORT[routeCode] ?? ROUTE_TEXT[routeCode]);
     parts.push(routeDisplay.text);
   } else if (routeCode) {
     const short = ROUTE_SHORT[routeCode];
@@ -1238,7 +1240,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);

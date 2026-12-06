@@ -2153,8 +2153,10 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay);
   if (routeDisplay?.kind) {
+    if (clause.route?.codingDisplay !== undefined && clause.route.code)
+      parts.push(ROUTE_SHORT[clause.route.code] ?? ROUTE_TEXT[clause.route.code]);
     parts.push(routeDisplay.text);
   } else if (clause.route?.code) {
     const short = ROUTE_SHORT[clause.route.code];
@@ -2314,7 +2316,7 @@ function formatLongThai(
     return clause.instructionGraph.sourceText.trim();
   }
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammarThai(clause, routeDisplay?.code);
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");

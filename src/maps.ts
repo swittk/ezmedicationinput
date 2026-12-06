@@ -80,20 +80,25 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
 }
 
 
-/** Resolve the selected whole route text before an otherwise displayed Coding. */
-export function routeTextForDisplay(
+/** Resolve whole-concept wording separately from the selected coded-route label. */
+export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
     coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
   code: RouteCode | undefined, locale: string
-): string | undefined {
+): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
   const coding = route.coding?.find(item => item.display);
-  if (code) return route.text ?? getPrimitiveTranslation(
-    (coding ?? route.coding?.find(item => item._display))?._display, locale);
-  if (route.text !== undefined && route.text !== coding?.display) return route.text;
-  return getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
+  if (code) {
+    if (route.text !== undefined) return route.text;
+    const codingDisplay = getPrimitiveTranslation(
+      (coding ?? route.coding?.find(item => item._display))?._display, locale);
+    return codingDisplay !== undefined ? { codingDisplay } : undefined;
+  }
+  const text = route.text !== undefined && route.text !== coding?.display ? route.text
+    : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
+  return text;
 }
 
 export interface RouteSynonym {
