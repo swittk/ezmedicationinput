@@ -439,10 +439,12 @@ function fuseReferencedMembers(
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem, binding = a.head.dose?.actionBinding;
   const followUp = b.head.dose?.actionBinding;
-  if ((link.kind !== "sequence" && link.kind !== "independent") || !binding || !followUp ||
-      !equalStructuredValues(left.choice, right.choice) ||
-      !b.valence.instructionReferences?.some(reference => selectedActionOrigin(reference.frame) ===
-        selectedActionOrigin(followUp.administration ?? followUp.frame))) return undefined;
+  const preparation = binding?.preparation && !binding.administration && !b.head.dose &&
+    b.head.method?.sourceRange && (link.kind === "coordination" || link.kind === "sequence" || link.kind === "independent");
+  const reference = (link.kind === "sequence" || link.kind === "independent") && binding && followUp &&
+    b.valence.instructionReferences?.some(value => selectedActionOrigin(value.frame) ===
+      selectedActionOrigin(followUp.administration ?? followUp.frame));
+  if (!binding || (!preparation && !reference) || !equalStructuredValues(left.choice, right.choice)) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
   const markedSynsem = unifySynsem(connector.synsem, second.synsem, context.deps);
@@ -450,9 +452,13 @@ function fuseReferencedMembers(
     "hpsg.cx.utterance.marked-reference-action");
   const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.referenced-action");
   const primary = selected?.synsem.head.dose?.actionBinding;
-  if (!selected || !closed(selected) || !primary ||
-      selectedActionOrigin(primary.administration ?? primary.frame) !==
-        selectedActionOrigin(binding.administration ?? binding.frame)) return undefined;
+  if (!selected || !closed(selected) || !primary) return undefined;
+  if (preparation) {
+    if (!primary.preparation || !primary.administration ||
+        selectedActionOrigin(primary.frame) !== selectedActionOrigin(binding.frame) ||
+        !selectedActionOwnsMethod(primary.administration, b.head.method!)) return undefined;
+  } else if (selectedActionOrigin(primary.administration ?? primary.frame) !==
+      selectedActionOrigin(binding.administration ?? binding.frame)) return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
@@ -598,7 +604,9 @@ function extendSelectedScope(
     const synsem = selected.synsem.cont.clinicalAdjunct ? { ...selected.synsem,
       cont: { ...selected.synsem.cont, clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct, localRanges: [] } }
     } : selected.synsem;
-    members[index] = changedMember(members[index], synsem, selected);
+    // The shared daughter belongs to the utterance adjunct. Keep this
+    // clause's actual constituent extent for subsequent reference composition.
+    members[index] = changedMember(members[index], synsem, { ...original, evidence: selected.evidence });
   }
   return movedScope(scope, from, to);
 }
