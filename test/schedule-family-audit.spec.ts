@@ -10023,7 +10023,7 @@ describe("review5564 temporal onset and ordering", () => {
     for (const input of parsedViews(parsed)) {
       const member = importCanonicalCourse(input).stages[1].administrations[0];
       expect(member.delayMinutes).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 360, occurrenceDurationUnit: "min" });
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 6, occurrenceDurationUnit: "h" });
     }
   });
 
