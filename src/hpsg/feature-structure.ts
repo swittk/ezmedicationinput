@@ -297,7 +297,7 @@ function instructionRelationsFeature(
 
 function hasTemporalDaughters(synsem: HpsgSynsem): boolean {
   const temporal = synsem.valence.temporal;
-  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length);
+  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length || temporal?.countCadences?.length);
 }
 
 function temporalSourceDaughtersFeature(
@@ -322,7 +322,10 @@ function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   return featureNode("temporal-valence-feature", {
     ...(temporal.constraints?.length ? { CONSTRAINTS: temporalSourceDaughtersFeature(temporal.constraints) } : {}),
     ...(temporal.clocks?.length ? { CLOCKS: clockDaughtersFeature(temporal.clocks) } : {}),
-    ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {})
+    ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {}),
+    ...(temporal.countCadences?.length ? { COUNT_CADENCES: temporalSourceDaughtersFeature(
+      temporal.countCadences.map(sourceRange => ({ sourceRange, value: true }))
+    ) } : {})
   });
 }
 
@@ -457,7 +460,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
       valence: { ...synsem.valence, instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, maximumBound: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
       instructionDirectives: undefined, instructionCoordinations: undefined,
        instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
-      temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined } : undefined,
+      temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
       site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
       cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined,
         instructionRelations: undefined, instructionRelationMarkers: undefined } });
