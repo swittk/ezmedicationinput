@@ -139,6 +139,30 @@ it("leaves the following administration coordinator outside a governed anatomica
   expect(context.tokens[site!.span.end].original).toBe("and");
 });
 
+it("retains governed morning and evening Time in every complete administration reading", () => {
+  const source = "use in the morning in the evening";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    const administrations = complete.filter(sign => sign.synsem.head.schedule);
+    expect(administrations.length).toBeGreaterThan(0);
+    expect(complete.some(sign => !sign.synsem.head.schedule &&
+      sign.synsem.valence.temporal?.eventAnchors?.some(anchor => anchor.selectedScope === "procedure"))).toBe(true);
+    for (const sign of administrations) {
+      expect(sign.synsem.head.schedule?.when).toEqual(["MORN", "EVE"]);
+      expect(sign.synsem.valence.temporal?.eventAnchors?.map(anchor => ({
+        event: anchor.event, range: anchor.phraseRange ?? anchor.sourceRange
+      }))).toEqual([
+        { event: "MORN", range: { start: 4, end: 18 } },
+        { event: "EVE", range: { start: 19, end: 33 } }
+      ]);
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("retains the authored clock governor in every complete reading", () => {
   const source = "From day 4 1 drop OD at 08:00 daily for 5 days";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");

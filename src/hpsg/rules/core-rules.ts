@@ -5,7 +5,7 @@ import { selectedActionValenceAt } from "../procedural-context";
 import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -1893,6 +1893,11 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
     if ((lower === AdviceRelation.In || CONNECTORS.has(lower) && eventOffsetQuantityAt(context, start)?.bound) &&
         isScheduleLead(context, start)) return [];
+    // A complete typed Time constituent owns IN together with its Event.
+    // Empty connector admission would also attach the bare Event, losing the
+    // governor's source and multiplying equivalent morning/evening readings.
+    if (lower === AdviceRelation.In && eventTimingPhraseRule().match(context, start)
+      .some(sign => Boolean(sign.synsem.head.schedule?.when?.length))) return [];
     const lexicalRelation = resolveActionRelationSurface(lower);
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
       ? lexicalRelation : undefined;
