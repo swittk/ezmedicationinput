@@ -877,3 +877,98 @@ describe("measured withholding target within same event alternatives", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("shared measured quantities before one event governor", () => {
+  it.each([
+    "",
+    " Skip the 1 hour before breakfast dose if systolic BP is over 100.",
+    " Hold the 1 hour before breakfast dose if systolic BP is over 100."
+  ])("retains two offsets and the exact selected hold: %s", tail => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before breakfast." + tail;
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["ACM"]]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members.every(member => Boolean(member.choice))).toBe(true);
+      expect(new Set(members.map(member => member.choice!.groupId)).size).toBe(1);
+      expect(new Set(members.map(member => member.choice!.branchId)).size).toBe(2);
+      expect(projectCanonicalCourse(course).fhir.every(row => !row.timing?.repeat?.boundsDuration)).toBe(true);
+      expect(members[0].predicate).toBeUndefined();
+      if (tail) expect(members[1].predicate).toMatchObject({ kind: "not", condition: {
+        kind: "measurement", name: "sbp", operation: "gt", value: 100
+      } });
+      else expect(members[1].predicate).toBeUndefined();
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        for (const sbp of [100, 120]) {
+          const choice = member.choice!;
+          const query = { ...timing, eventClock: { CM: "08:00" },
+            alternativeChoices: { [choice.groupId]: choice.branchId },
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { sbp }) };
+          const held = Boolean(tail) && sbp > 100 && index === 1;
+          expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(held ? [] :
+            ["01", "02"].map(day => "2027-01-" + day + "T" +
+              (index === 0 ? "07:30" : "07:00") + ":00+00:00"));
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: held ? 0 : 2, unit: "tab" });
+        }
+      }
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        if (locale === "en") {
+          expect(text).toContain("30 minutes before breakfast");
+          expect(text).toContain("1 hour before breakfast");
+          expect(text).not.toMatch(/for 30 minutes|x30min/u);
+        } else {
+          expect(text).toContain("ก่อนอาหารเช้า 30 นาที");
+          expect(text).toContain("ก่อนอาหารเช้า 1 ชั่วโมง");
+          expect(text).not.toContain("เป็นเวลา 30 นาที");
+        }
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an explicitly authored course beside the shared event choice", () => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before breakfast for 7 days.";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(2);
+      expect(rows.map(row => row.timing?.repeat?.offset)).toEqual([30, 60]);
+      expect(rows.map(row => row.timing?.repeat?.boundsDuration)).toEqual([
+        expect.objectContaining({ value: 7, code: "d" }),
+        expect.objectContaining({ value: 7, code: "d" })
+      ]);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it("keeps a complete provider meal nominal ahead of a contained event", () => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before a light breakfast for 7 days.";
+    const parsed = parseSig(source, lightBreakfast), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].timing?.repeat?.when).toBeUndefined();
+      expect(rows[0].timing?.repeat?.offset).toBeUndefined();
+      expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("30 minutes or 1 hour before a light breakfast");
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -2403,7 +2403,13 @@ function eventOffsetAlternativeSign(
 function measuredEventOffsetSign(
   context: HpsgClauseContext, start: number, quantity: EventOffsetQuantity
 ): HpsgSign | undefined {
-  const relationIndex = quantity.next;
+  // Two complete offset quantities may share one following relation and
+  // event nominal. The registered disjunction retains their separate choices.
+  const connective = context.tokens[quantity.next];
+  const sharedQuantity = connective && !context.state.consumed.has(connective.index) &&
+    coordinationConnectorKind(normalizeTokenLower(connective)) === "disjunction"
+    ? eventOffsetQuantityAt(context, quantity.next + 1) : undefined;
+  const relationIndex = sharedQuantity?.next ?? quantity.next;
   const relationToken = context.tokens[relationIndex];
   if (!relationToken || context.state.consumed.has(relationToken.index)) return undefined;
   const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
@@ -2411,7 +2417,7 @@ function measuredEventOffsetSign(
   const qualified = qualifiedEventAdviceAt(context, relationIndex);
   if (qualified?.alternative && qualified.start < relationIndex) return undefined;
   if (qualified?.start === relationIndex) {
-    const alternative = qualified.measuredAlternative;
+    const alternative = !sharedQuantity ? qualified.measuredAlternative : undefined;
     const left = alternative && eventOffsetSchedule(quantity, alternative.left);
     const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
     if (left && right) return eventOffsetAlternativeSign(context, start, qualified.end, [left, right]);
@@ -2422,15 +2428,19 @@ function measuredEventOffsetSign(
   const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
   if (!events) return undefined;
   const { timings, members: eventTokens } = events;
+  const schedule = eventOffsetSchedule(quantity, timings);
+  if (sharedQuantity) {
+    const right = eventOffsetSchedule(sharedQuantity, timings);
+    if (schedule && right) return eventOffsetAlternativeSign(context, start, events.next, [schedule, right]);
+  }
 
   const tokens = [
-    ...context.tokens.slice(start, quantity.next),
+    ...context.tokens.slice(start, relationIndex),
     relationToken,
     ...eventTokens
   ];
-  if (quantity.minutes === undefined) return authoredEventOffset(context, tokens,
-    quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
-  const schedule = eventOffsetSchedule(quantity, timings)!;
+  if (!schedule || sharedQuantity) return authoredEventOffset(context, tokens,
+    quantity.ranged || sharedQuantity?.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
 
   return lexicalSign({
     type: "schedule-sign",
