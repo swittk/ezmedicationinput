@@ -3750,9 +3750,9 @@ describe("dose-led events beside complete procedural sites", () => {
     { source: "1 pump to left arm daily, then wash hands", ...pump, ...hand, before: false },
     { source: "Clean the skin and 1 pump to left arm daily", ...pump, ...skin, before: true },
     { source: "Wash hands, 1 drop OD BID", ...eye, ...hand, before: true },
-    { source: "Wash hands before 1 drop OD BID", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before },
-    { source: "ล้างมือก่อน 1 หยด ตาขวา วันละ 2 ครั้ง", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before },
-    { source: "Wash hands after 1 drop OD BID", ...eye, ...hand, before: false, eventRelation: AdviceRelation.After },
+    { source: "Wash hands before 1 drop OD BID", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before, eventText: "before" },
+    { source: "ล้างมือก่อน 1 หยด ตาขวา วันละ 2 ครั้ง", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before, eventText: "ก่อน" },
+    { source: "Wash hands after 1 drop OD BID", ...eye, ...hand, before: false, eventRelation: AdviceRelation.After, eventText: "after" },
     { source: "Clean the skin, half a tablet daily", unit: "tab", value: 0.5, frequency: 1,
       route: undefined, site: undefined, ...skin, before: true },
     { source: "Instill 1 drop OD BID, then wash hands", ...eye, ...hand, before: false },
@@ -3784,10 +3784,16 @@ describe("dose-led events beside complete procedural sites", () => {
       if (fixture.eventRelation) {
         expect(graph.actions).toHaveLength(1);
         expect(graph.primaryAdministrationSpan).toBeDefined();
+        // The selected relation owns its authored word, including a Thai
+        // word attached to the verb, rather than the surrounding whitespace.
+        const start = fixture.source.indexOf(fixture.eventText!);
+        expect(start).toBeGreaterThanOrEqual(0);
         expect(graph.relations).toContainEqual(expect.objectContaining({
           kind: fixture.eventRelation, toActionIndex: 0,
-          span: { start: procedures[0].span.end, end: graph.primaryAdministrationSpan!.start }
+          span: { start, end: start + fixture.eventText!.length }
         }));
+        const relation = graph.relations!.find(value => value.kind === fixture.eventRelation)!;
+        expect(fixture.source.slice(relation.span!.start, relation.span!.end)).toBe(fixture.eventText);
         expect(graph.relations!.find(relation => relation.kind === fixture.eventRelation)?.fromActionIndex)
           .toBeUndefined();
       }
