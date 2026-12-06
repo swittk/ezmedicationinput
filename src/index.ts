@@ -1931,11 +1931,14 @@ function buildParseResult(
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
       if (useOriginalText) longText = formatNativeCanonicalClause(clause, "long", localization, options);
     }
-    const excludedWeekdays = clause.clinicalAdjuncts.excludedWeekdays ?? [];
-    if (excludedWeekdays.length) {
-      shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-      if (useOriginalText && !excludedDates.length) longText = formatNativeCanonicalClause(clause, "long", localization, options);
-    }
+  }
+  // A local source range preserves authorship, but only source replay displays
+  // its exclusion. Every regenerated short preview needs the typed qualifier.
+  const excludedWeekdays = adjunct?.excludedWeekdays;
+  if (excludedWeekdays?.length && (!useOriginalText || !adjunct?.localRanges?.length)) {
+    shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
+    if (useOriginalText && !adjunct?.excludedDates?.length)
+      longText = formatNativeCanonicalClause(clause, "long", localization, options);
   }
   // Complete source/default wording before handing the whole clause to an
   // override. A callback owns its exact output, including an empty string.

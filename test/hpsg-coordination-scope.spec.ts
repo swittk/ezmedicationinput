@@ -4207,7 +4207,22 @@ describe("shared bounds of a selectively partitioned administration", () => {
       true, undefined, undefined, [...civil, "2026-11-27T08:00:00+00:00"]]
   ] as const)("preserves the accepted occurrence owner: %s", (name, source, shared, count, countMax, expected) => {
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
-    if (shared) expect(parsed.meta.canonical.clauses.every(clause => clause.sourceProjectionVerified === false)).toBe(true);
+    if (shared) {
+      expect(parsed.meta.canonical.clauses.every(clause => clause.sourceProjectionVerified === false)).toBe(true);
+      const morning = parsed.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "08:00:00")!;
+      const evening = parsed.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "20:00:00")!;
+      expect(morning.shortText).toMatch(/08:00\b.*except Monday\.$/u);
+      expect(morning.shortText.match(/Monday/gu)).toHaveLength(1);
+      expect(evening.shortText).not.toContain("Monday");
+      if (name === "shared four") {
+        expect(morning.shortText).toBe("Schedule sharing its limits and a total of 4 administrations: 1 tab PO 08:00 except Monday.");
+        const thai = parsePublicSig(source, { locale: "th" });
+        const thaiMorning = thai.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "08:00:00")!;
+        const thaiEvening = thai.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "20:00:00")!;
+        expect(thaiMorning.shortText).toBe("ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน และให้ยา 4 ครั้งรวมทั้งชุด: 1 เม็ด PO 08:00 ยกเว้นวันจันทร์.");
+        expect(thaiEvening.shortText).not.toContain("วันจันทร์");
+      }
+    }
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
