@@ -5357,3 +5357,46 @@ describe("FULL6203456970 structured duration beside unknown advice", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("cycle pause respects the complete administration duration", () => {
+  it.each([
+    { hours: 24, activeDays: 1 }, { hours: 46, activeDays: 1 },
+    { hours: 24, activeDays: 2 }, { hours: 46, activeDays: 2 }
+  ])("keeps a $hours-hour infusion within a $activeDays-day active course", ({ hours, activeDays }) => {
+    const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 14, unit: "d" },
+      stages: [{ administrations: [{ kind: "administration", method: { text: "Infuse" },
+        amounts: [{ rateRatio: { numerator: { value: 10, unit: "mL" }, denominator: { value: 1, unit: "h" } } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d",
+          courseLength: { value: activeDays, unit: "d" }, occurrenceDuration: hours, occurrenceDurationUnit: "h" } }
+      }] }] };
+    const projection = projectCanonicalCourse(course);
+    for (const input of [course, JSON.parse(JSON.stringify(projection.fhir)), JSON.parse(JSON.stringify(projection.fhirNext))]) {
+      const before = JSON.stringify(input), imported = importCanonicalCourse(input);
+      expect(imported.cycleInterval).toMatchObject({ value: 14, unit: "d" });
+      expect(imported.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+        courseLength: { value: activeDays, unit: "d" }, occurrenceDuration: hours, occurrenceDurationUnit: "h"
+      });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("over " + hours + " hours");
+      expect(en).toContain("Repeat this schedule every 14 days");
+      expect(th).toContain(hours + " ชั่วโมง");
+      if (hours === 24) {
+        expect(en).toContain("Then stop for " + (14 - activeDays) + " days");
+        expect(th).toContain("จากนั้นเว้นยา " + (14 - activeDays) + " วัน");
+      } else {
+        expect(en).not.toContain("Then stop");
+        expect(th).not.toContain("จากนั้นเว้นยา");
+      }
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["00:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([
+        "2027-01-01T00:00:00+00:00", activeDays === 1 ? "2027-01-15T00:00:00+00:00" : "2027-01-02T00:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: hours * 10 * activeDays, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

@@ -229,7 +229,31 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
   const active = recurrence?.courseLength;
   const cycleDays = exact && !course.cycleCountUnresolved ? exactCourseDays(cycle) : undefined;
   const activeDays = active ? exactCourseDays(active) : undefined;
+  const occurrenceUnit = recurrence?.occurrenceDurationUnit;
+  const occurrenceScale = occurrenceUnit === "s" ? 1 / 86400 : occurrenceUnit === "min" ? 1 / 1440 :
+    occurrenceUnit === "h" ? 1 / 24 : occurrenceUnit === "d" ? 1 : occurrenceUnit === "wk" ? 7 : undefined;
+  const occurrenceDays = recurrence?.occurrenceDuration === undefined ? occurrenceUnit ? undefined : 0 :
+    occurrenceScale === undefined ? undefined : recurrence.occurrenceDuration * occurrenceScale;
+  const intervalDays = occurrenceDays !== undefined && occurrenceDays > 0 && recurrence?.period !== undefined
+    ? exactCourseDays({ value: recurrence.period, unit: recurrence.periodUnit }) : undefined;
+  // The active course bounds starts, not completion. For a duration-bearing
+  // administration, only an unqualified uniform recurrence proves its last
+  // nominal start; clocks, events and windows keep their own execution owner.
+  const finalOccurrenceStart = activeDays !== undefined && activeDays > 0 &&
+    intervalDays !== undefined && intervalDays > 0 && recurrence?.frequency === 1 &&
+    recurrence.frequencyMax === undefined && recurrence.periodMax === undefined &&
+    !recurrence.frequencyUnresolved && !member?.asNeeded && !member?.schedule?.code &&
+    !member?.schedule?.explicitEvents?.length && !recurrence.clocks?.length && !recurrence.anchors?.length &&
+    !recurrence.dayOfWeek?.length && !recurrence.monthDays?.length && recurrence.weekdayOrdinal === undefined &&
+    !recurrence.clockWindow && !recurrence.eventWindow && !recurrence.activityTiming?.length &&
+    !recurrence.occurrenceCap && recurrence.offset === undefined &&
+    recurrence.offsetMin === undefined && recurrence.offsetMax === undefined
+    ? (Math.ceil(activeDays / intervalDays) - 1) * intervalDays : undefined;
   const pause = cycleDays !== undefined && activeDays !== undefined &&
+    occurrenceDays !== undefined && Number.isFinite(occurrenceDays) && occurrenceDays >= 0 &&
+    (occurrenceDays === 0 || finalOccurrenceStart !== undefined && finalOccurrenceStart + occurrenceDays <= activeDays) &&
+    !recurrence?.occurrenceDurationComparator &&
+    recurrence?.occurrenceDurationMax === undefined && !recurrence?.occurrenceDurationRange &&
     activeDays > 0 && cycleDays > activeDays &&
     (course.cycleCount === undefined || course.cycleCount > 1) &&
     stage && !stage.start && !stage.end && stage.count === undefined && !stage.countUnresolved &&

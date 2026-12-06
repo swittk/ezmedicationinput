@@ -419,3 +419,75 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("next-day selected event option counts", () => {
+  const fixtures = [
+    { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast and dinner",
+      branches: [["07:30", "17:30"], ["09:00", "19:00"]], total: 2 },
+    { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast",
+      branches: [["07:30"], ["09:00"]], total: 1 },
+    { source: "Take 1 tablet the next day before breakfast and dinner",
+      branches: [["08:00", "18:00"]], total: 2 },
+    { source: "Take 1 tablet the next day",
+      branches: [["00:00"]], total: 1 },
+    { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast at bedtime",
+      branches: [["07:30", "22:00"], ["09:00", "22:00"]], total: 2 }
+  ];
+  it.each(fixtures)("executes every selected next-day position once: $source", fixture => {
+    const parsed = parseSig(fixture.source), native = parsed.meta.canonical.course!;
+    const projection = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const choices = course.stages.flatMap(stage => stage.administrations).map(member => member.choice).filter(Boolean);
+      const unique = choices.filter((value, index) => choices.findIndex(other =>
+        other!.groupId === value!.groupId && other!.branchId === value!.branchId) === index);
+      for (const [index, expected] of fixture.branches.entries()) {
+        const choice = unique[index];
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" }, limit: 6,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["00:00"] } },
+          alternativeChoices: choice ? { [choice.groupId]: choice.branchId } : {}
+        };
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
+          expected.map(clock => "2027-01-02T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("initial clock before selected event alternatives", () => {
+  it.each([
+    { source: "Take 1 tablet at 6 am then take 2 tablets 30 minutes before or 1 hour after breakfast",
+      times: ["07:30", "09:00"] },
+    { source: "Take 1 tablet at 6 am then take 2 tablets 30 minutes before breakfast", times: ["07:30"] }
+  ])("completes the initial clock and starts the successor: $source", fixture => {
+    const native = parseSig(fixture.source).meta.canonical.course!, projection = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.count).toBe(1);
+      const choices = course.stages.flatMap(stage => stage.administrations).map(member => member.choice).filter(Boolean);
+      for (const [index, clock] of fixture.times.entries()) {
+        const choice = choices[index];
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 4,
+          alternativeChoices: choice ? { [choice.groupId]: choice.branchId } : {} };
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual([
+          "2027-01-01T06:00:00+00:00",
+          ...["2027-01-01", "2027-01-02", "2027-01-03"].map(day => day + "T" + clock + ":00+00:00")
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 7, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

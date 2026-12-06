@@ -145,7 +145,10 @@ export function eventAlternativeScheduleProjections(
       ...alternatives[alternativeIndex] };
     // Concurrent positions and a selected option partition one administration;
     // they do not each acquire its complete finite allowance or ceiling.
-    if (independent) sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
+    // A selected option may already own its finite NEXT-position count.
+    // Independently located positions keep their own counts in that case.
+    if (independent && alternatives[alternativeIndex].count === undefined)
+      sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
     projections.push({ schedule: selected, alternativeIndex });
   }
   return projections;

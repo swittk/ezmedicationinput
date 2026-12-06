@@ -691,6 +691,14 @@ export function projectHpsgSignToState(
         nextDayCourseDuration = true;
       } else {
         state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+        const alternatives = state.primaryClause.schedule?.eventAlternatives;
+        if (dividedCount === undefined && alternatives?.length) {
+          // NEXT locates each selected option's own positions once. Its finite
+          // count is not the empty parent list's one-administration fallback.
+          state.primaryClause.schedule!.eventAlternatives = alternatives.map(alternative => ({
+            ...alternative, count: Math.max(1, alternative.when?.length ?? 0)
+          }));
+        }
       }
     }
   }
