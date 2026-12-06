@@ -20,6 +20,7 @@ import { LexKind } from "./lexer/token-types";
 import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
+import { inferRouteFromContext } from "./context";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
@@ -2062,6 +2063,26 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  if (object && unresolvedObjectArgument(object) && c.polarity !== AdvicePolarity.Negate &&
+      c.definition.administrationMethod && !c.definition.procedural) {
+    // Only this affirmative administration head selects the complete lexical
+    // Site abbreviation. Local procedures and declared whole nominals retain
+    // their own argument reading.
+    const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+    let nominalStart = bounds.start;
+    while (nominalStart < bounds.endExclusive && EVENT_ARTICLE_TOKENS.has(key(parts[nominalStart]))) nominalStart++;
+    const abbreviation = nominalStart + 1 === bounds.endExclusive
+      ? getPrimarySiteMeaningCandidate(parts[nominalStart]) : undefined;
+    if (abbreviation) {
+      const dosageForm = options?.context?.dosageForm?.trim().toLowerCase().replace(/\s+/g, " ");
+      const contextRoute = inferRouteFromContext(options?.context ?? undefined) ??
+        (dosageForm ? productRouteHint(dosageForm) : undefined);
+      const compatible = !contextRoute || contextRoute === abbreviation.route ||
+        Boolean(abbreviation.route && OCULAR_ROUTE_CODES.has(abbreviation.route) && OCULAR_ROUTE_CODES.has(contextRoute));
+      const site = compatible ? codingFromSite(abbreviation.text, options) : undefined;
+      if (site) object = { ...site, text: object.text };
+    }
+  }
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
     const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text, !selectedMeasuredDoseSlot);
