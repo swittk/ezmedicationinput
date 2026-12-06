@@ -8,12 +8,38 @@ import { realizeSelectedInstructionAction } from "../src/instruction-graph";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { eventChart } from "./helpers/event-chart";
 import { selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectEventDaughters } from "../src/hpsg/action-scope";
 
 function content(sign: NonNullable<ReturnType<typeof parseClauseSign>>) {
   return ((sign.fs.features.SYNSEM as HpsgFeatureNode).features.CONT as HpsgFeatureNode).features;
 }
 
 describe("main-chart event candidate selection", () => {
+  it.each(["morning", "evening"])("retains event order when binding an admitted %s daughter", first => {
+    const second = first === "morning" ? "evening" : "morning";
+    const text = `Use in the ${first} in the ${second}`;
+    const parsed = parseClauseSign(text)!;
+    const range = parsed.synsem.head.schedule!.sourceRanges![0];
+    const prefix = `Use in the ${first}`;
+    const event = eventChart(lexInput(prefix), undefined, undefined, prefix).signs
+      .flatMap(sign => sign.synsem.cont.eventSelections ?? [])
+      .find(value => value.timing && value.source.start === range.start && value.source.end === range.end)!;
+    expect(event).toBeDefined();
+    const source = { ...parsed.synsem, cont: { ...parsed.synsem.cont,
+      eventSelections: [{ ...event, owner: undefined, administration: undefined }] } };
+    const before = JSON.stringify(source);
+    const selected = selectEventDaughters(source, source.valence.instructionActions, source.head.dose, source.head.method);
+    expect(selected.cont.eventSelections![0].administration).toBeDefined();
+    expect(selected.head.schedule).toBe(source.head.schedule);
+    expect(selected.head.schedule!.when).toBe(source.head.schedule!.when);
+    expect(selected.head.schedule!.sourceRanges).toBe(source.head.schedule!.sourceRanges);
+    expect(selected.valence.temporal!.eventAnchors!.map(anchor => [anchor.event, anchor.sourceRange]))
+      .toEqual(source.valence.temporal!.eventAnchors!.map(anchor => [anchor.event, anchor.sourceRange]));
+    expect(selected.valence.temporal!.eventAnchors![1]).toBe(source.valence.temporal!.eventAnchors![1]);
+    expect(JSON.stringify(source)).toBe(before);
+    expect(selectEventDaughters(selected, selected.valence.instructionActions, selected.head.dose, selected.head.method)).toBe(selected);
+  });
+
   it("retains competing provider and exact-event signs before selecting the complete nominal", () => {
     const source = "before breakfast";
     const options: ParseOptions = { instructionConceptMap: {

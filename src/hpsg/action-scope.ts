@@ -368,36 +368,65 @@ function sameRange(left: TextRange, right: TextRange): boolean {
   return left.start === right.start && left.end === right.end;
 }
 
+/** Preserve the order and storage of unchanged selected contributions. */
+function mapEventValues<T>(values: T[] | undefined, select: (value: T) => T | undefined): T[] | undefined {
+  let result = values;
+  if (values) for (let index = 0; index < values.length; index++) {
+    const value = select(values[index]);
+    if (result === values && value !== values[index]) result = values.slice(0, index);
+    if (result !== values && value !== undefined) result!.push(value);
+  }
+  return result;
+}
+
+function sameEventAdministration(
+  left: HpsgEventSelection["administration"], right: HpsgEventSelection["administration"]
+): boolean {
+  return left === right || Boolean(left && right && sameRange(left.head, right.head) &&
+    (left.refines === right.refines || left.refines && right.refines && sameRange(left.refines, right.refines)));
+}
+
 /** Recompose only the selected event daughters at their action mother.
- * Unrelated clocks, cadence, bounds and source facts remain their own daughters. */
+ * Unrelated clocks, cadence, bounds and source facts remain owned by their daughters. */
 function eventScheduleAtMother(
   source: HpsgSynsem, previous: readonly HpsgEventSelection[], selected: readonly HpsgEventSelection[]
 ): HpsgScheduleFeature | undefined {
   const owned = previous.filter(event => event.timing);
   const admitted = selected.filter(event => event.timing && event.representation === "schedule");
-  const schedule: HpsgScheduleFeature = { ...source.head.schedule,
-    ...(admitted.length ? { attachmentClass: "administration" as const } : {}) };
-  const directAnchors = source.valence.temporal?.eventAnchors?.filter(anchor =>
-    !owned.some(event => event.timing!.anchors?.some(value =>
-      value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange))));
-  const eventWhen = new Set(owned.reduce<string[]>((values, event) => values.concat(event.timing!.schedule.when ?? []), []));
-  const when = (schedule.when ?? []).filter(value => !eventWhen.has(value) ||
-    directAnchors?.some(anchor => anchor.event === value));
+  let schedule: HpsgScheduleFeature = source.head.schedule ?? {};
+  const assign = <K extends keyof HpsgScheduleFeature>(key: K, value: HpsgScheduleFeature[K]) => {
+    if (schedule[key] === value) return;
+    if (schedule === source.head.schedule) schedule = { ...schedule };
+    schedule[key] = value;
+  };
+  if (admitted.length) assign("attachmentClass", "administration");
+  let when = mapEventValues(schedule.when, value =>
+    admitted.some(event => (event.timing!.schedule.when?.indexOf(value) ?? -1) >= 0) ||
+    !owned.some(event => (event.timing!.schedule.when?.indexOf(value) ?? -1) >= 0) ||
+    source.valence.temporal?.eventAnchors?.some(anchor => anchor.event === value &&
+      !owned.some(event => event.timing!.anchors?.some(candidate =>
+        candidate.event === anchor.event && sameRange(candidate.sourceRange, anchor.sourceRange)))) ? value : undefined);
   for (const event of admitted) for (const value of event.timing!.schedule.when ?? [])
-    if (when.indexOf(value) < 0) when.push(value);
-  schedule.when = when.length ? when : undefined;
-  const activities = (schedule.activityTiming ?? []).filter(value =>
-    !owned.some(event => event.timing!.schedule.activityTiming?.indexOf(value) !== undefined &&
-      event.timing!.schedule.activityTiming!.indexOf(value) >= 0));
+    if ((when?.indexOf(value) ?? -1) < 0) {
+      if (when === schedule.when) when = when?.slice();
+      (when ??= []).push(value);
+    }
+  assign("when", when?.length ? when : undefined);
+  let activities = mapEventValues(schedule.activityTiming, value =>
+    admitted.some(event => (event.timing!.schedule.activityTiming?.indexOf(value) ?? -1) >= 0) ||
+    !owned.some(event => (event.timing!.schedule.activityTiming?.indexOf(value) ?? -1) >= 0) ? value : undefined);
   for (const event of admitted) for (const value of event.timing!.schedule.activityTiming ?? [])
-    if (activities.indexOf(value) < 0) activities.push(value);
-  schedule.activityTiming = activities.length ? activities : undefined;
+    if ((activities?.indexOf(value) ?? -1) < 0) {
+      if (activities === schedule.activityTiming) activities = activities?.slice();
+      (activities ??= []).push(value);
+    }
+  assign("activityTiming", activities?.length ? activities : undefined);
   if (owned.some(event => event.timing!.schedule.eventAlternatives === schedule.eventAlternatives))
-    schedule.eventAlternatives = admitted.find(event => event.timing!.schedule.eventAlternatives)?.timing!.schedule.eventAlternatives;
+    assign("eventAlternatives", admitted.find(event => event.timing!.schedule.eventAlternatives)?.timing!.schedule.eventAlternatives);
   for (const key of ["offset", "offsetMin", "offsetMax"] as const) {
     if (owned.some(event => event.timing!.schedule[key] !== undefined &&
         event.timing!.schedule[key] === schedule[key]))
-      schedule[key] = admitted.find(event => event.timing!.schedule[key] !== undefined)?.timing!.schedule[key];
+      assign(key, admitted.find(event => event.timing!.schedule[key] !== undefined)?.timing!.schedule[key]);
   }
   const independentRecurrence = source.valence.temporal?.recurrenceRanges?.some(range =>
     !owned.some(event => sameRange(event.source, range)));
@@ -405,15 +434,20 @@ function eventScheduleAtMother(
     if (owned.some(event => event.timing!.schedule[key] !== undefined &&
         event.timing!.schedule[key] === schedule[key])) {
       const contribution = admitted.find(event => event.timing!.schedule[key] !== undefined)?.timing!.schedule;
-      if (key === "frequency") schedule.frequency = contribution?.frequency;
-      else if (key === "period") schedule.period = contribution?.period;
-      else if (key === "periodUnit") schedule.periodUnit = contribution?.periodUnit;
-      else schedule.timingCode = contribution?.timingCode;
+      if (key === "frequency") assign(key, contribution?.frequency);
+      else if (key === "period") assign(key, contribution?.period);
+      else if (key === "periodUnit") assign(key, contribution?.periodUnit);
+      else assign(key, contribution?.timingCode);
     }
   }
-  const ranges = (schedule.sourceRanges ?? []).filter(range => !owned.some(event => sameRange(event.source, range)));
-  for (const event of admitted) if (!ranges.some(range => sameRange(range, event.source))) ranges.push(event.source);
-  schedule.sourceRanges = ranges.length ? ranges : undefined;
+  let ranges = mapEventValues(schedule.sourceRanges, range =>
+    admitted.some(event => sameRange(event.source, range)) ||
+    !owned.some(event => sameRange(event.source, range)) ? range : undefined);
+  for (const event of admitted) if (!ranges?.some(range => sameRange(range, event.source))) {
+    if (ranges === schedule.sourceRanges) ranges = ranges?.slice();
+    (ranges ??= []).push(event.source);
+  }
+  assign("sourceRanges", ranges?.length ? ranges : undefined);
   if (!Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
       schedule[key as keyof HpsgScheduleFeature] !== undefined)) return undefined;
   return schedule;
@@ -481,12 +515,23 @@ export function selectEventDaughters(
     else if (selected[index] !== events[index] && instruction && !instructions) instructions = [instruction];
   }
   const temporal = source.valence.temporal;
-  let anchors = temporal?.eventAnchors?.filter(anchor => !events.some(event => event.timing?.anchors?.some(value =>
-    value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange))));
-  for (const event of selected) if (event.representation === "schedule") for (const anchor of event.timing?.anchors ?? [])
+  let anchors = mapEventValues(temporal?.eventAnchors, anchor => {
+    const index = events.findIndex(event => sameEventAdministration(event.administration, anchor.administration) &&
+      event.timing?.anchors?.some(value => value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)));
+    if (index < 0) return anchor;
+    const event = selected[index];
+    if (event.representation !== "schedule") return undefined;
+    return sameEventAdministration(anchor.administration, event.administration)
+      ? anchor : { ...anchor, administration: event.administration };
+  });
+  for (const event of selected) if (event.representation === "schedule") for (const anchor of event.timing?.anchors ?? []) {
+    if (anchors?.some(value => value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange) &&
+        sameEventAdministration(value.administration, event.administration))) continue;
+    if (anchors === temporal?.eventAnchors) anchors = anchors?.slice();
     (anchors ??= []).push(event.administration ? { ...anchor, administration: event.administration } : anchor);
-  const recurrenceRanges = temporal?.recurrenceRanges?.filter(range =>
-    !selected.some(event => event.representation === "instruction" && event.timing && sameRange(event.source, range)));
+  }
+  const recurrenceRanges = mapEventValues(temporal?.recurrenceRanges, range =>
+    selected.some(event => event.representation === "instruction" && event.timing && sameRange(event.source, range)) ? undefined : range);
   const syntax = source.cont.eventSyntax;
   return { ...source, head: { ...source.head, schedule: eventScheduleAtMother(source, events, selected) },
     valence: { ...source.valence, instructions: instructions?.length ? instructions : undefined,
