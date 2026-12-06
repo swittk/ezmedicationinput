@@ -47,7 +47,7 @@ import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn
 import { defaultSymptomTextTranslations } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
-  routeTextForDisplay,
+  routeDisplayForFormat,
   ROUTE_SNOMED,
   ROUTE_TEXT,
   findPrnReasonDefinitionByCoding,
@@ -2271,15 +2271,18 @@ export function deserializeCanonicalContext(
   clause.administrationTechnique = administrationTechniqueFromCodings(dosage.route?.coding);
   // A compound technique has its own typed realization. Keep any separate
   // physical route; the complete supplied concept remains on the administration.
-  const routeText = clause.administrationTechnique
+  const routeDisplay = clause.administrationTechnique
     ? routeCode && ROUTE_TEXT[routeCode]
-    : routeTextForDisplay(dosage.route, routeCode,
+    : routeDisplayForFormat(dosage.route, routeCode,
       options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
-  if (routeCode || routeText) {
+  const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
+  const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
+  if (routeCode || routeText || codingDisplay) {
     clause.route = {
       code: routeCode,
       text: routeText ?? (routeCode ? ROUTE_TEXT[routeCode] : undefined)
     };
+    if (codingDisplay !== undefined) clause.route.codingDisplay=codingDisplay;
   }
 
   const siteCoding = selectPreferredSiteCoding(dosage.site);
