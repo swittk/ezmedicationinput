@@ -1321,7 +1321,7 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 /** Keep a predicate's actual typed derivation; target valence remains open. */
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, beforeProspectiveCourse?: true
+  relation: AdviceRelation, requiredPredicate?: "measurement" | "known"
 ): HpsgSign | undefined {
   const first = context.tokens[start];
   // Retain the original lexical token even when its terminal delimiter lies
@@ -1345,8 +1345,12 @@ function intrinsicConditionSign(
     lexicon, context.options, marker);
   if (!selected.sign || !selected.predicate) return undefined;
   const expression = selected.sign.synsem.cont.guard?.expression;
-  if (beforeProspectiveCourse && (!expression ||
-      guardFinalPredicateScope(expression, lexicon, context.options) !== "measurement")) return undefined;
+  if (requiredPredicate) {
+    if (!expression) return undefined;
+    const scope = guardFinalPredicateScope(expression, lexicon, context.options);
+    if (requiredPredicate === "measurement" ? scope !== "measurement" :
+        scope === "unresolved" && !(expression.kind === "predicate" && expression.instruction)) return undefined;
+  }
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
   const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
@@ -1421,7 +1425,14 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       ? clinicalDurationAt(context, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, true);
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement");
+      if (predicate) signs.push(predicate);
+    }
+    // An ambiguous alternative surface can close a recognized predicate.
+    // Opaque terminal wording retains its delimiter/action extents; the
+    // selected mother still binds the actual alternative and consequent.
+    if (otherwiseConditionMarkerAt(context, cursor)) {
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known");
       if (predicate) signs.push(predicate);
     }
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
