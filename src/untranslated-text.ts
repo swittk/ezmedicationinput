@@ -27,7 +27,7 @@ import { relationHasGrammarFeature } from "./relation-terminology";
 import { instructionConditionRetainsAuthoredQualifier } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -292,13 +292,20 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
 function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
-  const i18n = reason.i18n ?? getPrnReasonTextFallbackI18n(reason);
+  const i18n = localizedValue(reason.i18n, locale) !== undefined
+    ? reason.i18n : getPrnReasonTextFallbackI18n(reason) ?? reason.i18n;
   if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
       _text: raw?._text }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
   if (!spatial) return false;
   const wording = localizedValue(i18n, locale) ?? reason.text ?? reason.coding?.display;
   if (resolveLocatedPrnWording(reason, wording)?.coversSpatialRelation) return false;
+  return untranslatedSpatialTarget(spatial, locale, sourceLocale);
+}
+
+function untranslatedSpatialTarget(
+  spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string
+): boolean {
   const target = resolveBodySiteSpatialTargetText(spatial);
   if (target === undefined) return false;
   // Use the same selected target and primitive precedence as the preview.
@@ -317,6 +324,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
+      a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
