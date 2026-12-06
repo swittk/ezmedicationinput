@@ -114,9 +114,11 @@ export function getPrnReasonTextFallbackI18n(
   const finding = codingSystemWithSnomedDefault(reason.coding) === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(reason.coding?.code) : undefined;
   const registered = finding && resolveWholePrnSymptom(reason.text);
-  return registered?.coding?.code === finding?.focusCode &&
-    codingSystemWithSnomedDefault(registered?.coding) === SNOMED_SYSTEM
-    ? registered?.i18n : undefined;
+  if (!reason.text || !registered?.i18n || registered.coding?.code !== finding?.focusCode ||
+      codingSystemWithSnomedDefault(registered.coding) !== SNOMED_SYSTEM) return undefined;
+  // This is fallback translation of the authored focus, not permission to
+  // replace its selected wording with another same-language registered alias.
+  return { ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text };
 }
 
 export function getLocalizedCanonicalPrnReasonText(
