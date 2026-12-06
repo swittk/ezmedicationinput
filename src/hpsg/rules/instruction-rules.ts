@@ -545,8 +545,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
-      const directiveInstructions = frame.polarity === AdvicePolarity.Negate || frame.modality
-        ? selectInstructionRows(text, directiveRange, context) : [];
+      // A medical-advice head is an instruction without an overt modal or
+      // negative marker. Its selected frame owns the authored instruction row.
+      const directiveInstructions: CanonicalAdditionalInstructionExpr[] =
+        frame.polarity === AdvicePolarity.Negate || frame.modality
+          ? selectInstructionRows(text, directiveRange, context)
+          : frame.predicate.semanticClass === "medical_advice"
+            ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.
