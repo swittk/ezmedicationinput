@@ -216,7 +216,9 @@ function shareSchedule(
   proof?: { rule: string; tokenIndices: number[] }
 ): HpsgUtteranceMember {
   const schedule = donor.synsem.head.schedule;
-  if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys)) return target;
+  if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
+      keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
+        target.synsem.head.schedule?.timingReference !== "previous") return target;
   const shared: HpsgScheduleFeature = { ...target.synsem.head.schedule };
   for (const key of keys) if (schedule[key] !== undefined)
     (shared as Record<string, unknown>)[key] = schedule[key];
@@ -878,9 +880,43 @@ function selectSinglePoint(item: HpsgUtteranceMember, connective: NonNullable<Hp
 }
 /** An actual sequence supplies NEXT with its preceding phase. An independently
  * authored treatment origin already fills that slot and remains authoritative. */
+function selectedNextCalendarOrigin(
+  item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember,
+  members: readonly HpsgUtteranceMember[]
+): { date: string; evidence: HpsgSign["evidence"] } | undefined {
+  let prior: HpsgUtteranceMember | undefined;
+  for (const member of members) {
+    if (member.phase !== predecessor.phase || !compatibleSequenceBranch(item, member)) continue;
+    // Parallel administrations still need their actual completion calculation.
+    if (prior) return undefined;
+    prior = member;
+  }
+  const schedule = prior?.synsem.head.schedule;
+  if (!prior || !schedule || schedule.duration !== undefined || schedule.durationMax !== undefined ||
+      schedule.administrationDuration !== undefined || schedule.countMax !== undefined ||
+      schedule.repeatCycle || schedule.dayOfWeek?.length || schedule.dayOfMonth?.length ||
+      prior.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
+      prior.synsem.cont.clinicalAdjunct?.excludedDates?.length || schedule.cycleDayConstraint) return undefined;
+  let date: string | undefined, field: "boundsEnd" | "calendarEvents" | "boundsStart" | undefined;
+  if (schedule.boundsEnd && schedule.count === undefined) {
+    date = schedule.boundsEnd; field = "boundsEnd";
+  } else if (schedule.calendarEvents?.length === 1 && !hasScheduleKeys(schedule, CADENCE) &&
+      (schedule.count === undefined || schedule.count === 1)) {
+    date = schedule.calendarEvents[0].isoDate; field = "calendarEvents";
+  } else if (schedule.boundsStart && !schedule.openEndedStart && !hasScheduleKeys(schedule, CADENCE) &&
+      (schedule.count === undefined || schedule.count === 1)) {
+    date = schedule.boundsStart; field = "boundsStart";
+  }
+  if (!date) return undefined;
+  const next = new Date(date + "T00:00:00Z");
+  if (!Number.isFinite(next.getTime())) return undefined;
+  next.setUTCDate(next.getUTCDate() + 1);
+  const evidence = memberSigns.get(prior)!.evidence.filter(proof => proof.scheduleFields?.some(key => key === field));
+  return { date: next.toISOString().slice(0, 10), evidence };
+}
 function selectNextDayOrigin(
-  item: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>,
-  context: HpsgClauseContext
+  item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[],
+  connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext
 ): HpsgUtteranceMember {
   const temporal = item.synsem.valence.temporal, schedule = item.synsem.head.schedule;
   if (!temporal?.dayOnset || temporal.independentPhaseOrigin ||
@@ -888,15 +924,20 @@ function selectNextDayOrigin(
   // The complete selected NEXT daughter closes its occurrence valence before
   // its open relative origin is bound to this actual preceding phase.
   const original = selectClauseDurationValence(memberSigns.get(item)!);
-  const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule,
-    phaseStartReference: "previous-phase-next-day" };
+  const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule };
+  const calendar = selectedNextCalendarOrigin(item, predecessor, members);
+  if (calendar) {
+    selected.boundsStart = calendar.date;
+    selected.sourceRanges = [...(selected.sourceRanges ?? []), ...evidenceRanges(calendar.evidence, context)];
+    delete selected.phaseStartReference;
+  } else selected.phaseStartReference = "previous-phase-next-day";
   delete selected.treatmentStartOffsetDays;
   const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
     token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
   return changedMember(item, { ...original.synsem, head: { ...original.synsem.head, schedule: selected } },
-    { ...original, evidence: [...original.evidence, {
+    { ...original, evidence: [...original.evidence, ...(calendar?.evidence ?? []), {
       rule: "hpsg.cx.utterance.next-day-phase-origin", tokenIndices,
-      scheduleFields: ["phaseStartReference"]
+      scheduleFields: [calendar ? "boundsStart" : "phaseStartReference"]
     }] });
 }
 /** A sequence remains inside any branch selected by both actual daughters.
@@ -918,7 +959,7 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
     const phase = members[link.to].phase;
     for (let index = 0; index < members.length; index++) {
       if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
-      const selected = selectNextDayOrigin(members[index], link, context);
+      const selected = selectNextDayOrigin(members[index], members[link.from], members, link, context);
       if (selected !== members[index]) { members[index] = selected; changed = true; }
     }
   }
