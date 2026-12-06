@@ -159,6 +159,31 @@ it("retains the authored destination governor in every complete anatomical Site 
   } finally { chart.mockRestore(); }
 });
 
+it("keeps an administration clock out of a following warning clause", () => {
+  const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    const selected = parseClauseSign(source);
+    const selectedMembers = selected?.synsem.cont.utterance?.members.map(member => member.synsem) ?? [];
+    expect(selectedMembers.map(member => ({
+      site: member.valence.site?.text, clocks: member.head.schedule?.timeOfDay
+    }))).toEqual([
+      { site: "right eye", clocks: ["08:00:00"] },
+      { site: "left eye", clocks: ["20:00:00"] }
+    ]);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    for (const sign of complete) for (const member of sign.synsem.cont.utterance?.members ?? []) {
+      if (member.synsem.valence.site?.text === "right eye" &&
+          member.synsem.head.dose?.attachmentClass !== "procedure") {
+        expect(member.synsem.head.schedule?.timeOfDay ?? []).not.toContain("20:00:00");
+      }
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("keeps an unfinished withholding Time from becoming a positive administration schedule", () => {
   const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");

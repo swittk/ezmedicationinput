@@ -1652,7 +1652,8 @@ function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
 }
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
   const s = sign.synsem;
-  if (scheduleAdjunct(sign)) return !hasAnchors(s.head.schedule) ||
+  if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
+    return !hasAnchors(s.head.schedule) ||
     phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule));
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
