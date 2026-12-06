@@ -7,6 +7,7 @@ import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import * as chartParser from "../src/hpsg/chart";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
+import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
 import {
@@ -124,6 +125,18 @@ describe("bounded coordination tokens", () => {
     const sign = connectorLexicalRule().match(context, comma)[0];
     expect(sign?.consumedTokenIndices).toEqual([context.tokens[comma].index]);
   });
+});
+
+it("leaves the following administration coordinator outside a governed anatomical site", () => {
+  const context = clinicalRuleContext(
+    "instill 1 drop in left eye and 2 drops in right eye 30 minutes before breakfast");
+  const site = siteLexicalRule().match(context, 3)
+    .find(sign => sign.synsem.valence.site?.locativeGovernor === "in");
+  expect(site?.tokens.map(token => token.original)).toEqual(["in", "left", "eye"]);
+  expect(site?.synsem.valence.site).toMatchObject({
+    text: "left eye", locativeGovernor: "in", range: { start: 18, end: 26 }
+  });
+  expect(context.tokens[site!.span.end].original).toBe("and");
 });
 
 it("retains the authored clock governor in every complete reading", () => {

@@ -792,6 +792,16 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       displayTokens.length = temporalBoundary.displayLength;
       ({ sourceText, isProbe, resolved } = resolveCollectedSite());
     }
+    // A loose nominal cannot close with an unfilled coordinator. Leave that
+    // daughter available to its following Site or administration; a registered
+    // complete anatomy retains its own lexical source.
+    while (!resolved?.coding && !resolved?.definition && !resolved?.spatialRelation?.targetCoding &&
+        coordinationConnectorKind(normalizeTokenLower(phraseTokens[phraseTokens.length - 1])) !== "unknown") {
+      const coordinator = phraseTokens.pop();
+      if (displayTokens[displayTokens.length - 1] === coordinator) displayTokens.pop();
+      if (!displayTokens.length) return signs;
+      ({ sourceText, isProbe, resolved } = resolveCollectedSite());
+    }
     if (NON_SITE_ANCHORED_PHRASES.has(normalizeBodySiteKey(sourceText))) {
       return signs;
     }
