@@ -115,15 +115,18 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
   return selectedConnective(sign, { kind: relation[0].implicit ? "independent" : "sequence",
     sourceRange: relation[0].sourceRange, ...(relation[0].implicit ? { implicit: true } : {}) });
 }
-function markedNegativeAdjunct(
+function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   const negative = negativeAdjunct(right);
   const limit = scheduleAdjunct(right) && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
+  const calendar = scheduleAdjunct(right) && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
   const connective = marker(left);
   if (!(connective?.kind === "independent" || limit && connective?.kind === "coordination" && connective.implicit) ||
-      !negative && !limit || !closed(right)) return undefined;
-  const type = "utterance-adjunct-phrase", synsem = right.synsem;
+      !negative && !limit && !calendar || !closed(right)) return undefined;
+  // A postposed date list restricts its administration locally. Unlike a
+  // shared warning or limit, it does not scope over later course phases.
+  const type = calendar ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
@@ -136,7 +139,8 @@ function markedNegativeAdjunct(
     consumedTokenIndices: [...consumed], construction: { kind: "head-marker", operation: "scope",
       headSide: "right", leftType: left.type, rightType: right.type },
     evidence: [...left.evidence, ...right.evidence, {
-      rule: negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction" : "hpsg.cx.utterance.trailing-shared-limit",
+      rule: negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
+        : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
       tokenIndices: tokens.map(token => token.index)
     }], score };
 }
@@ -709,8 +713,8 @@ function extend(
 export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
   combine(context, left, right, acceptMother) {
-    const negative = markedNegativeAdjunct(left, right, acceptMother);
-    if (negative) return negative;
+    const adjunct = markedClauseAdjunct(left, right, acceptMother);
+    if (adjunct) return adjunct;
     if (left.synsem.cont.utterance && right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)))

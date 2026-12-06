@@ -1894,10 +1894,11 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation) {
       return [];
     }
-    const following = token.original === ","
+    const boundaryPunctuation = /^[,;:.]$/u.test(token.original);
+    const following = boundaryPunctuation
       ? (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined)
       : undefined;
-    const followingCoordination = following
+    const followingCoordination = token.original === "," && following
       ? coordinationConnectorKind(normalizeTokenLower(following))
       : "unknown";
     const followingSequence = following && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following));
@@ -1912,7 +1913,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const declared = resolveActionRelationSurfaceByGrammarFeature(lower, "detectInActionGap");
     const sequence = followingSequence || ACTION_SEQUENCE_MARKERS.has(lower) ||
       declared && relationHasSemanticClass(declared, "sequence");
-    const punctuation = tokens.length === 1 && /^[,;:.]$/u.test(token.original);
+    const punctuation = tokens.length === 1 && boundaryPunctuation;
     const relation = eventRelation ?? (sequence || punctuation
       ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
     const synsem = emptySynsem();
