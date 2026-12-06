@@ -312,7 +312,8 @@ function composeAdjunct(
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");
   const target = anatomicalCalendarTarget(adjunct), site = head.synsem.valence.site;
-  if (!selected || !target || !site || !selectsAnatomicalSite(target.site!, site)) return selected;
+  if (!selected || !target || !site || !selectsAnatomicalSite(target.site!, site) ||
+      target.dose && target.dose.unit !== head.synsem.head.dose?.unit) return selected;
   const clinical = selected.synsem.cont.clinicalAdjunct!;
   const bound = {
     ...clinical,
@@ -340,7 +341,8 @@ function selectsAnatomicalSite(target: CanonicalSiteExpr, member: HpsgAdministra
 function anatomicalCalendarTarget(sign: HpsgSign) {
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
   if (!target?.site || target.hasUnconsumedSource || target.durationBounded || target.allocationUnresolved ||
-      target.members || target.dose || target.when?.length || target.timeOfDay?.length || target.clockRanges?.length ||
+      target.members || target.dose && (target.dose.value !== undefined || target.dose.range || !target.dose.unit) ||
+      target.when?.length || target.timeOfDay?.length || target.clockRanges?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
       target.condition || !target.excludedWeekdays?.length && !target.excludedDates?.length) return undefined;
   return target;
@@ -356,7 +358,8 @@ function refineAnatomicalMembers(value: HpsgUtterance, adjunct: HpsgSign): HpsgU
   for (const item of value.members) {
     first.push(members.length);
     const site = item.synsem.valence.site, dose = item.synsem.head.dose;
-    const sites = site && !selectsAnatomicalSite(target.site!, site) &&
+    const sites = site && (!target.dose || target.dose.unit === dose?.unit) &&
+      !selectsAnatomicalSite(target.site!, site) &&
       (!dose || dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
       ? site.coordination?.coordination === "conjunction" ? site.coordination.targets : hasSiteCode(site) ? bilateralBodySiteTargets(site) : undefined
       : undefined;
@@ -797,7 +800,8 @@ function extend(
     if (index !== edge && hasCalendarRestriction(adjunct.synsem) && hasCalendarRestriction(members[index].synsem))
       continue;
     const site = members[index].synsem.valence.site;
-    if (anatomical && (!site || !selectsAnatomicalSite(anatomical.site!, site))) continue;
+    if (anatomical && (!site || !selectsAnatomicalSite(anatomical.site!, site) ||
+        anatomical.dose && anatomical.dose.unit !== members[index].synsem.head.dose?.unit)) continue;
     const original = memberSigns.get(members[index])!;
     const selected = composeAdjunct(original, adjunct, context, headSide);
     if (!selected || !closed(selected)) return undefined;

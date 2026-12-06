@@ -652,6 +652,16 @@ function withholdingDoseTarget(
         continue;
       }
       const word = words[index];
+      // The withholding head already licenses a complete registered physical
+      // unit nominal without a scalar amount. Retain that unit as a selector,
+      // rather than treating its authored token as an unknown remainder.
+      const unit = span.allowsSite && normalizeUnit(word, context.options);
+      if (unit && unit !== "dose") {
+        if (!selector) selectors.push(selector = {});
+        selector.dose ??= { unit };
+        qualifierTokens.add(index);
+        continue;
+      }
       // One nominal owns intersecting qualifiers; overt coordination starts
       // another named slot with alternative anchors.
       if (LIST_SEPARATORS.has(word) || coordinationConnectorKind(word) !== "unknown") {
