@@ -972,6 +972,10 @@ function extend(
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (!distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    // A selected local origin closes this member's onset slot. The same
+    // shared daughter still reaches the edge and members with an open origin.
+    if (index !== edge && adjunct.synsem.valence.temporal?.independentPhaseOrigin &&
+        members[index].synsem.valence.temporal?.independentPhaseOrigin) continue;
     if (index !== edge && hasCalendarRestriction(adjunct.synsem) && hasCalendarRestriction(members[index].synsem))
       continue;
     const site = members[index].synsem.valence.site;
