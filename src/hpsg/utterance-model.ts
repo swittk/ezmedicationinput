@@ -1,5 +1,5 @@
 import type { CanonicalChoice } from "../canonical/course";
-import type { TextRange } from "../types";
+import type { CanonicalScheduleExpr, TextRange } from "../types";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 
 /** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
@@ -9,6 +9,9 @@ export interface HpsgUtteranceMember {
   phase: number;
   /** A retained antecedent is executable but does not add another authored clause. */
   authored?: false;
+  /** Coordinated Time complements governed by one actual Amount daughter. */
+  administrationGroup?: string;
+  allowance?: CanonicalScheduleExpr["sharedCount"];
   /** Authored clause daughters of one selected timing coordination. */
   daughters?: readonly HpsgUtteranceMember[];
   choice?: CanonicalChoice;

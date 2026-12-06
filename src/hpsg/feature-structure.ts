@@ -464,6 +464,13 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
         SOURCE_START: featureAtom(member.sourceRange.start, "number"),
         SOURCE_END: featureAtom(member.sourceRange.end, "number"),
         ...(member.authored === false ? { AUTHORED: featureAtom(false, "boolean") } : {}),
+        ...(member.administrationGroup ? { ADMINISTRATION_GROUP: featureAtom(member.administrationGroup, "string") } : {}),
+        ...(member.allowance ? { ALLOWANCE: featureNode("utterance-allowance-feature", {
+          GROUP: featureAtom(member.allowance.groupId, "string"),
+          ...(member.allowance.count !== undefined ? { COUNT: featureAtom(member.allowance.count, "number") } : {}),
+          ...(member.allowance.countMax !== undefined ? { COUNT_MAX: featureAtom(member.allowance.countMax, "number") } : {}),
+          ...(member.allowance.sameAdministration ? { SAME_ADMINISTRATION: featureAtom(true, "boolean") } : {})
+        }) } : {}),
         ...(member.choice ? { CHOICE: choiceFeature(member.choice) } : {}),
         ...(member.daughters ? { DAUGHTERS: memberList(member.daughters) } : {})
       }), REST: members

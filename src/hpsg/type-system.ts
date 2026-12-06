@@ -445,7 +445,12 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SYNSEM: { valueType: "synsem", required: true }, PHASE: { valueType: "number", required: true },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     CHOICE: { valueType: "utterance-choice-feature" }, AUTHORED: { valueType: "boolean" },
+    ADMINISTRATION_GROUP: { valueType: "string" }, ALLOWANCE: { valueType: "utterance-allowance-feature" },
     DAUGHTERS: { valueType: "utterance-member-list" }
+  } },
+  { name: "utterance-allowance-feature", parents: ["top"], features: {
+    GROUP: { valueType: "string", required: true }, COUNT: { valueType: "number" },
+    COUNT_MAX: { valueType: "number" }, SAME_ADMINISTRATION: { valueType: "boolean" }
   } },
   { name: "utterance-choice-feature", parents: ["top"], features: {
     GROUP: { valueType: "string", required: true }, BRANCH: { valueType: "string", required: true },

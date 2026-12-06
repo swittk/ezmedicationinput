@@ -608,6 +608,8 @@ function* iterateCoordinatedSegmentStates(
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
       { start: segment.start, end: segment.end }, sourceTokens[index]);
     const member = members[index];
+    if (member.allowance) for (const clause of state.clauses)
+      (clause.schedule ??= {}).sharedCount = member.allowance;
     if (member.authored === false) state.selectedSourceClauses = [];
     else if (member.daughters) {
       state.selectedSourceClauses = [];

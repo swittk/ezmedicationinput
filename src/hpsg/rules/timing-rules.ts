@@ -1855,13 +1855,13 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
 
 /** Conjunction and juxtaposition compose already registered weekday atoms.
  * An authored disjunction remains a choice, not a set of excluded days. */
-export function weekdayNominalAt(context: QuantityLexicalContext, start: number) {
+/** Closed weekday daughters remain available when an outer conjunct begins. */
+export function weekdayNominalPrefixAt(context: QuantityLexicalContext, start: number) {
   const days: FhirDayOfWeek[] = [];
   let cursor = start, end = start, pendingMember = false, alternative = false;
   while (quantityTokenAvailable(context, cursor)) {
     const atom = weekdayRangeAt(context, cursor);
     if (!atom) {
-      if (pendingMember) return undefined;
       break;
     }
     for (const day of atom.dayOfWeek) if (days.indexOf(day) < 0) days.push(day);
@@ -1875,7 +1875,13 @@ export function weekdayNominalAt(context: QuantityLexicalContext, start: number)
       if (connector === "conjunction" || connector === "disjunction") pendingMember = true;
     }
   }
-  return days.length && !pendingMember ? { end, dayOfWeek: days, alternative } : undefined;
+  return days.length ? { end, dayOfWeek: days, alternative, pendingMember } : undefined;
+}
+
+export function weekdayNominalAt(context: QuantityLexicalContext, start: number) {
+  const selected = weekdayNominalPrefixAt(context, start);
+  if (!selected || selected.pendingMember) return undefined;
+  return { end: selected.end, dayOfWeek: selected.dayOfWeek, alternative: selected.alternative };
 }
 
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

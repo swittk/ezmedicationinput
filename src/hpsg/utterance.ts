@@ -100,7 +100,11 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
 function markedNegativeAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
-  if (marker(left)?.kind !== "independent" || !negativeAdjunct(right) || !closed(right)) return undefined;
+  const negative = negativeAdjunct(right);
+  const limit = scheduleAdjunct(right) && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
+  const connective = marker(left);
+  if (!(connective?.kind === "independent" || limit && connective?.kind === "coordination" && connective.implicit) ||
+      !negative && !limit || !closed(right)) return undefined;
   const type = "utterance-adjunct-phrase", synsem = right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
@@ -114,7 +118,8 @@ function markedNegativeAdjunct(
     consumedTokenIndices: [...consumed], construction: { kind: "head-marker", operation: "scope",
       headSide: "right", leftType: left.type, rightType: right.type },
     evidence: [...left.evidence, ...right.evidence, {
-      rule: "hpsg.cx.regimen.trailing-shared-negative-instruction", tokenIndices: tokens.map(token => token.index)
+      rule: negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction" : "hpsg.cx.utterance.trailing-shared-limit",
+      tokenIndices: tokens.map(token => token.index)
     }], score };
 }
 function makeMother(
@@ -306,6 +311,59 @@ function extendSelectedScope(
   }
   return movedScope(scope, from, to);
 }
+const LIMITS = ["maxDosePerPeriod", "maxDosePerAdministration", "occurrenceCap"] as const;
+function withGroup(item: HpsgUtteranceMember, administrationGroup: string): HpsgUtteranceMember {
+  if (item.administrationGroup === administrationGroup) return item;
+  const result = { ...item, administrationGroup };
+  memberSigns.set(result, memberSigns.get(item)!);
+  return result;
+}
+function hasCalendarRestriction(synsem: HpsgSynsem): boolean {
+  const adjunct = synsem.cont.clinicalAdjunct;
+  return Boolean(adjunct?.excludedDates?.length || adjunct?.excludedWeekdays?.length);
+}
+/** Shared Time daughters unify their actual trailing calendar adjunct value. */
+function shareCalendar(
+  target: HpsgUtteranceMember, donor: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgUtteranceMember {
+  const adjunct = donor.synsem.cont.clinicalAdjunct;
+  if (!adjunct || !hasCalendarRestriction(donor.synsem) || hasCalendarRestriction(target.synsem)) return target;
+  const modifier: HpsgSynsem = { head: {}, valence: {}, cont: { clinicalAdjunct: {
+    excludedDates: adjunct.excludedDates, excludedWeekdays: adjunct.excludedWeekdays,
+    localRanges: [], evidence: adjunct.evidence.filter(item => item.kind === "calendar-exclusion")
+  } } };
+  const synsem = unifySynsem(target.synsem, modifier, context.deps);
+  const selected = synsem && clauseMother(memberSigns.get(target)!, memberSigns.get(donor)!, synsem,
+    "hpsg.cx.utterance.shared-calendar-adjunct");
+  return selected ? changedMember(target, selected.synsem, selected) : target;
+}
+function selectAllowance(
+  target: HpsgUtteranceMember, donor: HpsgUtteranceMember,
+  allowance: NonNullable<HpsgUtteranceMember["allowance"]>
+): HpsgUtteranceMember {
+  const schedule: HpsgScheduleFeature = { ...target.synsem.head.schedule };
+  if (allowance.count !== undefined || allowance.countMax !== undefined) {
+    delete schedule.count; delete schedule.countMax;
+  }
+  for (const key of LIMITS) if (schedule[key] === undefined && donor.synsem.head.schedule?.[key] !== undefined)
+    (schedule as Record<string, unknown>)[key] = donor.synsem.head.schedule![key];
+  const selected = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule } });
+  const result = { ...selected, allowance };
+  memberSigns.set(result, memberSigns.get(selected)!);
+  return result;
+}
+function sharedAllowance(
+  donor: HpsgUtteranceMember, groupId: string, shareCount: boolean,
+  previous?: HpsgUtteranceMember["allowance"]
+): HpsgUtteranceMember["allowance"] {
+  const schedule = donor.synsem.head.schedule;
+  const count = shareCount ? schedule?.count : previous?.count;
+  const countMax = shareCount ? schedule?.countMax : previous?.countMax;
+  if (count === undefined && countMax === undefined && !previous &&
+      !LIMITS.some(key => schedule?.[key] !== undefined)) return undefined;
+  return { groupId, ...(count !== undefined ? { count } : {}),
+    ...(countMax !== undefined ? { countMax } : {}), sameAdministration: true };
+}
 /** An explicit adjustment selects its target within the actual preceding phase. */
 function retainedAntecedent(
   prior: HpsgUtteranceMember, adjustment: HpsgUtteranceMember,
@@ -398,6 +456,20 @@ function join(
           rightMembers[index] = shareSchedule(rightMembers[index], predecessor, CADENCE, context);
   }
   const predecessorIndex = leftMembers.length - 1;
+  if (eventEllipsis && connective.kind === "coordination") {
+    const amount = doseSource(memberSigns.get(predecessor)!) ?? predecessor.sourceRange;
+    const group = predecessor.administrationGroup ?? `administration-${amount.start}-${amount.end}`;
+    leftMembers[predecessorIndex] = withGroup(leftMembers[predecessorIndex], group);
+    rightMembers[0] = withGroup(shareSchedule(rightMembers[0], predecessor, CADENCE, context), group);
+    const donor = rightMembers[0], priorSchedule = predecessor.synsem.head.schedule;
+    const allowance = sharedAllowance(donor, group,
+      priorSchedule?.count === undefined && priorSchedule?.countMax === undefined, predecessor.allowance);
+    for (let index = 0; index < leftMembers.length; index++) if (leftMembers[index].administrationGroup === group) {
+      leftMembers[index] = shareCalendar(leftMembers[index], donor, context);
+      if (allowance) leftMembers[index] = selectAllowance(leftMembers[index], donor, allowance);
+    }
+    if (allowance) rightMembers[0] = selectAllowance(rightMembers[0], donor, allowance);
+  }
   const operation = sequential ? successor.synsem.cont.regimenAdjustment : undefined;
   if (operation) {
     if (operation !== "replace") for (const prior of a.members) {
@@ -492,6 +564,8 @@ function extend(
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (!distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    if (index !== edge && hasCalendarRestriction(adjunct.synsem) && hasCalendarRestriction(members[index].synsem))
+      continue;
     const original = memberSigns.get(members[index])!;
     const selected = composeAdjunct(original, adjunct, context, headSide);
     if (!selected || !closed(selected)) return undefined;
@@ -522,6 +596,15 @@ function extend(
     changed = true;
   }
   if (!changed) return undefined;
+  const group = members[edge].administrationGroup;
+  if (group && distribute && scheduleAdjunct(adjunct)) {
+    const prior = value.members.filter(item => item.administrationGroup === group);
+    const shareCount = prior.every(item => item.synsem.head.schedule?.count === undefined &&
+      item.synsem.head.schedule?.countMax === undefined);
+    const allowance = sharedAllowance(members[edge], group, shareCount, members[edge].allowance);
+    if (allowance) for (let index = 0; index < members.length; index++)
+      if (members[index].administrationGroup === group) members[index] = selectAllowance(members[index], members[edge], allowance);
+  }
   let adjuncts = value.adjuncts;
   if (entirePhrase) {
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),

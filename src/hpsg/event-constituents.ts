@@ -230,22 +230,14 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
     if ((!substance && !material && !governedObject && !governedActivity) ||
         argument.span?.start !== context.tokens[start].sourceStart) continue;
-    // A resolved relational date already has a calendar-bound constituent.
-    // The preliminary action's uncoded Activity fallback is not another nominal
-    // meaning of that same date; registered activity readings remain available.
-    if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
-        context.dateSpans.some(date => !date.unresolved && date.relation !== "event" && date.events.length === 1 &&
-          date.start < argument.span!.start && date.end === argument.span!.end)) continue;
     const last = context.tokens.findIndex(token => token.sourceEnd === argument.span!.end);
     if (last < start || !available(context, start, last + 1)) continue;
-    // A complete measured interval has its own temporal daughter. The preliminary
-    // action's uncoded Activity fallback must not replace that interval with an
-    // event nominal; complete registered/provider Activity candidates remain below.
-    if (governedActivity && argument.relation === AdviceRelation.After &&
-        !argument.conceptId && !argument.coding?.code && !argument.codings?.length) {
-      const interval = clinicalDurationAt(context, start);
-      if (interval && !interval.comparator && interval.end === last + 1) continue;
-    }
+    // The preliminary action frame retains unknown Activity text as provenance;
+    // that extent is not a closed nominal daughter. Registered Activity lexemes
+    // and the open nominal grammar below construct its actual constituents.
+    // A complete caller-selected nominal keeps its own lexical interpretation.
+    if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
+        nominalSpecificity(context, start, last + 1, 0) !== 4) continue;
     // A provisional unknown Object cannot take the lexical coordinator's role.
     // Exact registered/provider nominal candidates retain their separate entry.
     if (governedObject && last === start && !argument.conceptId && !argument.coding?.code &&

@@ -29,8 +29,8 @@ import { actionArgumentSpan } from "../procedural-context";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
-import { eventOffsetMinutes } from "../event-lexicon";
+import { weekdayNominalAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { eventOffsetMinutes, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -267,6 +267,22 @@ function followingCadenceBoundary(
     }
   }
   return undefined;
+}
+
+/** A closed calendar nominal can precede an outer coordinated event complement. */
+function weekdayPrefixBeforeEvent(
+  context: HpsgClauseContext, exclusionLeadEnd: number, scopeEnd: number
+): number | undefined {
+  const first = context.tokens.findIndex(token => token.sourceStart >= exclusionLeadEnd);
+  const nominal = first >= 0 ? weekdayNominalPrefixAt(context, first) : undefined;
+  if (!nominal?.pendingMember) return undefined;
+  const connector = context.tokens[nominal.end], head = context.tokens[nominal.end + 1];
+  if (!connector || !head || head.sourceStart >= scopeEnd ||
+      coordinationConnectorKind(normalizeTokenLower(connector)) === "unknown") return undefined;
+  const relation = MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(head));
+  if (!relation) return undefined;
+  const event = eventExpressionPartsAt(context, nominal.end + 2);
+  return relatedEventTimingExpression(event.parts, relation) ? connector.sourceStart : undefined;
 }
 
 const COURSE_DURATION_RULE = countAndDurationRule();
@@ -926,8 +942,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     );
     const cadenceBoundary = followingCadenceBoundary(context, cue?.end ?? lead.sourceEnd, clauseEnd);
     const boundary = Math.min(durationBoundary ?? clauseEnd, cadenceBoundary ?? clauseEnd);
-    const scopeEnd = context.state.input.slice(0, boundary).replace(/\s+$/u, "").length;
-    const exclusion = matchCalendarExclusion(
+    let scopeEnd = context.state.input.slice(0, boundary).replace(/\s+$/u, "").length;
+    let exclusion = matchCalendarExclusion(
       context.state.input,
       context.options,
       context.dateSpans,
@@ -935,6 +951,17 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       lead.sourceStart,
       cue
     );
+    // A complete configured/list nominal keeps precedence. A pending calendar
+    // coordinator before an actual event complement belongs to the outer chart;
+    // the permissive weekday text recognizer must not consume that connector.
+    const prefixEnd = weekdayPrefixBeforeEvent(context, cue?.end ?? lead.sourceEnd, clauseEnd);
+    const danglingConnector = prefixEnd !== undefined && context.tokens.some(token =>
+      token.sourceStart === prefixEnd && token.sourceEnd === scopeEnd);
+    if (prefixEnd !== undefined && (!exclusion || danglingConnector)) {
+      const prefix = matchCalendarExclusion(context.state.input, context.options, context.dateSpans,
+        prefixEnd, lead.sourceStart, cue);
+      if (prefix) { scopeEnd = prefixEnd; exclusion = prefix; }
+    }
     if (!exclusion) {
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
