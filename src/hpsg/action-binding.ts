@@ -1,5 +1,5 @@
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { registeredMedicationMaterialReference } from "../advice";
+import { registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
@@ -780,8 +780,35 @@ export function eventHeadDaughters(
       (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
     return undefined;
   const selected = events.map(event => event.owner ? event : { ...event, owner });
+  let valence = adjunct.valence;
+  // The actual enclosing head decides the WITHOUT body's polarity. Known
+  // action daughters become negative directives only under an affirmative
+  // owner; a negative owner or opaque body keeps one governed Activity.
+  if (headSide === "left" && owner.polarity !== AdvicePolarity.Negate) for (const event of events) {
+    if (event.owner || !event.daughters.every(daughter => daughter.relation === "without" &&
+        daughter.nominal.action && daughter.nominal.actionSynsem)) continue;
+    const negative: AdviceFrame[] = [], directives: HpsgInstructionDirective[] = [];
+    const instructions: CanonicalAdditionalInstructionExpr[] = [];
+    for (const daughter of event.daughters) {
+      const original = daughter.nominal.action!, synsem = daughter.nominal.actionSynsem!;
+      const directive = synsem.valence.instructionDirectives?.find(value =>
+        selectedActionOrigin(value.frame) === selectedActionOrigin(original));
+      if (!directive) return undefined;
+      const frame = original.polarity === AdvicePolarity.Negate ? original
+        : preserveSelectedActionOrigin(original, { ...original, polarity: AdvicePolarity.Negate,
+          polaritySource: "shared", force: AdviceForce.Warning });
+      negative.push(frame);
+      directives.push({ ...directive, frame, complementRelation: AdviceRelation.Without });
+      instructions.push({ ...selectAdditionalInstructionFromFrames(frame.sourceText ?? "", [frame]),
+        attachment: "administration" });
+    }
+    valence = { ...valence,
+      instructionActions: [...(valence.instructionActions ?? []), ...negative],
+      instructionDirectives: [...(valence.instructionDirectives ?? []), ...directives],
+      instructions: [...(valence.instructions ?? []), ...instructions] };
+  }
   const syntax = adjunct.cont.eventSyntax;
-  const bound = { ...adjunct, cont: { ...adjunct.cont, eventSelections: selected,
+  const bound = { ...adjunct, valence, cont: { ...adjunct.cont, eventSelections: selected,
     ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
       selection: selected.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) } };
   return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
@@ -896,7 +923,9 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const cached = eventBindings.get(frame)?.get(event);
   if (cached) return cached;
-  const selected = actionEvent ? [] : event.arguments ?? [];
+  const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
+    (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
+  const selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
   const supersededArguments = previous && previous.representation !== event.representation
@@ -941,7 +970,7 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
     (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
       ? event.daughters[0].relation as AdviceRelation : undefined;
   const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation ?? eventRelation;
-  const span = actionEvent ? frame.span : { start: Math.min(frame.span.start, event.source.start),
+  const span = actionEvent && !withoutActivity ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
   const next: AdviceFrame = {
@@ -1100,6 +1129,16 @@ export function bindSelectedActionEvents(
     }
     if (actionEvent) {
       rows = rows?.filter(row => row !== event.instruction);
+      if (bound !== owner && event.daughters.every(daughter => daughter.relation === "without"))
+        rows = rows?.map(row => {
+          const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+          if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(owner) ||
+              frame.span.start !== selectedActionOrigin(owner).span.start) return row;
+          // This complete directive row shares the actual head's newly closed
+          // Activity; retaining its preliminary nominal would duplicate advice.
+          return { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound]),
+            attachment: row.attachment, evidence: row.evidence };
+        });
       const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true);
       if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
         selectedEvent === reading ? completed : selectedEvent);

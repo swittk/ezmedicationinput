@@ -195,6 +195,20 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   for (const edge of edges) {
     const from = selected.get(selectedActionOrigin(edge.left)), to = selected.get(selectedActionOrigin(edge.right));
     const directive = facts.get(selectedActionOrigin(edge.right));
+    if (from && to && directive && (from.args.some(argument => argument.relation === AdviceRelation.Without) ||
+        facts.get(selectedActionOrigin(from))?.complementRelation === AdviceRelation.Without)) {
+      const independent = edge.coordination === "conjunction" && (directive.implicitComplement ||
+        to.args.some(argument => [AdviceArgumentRole.Object, AdviceArgumentRole.Theme,
+          AdviceArgumentRole.Substance, AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
+          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+          argument.conceptId !== "medication-administration"));
+      // A subordinate action closes the selected WITHOUT body's coordination.
+      // It cannot also be an independent command coordinated with its governor.
+      if (directive.activityForm === "nonfinite" || directive.activityForm === "dual-use" && !independent) return null;
+      // A finite independent command is outside that complement and keeps its
+      // own polarity even when the governing command itself is negative.
+      continue;
+    }
     if (!from || !to || from.polarity !== AdvicePolarity.Negate || !directive ||
         !directiveScope.has(selectedActionOrigin(from))) continue;
     const scope = directiveScope.get(selectedActionOrigin(from))!;

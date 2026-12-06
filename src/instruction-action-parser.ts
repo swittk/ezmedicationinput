@@ -59,6 +59,7 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  LIST_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt,
   isClockListSeparator,
@@ -4013,7 +4014,8 @@ function prefixedActionAt(
   const productSubject = ACTION_MODAL_DIRECTIVE_LEADS.has(key(parts[index + 1])) &&
     resolveMedicationInstructionConcept(key(parts[index]), options)?.code === "product";
   const prefixStart = productSubject || ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
-  const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
+  const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) ||
+      LIST_SEPARATORS.has(key(parts[index - 1]))
     ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
   for (const prefix of prefixes) {
     if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
@@ -5258,7 +5260,7 @@ export function instructionActionLexicalCandidates(
     // part of the preceding head's opaque object.
     if (!wholeNominal) while (end > argumentStart &&
         (ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1])) ||
-         resolveActionRelationSurface(key(parts[end - 1])) ||
+         actionArgumentRelation(key(parts[end - 1])) ||
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
     const frame = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);

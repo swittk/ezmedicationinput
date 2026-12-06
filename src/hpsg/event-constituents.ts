@@ -441,6 +441,15 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
   const daughters = selection.daughters;
   const single = daughters.length === 1 ? daughters[0] : undefined;
   const quantity = single?.quantity;
+  // A selected action keeps the whole WITHOUT activity inside one nominal
+  // when its outer command is negative or any coordinated daughter is opaque.
+  if (daughters.every(daughter => daughter.relation === "without" &&
+      (daughter.nominal.kind === "activity" || daughter.nominal.kind === "opaque")) &&
+      daughters.some(daughter => daughter.nominal.action)) return [{
+    role: AdviceArgumentRole.Activity, text: source(context, daughters[0].nominal.start, selection.end),
+    normalized: source(context, daughters[0].nominal.start, selection.end),
+    relation: AdviceRelation.Without, span: sourceRange(context, daughters[0].nominal.start, selection.end)
+  }];
   if (single?.nominal.temporalActivity && single.nominal.argument && quantity?.minutes !== undefined &&
       !single.immediateSource && (single.relation === "before" || single.relation === "after")) {
     // The actual measure daughter and registered nominal retain their separate
@@ -686,6 +695,11 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
   }
   selection.representation = "instruction";
   if (!registered) selection.arguments = selectedEventArguments(context, selection);
+  // A known WITHOUT Action remains an actual complement until its enclosing
+  // head selects it. Only that head can determine the governed polarity.
+  if (!registered && selection.daughters.every(daughter => daughter.relation === "without" &&
+      daughter.nominal.action && daughter.nominal.actionSynsem))
+    return { head: {}, valence: {}, cont };
   selection.instruction = eventInstruction(context, selection, selection.arguments, registered);
   return { head: {}, valence: { instructions: [selection.instruction] }, cont };
 }
@@ -727,16 +741,34 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
           key !== "sourceRanges" && key !== "attachmentClass") as NonNullable<HpsgSign["evidence"][number]["scheduleFields"]> } : {})
     }], score: left.score + right.score + 8 };
 }
+/** A pending Activity retains its completed selected Action without making it
+ * executable. The actual WITHOUT governor licenses that Action as its body. */
+function completedActivityAction(nominal: HpsgEventNominal): AdviceFrame | undefined {
+  const actions = nominal.actionSynsem?.valence.instructionActions;
+  return nominal.action ?? (actions?.length === 1 ? actions[0] : undefined);
+}
 function selection(context: HpsgClauseContext, start: number, end: number,
   daughters: readonly HpsgEventComplement[], kind: HpsgEventSelection["kind"],
   coordination?: HpsgEventSelection["coordination"]): HpsgEventSelection {
-  return { kind, start, end, daughters, source: sourceRange(context, start, end),
+  let selected = daughters;
+  for (let index = 0; index < daughters.length; index++) {
+    const daughter = daughters[index];
+    if (daughter.relation !== "without" || daughter.nominal.action) continue;
+    const action = completedActivityAction(daughter.nominal);
+    if (!action) continue;
+    if (selected === daughters) selected = daughters.slice();
+    (selected as HpsgEventComplement[])[index] = {
+      ...daughter, nominal: { ...daughter.nominal, action }
+    };
+  }
+  return { kind, start, end, daughters: selected, source: sourceRange(context, start, end),
     ...(coordination ? { coordination } : {}) };
 }
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
   // A registered action may fill a temporal activity argument. WITHOUT keeps
   // its action-head valence and cannot turn that verb into an opaque noun.
   if (nominal.kind === "activity") return head.relation === "before" || head.relation === "after" ||
+    head.relation === "without" && Boolean(completedActivityAction(nominal)) ||
     head.relation === "with" && nominal.argument?.role === AdviceArgumentRole.Activity &&
       nominal.argument.relation === AdviceRelation.With;
   if (head.cadence) return nominal.kind === "qualified-meal" || Boolean(nominal.event && nominal.event.timing !== EventTiming.Immediate);
@@ -823,8 +855,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // BEFORE/AFTER can select an already completed action constituent. Its
     // method, Amount, Site and Time remain inside that actual event daughter;
     // only the governing event phrase participates in the outer administration.
-    if (l?.kind === "head" && !r && l.heads.length === 1 &&
-        (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+    if (!r && (l?.kind === "head" && l.heads.length === 1 &&
+        (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
+        l?.kind === "connector") &&
         right.synsem.valence.instructionActions?.length === 1 &&
         !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
         !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length &&
@@ -886,8 +919,19 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const ownsAuthoredSite = !action.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
         !(selectedSite?.coding || selectedSite?.spatialRelation?.targetCoding) ||
         selectedSite?.actionOwner && selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action);
-      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
-          completeEnd && completeSource && ownsAuthoredSite) {
+      const directive = right.synsem.valence.instructionDirectives?.find(value =>
+        selectedActionOrigin(value.frame) === selectedActionOrigin(action));
+      const independent = l.kind === "connector" && l.coordination === "conjunction" &&
+        (directive?.implicitComplement || action.args.some(argument =>
+          [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
+            AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
+          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+          argument.conceptId !== "medication-administration"));
+      const activity = directive?.activityForm === "nonfinite" ||
+        directive?.activityForm === "dual-use" && !independent;
+      const without = l.kind === "head" && l.heads[0].relation === "without";
+      if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
+          action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
         const retainTime = (selected: AdviceArgument): void => {
@@ -924,6 +968,10 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
           argument, ...(measured || targeted ? { action: completed } : {}), actionSynsem, specificity: 1 };
+        if (l.kind === "connector") return eventMother(context, left, right, "event-coordination-tail", {
+          kind: "tail", connector: l.connector, coordination: l.coordination,
+          daughter: { kind: "nominal", nominal }
+        });
         return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });

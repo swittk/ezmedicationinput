@@ -469,6 +469,18 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
+      // The WITHOUT governor and its Object/Activity remain actual event
+      // daughters beside this head, including under an explicit negative prefix.
+      for (const argument of frame.args) {
+        if (argument.relation !== AdviceRelation.Without || !argument.span ||
+            argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Activity) continue;
+        const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
+        const relation = tokens[nominalStart - 1];
+        if (relation && resolveAdviceRelationSurface(normalizeTokenLower(relation)) === AdviceRelation.Without) {
+          tokens = tokens.slice(0, nominalStart - 1);
+          break;
+        }
+      }
       let selectedScheduleDaughters: HpsgSelectedScheduleDaughter[] | undefined;
       const interleavedCadence = candidates.interleavedCadences?.get(frame);
       if (interleavedCadence) {
@@ -886,7 +898,7 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
     frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity &&
       argument.span?.end === token.sourceEnd && argument.span.start <= token.sourceStart))) return false;
   // A registered compact coordinator is not an unresolved lexical head.
-  if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) ||
+  if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) || resolveAdviceRelationSurface(lower) ||
       resolveMedicationInstructionAction(lower, context.options) ||
       resolveMedicationInstructionConcept(lower, context.options) || COMPACT_LIST_SEPARATORS.has(lower) ||
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
@@ -1758,6 +1770,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const hasStructuredInstruction = instructions.some((instruction) =>
       instruction.coding?.code || instruction.frames?.length
     );
+    // A registered relation alone is an incomplete lexical head. Its actual
+    // complement must close it before it can supply a complete instruction.
+    if (!hasStructuredInstruction && resolveAdviceRelationSurface(text)) return [];
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );

@@ -17,7 +17,7 @@ import { buildActionExtension, buildInstructionGraphExtension, parseInstructionG
 import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
-import { buildInstructionGraph, refreshInstructionGraphDerivedState, realizeInstructionAction, instructionGraphRichPrimaryAction,
+import { buildInstructionGraph, refreshInstructionGraphDerivedState, realizeInstructionAction, realizeSelectedInstructionAction, instructionGraphRichPrimaryAction,
   instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose
 } from "../src/instruction-graph";
 import { formatCanonicalClause } from "../src/format";
@@ -14769,12 +14769,34 @@ describe("bare and explicitly negative Without daughters", () => {
   });
 
   it("retains bare coordinated activities inside a negative governor", () => {
-    const actions = parseInstructionActions("ห้ามกลืนโดยไม่บดและเคี้ยว");
+    const source = "ห้ามกลืนโดยไม่บดและเคี้ยว";
+    const actions = parseInstructionActions(source);
     expect(actions).toHaveLength(1);
     expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
     expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({
       relation: AdviceRelation.Without, text: "บดและเคี้ยว"
     });
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const selected = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(selected).toHaveLength(1);
+      expect(selected[0]).toMatchObject({ predicate: { lemma: "swallow" }, polarity: AdvicePolarity.Negate });
+      expect(selected[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({
+        relation: AdviceRelation.Without, text: "บดและเคี้ยว", span: { start: 14, end: 25 }
+      });
+      expect(realizeSelectedInstructionAction(selected[0], "en")).toBe("Do not swallow without บดและเคี้ยว");
+      expect(realizeSelectedInstructionAction(selected[0], "th")).toBe("ห้ามกลืนโดยไม่บดและเคี้ยว");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Do not swallow without บดและเคี้ยว");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/ห้ามกลืน\s*โดยไม่\s*บดและเคี้ยว/u);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
 
@@ -15055,6 +15077,10 @@ describe("selected Without prefixes and opaque complements", () => {
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
       for (const name of ["crush", "chew"]) expect(actions.find(action => action.predicate.lemma === name)?.polarity).toBe(AdvicePolarity.Negate);
+      // The authored negative prefix belongs to Chew, not to an Object of Crush.
+      expect(actions.find(action => action.predicate.lemma === "crush")?.args).toEqual([]);
+      expect(actions.find(action => action.predicate.lemma === "chew")?.sourceText)
+        .toBe(source.includes("not chewing") ? "not chewing" : "ไม่เคี้ยว");
       const drink = actions.find(action => action.predicate.lemma === "drink");
       expect(drink).toBeDefined();
       expect(drink?.polarity).not.toBe(AdvicePolarity.Negate);
