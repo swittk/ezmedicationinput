@@ -1,7 +1,7 @@
 import { equalStructuredValues } from "../stable-structure";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
-import type { BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
+import type { AdviceArgument, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
@@ -9,6 +9,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, selectAlternativeCondition, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
+import { selectEventDaughters } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -60,6 +61,13 @@ function eventFragment(sign: HpsgSign): boolean {
   return closed(sign) && !s.head.method && !s.head.dose && !s.valence.site &&
     Boolean(s.head.schedule?.calendarEvents?.length || s.head.schedule?.dayOfWeek?.length ||
       s.cont.eventSelections?.length && s.cont.eventSelections.every(event => event.representation === "schedule"));
+}
+/** An actual Activity Time awaits the administration head of its OR mother. */
+function pendingActivityTime(sign: HpsgSign): boolean {
+  const s = sign.synsem, events = s.cont.eventSelections;
+  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
+    !s.valence.instructionActions?.length && Boolean(events?.length && events.every(event =>
+      event.representation === "instruction" && !event.owner && event.timing?.schedule.activityTiming?.length));
 }
 function clockFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
@@ -372,31 +380,37 @@ function inheritHead(
   return changedMember(target, synsem);
 }
 /** A disjunctive Time complement reuses the actual selected head and Amount.
- * Its own Clock replaces the other branch's Clock; no new authored head exists. */
+ * Its own Clock or Activity replaces the other branch's Time arguments. */
 function shareAlternativeTime(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, binding = source.head.dose?.actionBinding;
   const clocks = target.synsem.valence.temporal?.clocks;
-  if (!binding || binding.preparation || !clocks?.length || target.synsem.valence.instructionActions?.length) return target;
+  const events = clocks?.length ? undefined : target.synsem.cont.eventSelections?.filter(event =>
+    event.timing?.schedule.activityTiming?.length);
+  if (!binding || binding.preparation || !clocks?.length && !events?.length ||
+      target.synsem.valence.instructionActions?.length) return target;
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
   const head = source.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
   if (!head || !source.head.method || !selectedActionOwnsMethod(head, source.head.method)) return target;
   const previous = source.valence.temporal?.clocks?.reduce((values, clock) =>
-    values.concat(clock.arguments ?? []), [] as NonNullable<typeof clocks[number]["arguments"]>[number][]) ?? [];
-  const actual = clocks.reduce((values, clock) => values.concat(clock.arguments ?? []),
-    [] as NonNullable<typeof clocks[number]["arguments"]>[number][]);
+    values.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
+  if (events) for (const event of source.cont.eventSelections ?? [])
+    previous.push(...(event.timing?.arguments ?? []));
+  const actual = clocks?.reduce((values, clock) => values.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
+  for (const event of events ?? []) actual.push(...event.timing!.arguments);
   const args = head.args.filter(argument => !previous.some(value => value.role === argument.role &&
     value.span && argument.span && value.span.start === argument.span.start && value.span.end === argument.span.end));
   args.push(...actual);
   const span = { start: head.span.start, end: actual.reduce((end, argument) => Math.max(end, argument.span?.end ?? end), head.span.end) };
   const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
     sourceText: context.deps.sourceText?.(span.start, span.end) ?? head.sourceText });
-  const synsem: HpsgSynsem = { ...target.synsem, valence: { ...target.synsem.valence,
+  let synsem: HpsgSynsem = { ...target.synsem, valence: { ...target.synsem.valence,
     instructionActions: [frame],
     instructionDirectives: source.valence.instructionDirectives?.filter(value => selectedActionOrigin(value.frame) === origin),
-    temporal: { ...target.synsem.valence.temporal, clocks: clocks.map(clock =>
-      ({ ...clock, owner: frame, selectedScope: "administration" as const })) } } };
+    temporal: { ...target.synsem.valence.temporal, ...(clocks ? { clocks: clocks.map(clock =>
+      ({ ...clock, owner: frame, selectedScope: "administration" as const })) } : {}) } } };
+  if (events) synsem = selectEventDaughters(synsem, [frame], synsem.head.dose, synsem.head.method, undefined, source);
   const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem,
     "hpsg.cx.utterance.shared-alternative-time");
   return selected ? changedMember(target, synsem, selected) : target;
@@ -1191,7 +1205,7 @@ function join(
   // independent clauses compose outside the completed alternative mother.
   if (condition && !a.members.every(item => ownsAntecedent(item, condition))) return undefined;
   let predecessor = a.members[a.members.length - 1];
-  const successor = b.members[0];
+  let successor = b.members[0];
   const connector = connectiveSigns.get(connective);
   if (connector && !condition) {
     const first = memberSigns.get(predecessor)!, second = memberSigns.get(successor)!;
@@ -1199,6 +1213,12 @@ function join(
     if (selected) predecessor = changedMember(predecessor, selected, { ...first,
       evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
         tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+  }
+  if (connective.kind === "alternative" && pendingActivityTime(memberSigns.get(successor)!)) {
+    successor = shareAlternativeTime(inheritHead(successor, predecessor, true), predecessor, context);
+    if (!successor.synsem.head.schedule?.activityTiming?.length ||
+        successor.synsem.head.schedule.attachmentClass === "procedure" ||
+        successor.synsem.cont.eventSelections?.some(event => event.representation !== "schedule")) return undefined;
   }
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
   const sequential = connective.kind === "sequence";
@@ -1210,7 +1230,10 @@ function join(
       !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const separate = sequential && !clockSequenceWithinPhase(predecessor, successor) || connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
-  let rightMembers = b.members.map(item => changedMember(item, item.synsem, undefined, item.phase + phaseOffset));
+  let rightMembers = b.members.map((item, index) => {
+    const selected = index === 0 ? successor : item;
+    return changedMember(selected, selected.synsem, undefined, selected.phase + phaseOffset);
+  });
   // Head ellipsis is licensed by these actual connected clauses. The authored
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
@@ -1502,7 +1525,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective?.implicit && right.synsem.cont.utterance?.pending?.condition)
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
-        connective.kind === "alternative" && clockFragment(right) ||
+        connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
         connective.kind === "sequence" && cadenceFragment(right) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);

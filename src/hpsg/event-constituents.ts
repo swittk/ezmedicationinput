@@ -965,9 +965,18 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           ? { ...argumentFromConceptDefinition(concept,
               context.state.input.slice(lexicalHead.start, lexicalHead.end)), span: lexicalHead }
           : { role: AdviceArgumentRole.Activity, text, span: range };
+        // A complete registered Activity head keeps the same temporal concept
+        // when selected through its Action daughter. Extra arguments still
+        // belong to the completed Activity and cannot inherit a bare schedule.
+        const temporalActivity = concept?.role === AdviceArgumentRole.Activity &&
+          lexicalHead?.end === range.end && !args.length
+          ? { text: concept.display, i18n: concept.i18n,
+              coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
+          : undefined;
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
-          argument, ...(measured || targeted ? { action: completed } : {}), actionSynsem, specificity: 1 };
+          argument, ...(temporalActivity ? { temporalActivity } : {}),
+          ...(measured || targeted ? { action: completed } : {}), actionSynsem, specificity: 1 };
         if (l.kind === "connector") return eventMother(context, left, right, "event-coordination-tail", {
           kind: "tail", connector: l.connector, coordination: l.coordination,
           daughter: { kind: "nominal", nominal }
