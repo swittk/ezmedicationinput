@@ -3,7 +3,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, parseClockAt } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { scanSurfaceTokens } from "./lexer/surface";
@@ -301,10 +301,18 @@ function siteRelationObject(input: InstructionActionRealizationInput): string | 
   const selectedContainer = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
   const site = relationHasSemanticClass(selectedSite?.relation, "accompaniment") ? undefined : input.site;
   const container = relationHasSemanticClass(selectedContainer?.relation, "accompaniment") ? undefined : input.container;
+  if (input.theme && container && selectedContainer?.relation &&
+      relationHasSemanticClass(selectedContainer.relation, "locative")) {
+    const object = site
+      ? joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), site]) : input.theme;
+    return joinLocalizedTokens(input.locale, [object,
+      localizeAdviceRelation(selectedContainer.relation, input.locale) ?? selectedContainer.relation, container]);
+  }
   if (input.theme && site)
     return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), site]);
   const object = site ?? input.theme ?? container;
-  return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input), object]) : undefined;
+  const target = site === undefined && input.theme === undefined ? selectedContainer : undefined;
+  return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input, target), object]) : undefined;
 }
 
 function relationForSite(input: InstructionActionRealizationInput): AdviceRelation {
@@ -412,16 +420,19 @@ export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
 // clock owns the preposition; the remaining Time wording stays intact.
 const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
 
-/** Only the existing complete clock grammar can classify a supplied label as
- * the selected anchor. Other supplied wording remains authoritative. */
-function suppliedClockMatches(label: string, normalized: string, locale: string): boolean {
-  if (!CLOCK_ARGUMENT.test(normalized)) return false;
+/** Only the existing complete clock or event grammar can classify a supplied
+ * label as the selected anchor. Other supplied wording remains authoritative. */
+function suppliedTimeAnchorMatches(label: string, normalized: string, locale: string): boolean {
   const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
     const value = Number(token.original), numeric = Number.isFinite(value);
     return { original: token.original, lower: token.lower, index: token.index,
       kind: numeric ? LexKind.Number : LexKind.Word, value: numeric ? value : undefined,
       sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
   }), label, locale);
+  if (!CLOCK_ARGUMENT.test(normalized)) {
+    const event = eventTimingExpressionAt(tokens, 0);
+    return event?.timing === normalized && event.length === tokens.length;
+  }
   const clock = parseClockAt(tokens, 0);
   return Boolean(clock && clock.tokens.length === tokens.length &&
     (clock.value === normalized || clock.value === normalized + ":00"));
@@ -465,11 +476,14 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const supplied = localizedValue(selected.i18n, c.locale);
-      const rendered = supplied && supplied !== anchor && !suppliedClockMatches(supplied, selected.normalized, c.locale)
+      const rendered = supplied && supplied !== anchor && !suppliedTimeAnchorMatches(supplied, selected.normalized, c.locale)
         ? supplied : getInstructionActionLocaleAdapter(c.locale)
           .directTime?.(c.time, selected, relation, c.locale);
+      const complete = rendered ?? joinLocalizedTokens(c.locale, [
+        c.time, localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, supplied ?? anchor
+      ]);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-      return rendered ?? selected.text;
+      return complete;
     }
   }
   const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");

@@ -1,4 +1,5 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
+import { EVENT_TIMING_TOKENS } from "../maps";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
@@ -499,6 +500,74 @@ export const MEAL_RELATION_BY_TOKEN = new Map<string, MealRelation>(
   stringEntries(source.mealRelationTokens).map(([token, relation]) => [token, relation as MealRelation])
 );
 export const MEAL_TIMING_BY_RELATION = mealTimingByRelation(source.mealTimingByRelation);
+
+export interface EventTimingExpression {
+  timing: EventTiming;
+  length: number;
+  /** Registered shared nominal heads license only these selected tail ellipses. */
+  nominalEllipsis?: Readonly<Partial<Record<EventTiming, EventTiming>>>;
+}
+
+/** The fixed-event registry explicitly licenses a shared head followed by
+ * alternative tails (meal morning / meal evening). Compile that license once;
+ * a generic meal or an atomic breakfast entry does not invent a daypart meal. */
+const FIXED_EVENT_NOMINAL_ELLIPSIS = (() => {
+  const groups = new Map<string, Partial<Record<EventTiming, EventTiming>>>();
+  const phrases = new Map<string, string>();
+  const meals = MEAL_TIMING_BY_RELATION.get("with");
+  for (const [phrase, nominalEvent] of FIXED_EVENT_PHRASES) {
+    const parts = phrase.split(/\s+/u), tail = EVENT_TIMING_TOKENS[parts[parts.length - 1]];
+    if (parts.length < 2 || !tail || !meals?.has(nominalEvent)) continue;
+    const head = parts.slice(0, -1).join(" ");
+    const mapping = groups.get(head) ?? {};
+    mapping[tail] = nominalEvent;
+    groups.set(head, mapping); phrases.set(phrase, head);
+  }
+  const result = new Map<string, Readonly<Partial<Record<EventTiming, EventTiming>>>>();
+  for (const [phrase, head] of phrases) {
+    const mapping = groups.get(head)!;
+    if (Object.keys(mapping).length > 1) result.set(phrase, mapping);
+  }
+  return result;
+})();
+
+export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
+  1,
+  ...Array.from(FIXED_EVENT_PHRASES.keys()).map((phrase) => phrase.split(/\s+/u).length)
+);
+
+/** Resolve the most specific canonical event expression at `start`. */
+export function resolveEventTimingExpression(
+  parts: readonly string[],
+  start = 0,
+  endExclusive = parts.length
+): EventTimingExpression | undefined {
+  const articleLength = INSTRUCTION_NOMINAL_ARTICLES.has(parts[start] ?? "") ? 1 : 0;
+  const nominalStart = start + articleLength;
+  const available = Math.max(0, Math.min(endExclusive, parts.length) - nominalStart);
+  if (!available) return undefined;
+  const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
+  for (let length = longest; length >= 2; length -= 1) {
+    const phrase = parts.slice(nominalStart, nominalStart + length).join(" ");
+    const timing = FIXED_EVENT_PHRASES.get(phrase);
+    if (timing) return { timing, length: length + articleLength,
+      ...(FIXED_EVENT_NOMINAL_ELLIPSIS.has(phrase)
+        ? { nominalEllipsis: FIXED_EVENT_NOMINAL_ELLIPSIS.get(phrase) } : {}) };
+  }
+  const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
+  return direct ? { timing: direct, length: 1 + articleLength } : undefined;
+}
+
+
+export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
+  const parts: string[] = [];
+  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
+    const token = tokens[start + offset];
+    if (!token || consumed?.has(token.index)) break;
+    parts.push(normalizeTokenLower(token));
+  }
+  return resolveEventTimingExpression(parts);
+}
 
 /** Realize the existing meal lexicon's instruction wording and translations.
  * Typed qualification and offset scope remain with the HPSG construction. */
