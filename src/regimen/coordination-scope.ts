@@ -1501,7 +1501,11 @@ function selectedConditionAnchors(
     // A singular daypart dose must have a unique existing clock antecedent.
     if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
   }
-  const events = (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0);
+  const measured = target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined;
+  const sameOffset = !measured || target.offset === schedule?.offset &&
+    target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax;
+  const events = sameOffset
+    ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
   return { times, events };
 }
 

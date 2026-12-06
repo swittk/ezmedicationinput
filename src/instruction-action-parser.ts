@@ -2466,6 +2466,45 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) ?? segmentEnd, input);
     duration.span = { ...duration.span, start: offset + parts[durationIndex].sourceStart };
   }
+  // A measured modifier of a complete medication dose noun names its Time,
+  // not a period for which the action is held. The selected duration supplies
+  // the measurement; the existing nominal walk must own every other token.
+  if (c.definition.argumentParserConfig?.medicationConditionEffect && duration?.span && duration.quantity &&
+      !duration.relation && durationIndex !== undefined && durationIndex >= argumentStart &&
+      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+      relIndex > durationIndex && !c.conditionalTail) {
+    const measured = eventOffsetQuantityAt({ tokens: parts, options, limit: relIndex }, durationIndex);
+    const durationEnd = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
+    if (measured?.minutes !== undefined && measured.next === relIndex && durationEnd === relIndex) {
+      const text = sourceFor(parts, argumentStart, segmentEnd, input);
+      const complete = resolveMedicationInstructionConcept(text, options) ??
+        resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, segmentEnd), options);
+      if (complete) return { ownsFrameRelation: true, args: [{ ...argumentFromConceptDefinition(complete, text),
+        span: rangeFor(parts, argumentStart, segmentEnd, offset) }] };
+      const words = parts.slice(argumentStart, durationIndex).concat(parts.slice(relIndex, segmentEnd)).map(key);
+      const slot: MedicationDoseSlotEventSelection = {};
+      const nominalEnd = medicationDoseSlotNominalEnd(words, options, true, slot);
+      const eventWords = parts.slice(relIndex + 1, segmentEnd).map(key);
+      const event = resolveEventTimingExpression(eventWords);
+      const related = event && relatedEventTimingExpression(eventWords.slice(0, event.length), c.relation);
+      const dose = getMedicationInstructionConcept("medication-dose");
+      if (nominalEnd === words.length && slot.timing && !slot.restrictive &&
+          slot.relation === c.relation && related && event && dose) {
+        const eventEnd = relIndex + 1 + event.length;
+        const quantity = measured.bound
+          ? { ...duration.quantity, comparator: measured.bound === "minimum" ? ">=" as const : "<=" as const }
+          : duration.quantity;
+        return { ownsFrameRelation: true, args: [
+          { role: AdviceArgumentRole.Object, text, normalized: dose.display,
+            i18n: { en: dose.display, ...dose.i18n },
+            span: rangeFor(parts, argumentStart, segmentEnd, offset) },
+          { role: AdviceArgumentRole.Time, text: sourceFor(parts, durationIndex, eventEnd, input),
+            normalized: event.timing, relation: c.relation, quantity,
+            span: rangeFor(parts, durationIndex, eventEnd, offset) }
+        ] };
+      }
+    }
+  }
   let objectEnd = durationIndex !== undefined ? durationIndex : segmentEnd;
   if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
   // Temporal relation daughters belong to the same action. When an opaque

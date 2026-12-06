@@ -2080,7 +2080,7 @@ function isEventOffsetBoundLead(context: QuantityLexicalContext, start: number, 
   return comparison !== undefined && EVENT_OFFSET_BOUND_COMPARATORS.has(comparison.comparator);
 }
 
-function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
+export function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
   const minutes = unit === FhirPeriodUnit.Minute
     ? value
     : unit === FhirPeriodUnit.Hour

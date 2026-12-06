@@ -15,6 +15,7 @@ import {
   resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
+import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
@@ -459,6 +460,19 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   }
   if (!c.time) return undefined;
   const relation = c.timeRelation;
+  const selected = c.selectedTime;
+  if (selected?.quantity && selected.normalized &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      getQuantityDurationUnit(selected.quantity)) {
+    const anchor = localizedTimeArgument(selected.normalized, c.locale);
+    if (anchor) {
+      const supplied = localizedValue(selected.i18n, c.locale);
+      const rendered = supplied ?? getInstructionActionLocaleAdapter(c.locale)
+        .directTime?.(c.time, selected, relation, c.locale);
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return rendered ?? selected.text;
+    }
+  }
   const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");
   const adapter = direct ? getInstructionActionLocaleAdapter(c.locale) : undefined;
   // Structural compatibility admits the registered provider. A decline keeps
@@ -687,6 +701,11 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  if (selected?.quantity && selected.normalized &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const anchor = localizedTimeArgument(selected.normalized, locale);
+    if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
+  }
   if (selected?.conceptId === "usual-regimen-time") return "at the usual time";
   if (selected?.conceptId === "remembered-dose-time" && !relation) return time;
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
@@ -887,6 +906,11 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  if (selected?.quantity && selected.normalized &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const anchor = localizedTimeArgument(selected.normalized, locale);
+    if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
+  }
   if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);

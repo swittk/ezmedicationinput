@@ -782,3 +782,98 @@ describe("FULL6208297780 counted complete meal nominals", () => {
     }
   });
 });
+
+
+describe("measured withholding target within same event alternatives", () => {
+  it.each([
+    "Skip the 1 hour before breakfast dose",
+    "Skip the dose 1 hour before breakfast",
+    "Hold the dose 1 hour before breakfast"
+  ])("binds the selected relative target: %s", tail => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour before breakfast. " +
+      tail + " if systolic BP is over 100.";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["ACM"]]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[1].predicate).toMatchObject({ kind: "not", condition: {
+        kind: "measurement", name: "sbp", operation: "gt", value: 100
+      } });
+      const holds = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.semanticClass === "withhold-administration");
+      expect(holds).toHaveLength(1);
+      expect(holds[0].args.some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
+      const targetTime = holds[0].args.find(argument => argument.role === AdviceArgumentRole.Time)!;
+      expect(targetTime).toMatchObject({ normalized: "CM", relation: "before", quantity: { value: 1, unit: "h" } });
+      expect(source.slice(targetTime.span!.start, targetTime.span!.end)).toBe(targetTime.text);
+      expect(targetTime.text).toBe("1 hour before breakfast");
+      const object = holds[0].args.find(argument => argument.role === AdviceArgumentRole.Object)!;
+      expect(source.slice(object.span!.start, object.span!.end)).toBe(object.text);
+      expect(object.coding).toBeUndefined();
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        const choice = member.choice!;
+        for (const sbp of [100, 120]) {
+          const query = { ...timing, eventClock: { CM: "08:00" },
+            alternativeChoices: { [choice.groupId]: choice.branchId },
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { sbp }) };
+          const held = sbp > 100 && index === 1;
+          expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(held ? [] :
+            ["01", "02"].map(day => "2027-01-" + day + "T" + (index === 0 ? "07:30" : "07:00") + ":00+00:00"));
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: held ? 0 : 2, unit: "tab" });
+        }
+      }
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect(text.length).toBeGreaterThan(0);
+        if (locale === "en") {
+          expect(text).not.toMatch(/\bfor 1 hour\b/u);
+          if (style === "long") expect(text).toMatch(/(?:Withhold|Hold) medication dose 1 hour before breakfast/u);
+        } else if (style === "long") {
+          expect(text).toContain("1 ชั่วโมงก่อนอาหารเช้า");
+          expect(text).not.toMatch(/\b(?:dose|breakfast|hour)\b/u);
+        }
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a bare target broad and complete configured nominal wording authoritative", () => {
+    const prefix = "Take 1 tablet 30 minutes before or 1 hour before breakfast. ";
+    const bare = parseSig(prefix + "Skip the before-breakfast dose if systolic BP is over 100.");
+    for (const member of bare.meta.canonical.course!.stages.flatMap(stage => stage.administrations))
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { name: "sbp", value: 100 } });
+    const options: ParseOptions = { instructionConceptMap: {
+      "the 1 hour before breakfast dose": { code: "clinic-dose", display: "the clinic dose",
+        role: AdviceArgumentRole.Object, i18n: { th: "ยาตามคำสั่งคลินิก" } }
+    } };
+    const source = prefix + "Skip the 1 hour before breakfast dose if systolic BP is over 100.";
+    const parsed = parseSig(source, options), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const action = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(frame => frame.predicate.semanticClass === "withhold-administration");
+      expect(action?.args).toEqual(expect.arrayContaining([expect.objectContaining({
+        role: AdviceArgumentRole.Object, conceptId: "clinic-dose", text: "the 1 hour before breakfast dose"
+      })]));
+      expect(action?.args.some(argument => argument.role === AdviceArgumentRole.Time ||
+        argument.role === AdviceArgumentRole.Duration)).toBe(false);
+      expect(action?.relation).toBeUndefined();
+      expect(members.every(member => !member.predicate)).toBe(true);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยาตามคำสั่งคลินิก");
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

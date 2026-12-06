@@ -2370,6 +2370,10 @@ export interface CanonicalClinicalAdjuncts {
     /** A named administration site narrows this target independently of its dose. */
     site?: CanonicalSiteExpr;
     when?: EventTiming[];
+    /** Selected relative event displacement in minutes; a bare slot omits it. */
+    offset?: number;
+    offsetMin?: number;
+    offsetMax?: number;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */
