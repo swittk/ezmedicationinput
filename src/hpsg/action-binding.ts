@@ -1065,12 +1065,15 @@ export function selectedActionEventsCompatible(
       if (!(material || qualitativeAmount || argument.role === "time" && argument.quantity)) continue;
       if (overlaps(argument.span, event.source) &&
           !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
-      // A complete selected material is closed by its actual action daughter.
+      // A complete selected material keeps the extent closed by its actual
+      // action daughter, even when the original action head was bare.
       // Nominal coordination cannot extend that argument through a later head.
       if ((argument.role === "material" || argument.role === "substance") &&
           event.arguments?.some(selected => (selected.role === "material" || selected.role === "substance") &&
             selected.span && selected.span.start <= argument.span!.start &&
-            argument.span!.end <= selected.span.end && selected.span.end > selectedActionOrigin(action).span.end)) return false;
+            argument.span!.end <= selected.span.end &&
+            (selected.span.start !== argument.span!.start || selected.span.end !== argument.span!.end) &&
+            selected.span.end > selectedActionOrigin(action).span.end)) return false;
       // An opaque Object cannot replace a complete typed material or qualitative
       // amount merely because its source envelope contains that daughter.
       if ((material || qualitativeAmount) &&

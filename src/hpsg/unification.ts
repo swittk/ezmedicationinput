@@ -3121,10 +3121,15 @@ export function combineSigns(
   // A nested action is a complete event complement, but its relation still
   // requires the actual outer head. A following unrelated command cannot
   // close that adjunct merely by concatenating their selected constituents.
+  // A postposed Material likewise closes against its actual Action daughter;
+  // a sequence of already independent heads cannot supply an unowned default.
   if (selectedConstruction.construction.operation === "unify" && !eventHead &&
       selectedConstruction.construction.kind === "head-adjunct" &&
-      [eventLeft, eventRight].some(daughter => daughter.cont.eventSelections?.some(event =>
-        !event.owner && event.daughters.some(part => part.nominal.action)))) return undefined;
+      ([eventLeft, eventRight].some(daughter => daughter.cont.eventSelections?.some(event =>
+        !event.owner && event.daughters.some(part => part.nominal.action))) ||
+       selectedConstruction.construction.headSide === "left" && eventLeft.valence.instructionActions?.length &&
+       eventRight.cont.eventSelections?.some(event => !event.owner && event.arguments?.some(argument =>
+         argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)))) return undefined;
   const actionEvent = selectedConstruction.construction.operation === "unify"
     ? selectedActionEventDaughters(
       eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,

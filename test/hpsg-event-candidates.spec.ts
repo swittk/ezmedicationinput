@@ -40,6 +40,22 @@ describe("main-chart event candidate selection", () => {
     expect(selectEventDaughters(selected, selected.valence.instructionActions, selected.head.dose, selected.head.method)).toBe(selected);
   });
 
+  it("keeps a completed Substance with its actual action across a sequence", () => {
+    const source = "Shake bottle before use; rinse with clean water";
+    const selected = parseClauseSign(source)!;
+    const rinse = selected.synsem.valence.instructionActions!
+      .find(action => action.predicate.lemma === "rinse")!;
+    expect(rinse.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
+      text: "clean water", conceptId: "clean_water", relation: AdviceRelation.With,
+      span: { start: source.indexOf("clean water"), end: source.length } }));
+    expect(rinse.sourceText).toBe("rinse with clean water");
+    const event = selected.synsem.cont.eventSelections!.find(value =>
+      value.source.start === source.indexOf("with clean water"))!;
+    expect(event.owner).toBeDefined();
+    expect(selectedActionOrigin(event.owner!)).toBe(selectedActionOrigin(rinse));
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
   it("packs a registered Substance reached through lexical and modifier daughters", () => {
     const source = "with clean water";
     const chart = eventChart(lexInput(source), undefined, undefined, source);
