@@ -177,6 +177,19 @@ export function composeInstructionRelations(
       if (marker.sourceRange.end <= event.sourceRange.start &&
           (!to || event.sourceRange.start < to.sourceRange.start)) to = event;
     if (!from || !to || sameEndpoint(from, to)) { remaining.push(marker); continue; }
+    // A complete predicate at this comma and the following overt positive
+    // directive form a conditional consequent. Do not instead close a sequence
+    // that leaves the same predicate attached to the preceding action.
+    if (marker.implicit && from.action && to.action &&
+        to.action.force === AdviceForce.Instruction && to.action.polarity !== AdvicePolarity.Negate &&
+        right.synsem.valence.instructionDirectives?.some(directive => directive.explicit && !directive.dependent &&
+          selectedActionOrigin(directive.frame) === selectedActionOrigin(to!.action!))) {
+      for (const { condition } of left.synsem.cont.scopedAdministrations ?? []) {
+        if (condition.predicateDaughter?.predicate && condition.targetEnd <= condition.sourceStart &&
+            condition.sourceEnd === marker.sourceRange.start && condition.frames.some(frame =>
+              selectedActionOrigin(frame) === selectedActionOrigin(from!.action!))) return undefined;
+      }
+    }
     // Two actual administration Amounts close their sequence in the utterance
     // construction. Equal numeric values cannot unify them into one clause head.
     if (!marker.implicit && marker.kind === AdviceRelation.Then &&
