@@ -2859,6 +2859,7 @@ interface ClauseInstructionRealization {
   patient?: string;
   preFlowsIntoAdministration?: boolean;
   preAdministrationSeparator?: string;
+  preAdministrationSequence?: boolean;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
 }
@@ -3758,6 +3759,14 @@ function realizeInstructionGraphInternal(
         lastPreAction.polarity !== AdvicePolarity.Negate &&
         (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
           !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
+      // A separately rendered dose owner still precedes its selected use.
+      // Carry only the edge from the actual last emitted preparation; an
+      // independent intervening instruction cannot borrow that sequence.
+      preview.result.preAdministrationSequence = Boolean(!options?.roundtripSafe && !preview.result.preFlowsIntoAdministration &&
+        prePrevious?.completeAction && lastPreAction && lastPreAction === amountOwner &&
+        lastPreAction.polarity !== AdvicePolarity.Negate && primaryAction >= 0 &&
+        graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
+          relation.fromActionIndex === prePrevious!.actionIndex && relation.toActionIndex === primaryAction));
       if (!options?.roundtripSafe) {
         if (preview.result.preFlowsIntoAdministration && prePrevious)
           preview.result.preAdministrationSeparator = administrationCoordinationSeparator(

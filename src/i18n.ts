@@ -2351,7 +2351,7 @@ function formatLongThai(
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
   const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, siteWording, explicitPair);
-  const usesGenericMedicationObject = shouldUseGenericMedicationObjectThai(
+  const usesGenericMedicationObject = (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
     explicitDosePart
@@ -2605,6 +2605,8 @@ function formatLongThai(
     const separator = instructionPreview.preAdministrationSeparator ?? ` ${sequenceSurface}`;
     administrationText = `${preGraphInstruction}${separator}${administrationText}`;
   }
+  if (leadingInstructionText && instructionPreview.preAdministrationSequence)
+    administrationText = `${sequenceSurface}${administrationText}`;
   if (postFlowsFromAdministration && postGraphInstruction) {
     const separator = instructionPreview.postAdministrationSeparator ?? ` ${sequenceSurface}`;
     administrationText = `${administrationText.replace(/[.!?]+$/u, "")}${separator}${postGraphInstruction}`;

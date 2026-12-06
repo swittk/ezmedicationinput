@@ -1274,7 +1274,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   );
   const dosePart = explicitDosePart ?? (
     integratedThinLayer ? "a thin layer" :
-    !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
+    (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
@@ -1533,15 +1533,17 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         trailingInstructionText
       ].filter(Boolean).join(" ").trim();
     }
+    if (leadingInstructionText && instructionPreview.preAdministrationSequence)
+      effectiveBase = `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
     const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
       ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
       : trailingInstructionText;
     return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
   };
   if (!body) {
-    if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !primaryConditions?.length)
+    if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !preGraphInstruction && !primaryConditions?.length)
       return condition ? appendClinicalConditionText(`${verb}.`, condition, words, conditionBody) : `${verb}.`;
-    return hasExplicitMethod ? compose(`${verb}.`) : compose("");
+    return hasExplicitMethod || preparationSuppliesDose ? compose(`${verb}.`) : compose("");
   }
   return compose(`${verb} ${body}.`);
 }
