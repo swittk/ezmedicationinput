@@ -1,4 +1,5 @@
 import { LexKind } from "../lexer/token-types";
+import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
@@ -2769,6 +2770,27 @@ export function combineSigns(
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
+  // A measured follow-up refers to the preceding selected administration.
+  // Without a sentence boundary, its THEN closes the earlier postfix guard;
+  // it cannot turn that administration into an independent unguarded dose.
+  const administrationBinding = synsem.valence.instructionConditionAntecedents?.length
+    ? synsem.head.dose?.actionBinding : undefined;
+  const administration = administrationBinding?.administration ?? administrationBinding?.frame;
+  if (administration && synsem.head.method &&
+      selectedActionOwnsMethod(administration, synsem.head.method) &&
+      conditionTargetIsAdministration(synsem, [administration])) {
+    for (const antecedent of synsem.valence.instructionConditionAntecedents ?? []) {
+      if (!antecedent.clinicalGuard || !antecedent.consequentMarker ||
+          antecedent.sourceEnd > antecedent.targetStart || administration.span.end > antecedent.sourceStart ||
+          !antecedent.frames.some(frame => frame.args.some(argument =>
+            argument.quantity && isFirstAdministrationReference(argument) && argument.span &&
+            antecedent.targetStart <= argument.span.start && argument.span.end <= antecedent.targetEnd))) continue;
+      const separates = (token: HpsgSign["tokens"][number]) =>
+        administration.span.end <= token.sourceStart && token.sourceEnd <= antecedent.sourceStart &&
+        /^[;.!?]$/u.test(token.original);
+      if (!left.tokens.some(separates) && !right.tokens.some(separates)) return undefined;
+    }
+  }
   // A fronted condition selects the complete action program. Its actual
   // coordination or sequence must close before the antecedent can select it.
   // Closing only the first action cannot make the selected successor independent.

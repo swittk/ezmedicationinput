@@ -3471,6 +3471,16 @@ function buildActionFrame(
       : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
       semanticEnd = index;
+      // The registered complete guard lead owns its modifier as well as IF.
+      // Keep that lexical daughter outside the preceding action's extent.
+      const startSource = parts[argumentStart].sourceStart;
+      const boundary = input.slice(startSource, parts[index].sourceEnd);
+      const lead = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input))
+        .guardLead.exec(boundary);
+      if (lead && lead.index + lead[0].length === boundary.length) {
+        const markerStart = startSource + lead.index;
+        while (semanticEnd > argumentStart && parts[semanticEnd - 1].sourceStart >= markerStart) semanticEnd--;
+      }
       break;
     }
   }
