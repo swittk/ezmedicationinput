@@ -637,6 +637,7 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return false;
   const dose = target.head.dose, binding = dose?.actionBinding;
   const method = target.head.method, schedule = target.head.schedule;
+  if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
   if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame))
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
@@ -744,14 +745,14 @@ export function selectedInstructionCondition(
       !targetSign.synsem.valence.instructionReferences?.some(reference =>
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
   const administration = conditionTargetIsAdministration(targetSign.synsem, frames);
+  const prn = targetSign.synsem.valence.prn;
+  if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
+      frames.every(frame => prn.sourceRange!.end <= frame.span.start)) return undefined;
   if (administration && !daughter.clinicalGuard && !daughter.prnReading) return undefined;
-  // An unresolved indication nominal can license a medication PRN reading,
-  // but cannot close an advice predicate before its remaining complements.
-  // The complete procedural condition daughter owns that opaque wording.
-  const predicate = daughter.predicate;
-  if (!administration && daughter.prnReading && !daughter.clinicalGuard &&
-      !("operator" in predicate) && !predicate.coding && !predicate.codings?.length &&
-      !predicate.conceptId && !predicate.measurement && !predicate.aspect && !predicate.i18n) return undefined;
+  // A PRN nominal reading closes only an administration target. The complete
+  // procedural predicate daughter retains an instruction condition's own
+  // complements, including a duration after a recognized symptom or aspect.
+  if (!administration && daughter.prnReading && !daughter.clinicalGuard) return undefined;
   const delimiter = daughter.sourceEnd <= first.sourceStart
     ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => /^[,:]$/u.test(token.original) &&
       daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)

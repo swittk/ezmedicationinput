@@ -1049,6 +1049,76 @@ describe("032 selected temporal references and procedure PRN", () => {
     }
   });
 
+  it("keeps the preceding medication PRN outside a following withholding scope", () => {
+    const source = "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever";
+    const parsed = parsePublicSig(source);
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      expect(course.instruction).toBe(source);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming["After Meal"]]);
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason?.coding).toMatchObject({ code: "14760008" });
+      expect(member.predicate).toMatchObject({ kind: "not",
+        condition: { kind: "state", finding: { code: "386661006" } } });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("as needed for constipation");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ใช้เมื่อท้องผูก");
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-12-01T08:30:00+00:00", "2026-12-01T13:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps the selected PRN out of generated temporal-reference patient text", () => {
+    const source = "Rinse mouth 15 mL for 30 seconds twice daily after taking 1 tablet every 8 hours as needed for sore throat, then spit out";
+    const parsed = parsePublicSig(source, { locale: "en" });
+    const prnStart = source.indexOf("as needed");
+    expect(parsed.meta.canonical.clauses[0].prn?.evidence).toContainEqual(expect.objectContaining({
+      lexicalCategory: "prn",
+      spans: [{ start: prnStart, end: source.indexOf(", then"), text: "as needed for sore throat" }]
+    }));
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.predicate).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.sourceText).toBe(source);
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth", "take", "spit"]);
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+      }));
+      expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("as needed for sore throat")).toHaveLength(2);
+      expect(th.split("ใช้เมื่อเจ็บคอ")).toHaveLength(2);
+      expect(th).not.toContain("as needed for sore throat");
+      expect(en.split("spit out")).toHaveLength(2);
+      expect(th.split("บ้วนทิ้ง")).toHaveLength(2);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 30, unit: "mL", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("keeps an independent symptomatic instruction and a symptom's own progression", () => {
     const advice = parsePublicSig("Swish 10 mL BID for 30 seconds; if sore throat then call your doctor");
     const symptom = parsePublicSig("Take 1 tablet if pain improves then returns");

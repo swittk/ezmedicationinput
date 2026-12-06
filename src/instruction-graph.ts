@@ -1191,10 +1191,18 @@ export function buildInstructionGraph(
       firstStart = Math.min(firstStart, relation.span.start);
       lastEnd = Math.max(lastEnd, relation.span.end);
     }
-    // Keep the authored action fragments and sequence marker here. A
-    // schedule between their frames already has its own selected source.
-    const exactProcedureText = scheduleSpans?.length
-      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, scheduleSpans)
+    // Keep the authored action fragments and sequence marker here. The
+    // selected cadence and PRN already have their own administration wording.
+    let represented = scheduleSpans;
+    if (clause.prn?.enabled) for (const evidence of clause.prn.evidence ?? []) {
+      for (const span of evidence.spans) {
+        if (span.end <= span.start || span.text !== input.slice(span.start, span.end)) continue;
+        if (represented === scheduleSpans) represented = scheduleSpans?.slice() ?? [];
+        represented!.push(span);
+      }
+    }
+    const exactProcedureText = represented?.length
+      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, represented)
         .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
       : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;

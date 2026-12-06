@@ -707,6 +707,14 @@ export function projectHpsgSignToState(
       evidence.lexicalCategory,
       evidence.coordination
     );
+    if (prn?.sourceRange && state.primaryClause.prn && evidence.lexicalCategory === "prn") {
+      const projected = state.primaryClause.evidence[state.primaryClause.evidence.length - 1];
+      const spans = projected.spans.filter(span =>
+        span.start === prn.sourceRange!.start && span.end === prn.sourceRange!.end);
+      if (spans.length) (state.primaryClause.prn.evidence ??= []).push({
+        ...projected, spans: spans.map(span => ({ ...span }))
+      });
+    }
   }
 }
 
