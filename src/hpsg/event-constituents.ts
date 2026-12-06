@@ -755,7 +755,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // A selected procedural location completes its activity nominal. Anatomical
     // administration sites retain their independent site valence.
     const site = right.synsem.valence.site;
-    if (l && !r && site?.attachmentClass === "procedure" && site.range &&
+    if (l && !r && site?.range &&
         site.range.end === context.tokens[right.span.end - 1].sourceEnd &&
         !right.synsem.valence.instructions?.length && !right.synsem.valence.patientInstruction &&
         !right.synsem.valence.instructionActions?.length &&
@@ -763,8 +763,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const selectedNominal = l.kind === "nominal" ? l.nominal
         : l.kind === "phrase" && l.selection.daughters.length === 1
           ? l.selection.daughters[0].nominal : undefined;
-      if (selectedNominal && (selectedNominal.kind === "activity" ||
-          selectedNominal.kind === "opaque" && selectedNominal.adjuncts?.length)) {
+      // An unbound direct nominal or unknown location can be the Activity's
+      // complement without a separate action head. Explicit route and action
+      // ownership keep an independently selected administration target outside.
+      const localSite = !site.attachmentClass && !site.actionOwner && !site.administrationOwner &&
+        !right.synsem.head.route && site.source === "text" &&
+        (site.range.start === context.tokens[right.span.start].sourceStart ||
+          !site.coding && !site.routeHint && !site.treatmentLocus &&
+          !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined);
+      if ((site.attachmentClass === "procedure" || localSite) && selectedNominal &&
+          (selectedNominal.kind === "activity" ||
+            selectedNominal.kind === "opaque" && selectedNominal.adjuncts?.length)) {
         const nominal: HpsgEventNominal = { ...selectedNominal, end: right.span.end, temporalActivity: undefined,
           locations: [...(selectedNominal.locations ?? []), {
             site, source: site.range
