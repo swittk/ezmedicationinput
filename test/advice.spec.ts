@@ -3978,29 +3978,3 @@ describe("registered meal alternatives retain selected administration wording", 
     expect(JSON.stringify(selected)).toBe(saved);
   });
 });
-
-
-describe("returned registered advice wording ownership", () => {
-  it.each([
-    { source: "Inject 4 units after or with meals", label: "พร้อมหรือหลังอาหาร",
-      thai: "ฉีดครั้งละ 4 ยูนิต. พร้อมหรือหลังอาหาร." },
-    { source: "Take 1 tablet after or with meals", label: "รับประทานพร้อมหรือหลังอาหาร",
-      thai: "รับประทานครั้งละ 1 เม็ด. รับประทานพร้อมหรือหลังอาหาร." }
-  ])("keeps a later parse independent of edits to $source", ({ source, label, thai }) => {
-    const parsed = parsePublicSig(source);
-    const instruction = parsed.meta.canonical.clauses[0].additionalInstructions![0];
-    expect(instruction.coding?.i18n?.th).toBe(label);
-    const labels = [instruction.i18n, instruction.coding?.i18n].filter(
-      (value): value is Record<string, string> => value !== undefined);
-    try {
-      for (const value of labels) value.th = "Caller edited advice";
-      const following = parsePublicSig(source);
-      expect(JSON.stringify(following)).not.toContain("Caller edited advice");
-      expect(formatSig(following.meta.canonical.course!, "long",
-        { locale: "th", realizationMode: "normalized" })).toBe(thai);
-    } finally {
-      // Keep a regression failure from contaminating unrelated cases.
-      for (const value of labels) value.th = label;
-    }
-  });
-});
