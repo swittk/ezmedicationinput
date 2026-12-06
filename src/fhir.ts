@@ -2516,7 +2516,6 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       administrationDurationComparator: administrationDuration?.comparator,
       frequency: repeat?.frequency ?? frequencyMinExtension,
       frequencyMax: repeat?.frequencyMax,
-      ...(frequencyWithinDay ? { frequencyWithinDay } : {}),
       period: repeat?.period,
       periodMax: repeat?.periodMax,
       periodUnit: repeat?.periodUnit,
@@ -2537,6 +2536,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         ?.map((value, index) => calendarEventFromFhir(value, dosage.timing?._event?.[index]))
         .filter((event): event is CanonicalCalendarEventExpr => Boolean(event))
     };
+    // Keep the fresh schedule literal free of ES6 spread descriptor copies.
+    if (frequencyWithinDay) clause.schedule.frequencyWithinDay = frequencyWithinDay;
     if (sharedCount) clause.schedule.sharedCount = sharedCount;
     clause.warnings = appendWarning(clause.warnings, timingBounds.warning);
   }
@@ -2558,9 +2559,9 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     clause.dose = {
       value: doseAndRate.doseQuantity.value,
       unit: doseAndRate.doseQuantity.unit ?? unitIdentity,
-      unitIdentity,
-      ...(comparator ? { comparator } : {})
+      unitIdentity
     };
+    if (comparator) clause.dose.comparator = comparator;
   }
 
   if (clause.dose) {
