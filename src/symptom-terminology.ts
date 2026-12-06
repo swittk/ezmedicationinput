@@ -131,12 +131,7 @@ export function findSymptomDefinitionByCoding(
 
 export function listSymptomDefinitions(): SymptomDefinition[] {
   const definitions: SymptomDefinition[] = [];
-  const seen = new Set<string>();
   for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
-    const coding = symptom.definition.coding;
-    const key = coding?.code ? (coding.system ?? "") + "|" + coding.code : undefined;
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
     definitions.push(cloneDefinition(symptom.definition));
   }
   return definitions;

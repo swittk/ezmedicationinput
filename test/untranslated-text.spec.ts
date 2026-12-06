@@ -5,6 +5,7 @@ import {
   projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
 import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
@@ -805,4 +806,31 @@ describe("selected rendering and translation obligations", () => {
       }
     } finally { registerInstructionActionLocaleAdapter({ ...original, locale }); }
   });
+});
+
+
+it("keeps explicit Coding primitive translations ahead of reason fallback", () => {
+  const display = withPrimitiveTranslation(undefined, "th", "คันบริเวณปลายแขนซ้าย");
+  const definition = { text: "localized itching",
+    i18n: { en: "localized itching", th: "อาการคันเฉพาะที่" },
+    coding: { system: SNOMED, code: "418363000:363698007=66480008",
+      display: "localized itching", _display: display } };
+  const saved = JSON.stringify(definition);
+  const parsed = parseSig("Apply 1 g daily prn localized itching", { locale: "en",
+    prnReasonMap: { "localized itching": definition } });
+  const sourceReason = parsed.items[0].meta.canonical?.clauses[0].prn?.reason;
+  expect(sourceReason?.coding?._display).toEqual(display);
+  expect(sourceReason?.coding?.i18n?.th).toBe("คันบริเวณปลายแขนซ้าย");
+  expect(parsed.items[0].meta.canonical?.clauses[0].prn?.reasons?.[0].i18n?.th).toBe("อาการคันเฉพาะที่");
+  for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(course).fhir[0].asNeededFor?.[0];
+    expect(getPrimitiveTranslation(projected?.coding?.[0]._display, "th")).toBe("คันบริเวณปลายแขนซ้าย");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("อาการคันเฉพาะที่");
+    expect(course.stages[0].administrations[0].amounts?.[0].quantity)
+      .toMatchObject({ value: 1, unit: "g" });
+    expect(JSON.stringify(input)).toBe(before);
+  }
+  expect(JSON.stringify(definition)).toBe(saved);
 });

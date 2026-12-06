@@ -3,7 +3,7 @@ import { resolveBodySiteAnatomyDefinition } from "./body-site-grammar";
 import { DEFAULT_BODY_SITE_SNOMED_SOURCE } from "./maps";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { parseBodySiteSpatialRelationExtension } from "./body-site-spatial";
-import { cloneExtensions, clonePrimitiveElement } from "./fhir-translations";
+import { cloneExtensions, clonePrimitiveElement, getPrimitiveTranslations } from "./fhir-translations";
 import {
   buildSnomedFindingSiteCoding,
   hasSnomedFindingSitePostcoordination
@@ -89,7 +89,8 @@ function selectedDefinitionCodingTranslation(
       !hasSnomedFindingSitePostcoordination(coding.code) ||
       !definition.text || !coding.display ||
       normalizePrnReasonKey(definition.text) !== normalizePrnReasonKey(coding.display)) return definition;
-  return { ...definition, coding: { ...coding, i18n: definition.i18n } };
+  return { ...definition, coding: { ...coding,
+    i18n: coding._display ? getPrimitiveTranslations(coding._display, definition.i18n) : definition.i18n } };
 }
 
 function buildPostcoordinatedPrnReasonDefinition(
