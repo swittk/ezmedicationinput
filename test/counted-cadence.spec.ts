@@ -466,7 +466,8 @@ describe("FULL6203855486 alternate-event cadence and dotted weekday", () => {
       const at = (temperature: number) => (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
         evaluateMedicationCondition(condition, { temperature });
       expect(nextDueDoses(input, { ...options, evaluateCondition: at(38) })).toEqual([]);
-      expect(nextDueDoses(input, { ...options, evaluateCondition: at(39) })).toHaveLength(2);
+      expect(nextDueDoses(input, { ...options, evaluateCondition: at(39) }).map(value => value.slice(0, 10)))
+        .toEqual(["2027-01-04", "2027-01-11"]);
       expect(calculateTotalUnits({ dosage: input, ...options, evaluateCondition: at(39), durationValue: 14, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 10, unit: "mL" });
       for (const locale of ["en", "th"]) {
@@ -544,6 +545,50 @@ describe("FULL6206779878 counted alternate event ownership", () => {
           .toContain("every other day with breakfast");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
           .toContain("วันเว้นวัน พร้อมอาหารเช้า");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("FULL6207383981 frequency ranges over alternate events", () => {
+  it.each(["meal", "breakfast"])("preserves the complete frequency range over every other %s", event => {
+    const cadence = "1 or 2 times every other " + event, source = "Take 1 tablet " + cadence;
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const options = {
+      from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00", C: "12:00" }, limit: 2
+    };
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (event === "meal") {
+        expect(members[0].schedule?.recurrence).toBeUndefined();
+        expect(nextDueDoses(input, options)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+          .toThrow(/frequency|dosing time/u);
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
+            .toContain(cadence);
+        }
+      } else {
+        expect(members[0].schedule?.recurrence).toMatchObject({
+          frequency: 1, frequencyMax: 2, period: 2, periodUnit: "d", anchors: ["CM"]
+        });
+        expect(nextDueDoses(input, options)).toEqual([
+          "2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "maximum" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("1 to 2 times every 2 days with breakfast");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("1 ถึง 2 ครั้ง ทุก 2 วัน พร้อมอาหารเช้า");
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

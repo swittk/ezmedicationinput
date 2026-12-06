@@ -757,6 +757,7 @@ function separatedFrequencyRangeAt(
   const lower = normalizeTokenLower(next);
   if (EVERY_INTERVAL_TOKENS.has(lower)) {
     const interval = countedIntervalAt(context, cursor);
+    if (interval?.unresolved) return interval;
     return interval ? {
       end: interval.end,
       schedule: withCountedCadence(interval.schedule, low, high),
@@ -3556,11 +3557,11 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (windowHeadLower !== head) continue;
       const clockLead = context.tokens[start + 1];
       const clockStart = start + 1 + (clockLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(clockLead)) ? 1 : 0);
-      const left = context.tokens[clockStart] && parseClockToken(context.tokens[clockStart], context.tokens[clockStart + 1]);
+      const left = parseClockAt(context.tokens, clockStart, context.limit, context.state.consumed);
       if (!left) continue;
       const seam = clockStart + left.tokens.length;
       if (!context.tokens[seam] || normalizeTokenLower(context.tokens[seam]) !== join) continue;
-      const right = context.tokens[seam + 1] && parseClockToken(context.tokens[seam + 1], context.tokens[seam + 2]);
+      const right = parseClockAt(context.tokens, seam + 1, context.limit, context.state.consumed);
       if (!right || seam + 1 + right.tokens.length > context.limit) continue;
       return [lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow",
