@@ -159,6 +159,28 @@ it("retains the authored destination governor in every complete anatomical Site 
   } finally { chart.mockRestore(); }
 });
 
+it("keeps postposed Substance with its preceding action across a later command", () => {
+  const source = "rinse with clean water; use in the morning";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    for (const sign of complete) {
+      const members = sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem];
+      const rinse = members.flatMap(member => member.valence.instructionActions ?? [])
+        .find(action => action.predicate.lemma === "rinse");
+      expect(rinse).toMatchObject({ sourceText: "rinse with clean water", span: { start: 0, end: 22 },
+        args: [{ role: "substance", conceptId: "clean_water", span: { start: 11, end: 22 } }] });
+      const material = members.flatMap(member => member.cont.eventSelections ?? [])
+        .find(event => event.source.start === 6 && event.source.end === 22);
+      expect(material?.owner?.predicate.lemma).toBe("rinse");
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("keeps a registered Activity under its actual Event governor in every complete reading", () => {
   const source = "Shake bottle before use";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");
