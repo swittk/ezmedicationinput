@@ -1337,7 +1337,15 @@ export function selectedDoseArgumentBinding(
   const complement = action?.complements.find(candidate =>
     candidate.argument.role === AdviceArgumentRole.Amount &&
     candidate.argument.quantity && candidate.span?.start === sourceStart && candidate.span.end === sourceEnd);
-  if (!action) return dose;
+  if (!action) {
+    // A selected preceding phase licenses only the omitted form. This numeric
+    // daughter still owns its authored value; the ordinary Amount/cadence
+    // mother must select it rather than reinterpret a completed frequency.
+    const antecedent = context.inheritedAdministration;
+    const unit = antecedent && antecedent !== true ? antecedent.dose?.unit : undefined;
+    return unit && !dose.unit && (dose.value !== undefined || dose.range)
+      ? { ...dose, unit } : dose;
+  }
   const binding = action.dose?.actionBinding;
   if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
   // A declared dose head or caller's exact primary method can accept this

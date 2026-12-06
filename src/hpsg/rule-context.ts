@@ -14,7 +14,7 @@ import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -79,8 +79,9 @@ export interface HpsgClauseContext {
   /** Completed lexical tokens for the same clause, before semantic annotation. */
   rawTokens?: LexToken[];
   options?: ParseOptions;
-  /** A selected regimen daughter may inherit a proved administration governor. */
-  inheritedAdministration?: true;
+  /** A selected regimen daughter may inherit a proved administration governor.
+   * A sequence antecedent also supplies its established form to an authored Amount. */
+  inheritedAdministration?: true | Readonly<CanonicalSigClause>;
   /** Selected left anatomy for a licensed coordinated lateral-site daughter. */
   inheritedSite?: CanonicalSiteExpr;
   dateSpans: MedicationDateListMatch[];

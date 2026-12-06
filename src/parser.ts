@@ -495,7 +495,7 @@ function parseTypedClauseSign(
   rawTokens: LexToken[],
   options: ParseOptions | undefined,
   project: boolean,
-  inheritedAdministration?: true,
+  inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ) {
   return parseHpsgClause({
@@ -553,7 +553,7 @@ export function parseClauseState(
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
   plannedProgram?: InstructionActionProgram,
   rawTokens = lexInput(input, options),
-  inheritedAdministration?: true,
+  inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);

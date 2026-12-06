@@ -926,6 +926,27 @@ describe("round 23: qualified unit ellipsis remains a typed dose continuation", 
     expect(parsed.input).toBe(input);
   });
 
+  it("keeps an explicit times count as the later cadence, not a new dose", () => {
+    const source = "Take 2 tablets daily for 3 days, then 2 times daily";
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[1].dose).toMatchObject({ value: 2, unit: "tab" });
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      frequency: 2, period: 1, periodUnit: "d"
+    });
+    for (const reopened of [
+      JSON.parse(JSON.stringify(parsed.fhirNext)),
+      toDosageDetails(JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))))
+    ]) {
+      expect(reopened.step).toHaveLength(2);
+      expect(reopened.step[1].component[0].doseAndRate?.[0].doseQuantity)
+        .toMatchObject({ value: 2, unit: "tab" });
+      expect(reopened.step[1].component[0].timing?.repeat)
+        .toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    }
+    expect(parsed.input).toBe(source);
+  });
+
   it("keeps explicit morning and night anchors in the same day despite a unitless qualifier", () => {
     const parsed = parseSig("Take 2 tablets every morning, then ≤1 at night");
     expect(parsed.fhirNext.step).toHaveLength(1);
