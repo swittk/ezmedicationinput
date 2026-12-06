@@ -440,6 +440,40 @@ export function bindSelectedDoseArgument(
 export function opaqueInstructionDaughters(
   left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+  if ((left.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration") ||
+       right.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration")) &&
+      (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
+      (left.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
+        row.attachment === "administration" && row.evidence?.length === 1) ||
+       right.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
+        row.attachment === "administration" && row.evidence?.length === 1))) {
+    // A selected withholding head discharges its complete medication nominal.
+    // Association order may already have joined other heads or qualifiers, so
+    // use the actual directive and lexical source proof, never a text match.
+    const directives = [...(left.synsem.valence.instructionDirectives ?? []),
+      ...(right.synsem.valence.instructionDirectives ?? [])];
+    const actions = [...(left.synsem.valence.instructionActions ?? []),
+      ...(right.synsem.valence.instructionActions ?? [])];
+    const bindNominals = (synsem: HpsgSynsem): HpsgSynsem => {
+      const rows = synsem.valence.instructions;
+      if (!rows?.length || !directives.length) return synsem;
+      const remaining = rows.filter(row => {
+        if (row.coding?.code || row.i18n || row.frames?.length || row.attachment !== "administration" ||
+            row.evidence?.length !== 1 || row.evidence[0].spans.length !== 1) return true;
+        const source = row.evidence[0].spans[0];
+        return !actions.some(action => action.predicate.semanticClass === "withhold-administration" && directives.some(directive =>
+          selectedActionOrigin(directive.frame) === selectedActionOrigin(action)) &&
+          action.args.some(argument => !argument.relation && argument.span &&
+            (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+            argument.span.start === source.start && argument.span.end === source.end));
+      });
+      return remaining.length === rows.length ? synsem : { ...synsem,
+        valence: { ...synsem.valence, instructions: remaining.length ? remaining : undefined } };
+    };
+    const selectedLeft = bindNominals(left.synsem), selectedRight = bindNominals(right.synsem);
+    if (selectedLeft !== left.synsem || selectedRight !== right.synsem)
+      return { left: selectedLeft, right: selectedRight };
+  }
   const opaque = left.synsem.valence.opaqueInstruction;
   const syntax = right.synsem.cont.eventSyntax;
   if (!opaque || !sourceText || left.span.end !== right.span.start || syntax?.kind !== "phrase" ||
@@ -450,13 +484,13 @@ export function opaqueInstructionDaughters(
   if (!first || !last || event.source.start !== first.sourceStart || event.source.end !== last.sourceEnd ||
       event.source.end !== opaque.sourceRange.end || opaque.sourceRange.start >= event.source.start)
     return undefined;
-  const row = opaque.instruction;
-  if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(row) < 0) return undefined;
+  const opaqueRow = opaque.instruction;
+  if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(opaqueRow) < 0) return undefined;
   const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);
-  const instruction = { ...row, text, frames: [] };
+  const instruction = { ...opaqueRow, text, frames: [] };
   return {
     left: { ...left.synsem, valence: { ...left.synsem.valence, opaqueInstruction: undefined,
-      instructions: left.synsem.valence.instructions.map(value => value === row ? instruction : value) } },
+      instructions: left.synsem.valence.instructions.map(value => value === opaqueRow ? instruction : value) } },
     // The event is an actual qualifier of an unresolved head. It remains a
     // derivation daughter, but has no independent administration projection.
     right: { head: {}, valence: {}, cont: {} }

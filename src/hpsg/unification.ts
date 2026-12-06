@@ -1891,8 +1891,21 @@ export function unifySynsem(
     if (!clinicalAdjunct) return undefined;
   }
   const selectedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
-  if (selectedWithholding?.length) instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>
-    selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
+  if (selectedWithholding?.length) {
+    instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
+    // The actual selected calendar/condition closes this withholding head.
+    // Preserve each authored occurrence independently of its lexical grouping.
+    for (const frame of selectedWithholding) {
+      const origin = selectedActionOrigin(frame);
+      if (!bound.instructions?.some(instruction => instruction.frames?.some(selected =>
+          selectedActionOrigin(selected) === origin))) {
+        bound.instructions = mergeInstructions(bound.instructions, [{
+          text: frame.sourceText, frames: [frame], attachment: "independent"
+        }]);
+      }
+    }
+  }
   let coordinationMarker = mergeCoordinationMarker(
     left.cont.coordinationMarker,
     right.cont.coordinationMarker

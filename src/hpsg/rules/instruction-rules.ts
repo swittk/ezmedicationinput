@@ -613,7 +613,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           valence: {
             instructionActions: directiveFrames,
             instructionWithholding: withholdingDaughters,
-            ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
+            ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length || withholdingDaughters.length
               ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
               : {})
           },
@@ -1042,7 +1042,8 @@ function selectInstructionRows(
     // recipient, or unknown nominal as part of its complete instruction.
     frames = [];
   }
-  const selected = selectAdditionalInstructionFromFrames(text, frames);
+  const selected: ReturnType<typeof selectAdditionalInstructionFromFrames> & CanonicalAdditionalInstructionExpr =
+    selectAdditionalInstructionFromFrames(text, frames);
   if (!selected.coding?.code && frames.length === 1)
     selected.text = realizeSelectedInstructionAction(frames[0], "en") || text;
   if (!frames.length && selected.coding?.code) {
@@ -1062,6 +1063,9 @@ function selectInstructionRows(
   // These are authored lexical candidates wholly contained in this constituent.
   // A modal or connector before their head does not turn them into an adjunct.
   selected.attachment = frames.length ? "independent" : "administration";
+  if (!frames.length && !selected.coding?.code && !selected.evidence?.length)
+    selected.evidence = [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+      spans: [{ ...range, text: context.state.input.slice(range.start, range.end) }] }];
   return selected.text || selected.coding || selected.frames.length ? [selected] : [];
 }
 
