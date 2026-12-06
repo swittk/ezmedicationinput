@@ -198,11 +198,11 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     if (scope === "without") {
       // A subordinate verbal form can share WITHOUT. A finite command retains
       // its own polarity, including an independently authored material object.
-      const independent = edge.coordination === "conjunction" && to.args.some(argument =>
+      const independent = edge.coordination === "conjunction" && (directive.implicitComplement || to.args.some(argument =>
         [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
           AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
         argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
-        argument.conceptId !== "medication-administration");
+        argument.conceptId !== "medication-administration"));
       if (directive.activityForm !== "nonfinite" &&
           !(directive.activityForm === "dual-use" && !independent)) continue;
     }

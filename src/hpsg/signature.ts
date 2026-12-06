@@ -300,6 +300,8 @@ export interface HpsgInstructionDirective {
   dependent?: true;
   /** Intrinsic registered verbal form; its scope is selected by a mother. */
   activityForm?: "nonfinite" | "dual-use";
+  /** A complete registered head supplies its own complement. */
+  implicitComplement?: true;
   complementRelation?: import("../types").AdviceRelation.Without;
   requiredPolarity?: import("../types").AdvicePolarity;
 }

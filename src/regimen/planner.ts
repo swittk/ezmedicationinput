@@ -1,4 +1,5 @@
 import { hasEventScheduleAnchor } from "../hpsg/schedule-recurrence";
+import { intrinsicActionDirective } from "../hpsg/action-binding";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
@@ -33,7 +34,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceArgumentRole, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type CanonicalSigClause, type AdviceFrame, type MedicationCondition } from '../types';
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type ParseOptions, type CanonicalSiteExpr, type CanonicalSigClause, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -663,14 +664,18 @@ class EvidenceContext {
         // Intrinsic action candidates do not carry another head's polarity.
         // The actual selected mother must own both endpoint occurrences before
         // its measured warning daughter can prevent a medication-choice split.
-        const selected = this.probe(negative.span.start, right.span.end);
+        // A Without complement needs its actual governing action in the
+        // selected mother; probing the complement alone loses that scope.
+        const governor = intrinsicActionDirective(negative)?.complementRelation === AdviceRelation.Without
+          ? this.allActions.frames.find(frame => frame.span.end === negative.span.start) : undefined;
+        const selected = this.probe(governor?.span.start ?? negative.span.start, right.span.end);
         const actions = selected.clause.instructionGraph?.actions ?? [];
         const owns = (source: AdviceFrame) => actions.find(action =>
           action.predicate.lemma === source.predicate.lemma &&
           selected.start + action.span.start === source.span.start &&
           selected.start + action.span.end === source.span.end);
         const selectedLeft = owns(left), selectedRight = owns(right);
-        return selectedLeft?.polarity === AdvicePolarity.Negate &&
+        return (!governor || Boolean(owns(governor))) && selectedLeft?.polarity === AdvicePolarity.Negate &&
           selectedRight?.polarity === AdvicePolarity.Negate && selectedRight?.polaritySource === "shared";
       }
       return false;

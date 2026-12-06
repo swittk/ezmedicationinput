@@ -5899,6 +5899,7 @@ export function parseInstructionActionProgram(
             ? { explicit: true as const } : {}),
           ...(prefixed?.requiresCoordination ? { dependent: true as const } : {}),
           ...(activityFormKind ? { activityForm: activityFormKind } : {}),
+          ...(startingMatch?.definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
           ...(scopedWithout ? { complementRelation: AdviceRelation.Without as const } : {}),
           ...(requiredPolarity ? { requiredPolarity } : {})
         });
