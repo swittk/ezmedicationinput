@@ -3,6 +3,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
+import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
@@ -336,6 +337,10 @@ export function scopeSelectedSite(
   if (site.range && actions) for (const action of actions) for (const argument of action.args) {
     if (argument.role === AdviceArgumentRole.Material && argument.span &&
         sameRange(site.range, argument.span)) return undefined;
+    if ((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Container) &&
+        relationHasSemanticClass(argument.relation, "locative") && argument.span &&
+        argument.span.start <= site.range.start && site.range.end === argument.span.end &&
+        (!site.actionOwner || selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action))) return undefined;
   }
   if (!site.actionOwner) {
     // Route and site from the same lexical daughter share its selected scope.
@@ -358,6 +363,17 @@ export function scopeSelectedRoute(
   site: HpsgSiteFeature | undefined, actions?: readonly AdviceFrame[], dose?: HpsgDoseFeature
 ): HpsgRouteFeature | undefined {
   if (!route?.sourceRange) return route;
+  // A selected locative nominal owns its immediately adjacent governor. Its
+  // alternative lexical route reading is not another administration fact.
+  for (const action of actions ?? []) for (const argument of action.args) {
+    if ((argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Container) ||
+        !relationHasSemanticClass(argument.relation, "locative") || !argument.span ||
+        action.span.start > route.sourceRange.start || route.sourceRange.end > argument.span.start ||
+        argument.span.end > action.span.end || !action.sourceText ||
+        action.sourceText.length !== action.span.end - action.span.start) continue;
+    if (!action.sourceText.slice(route.sourceRange.end - action.span.start,
+        argument.span.start - action.span.start).trim()) return undefined;
+  }
   const overlaps = (span: TextRange | undefined) => span &&
     span.start < route.sourceRange!.end && route.sourceRange!.start < span.end;
   const activity = selectedActionScope(route.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Activity);

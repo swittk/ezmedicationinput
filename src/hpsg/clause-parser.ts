@@ -420,7 +420,7 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
     const { head, valence, cont, nonlocal } = daughter.synsem;
     const unscopedCalendar = valence.temporal?.constraints?.length &&
       valence.temporal.constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
-    if (!head.schedule || head.schedule.attachmentClass !== "administration" && !unscopedCalendar ||
+    if (!head.schedule || head.schedule.attachmentClass === "procedure" && !unscopedCalendar ||
         head.method || head.route || head.dose || valence.site || valence.prn ||
         valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
         valence.temporal?.doseRanges?.length ||
