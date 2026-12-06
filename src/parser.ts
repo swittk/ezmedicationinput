@@ -460,6 +460,7 @@ export function projectSelectedClauseSign(
   if (sourceRange) {
     state.primaryClause.span = sourceRange;
     state.primaryClause.raw = sourceSpan(input, sourceRange);
+    state.primaryClause.rawText = state.primaryClause.raw.text;
   }
   return state;
 }

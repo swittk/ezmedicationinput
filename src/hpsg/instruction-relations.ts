@@ -1,5 +1,5 @@
 import { LexKind } from "../lexer/token-types";
-import { AdviceForce, AdviceRelation, type TextRange } from "../types";
+import { AdviceForce, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin } from "./action-binding";
 import type {
@@ -181,8 +181,15 @@ export function composeInstructionRelations(
 }
 
 /** Lower only actions selected by the chart, including event daughters. */
-export function selectedInstructionActions(synsem: HpsgSynsem) {
+export function selectedInstructionActions(synsem: HpsgSynsem): AdviceFrame[] {
   const actions = [...(synsem.valence.instructionActions ?? [])];
+  const utterance = synsem.cont.utterance;
+  if (utterance && !utterance.pending) for (const member of utterance.members) {
+    for (const action of selectedInstructionActions(member.synsem)) {
+      const origin = selectedActionOrigin(action);
+      if (!actions.some(selected => selectedActionOrigin(selected) === origin)) actions.push(action);
+    }
+  }
   for (const relation of synsem.cont.instructionRelations ?? [])
     for (const endpoint of [relation.from, relation.to]) {
       const action = endpoint.action;
