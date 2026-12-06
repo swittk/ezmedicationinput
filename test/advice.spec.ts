@@ -18,7 +18,7 @@ import {
 } from "../src/advice";
 import { getMedicationInstructionAction } from "../src/instruction-action-terminology";
 import type { EventTiming } from "../src/types";
-import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
+import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeSelectedInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
 import {
   AdviceArgumentRole,
@@ -469,6 +469,34 @@ describe("additional instruction rule inventory", () => {
       .toBe("ห้ามใช้ ก่อน อาหาร");
     expect(realizeAdviceFramesText([{ ...base, polarity: AdvicePolarity.Negate }], "en"))
       .toBe("Do not ใช้ before food");
+
+    // This selected Activity owns its relation without a frame-level summary.
+    const source = "ห้ามกลืนโดยไม่บดและเคี้ยว";
+    const selected: AdviceFrame = {
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "swallow" },
+      args: [{ role: AdviceArgumentRole.Activity, relation: AdviceRelation.Without,
+        text: "บดและเคี้ยว", span: { start: 14, end: 25 } }],
+      span: { start: 0, end: 25 }, sourceText: source, sequenceIndex: 0
+    };
+    expect(realizeAdviceFramesText([selected], "en")).toBe("Do not swallow without บดและเคี้ยว");
+    expect(realizeAdviceFramesText([selected], "th")).toMatch(/ห้ามกลืน\s*โดยไม่\s*บดและเคี้ยว/u);
+    expect(realizeSelectedInstructionAction(selected, "en")).toBe("Do not swallow without บดและเคี้ยว");
+    expect(realizeSelectedInstructionAction(selected, "th")).toBe("ห้ามกลืนโดยไม่บดและเคี้ยว");
+    const graph: CanonicalInstructionGraph = { actions: [selected], sourceText: source, sourceLocale: "th" };
+    const row = { text: source, extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [importCanonicalCourse([row]), JSON.parse(JSON.stringify([row])),
+      JSON.parse(JSON.stringify({ renderedInstruction: source, step: [{ component: [row] }] }))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Do not swallow without บดและเคี้ยว");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/ห้ามกลืน\s*โดยไม่\s*บดและเคี้ยว/u);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("uses locale-specific conjunctions when realizing multiple advice arguments", () => {

@@ -2625,7 +2625,9 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
   const modalityText = adapter.realizeModality(frame.modality);
   // A typed meal state supplies nominal context; terminology owns the
   // locale wording before the adapter receives the resolved relation.
-  const relationText = localizeAdviceRelation(frame.relation, locale,
+  const activity = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Activity
+    ? frame.args[0] : undefined;
+  const relationText = localizeAdviceRelation(activity?.relation ?? frame.relation, locale,
     frame.args.some(arg => arg.role === AdviceArgumentRole.MealState) ? "complement" : undefined);
   const lexeme = findVerbLexeme(frame.predicate.lemma);
   const sharedAction = resolveMedicationInstructionAction(frame.predicate.lemma);

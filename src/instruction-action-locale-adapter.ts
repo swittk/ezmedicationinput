@@ -1198,7 +1198,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       object = `${attachment.theme ? `${attachment.theme} ` : ""}${relation} ${attachment.target}`;
     }
     const head = `${prefix}${label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}`;
-    if (relationTarget && c.frame.relation === AdviceRelation.Without) {
+    if (relationTarget && (c.selectedActivity?.relation ?? c.frame.relation) === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
       return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
@@ -1404,7 +1404,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       object = `${attachment.theme ?? ""}${relation}${attachment.target}`;
     }
     const head = `${prefix}${c.label}${object ?? ""}${thaiAsciiSeparated(c.manner)}`;
-    if (relationTarget && c.frame.relation === AdviceRelation.Without) {
+    if (relationTarget && (c.selectedActivity?.relation ?? c.frame.relation) === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
       return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
