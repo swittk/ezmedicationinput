@@ -3072,7 +3072,7 @@ const NO_SELECTED_DIRECTIVE_HEADS: SelectedDirectiveClosure = { heads: [], close
 const SELECTED_DIRECTIVE_CLOSURES = new WeakMap<HpsgSign, SelectedDirectiveClosure>();
 
 /** Actual head membership and authored complement closure are intrinsic to an immutable daughter. */
-function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
+export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
   const directives = sign.synsem.valence.instructionDirectives;
   if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
   const cached = SELECTED_DIRECTIVE_CLOSURES.get(sign);

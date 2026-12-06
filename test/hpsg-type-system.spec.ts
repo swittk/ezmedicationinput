@@ -159,6 +159,24 @@ it("retains the authored destination governor in every complete anatomical Site 
   } finally { chart.mockRestore(); }
 });
 
+it("keeps an unfinished withholding Time from becoming a positive administration schedule", () => {
+  const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. Skip the drops in the left eye on Mondays. Skip the drops in the right eye on Fridays. Do not drive. Arrange a ride home.";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    const members = complete.flatMap(sign => sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem]);
+    expect(members.some(member => member.valence.site?.text === "left eye" &&
+      member.head.schedule?.dayOfWeek?.join(",") === "tue,wed,thu,fri,sat,sun")).toBe(true);
+    for (const member of members) {
+      expect(member.head.schedule?.dayOfWeek).not.toEqual(["mon"]);
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("keeps postposed Substance with its preceding action across a later command", () => {
   const source = "rinse with clean water; use in the morning";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");

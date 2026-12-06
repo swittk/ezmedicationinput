@@ -6,7 +6,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming } from 
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, selectAlternativeCondition, unifySynsem } from "./unification";
+import { combineSigns, selectAlternativeCondition, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -35,6 +35,11 @@ function sourceRange(sign: HpsgSign): TextRange {
 }
 function closed(sign: HpsgSign): boolean {
   const s = sign.synsem;
+  // A withholding head cannot expose an independent clause while its actual
+  // target or Time remains outside that constituent.
+  const closure = selectedDirectiveClosure(sign);
+  if (!closure.closed && closure.heads.some(head =>
+      head.frame.predicate.semanticClass === "withhold-administration")) return false;
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then) && !s.valence.opaqueInstruction &&
     !s.valence.instructionCondition && !s.valence.maximumBound && !s.valence.instructionSiteEllipsis &&
@@ -1330,6 +1335,9 @@ function extend(
   let value = phrase.synsem.cont.utterance ??
     (adjunct.type === "utterance-adjunct-phrase" && administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  // An external adjunct carries its actual head only after that head owns its
+  // authored complements, including beside an administration with an omitted head.
+  if (!selectedDirectiveClosure(adjunct).closed) return undefined;
   if (value.pending && headSide === "right") return undefined;
   const anatomical = anatomicalCalendarTarget(adjunct), eventTargets = eventCalendarTargets(adjunct);
   if (anatomical) value = refineAnatomicalMembers(value, adjunct);
