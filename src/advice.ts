@@ -2715,8 +2715,7 @@ export function additionalInstructionFramesMatchTemplate(
         frame.args.length !== template.args.length) return false;
     // A qualified supplied frame must not become a code-only stock row.
     for (const key in frame) {
-      if (!Object.prototype.hasOwnProperty.call(frame, key) ||
-          frame[key as keyof AdviceFrame] === undefined) continue;
+      if (frame[key as keyof AdviceFrame] === undefined) continue;
       switch (key) {
         case "force": case "polarity": case "modality": case "relation":
         case "sequenceIndex": case "sourceText": case "span": case "predicate": case "args":
@@ -2732,8 +2731,7 @@ export function additionalInstructionFramesMatchTemplate(
           argument.normalized !== expected.normalized || argument.conceptId !== expected.conceptId)
         return false;
       for (const key in argument) {
-        if (!Object.prototype.hasOwnProperty.call(argument, key) ||
-            argument[key as keyof AdviceArgument] === undefined) continue;
+        if (argument[key as keyof AdviceArgument] === undefined) continue;
         if (key !== "role" && key !== "text" && key !== "normalized" && key !== "conceptId")
           return false;
       }
