@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { eventAlternativeScheduleProjections } from "../src/regimen/coordination-scope";
+import type { CanonicalScheduleExpr } from "../src/types";
 import {
   parseSig, importCanonicalCourse, nextDueDosesDetailed, calculateTotalUnits,
   toFhirR5Dosages, formatSig, projectCanonicalCourse, evaluateMedicationCondition
@@ -489,5 +491,55 @@ describe("initial clock before selected event alternatives", () => {
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("inherited event choices retain local finite allowances", () => {
+  it.each([
+    { tail: "daily", count: undefined, days: [2, 3, 4, 5, 6, 7] },
+    { tail: "at the same times for 3 doses", count: 3, days: [2, 3, 4, 5] }
+  ])("keeps the successor's own limit for $tail", ({ tail, count, days }) => {
+    const source = "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast, then take 2 tablets " + tail;
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+    for (const input of [native, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages[0].administrations.map(member => member.schedule?.recurrence?.count)).toEqual([1, 1]);
+      expect(course.stages[1].administrations.map(member => member.schedule?.recurrence?.count)).toEqual([count, count]);
+      expect(course.stages[1].administrations.map(member => member.choice))
+        .toEqual(course.stages[0].administrations.map(member => member.choice));
+      for (const [index, clock] of ["07:30", "09:00"].entries()) {
+        const choice = course.stages[0].administrations[index].choice!;
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00" }, limit: 6,
+          alternativeChoices: { [choice.groupId]: choice.branchId }
+        };
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
+          days.map(day => "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 7, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("keeps a counted option's allowance independent of its order: %s", countedFirst => {
+    const counted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: ["PCM"], offset: 60, count: 1 };
+    const uncounted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: ["ACM"], offset: 30 };
+    const schedule: CanonicalScheduleExpr = {
+      timeOfDay: ["22:00"], count: 3,
+      eventAlternatives: countedFirst ? [counted, uncounted] : [uncounted, counted]
+    };
+    const before = JSON.stringify(schedule);
+    const projections = eventAlternativeScheduleProjections(schedule, "counted-event-choice")!;
+    const own = projections.find(projection => projection.schedule.when?.[0] === "PCM")!.schedule;
+    expect(own.count).toBe(1);
+    expect(own.sharedCount).toBeUndefined();
+    const shared = projections.find(projection => projection.schedule.when?.[0] === "ACM")!.schedule;
+    expect(shared.sharedCount?.count).toBe(3);
+    expect(shared.sharedCount).toEqual(projections[0].schedule.sharedCount);
+    expect(JSON.stringify(schedule)).toBe(before);
   });
 });

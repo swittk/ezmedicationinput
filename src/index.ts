@@ -822,7 +822,7 @@ function projectCanonicalBatchMembers(
 ): CanonicalMemberProjection[][] {
   let sourceChoices: WeakMap<object, number> | undefined;
   return states.map((state, index) => {
-    const sourceChoice = state.eventAlternativeProjection?.source ??
+    const sourceChoice = state.eventAlternativeProjection?.source ?? state.eventAlternativeSource ??
       state.primaryClause.schedule?.eventAlternatives?.[0];
     let sourceMember = index;
     if (sourceChoice && states.length > 1) {

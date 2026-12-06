@@ -731,13 +731,20 @@ export function scopeSequentialPhaseSemantics(
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
       offset: shared?.offset, offsetMin: shared?.offsetMin, offsetMax: shared?.offsetMax } : undefined;
     const eventAlternatives = shared?.eventAlternatives;
+    const eventChoiceSource = states[prior[0]]?.eventAlternativeSource ?? eventAlternatives?.[0];
     const alternativeAnchorCount = eventAlternatives?.[0]?.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0;
     const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
       (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
-    const sharedAnchors = schedules.every(schedule =>
+    const sharedAnchors = schedules.every((schedule, position) =>
       // Equal wording in independently authored choices is not one antecedent.
       (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0) &&
-      (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index]) ?? true) &&
+      (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index] ||
+        eventChoiceSource !== undefined &&
+        (states[prior[position]]?.eventAlternativeSource ?? schedule.eventAlternatives?.[0]) === eventChoiceSource &&
+        sameSet(alternative.when, eventAlternatives?.[index].when) &&
+        alternative.offset === eventAlternatives?.[index].offset &&
+        alternative.offsetMin === eventAlternatives?.[index].offsetMin &&
+        alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true) &&
       sameSet(schedule?.when, shared?.when) &&
       sameSet(schedule?.timeOfDay, shared?.timeOfDay) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
@@ -877,11 +884,19 @@ export function scopeSequentialPhaseSemantics(
         if (recurrence) for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
           const inherited = recurrence[key];
           if (schedule[key] === undefined && inherited !== undefined) {
-            // Immutable alternative daughters identify the original choice
-            // across phases; only the schedule's array shell is local.
-            (schedule as Record<string, unknown>)[key] = key === "eventAlternatives"
-              ? [...recurrence.eventAlternatives!] : key === "timeOfDay"
+            if (key === "eventAlternatives") {
+              // Timing is inherited; the donor's finite allowance belongs to
+              // its own phase. Keep the authored choice identity separately.
+              schedule.eventAlternatives = recurrence.eventAlternatives!.map(alternative =>
+                alternative.count === undefined ? alternative : {
+                  when: alternative.when, offset: alternative.offset,
+                  offsetMin: alternative.offsetMin, offsetMax: alternative.offsetMax
+                });
+              states[index].eventAlternativeSource = eventChoiceSource;
+            } else {
+              (schedule as Record<string, unknown>)[key] = key === "timeOfDay"
                 ? [...recurrence.timeOfDay!] : cloneStructuredValue(inherited);
+            }
             if (!inheritsReference) fields.push(key);
           }
         }
@@ -1069,6 +1084,7 @@ export function expandRegimenAdjustmentPhases(
           clone.consumed = new Set(donor.consumed);
           clone.methodVerb = donor.methodVerb;
           clone.productFormKey = donor.productFormKey;
+          clone.eventAlternativeSource = donor.eventAlternativeSource;
           clone.eventAlternativeProjection = donor.eventAlternativeProjection;
           // Continuing the same administration retains its selected choice.
           // The array shell is local; immutable alternative daughters identify

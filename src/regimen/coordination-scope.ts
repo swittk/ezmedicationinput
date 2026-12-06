@@ -142,6 +142,7 @@ export function eventAlternativeScheduleProjections(
   for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
     const selected = { ...base, when: undefined, timeOfDay: undefined,
       offset: undefined, offsetMin: undefined, offsetMax: undefined,
+      sharedCount: alternatives[alternativeIndex].count === undefined ? base.sharedCount : undefined,
       ...alternatives[alternativeIndex] };
     // Concurrent positions and a selected option partition one administration;
     // they do not each acquire its complete finite allowance or ceiling.
@@ -1528,6 +1529,7 @@ function cloneConditionTargetState(state: ParserState, schedule?: CanonicalSched
   selected.productFormKey = state.productFormKey;
   selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
   selected.relativePhaseStart = state.relativePhaseStart;
+  selected.eventAlternativeSource = state.eventAlternativeSource;
   selected.eventAlternativeProjection = state.eventAlternativeProjection;
   selected.warnings = [...state.warnings];
   return selected;
@@ -1753,7 +1755,8 @@ function partitionConditionTargetStates(
     }
     if (!targetsAnchors) continue;
     const original = states[index], originalSchedule = original.primaryClause.schedule;
-    const sourceAlternative = originalSchedule?.eventAlternatives?.[0];
+    const sourceAlternative = originalSchedule?.eventAlternatives?.length
+      ? original.eventAlternativeSource ?? originalSchedule.eventAlternatives[0] : undefined;
     const projections = sourceAlternative && eventAlternativeScheduleProjections(originalSchedule!,
       `partition-count:${segments[index].start}:${segments[index].end}`,
       selectedAdministrationTargetIndex(original.primaryClause));
