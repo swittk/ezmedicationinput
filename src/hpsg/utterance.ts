@@ -216,6 +216,7 @@ function makeMother(
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
     value = closeDelayedRecipientTransitions(value, context);
+    value = closeOrderedAdministrationPoints(value, context);
   }
   const synsem: HpsgSynsem = { head: {}, valence: {}, cont: { utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
@@ -1562,6 +1563,21 @@ function selectSinglePoint(item: HpsgUtteranceMember, connective: NonNullable<Hp
   }] };
   return changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
     schedule: { ...item.synsem.head.schedule, count: 1 } } }, selected);
+}
+/** Close the existing initial clock point after the selected successor has all
+ * of its Time daughters, independent of the order of binary composition. */
+function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
+    if (predecessor.phase === successor.phase || predecessor.synsem.head.schedule?.timeOfDay?.length !== 1 ||
+        !unboundedPoint(predecessor) || !hasAnchors(successor.synsem.head.schedule)) continue;
+    members ??= value.members.slice();
+    members[link.from] = selectSinglePoint(predecessor, link, context);
+  }
+  return members ? { ...value, members } : value;
 }
 /** An actual sequence supplies NEXT with its preceding phase. An independently
  * authored treatment origin already fills that slot and remains authoritative. */
