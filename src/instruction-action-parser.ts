@@ -19,7 +19,7 @@ import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
 import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
-import { normalizeUnit } from "./unit-lexicon";
+import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
@@ -1307,6 +1307,10 @@ export function parseQuantityArgument(
   numberEndExclusive = endExclusive
 ): AdviceArgument | undefined {
   const quantityContext = { tokens: parts, options, limit: numberEndExclusive };
+  // A disabled unit does not erase its authored numeric Amount. Recognize the
+  // same lexical constituent, then apply the unit policy to its typed value.
+  const unitOptions = options?.allowHouseholdVolumeUnits === false
+    ? { ...options, allowHouseholdVolumeUnits: true } : options;
   for (let index = start; index < numberEndExclusive; index += 1) {
     const valueToken = parts[index];
     if (!valueToken) continue;
@@ -1334,14 +1338,14 @@ export function parseQuantityArgument(
     // frame and in the clinical dose sign.
     if (DOSE_UNIT_CONNECTORS.has(unitStart === afterNumber ? modifier : key(parts[unitStart])))
       unitStart = doseUnitIndexAfter(quantityContext, unitStart) ?? unitStart;
-    const compactUnit = qualified?.rawUnit ? normalizeUnit(qualified.rawUnit, options) : undefined;
+    const compactUnit = qualified?.rawUnit ? normalizeUnit(qualified.rawUnit, unitOptions) : undefined;
     const unitMatch = qualified?.rawUnit
       ? compactUnit ? { unit: compactUnit, endExclusive: numberIndex + 1 } : undefined
-      : instructionQuantityUnitAt(parts, unitStart, endExclusive, options);
+      : instructionQuantityUnitAt(parts, unitStart, endExclusive, unitOptions);
     if (!unitMatch || unitMatch.endExclusive > numberEndExclusive) continue;
     const unitToken = parts[unitMatch.endExclusive - 1];
     if (!unitToken) continue;
-    const unit = unitMatch.unit;
+    const unit = enforceHouseholdUnitPolicy(unitMatch.unit, options);
     if (qualified || plain) {
       const value = qualified?.value ?? plain?.value;
       return {
