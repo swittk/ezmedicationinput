@@ -1478,6 +1478,7 @@ describe('HPSG coordination cadence scope', () => {
   it.each([
     {
       input: 'Take 1 tab qAM and 2 tabs qPM for 7 days',
+      headText: 'Take', connectorText: 'and', courseText: 'for 7 days',
       doses: [1, 2],
       whens: ['MORN', 'EVE'],
       duration: 7,
@@ -1485,6 +1486,7 @@ describe('HPSG coordination cadence scope', () => {
     },
     {
       input: 'Take 0.5 tablet each morning and 1.5 tablets each evening for 14 days',
+      headText: 'Take', connectorText: 'and', courseText: 'for 14 days',
       doses: [0.5, 1.5],
       whens: ['MORN', 'EVE'],
       duration: 14,
@@ -1492,15 +1494,16 @@ describe('HPSG coordination cadence scope', () => {
     },
     {
       input: 'รับประทาน ครึ่งเม็ดเช้า และ 1 เม็ดเย็น 2 สัปดาห์',
+      headText: 'รับประทาน', connectorText: 'และ', courseText: '2 สัปดาห์',
       doses: [0.5, 1],
       whens: ['MORN', 'EVE'],
       duration: 2,
       unit: 'wk'
     }
   ])('scopes one terminal course over distinct coordinated daily doses: $input', ({
-    input, doses, whens, duration, unit
+    input, doses, whens, duration, unit, headText, connectorText, courseText
   }) => {
-    const parsed = parseSig(input);
+    const { parsed, sign } = observeSelectedRegimen(input);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
       .toEqual(doses);
@@ -1513,9 +1516,32 @@ describe('HPSG coordination cadence scope', () => {
       ]);
     expect(parsed.items.map(item => item.meta.canonical.clauses[0].schedule?.duration))
       .toEqual([duration, duration]);
-    expect(parsed.items[0].meta.canonical.clauses[0].evidence.some(item =>
-      item.rule === 'hpsg.cx.coordination.dosed-head-ellipsis-with-trailing-course-duration'
-    )).toBe(true);
+    const utterance = sign.synsem.cont.utterance!;
+    expect(utterance.pending).toBeUndefined();
+    expect(utterance.members).toHaveLength(2);
+    expect(utterance.members.map(member => member.phase)).toEqual([0, 0]);
+    const connectorRange = {
+      start: input.indexOf(connectorText),
+      end: input.indexOf(connectorText) + connectorText.length
+    };
+    expect(utterance.links).toEqual([
+      expect.objectContaining({ kind: 'coordination', from: 0, to: 1, sourceRange: connectorRange })
+    ]);
+    const [left, right] = utterance.members.map(member => member.synsem);
+    expect(left.head.method?.sourceRange).toEqual({ start: 0, end: headText.length });
+    expect(right.head.method?.sourceRange).toEqual(left.head.method!.sourceRange);
+    expect([left.head.dose?.value, right.head.dose?.value]).toEqual(doses);
+    expect([left.head.schedule?.when?.[0], right.head.schedule?.when?.[0]]).toEqual(whens);
+    const courseRange = { start: input.lastIndexOf(courseText), end: input.length };
+    expect(right.valence.temporal?.durations).toContainEqual(
+      expect.objectContaining({ kind: 'duration', sourceRange: courseRange })
+    );
+    for (const member of [left, right]) {
+      expect(member.head.schedule).toMatchObject({ duration, durationUnit: unit });
+      expect(member.head.schedule?.sourceRanges).toContainEqual(courseRange);
+    }
+    expect(parsed.items[0].meta.canonical.clauses[0].evidence.flatMap(item => item.spans))
+      .toContainEqual(expect.objectContaining({ ...courseRange, text: courseText }));
     expect(parsed.fhirNext.step).toHaveLength(1);
     expect(parsed.fhirNext.step[0].component).toHaveLength(2);
     expect(parsed.fhirNext.step[0].end?.offsetDuration).toMatchObject({
