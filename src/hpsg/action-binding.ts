@@ -673,9 +673,16 @@ export function selectedDurationAcceptsDose(
   sources: readonly TextRange[] | undefined
 ): boolean {
   if (!actions?.length || !dose || dose.actionBinding || dose.clinicalQuantity || dose.defaulted ||
-      dose.unit && !dose.range || !sources?.length || dose.value === undefined && !dose.range) return true;
+      !sources?.length || dose.value === undefined && !dose.range) return true;
   return !actions.some(action => action.args.some(argument => {
     if (!argument.quantity || !argument.span) return false;
+    // The selected measured material owns its numeric daughter. It cannot
+    // also fill an unbound medication Amount from that same occurrence.
+    if ((argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+        argument.quantity.value === dose.value && argument.quantity.unit === dose.unit &&
+        argument.quantity.comparator === dose.comparator &&
+        argument.quantity.range?.low === dose.range?.low && argument.quantity.range?.high === dose.range?.high)
+      return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
     if (argument.role === AdviceArgumentRole.Duration && !dose.unit)
       return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
     if (argument.role !== AdviceArgumentRole.Destination || !dose.range) return false;
