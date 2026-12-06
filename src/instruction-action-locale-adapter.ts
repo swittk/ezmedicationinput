@@ -2,8 +2,11 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, parseClockAt } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
+import { applyLocaleLexicon } from "./lexer/locale";
+import { scanSurfaceTokens } from "./lexer/surface";
+import { LexKind } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
@@ -445,6 +448,21 @@ export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
 // clock owns the preposition; the remaining Time wording stays intact.
 const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
 
+/** Only the existing complete clock grammar can classify a supplied label as
+ * the selected anchor. Other supplied wording remains authoritative. */
+function suppliedClockMatches(label: string, normalized: string, locale: string): boolean {
+  if (!CLOCK_ARGUMENT.test(normalized)) return false;
+  const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
+    const value = Number(token.original), numeric = Number.isFinite(value);
+    return { original: token.original, lower: token.lower, index: token.index,
+      kind: numeric ? LexKind.Number : LexKind.Word, value: numeric ? value : undefined,
+      sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
+  }), label, locale);
+  const clock = parseClockAt(tokens, 0);
+  return Boolean(clock && clock.tokens.length === tokens.length &&
+    (clock.value === normalized || clock.value === normalized + ":00"));
+}
+
 /** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
 type SelectedTimeInput = Pick<InstructionActionRealizationInput,
   "locale" | "time" | "timeRelation" | "timeWasRendered"> & {
@@ -468,8 +486,9 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const supplied = localizedValue(selected.i18n, c.locale);
-      const rendered = supplied ?? getInstructionActionLocaleAdapter(c.locale)
-        .directTime?.(c.time, selected, relation, c.locale);
+      const rendered = supplied && !suppliedClockMatches(supplied, selected.normalized, c.locale)
+        ? supplied : getInstructionActionLocaleAdapter(c.locale)
+          .directTime?.(c.time, selected, relation, c.locale);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return rendered ?? selected.text;
     }
@@ -704,7 +723,7 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const anchor = localizedTimeArgument(selected.normalized, locale) ??
+    const anchor = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
   }
@@ -910,7 +929,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const anchor = localizedTimeArgument(selected.normalized, locale) ??
+    const anchor = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
   }
