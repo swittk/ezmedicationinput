@@ -6085,6 +6085,8 @@ describe("round70 quantified vehicle nominal ownership", () => {
       .toEqual({ value: 1, unit: "mL" });
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.amounts ?? [])).toEqual([]);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("Dilute 1 mL");

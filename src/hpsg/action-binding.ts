@@ -537,17 +537,23 @@ export function eventHeadDaughters(
   return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
 }
 
-/** A selected Duration owns its measured source. A bare numeric Amount may
- * not borrow an endpoint from that same actual argument occurrence. */
+/** Selected measured complements keep their own source. An unbound numeric
+ * reading cannot borrow a Duration or join an Amount to its Destination. */
 export function selectedDurationAcceptsDose(
   actions: readonly AdviceFrame[] | undefined, dose: HpsgDoseFeature | undefined,
   sources: readonly TextRange[] | undefined
 ): boolean {
-  if (!actions?.length || !dose || dose.actionBinding || dose.unit || dose.clinicalQuantity || dose.defaulted ||
-      !sources?.length || dose.value === undefined && !dose.range) return true;
-  return !actions.some(action => action.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
-    argument.quantity && argument.span && sources.some(source =>
-      argument.span!.start <= source.start && source.end <= argument.span!.end)));
+  if (!actions?.length || !dose || dose.actionBinding || dose.clinicalQuantity || dose.defaulted ||
+      dose.unit && !dose.range || !sources?.length || dose.value === undefined && !dose.range) return true;
+  return !actions.some(action => action.args.some(argument => {
+    if (!argument.quantity || !argument.span) return false;
+    if (argument.role === AdviceArgumentRole.Duration && !dose.unit)
+      return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
+    if (argument.role !== AdviceArgumentRole.Destination || !dose.range) return false;
+    return sources.some(source => source.start < argument.span!.start && argument.span!.end <= source.end &&
+      action.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
+        amount.span.start === source.start && amount.span.end <= argument.span!.start));
+  }));
 }
 
 /** Open bound amounts remain chart daughters until their selected head is present. */
