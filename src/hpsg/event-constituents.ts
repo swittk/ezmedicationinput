@@ -1259,12 +1259,14 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
 export function eventComplementCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   if (!quantityTokenAvailable(context, start)) return [];
   const lower = normalizeTokenLower(context.tokens[start]);
-  if (!mealRelationFromToken(lower)) return [];
+  const prepositionalTime = !mealRelationFromToken(lower);
+  if (prepositionalTime && !EVENT_PREPOSITIONS.has(lower)) return [];
   const lexical = eventConstituentLexicalRule();
   const heads = lexical.match(context, start).filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
   const candidates: HpsgSign[] = [];
   for (const head of heads) for (const nominal of lexical.match(context, head.span.end)) {
-    if (nominal.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+    const syntax = nominal.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "nominal" || prepositionalTime && !syntax.nominal.event) continue;
     const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
     if (phrase) candidates.push(phrase);
   }

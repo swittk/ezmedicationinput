@@ -1629,7 +1629,9 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
         })
       );
     }
-    if ((EVENT_PREPOSITIONS.has(firstLower) || EVERY_INTERVAL_TOKENS.has(firstLower)) && secondLower) {
+    // Declared Event prepositions use the actual head/nominal construction
+    // above. Other recurrence leads retain their existing lexical entry.
+    if (EVERY_INTERVAL_TOKENS.has(firstLower) && !EVENT_PREPOSITIONS.has(firstLower) && secondLower) {
       const third = context.tokens[start + 2];
       const thirdLower = third && !context.state.consumed.has(third.index)
         ? normalizeTokenLower(third)
@@ -1647,8 +1649,7 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
             rule: "hpsg.lex.schedule.eventPhrase.preposition",
             tokens,
             synsem: {
-              // EVERY owns explicit recurrence, even beside a finite NEXT
-              // onset. An ordinary AT/IN event retains its existing scope.
+              // Recurrence remains explicit beside a finite NEXT onset.
               head: { schedule: { when: [when],
                 ...(EVERY_INTERVAL_TOKENS.has(firstLower)
                   ? { period: 1, periodUnit: FhirPeriodUnit.Day } : {}) } },

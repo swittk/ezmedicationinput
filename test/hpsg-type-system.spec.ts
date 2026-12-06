@@ -153,6 +153,8 @@ it("retains governed morning and evening Time in every complete administration r
       sign.synsem.valence.temporal?.eventAnchors?.some(anchor => anchor.selectedScope === "procedure"))).toBe(true);
     for (const sign of administrations) {
       expect(sign.synsem.head.schedule?.when).toEqual(["MORN", "EVE"]);
+      expect(sign.synsem.cont.eventSelections?.flatMap(selection =>
+        selection.daughters.map(daughter => daughter.nominal.event?.timing))).toEqual(["MORN", "EVE"]);
       expect(sign.synsem.valence.temporal?.eventAnchors?.map(anchor => ({
         event: anchor.event, range: anchor.phraseRange ?? anchor.sourceRange
       }))).toEqual([
