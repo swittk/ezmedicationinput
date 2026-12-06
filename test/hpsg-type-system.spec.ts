@@ -22,8 +22,7 @@ import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { lexicalSign } from "../src/hpsg/signature";
 import { combineSigns } from "../src/hpsg/unification";
 import { tokenize, parseClauseState, parseClauseSign } from "../src/parser";
-import { applyCoordinatedCadenceScopes } from "../src/regimen/coordination-scope";
-import { createBoundaryPlan } from "../src/regimen/planner";
+import * as nativeParser from "../src/parser";
 import { ParserState } from "../src/parser-state";
 import { findMedicationDateListSpans } from "../src/date-interpretation";
 import {
@@ -301,6 +300,41 @@ describe("formal HPSG typed feature structures", () => {
 });
 
 
+/** Exercise diagnostic changes on actual selected daughters before public lowering. */
+function parseWithSelectedDaughterDiagnostics(
+  input: string, annotate: (state: ParserState, index: number) => void
+) {
+  const project = nativeParser.projectSelectedClauseSign;
+  const states: ParserState[] = [];
+  const projection = vi.spyOn(nativeParser, "projectSelectedClauseSign").mockImplementation((...args) => {
+    const state = project(...args);
+    annotate(state, states.length);
+    states.push(state);
+    return state;
+  });
+  try {
+    return { parsed: parsePublicSig(input), states };
+  } finally {
+    projection.mockRestore();
+  }
+}
+
+function expectCoordinatedEyeDoses(parsed: ReturnType<typeof parsePublicSig>) {
+  expect(parsed.items).toHaveLength(2);
+  const clauses = parsed.items.map(item => item.meta.canonical.clauses[0]);
+  expect(clauses.map(clause => clause.dose?.value)).toEqual([1, 2]);
+  expect(clauses.map(clause => clause.site?.text)).toEqual(["left eye", "right eye"]);
+  for (const clause of clauses)
+    expect(clause.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+  const administrations = parsed.meta.canonical.course.stages.flatMap(stage => stage.administrations);
+  expect(administrations).toHaveLength(2);
+  expect(administrations.map(administration => administration.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+  expect(administrations.map(administration => administration.target?.text)).toEqual(["left eye", "right eye"]);
+  for (const administration of administrations)
+    expect(administration.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+  return { clauses, administrations };
+}
+
 describe("typed lexical provenance independent of production names", () => {
   it("records lexical categories from typed signs, not diagnostic labels", () => {
     const tokens = tokenize("1");
@@ -329,23 +363,19 @@ describe("typed lexical provenance independent of production names", () => {
     ["instill 1 drop in left eye and 2 drops in right eye twice daily", false],
     ["instill 1 drop in left eye and 2 drops in right eye twice daily as needed", true]
   ])("preserves coordination after every diagnostic production label is renamed: %s", (input, prn) => {
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments).toHaveLength(2);
-    const clauses = plan.segments.map(segment => ({
-      state: parseClauseState(segment.text), start: segment.start, end: segment.end
-    }));
-    for (const item of clauses) {
-      const clause = item.state.primaryClause;
-      for (const evidence of clause.evidence) evidence.rule = "renamed-diagnostic-label";
-      for (const evidence of clause.schedule?.evidence ?? []) evidence.rule = "renamed-schedule-label";
-      for (const evidence of clause.prn?.evidence ?? []) evidence.rule = "renamed-prn-label";
+    const { parsed, states } = parseWithSelectedDaughterDiagnostics(input, state => {
+      for (const clause of state.clauses) {
+        for (const evidence of clause.evidence) evidence.rule = "renamed-diagnostic-label";
+        for (const evidence of clause.schedule?.evidence ?? []) evidence.rule = "renamed-schedule-label";
+        for (const evidence of clause.prn?.evidence ?? []) evidence.rule = "renamed-prn-label";
+      }
+    });
+    expect(states).toHaveLength(2);
+    const { clauses, administrations } = expectCoordinatedEyeDoses(parsed);
+    if (prn) {
+      expect(clauses.every(clause => clause.prn?.enabled)).toBe(true);
+      expect(administrations.every(administration => administration.asNeeded)).toBe(true);
     }
-    const scopes = applyCoordinatedCadenceScopes(clauses, plan, input);
-    expect(scopes.length).toBeGreaterThan(0);
-    expect(clauses.map(item => item.state.primaryClause.dose?.value)).toEqual([1, 2]);
-    expect(clauses.map(item => item.state.primaryClause.site?.text)).toEqual(["left eye", "right eye"]);
-    expect(clauses.map(item => item.state.primaryClause.schedule?.frequency)).toEqual([2, 2]);
-    if (prn) expect(clauses.every(item => item.state.primaryClause.prn?.enabled)).toBe(true);
   });
 });
 
@@ -354,15 +384,13 @@ describe("typed coordination ignores diagnostic prose", () => {
   it.each(["Unresolved schedule", "incompatible timing", "timing conflict", "some localized warning"])(
     "retains a licensed shared cadence regardless of warning wording: %s", warning => {
       const input = "instill 1 drop in left eye and 2 drops in right eye twice daily";
-      const plan = createBoundaryPlan(input);
-      const states = plan.segments.map(segment => ({
-        state: parseClauseState(segment.text), start: segment.start, end: segment.end
-      }));
-      states[1].state.warnings.push(warning);
-      applyCoordinatedCadenceScopes(states, plan, input);
-      expect(states.map(item => item.state.primaryClause.schedule?.frequency)).toEqual([2, 2]);
-      expect(states.map(item => item.state.primaryClause.dose?.value)).toEqual([1, 2]);
-      expect(states[1].state.warnings).toContain(warning);
+      const { parsed, states } = parseWithSelectedDaughterDiagnostics(input, (state, index) => {
+        if (index === 1) state.warnings.push(warning);
+      });
+      expect(states).toHaveLength(2);
+      expectCoordinatedEyeDoses(parsed);
+      expect(states[1].warnings).toContain(warning);
+      expect(parsed.warnings).toContain(warning);
     }
   );
 });
