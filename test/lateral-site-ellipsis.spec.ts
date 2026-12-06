@@ -54,9 +54,17 @@ describe("coordinated lateral-site ellipsis", () => {
         expect.soft(th).toMatch(/รูจมูกขวา/u);
         expect.soft(th).toMatch(/รูจมูกซ้าย/u);
         expect.soft(en).toMatch(/2\s+puffs?(?:(?!left nostril|[;.\n]).)*right nostril/iu);
+        expect.soft(en).toMatch(/(?<![\d.])2\s+puffs?(?:(?!left nostril|[;.\n]).)*right nostril/iu);
         expect.soft(en).toMatch(/1\s+puffs?(?:(?!right nostril|[;.\n]).)*left nostril/iu);
+        expect.soft(en).toMatch(/(?<![\d.])1\s+puffs?(?:(?!right nostril|[;.\n]).)*left nostril/iu);
         expect.soft(th).toMatch(/(?:2\s*พัฟ(?:(?!รูจมูกซ้าย|[;.\n]).)*รูจมูกขวา|รูจมูกขวา(?:(?!รูจมูกซ้าย|[;.\n]).)*2\s*พัฟ)/u);
+        expect.soft(th).toMatch(/(?:(?<![\d.])2\s*พัฟ(?:(?!รูจมูกซ้าย|[;.\n]).)*รูจมูกขวา|รูจมูกขวา(?:(?!รูจมูกซ้าย|[;.\n]).)*(?<![\d.])2\s*พัฟ)/u);
         expect.soft(th).toMatch(/(?:1\s*พัฟ(?:(?!รูจมูกขวา|[;.\n]).)*รูจมูกซ้าย|รูจมูกซ้าย(?:(?!รูจมูกขวา|[;.\n]).)*1\s*พัฟ)/u);
+        expect.soft(th).toMatch(/(?:(?<![\d.])1\s*พัฟ(?:(?!รูจมูกขวา|[;.\n]).)*รูจมูกซ้าย|รูจมูกซ้าย(?:(?!รูจมูกขวา|[;.\n]).)*(?<![\d.])1\s*พัฟ)/u);
+        expect.soft(en).toMatch(/(?:^|[;\n])(?![^;\n]*left nostril)(?=[^;\n]*(?<![\d.])2\s+puffs?)(?=[^;\n]*right nostril)(?=[^;\n]*(?:morning|MORN))[^;\n]+/iu);
+        expect.soft(en).toMatch(/(?:^|[;\n])(?![^;\n]*right nostril)(?=[^;\n]*(?<![\d.])1\s+puffs?)(?=[^;\n]*left nostril)(?=[^;\n]*(?:bedtime|HS))[^;\n]+/iu);
+        expect.soft(th).toMatch(/(?:^|[;\n])(?![^;\n]*รูจมูกซ้าย)(?=[^;\n]*(?<![\d.])2\s*พัฟ)(?=[^;\n]*รูจมูกขวา)(?=[^;\n]*เช้า)[^;\n]+/u);
+        expect.soft(th).toMatch(/(?:^|[;\n])(?![^;\n]*รูจมูกขวา)(?=[^;\n]*(?<![\d.])1\s*พัฟ)(?=[^;\n]*รูจมูกซ้าย)(?=[^;\n]*ก่อนนอน)[^;\n]+/u);
         expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
           .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));
         expect.soft(th.indexOf(reversed ? "รูจมูกซ้าย" : "รูจมูกขวา"))
@@ -133,9 +141,13 @@ describe("coordinated lateral-site ellipsis", () => {
         expect(en).toContain("left eye"); expect(en).toContain("right eye");
         expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
         expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
+        expect(en).toMatch(/(?<![\d.])1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
+        expect(en).toMatch(/(?<![\d.])2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
         expect(th).toMatch(/(?:1\s*หยด(?:(?!ตาขวา|[;.\n]).)*ตาซ้าย|ตาซ้าย(?:(?!ตาขวา|[;.\n]).)*1\s*หยด)/u);
+        expect(th).toMatch(/(?:(?<![\d.])1\s*หยด(?:(?!ตาขวา|[;.\n]).)*ตาซ้าย|ตาซ้าย(?:(?!ตาขวา|[;.\n]).)*(?<![\d.])1\s*หยด)/u);
         expect(th).toMatch(/(?:2\s*หยด(?:(?!ตาซ้าย|[;.\n]).)*ตาขวา|ตาขวา(?:(?!ตาซ้าย|[;.\n]).)*2\s*หยด)/u);
+        expect(th).toMatch(/(?:(?<![\d.])2\s*หยด(?:(?!ตาซ้าย|[;.\n]).)*ตาขวา|ตาขวา(?:(?!ตาซ้าย|[;.\n]).)*(?<![\d.])2\s*หยด)/u);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

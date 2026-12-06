@@ -218,6 +218,10 @@ describe("authored menstrual event course boundaries", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (boundary === "phaseStart") {
         expect(th.split("วันแรกที่ประจำเดือนมา")).toHaveLength(2);
+        if (days === 5) {
+          expect(en).toMatch(/(?:start(?:ing)?\s+on\s+the first day of menstruation|from the first day of menstruation onward):?[\s\S]*for 5 days/iu);
+          expect(th).toMatch(/(?:เริ่ม(?:ต้น)?(?:ใน|เมื่อ|ที่)?\s*วันแรกที่ประจำเดือนมา|ตั้งแต่วันแรกที่ประจำเดือนมาเป็นต้นไป):?[\s\S]*เป็นเวลา\s*5\s*วัน/u);
+        }
         expect(th).not.toContain("first day");
       } else expect(th.split(text)).toHaveLength(2);
       expect(en).not.toMatch(/first;|day;|until, stop/iu);

@@ -28,12 +28,14 @@ export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
-/** The explicit exclusion owns a complete weekday-complement label.
- * Keep the full schedule for cadence and execution; only its list is redundant. */
+/** A daily cadence and its explicit exclusion own the weekday complement.
+ * Other recurrence periods still need their scheduled weekday positions. */
 export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause): boolean {
   const schedule = clause.schedule, days = schedule?.dayOfWeek;
   const excluded = clause.clinicalAdjuncts?.excludedWeekdays;
-  if (!days?.length || !excluded?.length || schedule?.weekdayOrdinal !== undefined) return false;
+  if (!schedule || !days?.length || !excluded?.length || schedule.weekdayOrdinal !== undefined ||
+      schedule.periodUnit !== FhirPeriodUnit.Day || (schedule.period ?? 1) !== 1 ||
+      (schedule.periodMax ?? 1) !== 1 || !(schedule.frequency && schedule.frequency > 0)) return false;
   const allowedSet = new Set(days), excludedSet = new Set(excluded);
   return allowedSet.size + excludedSet.size === 7 &&
     days.every(day => !excludedSet.has(day));

@@ -743,6 +743,8 @@ describe("review621209 complete selected temporal constituents", () => {
         if (event === "exercise" || style === "long") {
           expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
           expect(text).toContain("30");
+          if (event === "exercise") expect(text).toMatch(locale === "en"
+            ? /30\s*min(?:ute)?s?\.?\s+before\s+exercise/iu : /(?:30\s*นาที\s*ก่อน\s*ออกกำลังกาย|ก่อน\s*ออกกำลังกาย\s*30\s*นาที)/u);
           if (event === "exercise ends" && style === "long")
             expect(text).toContain("30 minutes before exercise ends");
         } else expect(text).not.toContain("before exercise");

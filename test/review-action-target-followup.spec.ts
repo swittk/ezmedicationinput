@@ -142,6 +142,9 @@ describe("selected action modifiers and medication target ownership", () => {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain("5");
           expect(text).toContain("30");
+          expect(text).toMatch(locale === "en"
+            ? /(?:after taking 1 tablet at (?:08:00|8:00 am|8 am)|taking 1 tablet at (?:08:00|8:00 am|8 am);\s*then swish 5 mL for 30 seconds)/iu
+            : /(?:หลัง(?:จาก)?รับประทาน(?:ยา)?\s*(?:ครั้งละ\s*)?1\s*เม็ด\s*เวลา\s*08:00|รับประทาน\s*1\s*เม็ด\s*เวลา\s*08:00(?::00)?\s*จากนั้นกลั้วปาก\s*5\s*มิลลิลิตร\s*นาน\s*30\s*วินาที)/u);
           if (modifier) expect(text).toMatch(locale === "en" ? /spit out immediately/i : /บ้วนทิ้งทันที/);
         }
         expect(graph.sourceText).toBe(source);
@@ -228,6 +231,10 @@ describe("FULL6203456970 selected advice owners", () => {
         expect(th.match(/ห้าม/g)).toHaveLength(3);
         expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
         expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+        if (immediate) {
+          expect(en).toMatch(/do not swallow(?:(?!do not|[;.]).)*immediately/iu);
+          expect(th).toMatch(/ห้ามกลืน(?:(?!ห้าม|[;.]).)*ทันที/u);
+        }
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }
@@ -757,6 +764,10 @@ describe("FULL621116 Time anchors, resolution, and comma lists", () => {
       expect(th.match(/ห้าม/g)).toHaveLength(4);
       expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
       expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      if (immediate) {
+        expect(en).toMatch(/do not chew(?:(?!do not|[;.]).)*immediately/iu);
+        expect(th).toMatch(/ห้ามเคี้ยว(?:(?!ห้าม|[;.]).)*ทันที/u);
+      }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -1023,6 +1034,10 @@ describe("FULL621209 selected Time and complement preservation", () => {
       expect(en.match(/Do not/g)).toHaveLength(3); expect(th.match(/ห้าม/g)).toHaveLength(3);
       expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
       expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      if (immediate) {
+        expect(en).toMatch(/do not swallow(?:(?!do not|[;.]).)*immediately/iu);
+        expect(th).toMatch(/ห้ามกลืน(?:(?!ห้าม|[;.]).)*ทันที/u);
+      }
       expect(graph.sourceText).toBe(source); expect(input).toStrictEqual(before);
     }
   });

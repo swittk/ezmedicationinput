@@ -266,6 +266,7 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(en).toMatch(/at (?:08:00|8:00 am)/u);
       expect(en).not.toContain("after 08:00");
       expect(en.split("after cleaning")).toHaveLength(2);
+      expect(th).toMatch(/หลัง\s*(?:อาหารเช้า|breakfast)/u);
       expect(th).not.toContain("หลัง08:00");
       expect(th).toMatch(/เวลา\s*08:00/u);
       expect(nextDueDoses(input, query)).toEqual([]);
