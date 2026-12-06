@@ -1032,7 +1032,12 @@ function scheduleAdjunct(sign: HpsgSign): boolean {
 function negativeAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.head.dose && !hasOpenInstructionDirective(s) &&
-    Boolean(s.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate));
+    Boolean(s.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate &&
+      // A selected WITHOUT body stays under its actual governing command.
+      // Only an independent negative head opens shared utterance scope.
+      !s.valence.instructionDirectives?.some(directive =>
+        directive.complementRelation === AdviceRelation.Without &&
+        selectedActionOrigin(directive.frame) === selectedActionOrigin(frame))));
 }
 function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
   return Boolean(schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.activityTiming?.length ||
