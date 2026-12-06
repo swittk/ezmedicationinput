@@ -893,7 +893,7 @@ function composeParsedStates(
   if (regimenGraph.administrationDependencies)
     scopeDelayedTargetAdministrations(states, segments, regimenGraph);
   const memberCount = states.length;
-  scopeMedicationConditionTargets(states, boundaryPlan, segments);
+  scopeMedicationConditionTargets(states, boundaryPlan, segments, options);
   if (states.length !== memberCount)
     regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
   scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options);

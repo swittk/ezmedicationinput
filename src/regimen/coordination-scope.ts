@@ -11,7 +11,7 @@ import {
 } from '../hpsg/constructions';
 import { grammaticalTrailingInstructionScope, hasAdministrationAdjunct } from './grammar';
 import { findUnparsedTokenGroups } from '../parser';
-import { buildInstructionCoverage, instructionSourceRange } from '../instruction-graph';
+import { buildInstructionCoverage, instructionSourceRange, isMedicationAdministrationAdvice } from '../instruction-graph';
 import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
@@ -36,7 +36,8 @@ import type {
   CanonicalScheduleSemanticField,
   CanonicalSigClause,
   CanonicalSourceSpan,
-  MedicationCondition
+  MedicationCondition,
+  ParseOptions
 } from '../types';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import { shiftCanonicalSigClauses } from '../ir';
@@ -1562,7 +1563,8 @@ function clearPartitionedConditionTarget(
 function retainDirectionsOutsideWithholding(
   clause: CanonicalSigClause,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
-  preserveFollowingDirections: boolean
+  preserveFollowingDirections: boolean,
+  options?: ParseOptions
 ): void {
   const graph = clause.instructionGraph, sources = target.sourceActionRanges;
   if (!sources?.length || !graph?.primaryAdministrationSpan || !graph.relations) return;
@@ -1579,8 +1581,17 @@ function retainDirectionsOutsideWithholding(
   if (primary?.administrationActionIndex !== undefined && removed.has(primary.administrationActionIndex) ||
       primary?.dose && removed.has(primary.dose.actionIndex)) return;
 
-  // Concurrent timing daughters share one authored tail. Every alternative
-  // retains independent directions, including after a nested anchor split.
+  // Concurrent timing daughters share administration counsel, not additional
+  // occurrences of the same authored warning or independent procedure.
+  // Exclusive alternatives still retain their complete following directions.
+  let followingStart = Infinity;
+  if (!preserveFollowingDirections) {
+    for (const index of removed) followingStart = Math.min(followingStart, graph.actions[index].span.start);
+    for (const [index, action] of graph.actions.entries()) {
+      if (action.span.start >= followingStart && !removed.has(index) &&
+          !isMedicationAdministrationAdvice(action, options)) removed.add(index);
+    }
+  }
   if (!preserveFollowingDirections && graph.connectorSpans?.length) {
     const sequels = new Map<number, number[]>();
     for (const edge of graph.relations) {
@@ -1618,6 +1629,9 @@ function retainDirectionsOutsideWithholding(
   }
   const excluded: Array<Pick<CanonicalSourceSpan, "start" | "end">> =
     graph.actions.filter((_, index) => removed.has(index)).map(action => action.span);
+  if (!preserveFollowingDirections) for (const span of graph.opaqueSpans ?? []) {
+    if (span.start >= followingStart) excluded.push(span);
+  }
   for (const relation of graph.relations) {
     if (!relation.span || !removed.has(relation.toActionIndex) ||
         !relationHasGrammarFeature(relation.kind, 'conditionScope')) continue;
@@ -1897,7 +1911,8 @@ function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
 export function scopeMedicationConditionTargets(
   states: ParserState[],
   plan: BoundaryPlan,
-  segments: HpsgSigSegment[]
+  segments: HpsgSigSegment[],
+  options?: ParseOptions
 ): void {
   for (let donorIndex = 0; donorIndex < states.length; donorIndex += 1) {
     let donor = states[donorIndex];
@@ -2043,7 +2058,7 @@ export function scopeMedicationConditionTargets(
             !owner.selected.has(index))
           retainDirectionsOutsideWithholding(states[index].primaryClause, owner.target,
             Boolean(states[index].eventAlternativeProjection) ||
-            [...actionOwners.values()].some(other => other.selected.has(index)));
+            [...actionOwners.values()].some(other => other.selected.has(index)), options);
       }
       markCompleteConditionTargetBinding(donor.primaryClause);
       const sourceAlternative = donor.eventAlternativeProjection?.source;
