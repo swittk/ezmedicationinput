@@ -1568,9 +1568,13 @@ function withoutNominalArticle(text: string): string {
     ? text.slice(end + 1).trim() : text;
 }
 
-function symptomAdviceArgument(normalized: string, sourceText: string): AdviceArgument | undefined {
+function symptomAdviceArgument(normalized: string, sourceText: string, preferredRole?: AdviceArgumentRole): AdviceArgument | undefined {
   const symptom = resolveSymptomDefinition(normalized);
   if (symptom) {
+    // A governed Site keeps its authored symptom nominal without treating a
+    // disorder code as anatomical coding. Other slots retain the coded Object.
+    if (preferredRole === AdviceArgumentRole.Site)
+      return { role: preferredRole, text: sourceText, normalized: sourceText.toLowerCase() };
     const coding = symptom.coding ? { ...symptom.coding } : undefined;
     return {
       role: AdviceArgumentRole.Object,
@@ -1604,7 +1608,7 @@ export function resolveAdviceEllipticalEffectAt(
 }
 
 /** Exact advice nominals share their existing lexical identity with action arguments. */
-export function resolveAdviceNominalArgument(surface: string, sourceText = surface): AdviceArgument | undefined {
+export function resolveAdviceNominalArgument(surface: string, sourceText = surface, preferredRole?: AdviceArgumentRole): AdviceArgument | undefined {
   const normalized = normalizeAdditionalInstructionKey(surface);
   const concept = findExactConcept(withoutNominalArticle(normalized));
   if (concept) {
@@ -1615,7 +1619,7 @@ export function resolveAdviceNominalArgument(surface: string, sourceText = surfa
     if (relation) argument.relation = relation;
     return argument;
   }
-  return symptomAdviceArgument(normalized, sourceText);
+  return symptomAdviceArgument(normalized, sourceText, preferredRole);
 }
 
 

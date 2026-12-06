@@ -774,7 +774,7 @@ function argumentFromParts(
   }
   const coordinated = coordinatedTypedArgumentFromParts(parts, start, endExclusive, input, options);
   if (coordinated) return coordinated;
-  const adviceNominal = resolveAdviceNominalArgument(canonical, text);
+  const adviceNominal = resolveAdviceNominalArgument(canonical, text, preferredRole);
   if (adviceNominal) return adviceNominal;
   const style = resolveAdviceActionStyleArgument(canonical, text);
   if (style) return style;
@@ -2208,7 +2208,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const workflowActivity = quantifiedWorkflowActivityAt(parts, relIndex, relationTargetEnd, options);
     const fallbackRole = relation === AdviceRelation.Until ? AdviceArgumentRole.Result
       : relationHasGrammarFeature(relation, "activityFallback") || workflowActivity?.end === relationTargetEnd
-        ? AdviceArgumentRole.Activity : undefined;
+        ? AdviceArgumentRole.Activity
+        : c.definition.applicationVerb && relationHasSemanticClass(relation, "locative")
+          ? AdviceArgumentRole.Site : undefined;
     const complement = relationDuration ??
       (relationHasSemanticClass(relation, "temporal")
         ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
