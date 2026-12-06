@@ -418,6 +418,7 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
       ]);
       expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z",
         durationValue: 14, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "tab" });
+      expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-15T00:00:00Z" })).toEqual([]);
     }
     for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -812,12 +813,16 @@ describe("FULL621167 concurrent timing directions", () => {
         expect(dinner.syntax?.instructionGraph?.actions.some(action =>
           action.predicate.semanticClass === "withhold-administration" || action.predicate.lemma === "call")).toBe(false);
         if (dependent) expect(breakfast.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "call")).toBe(true);
-        for (const held of [false, true]) {
+        for (const state of [
+          { sbp: 100, dizzy: false }, { sbp: 101, dizzy: true },
+          { sbp: 101, dizzy: false }, { sbp: 100, dizzy: true }
+        ]) {
+          const held = dependent ? state.dizzy : state.sbp > 100;
           const options = {
             orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
             eventClock: { CM: "08:00", CV: "18:00" }, limit: 2,
             evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
-              evaluateMedicationCondition(condition, { sbp: held ? 101 : 100, dizzy: held })
+              evaluateMedicationCondition(condition, state)
           };
           expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(held
             ? ["2027-01-01T18:00:00+00:00", "2027-01-02T18:00:00+00:00"]
@@ -829,4 +834,161 @@ describe("FULL621167 concurrent timing directions", () => {
         expect(JSON.stringify(parsed)).toBe(before);
       }
     });
+});
+
+
+describe("FULL621209 selected target and option contracts", () => {
+  const views = (source: string) => {
+    const parsed = parseSig(source);
+    return { parsed, inputs: [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)] };
+  };
+  const dayQuery = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-18T00:00:00Z",
+    timeZone: "UTC", limit: 2 };
+
+  it.each([
+    "Hold the dose on Mondays for 2 weeks",
+    "On Mondays, hold the dose for 2 weeks"
+  ])("keeps the bounded weekday hold as complete advice: %s", instruction => {
+    const source = "Take 1 tablet daily. " + instruction;
+    const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
+    for (const input of inputs) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].predicate).toBeUndefined();
+      expect(nextDueDosesDetailed(input, dayQuery).map(dose => dose.time)).toEqual([
+        "2027-01-18T09:00:00+00:00", "2027-01-19T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...dayQuery, from: "2027-01-01T00:00:00Z",
+        durationValue: 21, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "tab" });
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.some(action => action.args.some(argument =>
+        argument.role === "duration" && argument.quantity?.value === 2 && argument.quantity.unit === "wk"))).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "Monday" : "จันทร์");
+        expect(text).toMatch(locale === "en" ? /2 weeks/i : /2\s*สัปดาห์/);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParse);
+  });
+
+  it("keeps an unbounded weekday hold executable", () => {
+    const source = "Take 1 tablet daily. Hold the dose on Mondays";
+    const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
+    for (const input of inputs) {
+      const saved = JSON.stringify(input);
+      expect(nextDueDosesDetailed(input, dayQuery).map(dose => dose.time)).toEqual([
+        "2027-01-19T09:00:00+00:00", "2027-01-20T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...dayQuery, from: "2027-01-01T00:00:00Z",
+        durationValue: 21, durationUnit: "d" })).toMatchObject({ totalUnits: 18, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParse);
+  });
+
+  it.each([
+    { target: 30, exact: false, matches: true },
+    { target: 45, exact: false, matches: true },
+    { target: 60, exact: false, matches: false },
+    { target: 30, exact: true, matches: true }
+  ])("binds only an included lower-bound event target: $target / exact=$exact", fixture => {
+    const source = "Take 1 tablet " + (fixture.exact ? "" : "at least ") +
+      "45 minutes before breakfast. Hold the dose at least " + fixture.target + " minutes before breakfast if dizzy.";
+    const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
+    for (const input of inputs) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].schedule?.recurrence).toMatchObject(fixture.exact
+        ? { anchors: ["ACM"], offset: 45 } : { anchors: ["ACM"], offsetMin: 45 });
+      if (fixture.matches) {
+        expect(members[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        expect(evaluateMedicationCondition(members[0].predicate!, { dizzy: false })).toBe(true);
+        expect(evaluateMedicationCondition(members[0].predicate!, { dizzy: true })).toBe(false);
+      } else expect(members[0].predicate).toBeUndefined();
+      if (fixture.exact) for (const dizzy of [false, true]) {
+        const query = { ...dayQuery, from: "2027-01-01T00:00:00Z", eventClock: { CM: "08:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy }) };
+        expect(nextDueDosesDetailed(input, query).map(dose => dose.time)).toEqual(dizzy ? [] : [
+          "2027-01-01T07:15:00+00:00", "2027-01-02T07:15:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: dizzy ? 0 : 2, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParse);
+  });
+
+  it("keeps a delayed eye target in its donor's selected event choice", () => {
+    const source = "Apply 1 drop right eye 30 minutes before or 1 hour after breakfast, wait 5 minutes, then left eye";
+    const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
+    for (const input of inputs) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(4);
+      expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
+      expect(members.every(member => member.choice !== undefined)).toBe(true);
+      for (const [index, clocks] of [["07:30", "07:35"], ["09:00", "09:05"]].entries()) {
+        const selected = members.filter(member => member.choice?.branchId === "branch-" + (index + 1));
+        expect(selected).toHaveLength(2);
+        expect(selected.map(member => member.target?.coding?.[0]?.code)).toEqual(["1290032005", "1290031003"]);
+        expect(selected.every(member => member.amounts[0].quantity?.value === 1 &&
+          member.amounts[0].quantity?.unit === "drop")).toBe(true);
+        const choice = selected[0].choice!;
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 4,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, query).map(dose => dose.time)).toEqual(
+          ["01", "02"].flatMap(day => clocks.map(clock => "2027-01-" + day + "T" + clock + ":00+00:00")));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "drop" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParse);
+  });
+
+  it("renders each event option with only its own timing and the shared exclusion", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast, except Mondays";
+    const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
+    expect(parsed.items).toHaveLength(2);
+    for (const [index, item] of parsed.items.entries()) {
+      for (const text of [item.shortText, item.longText, item.fhir.text!]) {
+        expect(text).not.toMatch(/\bor\b/);
+        expect(text).toMatch(/mon/i);
+      }
+      expect(item.longText).toContain(index === 0 ? "before breakfast" : "after breakfast");
+      expect(item.longText).not.toContain(index === 0 ? "after breakfast" : "before breakfast");
+    }
+    for (const input of inputs) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const [index, clock] of ["07:30", "09:00"].entries()) {
+        const choice = members[index].choice!;
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-04T00:00:00Z",
+          timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, query).map(dose => dose.time)).toEqual([
+          "2027-01-05T" + clock + ":00+00:00", "2027-01-06T" + clock + ":00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, from: "2027-01-01T00:00:00Z",
+          durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 6, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(savedParse);
+  });
 });

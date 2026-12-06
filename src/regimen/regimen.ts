@@ -321,10 +321,15 @@ export function scopeDelayedTargetAdministrations(
     recipient.route = recipient.route ?? cloneInheritedValue(donor.route, donorStart, recipientStart);
     const localSchedule = recipient.schedule;
     const authoredCount = localSchedule?.count !== undefined && !hasImplicitSingleCount(recipient);
+    const alternatives = donor.schedule.eventAlternatives;
     recipient.schedule = {
-      ...cloneInheritedValue(donor.schedule, donorStart, recipientStart),
+      ...cloneInheritedValue(alternatives ? { ...donor.schedule, eventAlternatives: undefined } : donor.schedule,
+        donorStart, recipientStart),
       administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
     };
+    // Delayed targets share the selected occurrence, not an independently
+    // authored choice. Keep its immutable daughters while owning the array.
+    if (alternatives) recipient.schedule.eventAlternatives = [...alternatives];
     if (localSchedule) {
       // The selected recipient keeps its local features; the donor supplies
       // missing schedule semantics. Undefined/default fields own no feature.

@@ -540,6 +540,10 @@ function withholdingDoseTarget(
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Duration) {
+      target.durationBounded = true;
+      continue;
+    }
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           (argument.conceptId === "medication-dose" || argument.conceptId === "product"))) {
@@ -767,6 +771,7 @@ function withholdingDoseTarget(
       selector.site ??= target.site;
       selector.dose ??= target.dose;
       if (target.hasUnconsumedSource) selector.hasUnconsumedSource = true;
+      if (target.durationBounded) selector.durationBounded = true;
     }
     // Shared anatomy has been donated to missing members. It must not also
     // prefilter independently named sites carried by the member selectors.
@@ -802,12 +807,7 @@ function withholdingAdjunct(
     if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
     const target = withholdingDoseTarget(context, frame);
     target.sourceActionRanges = [{ ...frame.span }];
-    if (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration))
-      target.durationBounded = true;
-    for (const member of target.members ?? []) {
-      member.sourceActionRanges = target.sourceActionRanges;
-      if (target.durationBounded) member.durationBounded = true;
-    }
+    for (const member of target.members ?? []) member.sourceActionRanges = target.sourceActionRanges;
     targets.push(target);
     selectedFrames.push(frame);
   }

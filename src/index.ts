@@ -801,7 +801,7 @@ function projectCanonicalMembers(
     const membership = choice && eventChoice
       ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
     const clauses = alternative ? state.clauses.map(clause => clause.schedule?.eventAlternatives
-      ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule,
+      ? { ...clause, sourceProjectionVerified: false, schedule: { ...clause.schedule, ...alternative.schedule,
         count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
       : clause) : state.clauses;
     for (const target of targets) {

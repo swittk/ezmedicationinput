@@ -1509,7 +1509,10 @@ function selectedConditionAnchors(
     target.offset === undefined && concreteOffset !== undefined &&
     schedule?.offsetMin === undefined && schedule?.offsetMax === undefined &&
     (target.offsetMin === undefined || concreteOffset >= target.offsetMin) &&
-    (target.offsetMax === undefined || concreteOffset <= target.offsetMax);
+    (target.offsetMax === undefined || concreteOffset <= target.offsetMax) ||
+    target.offset === undefined && target.offsetMax === undefined && target.offsetMin !== undefined &&
+    concreteOffset === undefined && schedule?.offsetMax === undefined && schedule?.offsetMin !== undefined &&
+    schedule.offsetMin >= target.offsetMin;
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
   return { times, events };
@@ -2120,7 +2123,7 @@ export function scopeMedicationConditionTargets(
         if (predicate && !binding.target.durationBounded) {
           composeMedicationCondition(adjunct, predicate, dayConstant);
         }
-        if (excludedWeekdays?.length || sharedWeekdays?.length) {
+        if (!binding.target.durationBounded && (excludedWeekdays?.length || sharedWeekdays?.length)) {
           adjunct.excludedWeekdays = [...new Set([...(adjunct.excludedWeekdays ?? []),
             ...(excludedWeekdays ?? []), ...(sharedWeekdays ?? [])])];
           if (recipient.schedule) {
@@ -2130,7 +2133,7 @@ export function scopeMedicationConditionTargets(
             recipient.schedule.dayOfWeek = remaining.length ? remaining : days;
           }
         }
-        if (excludedDates?.length || sharedDates?.length) adjunct.excludedDates = [...new Set([
+        if (!binding.target.durationBounded && (excludedDates?.length || sharedDates?.length)) adjunct.excludedDates = [...new Set([
           ...(adjunct.excludedDates ?? []), ...(excludedDates ?? []), ...(sharedDates ?? [])
         ])];
         if (index === donorIndex) continue;
