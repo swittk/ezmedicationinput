@@ -543,17 +543,19 @@ class EvidenceContext {
 
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
     const sourceKey = start + ":" + end;
-    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
+    let inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
     let inheritedSite = this.inheritedSiteRanges?.get(sourceKey);
-    if (!inheritedSite && this.inheritedSiteRanges) {
+    if (!inheritedSite && this.inheritedSiteRanges || !inheritedAdministration && this.inheritedAdministrationRanges) {
       // A selected daughter probe may end before terminal punctuation that the
       // final source segment retains. Only that unchanged boundary can reuse its
-      // anatomical context; never extend it across another authored constituent.
+      // admitted context; never extend it across another authored constituent.
       let contextEnd = end;
       while (contextEnd > start && /[\s.,;:!?]/u.test(this.input[contextEnd - 1])) {
-        contextEnd--;
-        inheritedSite = this.inheritedSiteRanges.get(start + ":" + contextEnd);
-        if (inheritedSite) break;
+        const contextKey = start + ":" + --contextEnd;
+        inheritedSite ??= this.inheritedSiteRanges?.get(contextKey);
+        inheritedAdministration ??= this.inheritedAdministrationRanges?.has(contextKey) ? true : undefined;
+        if ((!this.inheritedSiteRanges || inheritedSite) &&
+            (!this.inheritedAdministrationRanges || inheritedAdministration)) break;
       }
     }
     const key = inheritedSite ? sourceKey + ":site:" + inheritedSite.coding?.code

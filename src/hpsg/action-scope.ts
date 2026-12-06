@@ -433,7 +433,8 @@ export function selectEventDaughters(
     const preparedActivity = scope.owner && binding?.preparation && binding.administration &&
       selectedActionOrigin(scope.owner) === selectedActionOrigin(binding.administration) &&
       event.daughters.some(daughter => daughter.quantity && daughter.nominal.temporalActivity);
-    const availableAdministration = dose?.attachmentClass !== "procedure" && Boolean(dose) ||
+    const availableAdministration = event.inheritedAdministration ||
+      dose?.attachmentClass !== "procedure" && Boolean(dose) ||
       method?.headClass !== "procedure" && Boolean(method) ||
       [source, sibling].some(daughter => daughter && (
         daughter.head.route && daughter.head.route.attachmentClass !== "procedure" ||

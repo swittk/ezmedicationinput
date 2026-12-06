@@ -111,6 +111,8 @@ export interface HpsgEventSelection {
   representation?: "schedule" | "instruction";
   /** Selected administration identity shared with the closed temporal anchors. */
   administration?: { head: TextRange; refines?: TextRange };
+  /** Proved regimen-governor inheritance survives later phrase composition. */
+  inheritedAdministration?: true;
 }
 /** Open valence is visible to the chart and can only be discharged by the event
  * phrase rules. Completed selections retain their daughters through projection. */
@@ -645,7 +647,8 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
     });
     const arguments_ = activity ? selectedEventArguments(context, selection) ?? [] : localTimingArguments(context, selection);
     selection.timing = { schedule, arguments: arguments_, instruction: eventInstruction(context, selection, arguments_), anchors };
-    const needsAdministration = Boolean(activity) && !context.inheritedAdministration;
+    if (activity && context.inheritedAdministration) selection.inheritedAdministration = true;
+    const needsAdministration = Boolean(activity) && !selection.inheritedAdministration;
     selection.representation = needsAdministration ? "instruction" : "schedule";
     if (needsAdministration) {
       selection.arguments = arguments_;

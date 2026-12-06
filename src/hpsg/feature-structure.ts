@@ -222,6 +222,7 @@ function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
     SOURCE_END: featureAtom(selection.source.end, "number"), DAUGHTERS: eventHeadsFeature(selection.daughters),
     ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {}),
     ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {}),
+    ...(selection.inheritedAdministration ? { INHERITED_ADMINISTRATION: featureAtom(true, "boolean") } : {}),
     ...(selection.administration ? {
       ADMINISTRATION_START: featureAtom(selection.administration.head.start, "number"),
       ADMINISTRATION_END: featureAtom(selection.administration.head.end, "number"),
