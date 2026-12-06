@@ -108,7 +108,15 @@ export function getPrnReasonTextFallbackI18n(
   reason: CanonicalPrnReasonExpr
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
-  return i18n && prnReasonCodingCoversText(reason) ? i18n : undefined;
+  if (i18n && prnReasonCodingCoversText(reason)) return i18n;
+  // An inherited site qualifies the finding, not the authored focus label.
+  // Recover only that complete registered label's text translation.
+  const finding = codingSystemWithSnomedDefault(reason.coding) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(reason.coding?.code) : undefined;
+  const registered = finding && resolveWholePrnSymptom(reason.text);
+  return registered?.coding?.code === finding?.focusCode &&
+    codingSystemWithSnomedDefault(registered?.coding) === SNOMED_SYSTEM
+    ? registered?.i18n : undefined;
 }
 
 export function getLocalizedCanonicalPrnReasonText(

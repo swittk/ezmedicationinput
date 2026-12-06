@@ -473,7 +473,10 @@ function codingFromPrnDefinition(
       system: coding.system ?? SNOMED_SYSTEM,
       extension: cloneExtensions(coding.extension),
       _display: clonePrimitiveElement(coding._display),
-      i18n: coding.i18n ?? definition?.i18n
+      // Definition translations belong to the authored reason. A qualified
+      // Coding needs its own complete display translation.
+      i18n: coding.i18n ?? (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
+        hasSnomedFindingSitePostcoordination(coding.code) ? undefined : definition?.i18n)
     }
     : undefined;
 }
