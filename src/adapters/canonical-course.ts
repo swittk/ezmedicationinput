@@ -702,7 +702,8 @@ function baseAdministration(
   let doseAllocation: CanonicalAdministration["doseAllocation"];
   // Classify modifiers once. Specialized codecs see only their own retained
   // field rather than repeatedly traversing the whole imported marker list.
-  for (const e of raw.modifierExtension ?? [])
+  if (raw.modifierExtension) for (let index = 0; index < raw.modifierExtension.length; index++) {
+    const e = raw.modifierExtension[index];
     switch (e.url) {
       case DOSAGE_DETAILS_R5_URL:
         // R6 carries unresolved row context as an active modifier. Normalize
@@ -767,6 +768,7 @@ function baseAdministration(
         if (!delayMarker) delayMarker = e;
         break;
     }
+  }
   const conditionInput = predicateMarker
     ? { modifierExtension: [predicateMarker], condition: input.condition }
     : input.condition?.length
@@ -777,7 +779,8 @@ function baseAdministration(
   let sourceFields: ReturnType<typeof sourceOwnership>;
   let hasCarrierMaterial = false, hasInstructionGraph = false;
   let carrierVolume: CanonicalMeasure | undefined;
-  for (const e of raw.extension ?? []) {
+  if (raw.extension) for (let index = 0; index < raw.extension.length; index++) {
+    const e = raw.extension[index];
     if (e.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL && !weekdaysMarker) weekdaysMarker = e;
     else if (e.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL && sourceFields === undefined)
       sourceFields = sourceOwnership(e);
@@ -787,8 +790,10 @@ function baseAdministration(
     else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) hasInstructionGraph = true;
   }
   const amounts: CanonicalAmount[] | undefined = raw.doseAndRate ? [] : undefined;
-  for (const value of raw.doseAndRate ?? [])
+  if (raw.doseAndRate) for (let index = 0; index < raw.doseAndRate.length; index++) {
+    const value = raw.doseAndRate[index];
     amounts!.push(amountFromWire(value as NonNullable<FhirR6Dosage["doseAndRate"]>[number], format === "r5"));
+  }
   let sourceTextVerified = format === "r6" ? false : getDosageSourceTextAgreement(raw);
   const carrier = raw.doseAndRate?.[0]?.rateRatio && (sourceContext || format === "r5" && hasCarrierMaterial)
     ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined;

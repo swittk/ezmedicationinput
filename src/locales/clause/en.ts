@@ -1409,7 +1409,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
       segments.push(sitePart);
     }
-    body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    body = segments.join(" ").replace(/\s+/g, " ").trim();
     const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
       ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
           route: routePart, frequencyWithoutEvent: frequencyPart,
