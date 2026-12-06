@@ -3359,6 +3359,13 @@ describe("round 49 saved instruction ownership", () => {
     expect(JSON.stringify(wire)).toBe(original);
   });
 
+  it("keeps the original measured preparation in one step and component before editing", () => {
+    const source = "Measure 5 mL of medication; swallow";
+    const r6 = JSON.parse(JSON.stringify(parsePublicSig(source, {}).fhirNext)) as FhirR6DosageInstruction;
+    expect(r6.step).toHaveLength(1);
+    expect(r6.step![0].component).toHaveLength(1);
+  });
+
   it.each([
     "Dissolve 2 tablets in water, then drink slowly",
     "Disperse 2 tablets in water, then swallow slowly with water",

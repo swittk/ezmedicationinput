@@ -5607,6 +5607,29 @@ describe("canonical clause ir", () => {
     });
   });
 
+  it("rebases the original oral-prefix cream/scalp/night clauses", () => {
+    const input = "1 tab po daily, apply cream to scalp nightly";
+    const secondClause = "apply cream to scalp nightly";
+    const secondStart = input.indexOf(secondClause);
+    const result = parseSig(input);
+
+    expect(result.meta.canonical.clauses).toHaveLength(2);
+    expect(result.meta.canonical.clauses[0]?.span).toEqual({
+      start: 0,
+      end: "1 tab po daily".length
+    });
+    expect(result.meta.canonical.clauses[1]).toMatchObject({
+      rawText: secondClause,
+      route: { code: RouteCode["Topical route"] },
+      site: { text: "scalp" },
+      schedule: { when: [EventTiming.Night] }
+    });
+    expect(result.meta.canonical.clauses[1]?.span).toEqual({
+      start: secondStart,
+      end: secondStart + secondClause.length
+    });
+  });
+
   it("rebases canonical clause spans across segmented batches", () => {
     const firstClause = "Apply to right arm once daily";
     const input = firstClause + ", apply to left leg twice daily";
