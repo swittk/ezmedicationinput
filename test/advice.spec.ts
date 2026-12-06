@@ -3757,3 +3757,77 @@ describe("fresh compound withholding relation wording coverage", () => {
     expect(JSON.stringify(input)).toBe(saved);
   });
 });
+
+function freshThresholdWithholdingInput(limit: number) {
+  const body = "low systolic blood pressure";
+  const source = "Take 1 tablet daily. If " + body + ", skip.";
+  const measurement = { kind: "measurement" as const, name: "sbp", operation: "lt" as const, value: limit, unit: "mmHg", text: body };
+  const predicate: import("../src/types").MedicationCondition = { kind: "not", condition: { ...measurement, value: 90 } };
+  const actionStart = source.indexOf("skip"), conditionStart=source.indexOf(body);
+  const graph: CanonicalInstructionGraph = {
+    sourceText:source,sourceLocale:"en",actions:[{
+      force:AdviceForce.Instruction,polarity:AdvicePolarity.Affirm,
+      predicate:{lemma:"withhold-administration",semanticClass:"withhold-administration",
+        display:"Withhold administration",i18n:{th:"งดการให้ยา"},realizer:"object-duration"},
+      args:[],sourceText:"skip",span:{start:actionStart,end:actionStart+4}
+    }],relations:[{kind:AdviceRelation.If,toActionIndex:0,text:"If "+body,
+      span:{start:conditionStart-3,end:conditionStart+body.length},
+      condition:{role:AdviceArgumentRole.Condition,text:body,
+        span:{start:conditionStart,end:conditionStart+body.length},measurement}}]
+  };
+  const input:FhirR6DosageInstruction={step:[{component:[{
+    method:{coding:[{system:"http://snomed.info/sct",code:"419652001",display:"Take"}]},
+    route:{coding:[{system:"http://snomed.info/sct",code:"26643006",display:"Oral"}]},
+    doseAndRate:[{doseQuantity:{value:1,unit:"tab"}}],
+    timing:{repeat:{frequency:1,period:1,periodUnit:FhirPeriodUnit.Day,timeOfDay:["08:00"]}},
+    condition:[conditionToR6(predicate)],extension:[buildInstructionGraphExtension(graph)!]
+  }]}]};
+  return {input,source};
+}
+
+describe("fresh typed withholding threshold agreement", () => {
+  it.each([100, 90])("retains a distinct supplied threshold and suppresses only the identical one: %s", limit => {
+    const { input, source } = freshThresholdWithholdingInput(limit), original = JSON.stringify(input);
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00"] });
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", value: 90 } });
+      const relation = member.syntax!.instructionGraph!.relations![0];
+      expect(relation.condition).toMatchObject({ measurement: { name: "sbp", operation: "lt", value: limit, unit: "mmHg" } });
+      expect(relation.text).toBe("If low systolic blood pressure");
+      for (const style of ["short", "long"] as const) for (const locale of ["en", "th"]) {
+        const wording = formatSig(view, style, { locale, realizationMode: "normalized" });
+        expect(wording).toContain("90");
+        if (limit === 100 && style === "long") {
+          if (locale === "en") {
+            expect(wording).toContain("If low systolic blood pressure");
+            expect(wording).toMatch(/withhold administration/i);
+          } else {
+            expect(wording).toContain("100");
+            expect(wording).toContain("งด");
+          }
+        } else if (limit === 90) {
+          expect(wording).not.toContain("100");
+          expect(wording).not.toMatch(/withhold administration|งดการให้ยา/i);
+        }
+      }
+      // The separately supplied graph warning remains advice; it must not
+      // rewrite the administration's independent executable threshold.
+      for (const sbp of [85, 95]) {
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 2, evaluateCondition: () => sbp >= 90 };
+        expect(nextDueDoses(view, options)).toEqual(sbp < 90 ? [] : [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ ...options, dosage: view, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: sbp < 90 ? 0 : 2, unit: "tab" });
+      }
+      expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    expect(JSON.stringify(input)).toBe(original);
+  });
+});

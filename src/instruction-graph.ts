@@ -2921,7 +2921,7 @@ function primaryConditionOwnsRelation(
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
 }
 
 function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
@@ -2959,6 +2959,7 @@ function samePrimaryConditionOccurrence(
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
   if (requireFindingAgreement && condition.kind === "state" && condition.finding &&
       !codingEquivalent(condition.finding, selected.coding)) return false;
+  if (selected.measurement && condition.kind !== "measurement") return false;
   if (condition.kind === "measurement") {
     const measurement = selected.measurement;
     if (!measurement || condition.name !== measurement.name || condition.operation !== measurement.operation ||
@@ -2968,20 +2969,23 @@ function samePrimaryConditionOccurrence(
 }
 
 /** A live guard subsumes retained graph wording only when every permitted
- * alternative still requires that condition; no graph reparse is needed. */
+ * alternative still requires that condition and any supplied typed leaf agrees;
+ * matching authored descriptions alone cannot cover different measurements. */
 function primaryConditionOwnsSource(
-  condition: MedicationCondition, source: string, negative: boolean, negated = false
+  condition: MedicationCondition, source: string, negative: boolean, negated = false,
+  selected?: CanonicalInstructionCondition
 ): boolean {
   if (condition.kind === "not")
-    return primaryConditionOwnsSource(condition.condition, source, negative, !negated);
+    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected);
   if ("conditions" in condition) {
     if (!condition.conditions.length) return false;
-    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated);
+    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected);
     const conjunction = (condition.kind === "all") !== negated;
     return conjunction ? condition.conditions.some(owns) : condition.conditions.every(owns);
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
-  return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source;
+  return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
+    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated));
 }
 
 function sameCountedInstructionConditionScope(

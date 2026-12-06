@@ -259,9 +259,25 @@ describe("FULL6203456970 selected advice owners", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  it("keeps bare Suck as the ordinary administration technique", () => {
+    const actions = parseInstructionActions("Suck");
+    expect(actions[0].predicate.lemma).toBe("suck");
+    expect(actions[0].predicate.semanticClass).not.toBe("repeat");
+    expect(actions[0].predicate.semanticComponents?.some(part => part.role === "operation")).toBeFalsy();
+    const parsed = parseSig("Suck");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.method?.coding?.[0].code).toBe("764498003");
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("retains the Suck technique in the registered repeated form and leaves generic Repeat generic", () => {
-    for (const source of ["อมซ้ำ", "ทำซ้ำ"]) {
-      const technique = source === "อมซ้ำ";
+    const generated = formatSig(parseSig("อมซ้ำ").meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" });
+    for (const source of ["อมซ้ำ", generated, "ทำซ้ำ"]) {
+      const technique = source !== "ทำซ้ำ";
       for (const { input, before, member, graph } of views(source)) {
         expect(member.amounts).toBeUndefined();
         expect(member.schedule?.recurrence).toBeUndefined();
