@@ -874,12 +874,25 @@ function fusePreparationMembers(
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem, preparation = a.valence.site?.actionOwner;
   const priorMethod = a.head.method, method = b.head.method, binding = b.head.dose?.actionBinding;
-  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule ||
+  const coordinated = link.kind === "coordination";
+  if (link.kind !== "sequence" && !coordinated || link.implicit || a.head.dose || a.head.schedule ||
       !priorMethod?.procedureHead || !method?.applicationVerb || !preparation || !binding ||
       preparation.args.some(argument => argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
   const before = selectedActionOrigin(preparation), after = selectedActionOrigin(binding.administration ?? binding.frame);
   if (!selectedActionOwnsMethod(before, priorMethod) || !selectedActionOwnsMethod(after, method)) return undefined;
+  // In A AND (B THEN Application), the right daughter already owns the actual
+  // procedural endpoint and THEN. No new sequence is inferred from AND.
+  const rightSequences = coordinated ? b.cont.instructionRelations?.filter(relation => {
+    if (relation.kind !== AdviceRelation.Then || relation.implicit || !relation.from.action ||
+        !relation.to.action || selectedActionOrigin(relation.to.action) !== after) return false;
+    const action = b.valence.instructionActions?.find(candidate =>
+      selectedActionOrigin(candidate) === selectedActionOrigin(relation.from.action!));
+    return Boolean(action && !action.args.some(argument => argument.role === AdviceArgumentRole.Time ||
+      argument.role === AdviceArgumentRole.Duration) &&
+      selectedActionAttachment(action, b.head.dose, method) === "procedure");
+  }) : undefined;
+  if (coordinated && !rightSequences?.length) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
   const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-preparation-action");
@@ -889,11 +902,43 @@ function fusePreparationMembers(
       selectedBinding.argument !== binding.argument ||
       selectedActionOrigin(selectedBinding.administration ?? selectedBinding.frame) !== after ||
       !selectedActionOwnsMethod(after, selectedMethod) ||
-      selectedActionAttachment(preparation, dose, selectedMethod) !== "procedure" ||
-      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
-        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
-        relation.sourceRange.end === link.sourceRange.end)) return undefined;
+      selectedActionAttachment(preparation, dose, selectedMethod) !== "procedure") return undefined;
+  // An actual conjunction can continue the procedural head before THEN. Its
+  // final selected action is the endpoint; the Site keeps its original owner.
+  const preparationHeads = new Set([before]);
+  const actions = selected.synsem.valence.instructionActions ?? [];
+  const priorActions = coordinated
+    ? [...(a.valence.instructionActions ?? []), ...(b.valence.instructionActions ?? [])]
+    : a.valence.instructionActions ?? [];
+  let added = true;
+  while (added) {
+    added = false;
+    for (const coordination of selected.synsem.valence.instructionCoordinations ?? []) {
+      if (coordination.coordination !== "conjunction") continue;
+      const from = selectedActionOrigin(coordination.left), to = selectedActionOrigin(coordination.right);
+      if (!preparationHeads.has(from) || preparationHeads.has(to) ||
+          !actions.some(action => selectedActionOrigin(action) === from) ||
+          !priorActions.some(action => selectedActionOrigin(action) === to)) continue;
+      const action = actions.find(candidate => selectedActionOrigin(candidate) === to);
+      if (!action || action.args.some(argument => argument.role === AdviceArgumentRole.Time ||
+          argument.role === AdviceArgumentRole.Duration) ||
+          selectedActionAttachment(action, dose, selectedMethod) !== "procedure") continue;
+      preparationHeads.add(to);
+      added = true;
+    }
+  }
+  if (coordinated && !selected.synsem.valence.instructionCoordinations?.some(coordination =>
+      coordination.coordination === "conjunction" && !coordination.implicit &&
+      coordination.sourceRange.start === link.sourceRange.start && coordination.sourceRange.end === link.sourceRange.end &&
+      preparationHeads.has(selectedActionOrigin(coordination.left)) && preparationHeads.has(selectedActionOrigin(coordination.right)) &&
+      a.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(coordination.left)) &&
+      b.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(coordination.right)))) return undefined;
+  if (!selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action && preparationHeads.has(selectedActionOrigin(relation.from.action)) &&
+        selectedActionOrigin(relation.to.action) === after && (coordinated
+          ? rightSequences!.some(prior => selectedActionOrigin(prior.from.action!) === selectedActionOrigin(relation.from.action!) &&
+            prior.sourceRange.start === relation.sourceRange.start && prior.sourceRange.end === relation.sourceRange.end)
+          : relation.sourceRange.start === link.sourceRange.start && relation.sourceRange.end === link.sourceRange.end))) return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
