@@ -1090,6 +1090,13 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
   const selected = instructionConditionDaughter(context.state.input, context.tokens,
     markerEnd, range.end, lexicon, context.options);
   if (!selected.sign || !selected.predicate || !selected.clinicalCondition) return sign;
+  // A selected preceding phase closes the omitted administration of a whole
+  // PRN fragment. Its amount and cadence remain with the ordinary phase owner.
+  const antecedent = context.inheritedAdministration;
+  if (antecedent && antecedent !== true && antecedent.dose && antecedent.method &&
+      sign.span.start === 0 && (sign.span.end === context.limit ||
+        sign.span.end + 1 === context.limit && isPunctuation(normalizeTokenLower(context.tokens[sign.span.end]))))
+    return sign;
   const tokens = sign.tokens.filter(token => token.sourceStart < markerEnd);
   if (!tokens.length) return sign;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.prn.condition-marker", tokens,

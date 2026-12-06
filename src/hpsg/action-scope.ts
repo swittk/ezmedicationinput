@@ -710,9 +710,12 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material) && argument.relation === "with"));
-  return !localAccompaniment && Boolean(target.valence.site && method.applicationVerb || schedule &&
-    (schedule.frequency !== undefined || schedule.period !== undefined || schedule.timeOfDay?.length ||
-      schedule.when?.length || schedule.activityTiming?.length));
+  return !localAccompaniment && Boolean(
+    method.headClass === "administration" && frames.length === 1 &&
+      frames[0].predicate.semanticClass === "administration" && !frames[0].args.length ||
+    target.valence.site && method.applicationVerb || schedule &&
+      (schedule.frequency !== undefined || schedule.period !== undefined || schedule.timeOfDay?.length ||
+        schedule.when?.length || schedule.activityTiming?.length));
 }
 
 /** The condition and its target are opposite daughters. No source program or

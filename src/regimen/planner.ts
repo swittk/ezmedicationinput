@@ -1650,6 +1650,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           get right() {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             if (site.kind === 'sequence' && inheritedDoseProbe === undefined &&
+                !right.hasDose && !right.prn && !right.method && !right.hasSchedule &&
+                hasFrontedGuardLead(rightStart, end)) {
+              inheritedDoseProbe = false;
+              const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+              if (left.complete && left.hasDose && left.method) {
+                const contextual = evidence.probe(rightStart, end, left.clause);
+                if (contextual.complete && contextual.prn && !contextual.hasDose) {
+                  inheritedDoseProbe = { probe: contextual, antecedent: left.clause };
+                  return rightValue = contextual;
+                }
+              }
+            }
+            if (site.kind === 'sequence' && inheritedDoseProbe === undefined &&
                 right.complete && right.hasSchedule && !right.hasDose && !right.method) {
               inheritedDoseProbe = false;
               const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
