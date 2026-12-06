@@ -7,6 +7,7 @@ import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL,EMA_QUANTITY_OPERATOR_SYSTEM,getQuantityComparator,QUANTITY_OPERATOR_SOURCE_URL,quantityForR5,quantityFromR5,simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { AdviceArgumentRole,AdviceForce,AdvicePolarity,buildInstructionGraphExtension,calculateTotalUnits,EventTiming,FhirDayOfWeek,FhirPeriodUnit,formatCanonicalAdministration,formatCanonicalCourse,formatParseBatch,formatSig,formatSigBatch,fromDosageDetails,fromFhir,fromFhirDosage,getMedicationInstructionAction,importCanonicalCourse,nextDueDoses,parseInstructionGraphExtension,parseSig as parsePublicSig,projectCanonicalCourse,toDosageDetails,toFhirR5Dosages,type CanonicalInstructionGraph,type EzDosage,type FhirDosage,type FhirElement,type FhirExtension,type FhirR6Dosage,type FhirR6DosageCondition,type FhirR6DosageInstructionInput,type FhirR6DosageStep,type FhirR6Quantity,type FhirR6Timing,type FhirRatio } from "../src/index";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
+import { medicationInstructionActionCodings, resolveMedicationInstructionAction } from "../src/instruction-action-terminology";
 import { adviceTemplateRepresentedActions } from "../src/advice";
 import { instructionGraphAdviceAssociation } from "../src/instruction-graph";
 import { selectedAdviceFrameMatchesGraph } from "../src/instruction-graph-ownership";
@@ -5452,8 +5453,8 @@ describe("round47 public retained-field preservation", () => {
   });
 
   it.each([
-    { producer: "proposal", directDose: true },
-    { producer: "proposal", directDose: false },
+    { producer: "supplied", directDose: true },
+    { producer: "supplied", directDose: false },
     { producer: "lexical", directDose: true },
     { producer: "legacy-profile", directDose: undefined },
   ] as const)("preserves configured graph locale fields for $producer / $directDose", ({ producer, directDose }) => {
@@ -5470,21 +5471,31 @@ describe("round47 public retained-field preservation", () => {
         "clinic-agitation": { ...getMedicationInstructionAction("shake")!, code: "clinic-agitation",
           display: "Agitate", aliases: producer === "lexical" ? ["agitate"] : [],
           realizerConfig: { locales: { en: profile } } },
-      },
-      instructionSemanticResolvers: producer === "lexical" ? undefined : request => request.sourceText === source
-        ? { actions: [{ action: "clinic-agitation", range: { start: 0, end: source.length }, args: [
-          { role: AdviceArgumentRole.Container, range: { start: 8, end: 14 }, concept: "bottle" },
-          { role: AdviceArgumentRole.Duration, range: { start: 15, end: 26 }, quantity: { value: 10, unit: "s" } },
-        ] }] } : undefined,
+      }
     };
-    const parsed = parseSig(source, options), graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    const definition = resolveMedicationInstructionAction("clinic-agitation", options, true)!;
+    const supplied: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence, origin: "semantic-resolver",
+      predicate: { lemma: definition.code, display: definition.display, i18n: definition.i18n,
+        semanticClass: definition.semanticClass, realizer: definition.realizer,
+        realizerConfig: definition.realizerConfig, codings: medicationInstructionActionCodings(definition) },
+      span: { start: 0, end: source.length }, sourceText: source,
+      args: [
+        { role: AdviceArgumentRole.Container, text: "bottle", normalized: "bottle", conceptId: "bottle",
+          span: { start: 8, end: 14 }, i18n: { th: "ขวด" } },
+        { role: AdviceArgumentRole.Duration, text: "ten seconds", span: { start: 15, end: 26 },
+          quantity: { value: 10, unit: "s" } }
+      ]
+    }] };
+    const parsed = producer === "lexical" ? parseSig(source, options) : undefined;
+    const graph = parsed?.meta.canonical.clauses[0].instructionGraph ?? supplied;
     const before = persist(graph);
     expect(persist(graph.actions[0].predicate.realizerConfig!.locales!.en)).toEqual(profile);
     const marker = buildInstructionGraphExtension(graph)!;
     expect(persist(parseInstructionGraphExtension([persist(marker)])!.actions[0].predicate.realizerConfig!.locales!.en))
       .toEqual(profile);
     expect(graph).toEqual(before);
-    let wire = toDosageDetails(parsed.fhir);
+    let wire = toDosageDetails(parsed ? parsed.fhir : [{ extension: [marker] }]);
     for (let save = 0; save < 3; save++) {
       const rows = persist(toFhirR5Dosages(wire));
       const restored = parseInstructionGraphExtension(rows[0].extension)!;

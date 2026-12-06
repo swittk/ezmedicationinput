@@ -12,7 +12,7 @@ import { AdviceForce } from "../src/types";
 import { AdvicePolarity } from "../src/types";
 import { AdviceRelation } from "../src/types";
 import { EventTiming } from "../src/types";
-import type { AdviceFrame } from "../src/types";
+import type { AdviceFrame, CanonicalInstructionGraph } from "../src/types";
 import type { FhirExtension } from "../src/types";
 import type { MedicationCondition } from "../src/types";
 import type { ParseOptions } from "../src/types";
@@ -1954,19 +1954,15 @@ describe("round39 independent graph arguments and current conditions", () => {
   });
 });
 
-describe("round39 semantic resolver surface precedence", () => {
+describe("round39 registered action surface precedence", () => {
   const flush = { code: "rinse", display: "Flush", procedural: true,
     coding: { system: "urn:clinic:actions", code: "flush" } };
   const localRinse = { code: "local-rinse", display: "Local rinse", procedural: true,
     aliases: ["rinse"], coding: { system: "urn:clinic:actions", code: "local-rinse" } };
   it.each([false, true])("prefers a custom alias over a colliding code independent of map order (%s)", reverse => {
     const instructionActionMap = reverse ? { local: localRinse, flush } : { flush, local: localRinse };
-    const parsed = parsePublicSig("local procedure", {
-      instructionActionMap,
-      instructionSemanticResolvers: request => ({ actions: [{
-        action: "rinse", range: { start: 0, end: request.sourceText.length }
-      }] })
-    });
+    expect(resolveMedicationInstructionAction("rinse", { instructionActionMap }, true)?.code).toBe("local-rinse");
+    const parsed = parsePublicSig("local procedure", { instructionActionMap });
     const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
     expect(actions.length).toBeGreaterThan(0);
     for (const action of actions) {
@@ -1980,13 +1976,15 @@ describe("round39 semantic resolver surface precedence", () => {
       ["rinse", { flush }, "Rinse", "782155003"],
       ["clinic-flush", { flush: { ...flush, code: "clinic-flush" } }, "Flush", "flush"]
     ] as const) {
-      const parsed = parsePublicSig("local procedure", {
-        instructionActionMap: map,
-        instructionSemanticResolvers: request => ({ actions: [{
-          action: proposal, range: { start: 0, end: request.sourceText.length }
-        }] })
-      });
-      const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
+      const definition = resolveMedicationInstructionAction(proposal, { instructionActionMap: map }, true)!;
+      const graph: CanonicalInstructionGraph = { sourceText: "local procedure", sourceLocale: "en", actions: [{
+        force: AdviceForce.Sequence, origin: "semantic-resolver",
+        predicate: { lemma: definition.code, display: definition.display, i18n: definition.i18n,
+          semanticClass: definition.semanticClass, realizer: definition.realizer,
+          codings: medicationInstructionActionCodings(definition) },
+        span: { start: 0, end: 15 }, sourceText: "local procedure", args: []
+      }] };
+      const actions = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!.actions;
       expect(actions.length).toBeGreaterThan(0);
       for (const action of actions) {
         expect(action.predicate.display).toBe(expectedDisplay);
@@ -2533,15 +2531,25 @@ describe("round46 authored concept metadata and terminal action clocks", () => {
 });
 
 describe("round44 fresh compound argument ownership", () => {
-  it.each([false, true])("isolates a compound argument from subsequent parses (resolver %s)", semanticResolver => {
-    const makeGraph = () => semanticResolver ? parsePublicSig("local procedure", {
-        instructionSemanticResolvers: request => ({ actions: [{ action: "cover",
-          range: { start: 0, end: request.sourceText.length }, args: [{
-            role: AdviceArgumentRole.Object, range: { start: 0, end: request.sourceText.length },
-            concept: "occlusive dressing"
-          }] }] })
-      }).meta.canonical.clauses[0].instructionGraph!
-        : { sourceText: "Cover with an occlusive dressing", sourceLocale: "en",
+  it.each([false, true])("isolates a compound argument from subsequent inputs (supplied graph %s)", supplied => {
+    const makeGraph = (): CanonicalInstructionGraph => supplied
+      ? { sourceText: "local procedure", sourceLocale: "en", actions: [{
+          force: AdviceForce.Sequence, origin: "semantic-resolver",
+          predicate: { lemma: "cover", display: "Cover", realizer: "default",
+            codings: medicationInstructionActionCodings(getMedicationInstructionAction("cover")!) },
+          span: { start: 0, end: 15 }, sourceText: "local procedure",
+          args: [{ role: AdviceArgumentRole.Object, text: "local procedure", normalized: "an occlusive dressing",
+            conceptId: "occlusive_dressing", span: { start: 0, end: 15 },
+            coding: { system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+              code: "occlusive_dressing", display: "an occlusive dressing" },
+            i18n: { th: "แผ่นปิดแบบทึบ" },
+            components: [
+              { role: "head", text: "dressing", coding: {
+                system: "http://snomed.info/sct", code: "333453004", display: "Medical dressing (physical object)" } },
+              { role: "qualifier", text: "occlusive" }
+            ] }]
+        }] }
+      : { sourceText: "Cover with an occlusive dressing", sourceLocale: "en",
           actions: parseInstructionActions("Cover with an occlusive dressing") };
     const graph = makeGraph();
     const before = JSON.stringify(graph);
@@ -2666,34 +2674,41 @@ describe("round45 saved instruction meaning", () => {
     ["container-activity", false], ["container-activity", true],
     ["amount-material-destination", false], ["amount-material-destination", true]
   ] as const)(
-    "keeps the accepted duration, container and Time with a configured procedural realizer: %s (%s)", (realizer, timed) => {
-    const source = "Agitate bottle ten seconds" + (timed ? " lights-out" : ""), requests: string[] = [];
+    "keeps supplied duration, container and Time with a configured procedural realizer: %s (%s)", (realizer, timed) => {
+    const source = "Agitate bottle ten seconds" + (timed ? " lights-out" : "");
     const options: ParseOptions = {
       unitMap: { s: "s" },
       instructionActionMap: {
         "clinic-agitation": { code: "clinic-agitation", semanticClass: "prepare",
           display: "Agitate", i18n: { th: "เขย่า" }, procedural: true, realizer }
-      },
-      instructionSemanticResolvers: request => {
-        requests.push(request.sourceText);
-        if (request.sourceText !== source) return undefined;
-        return { actions: [{ action: "clinic-agitation", range: { start: 0, end: source.length }, args: [
-          { role: AdviceArgumentRole.Container, range: { start: 8, end: 14 }, concept: "bottle" },
-          { role: AdviceArgumentRole.Duration, range: { start: 15, end: 26 }, quantity: { value: 10, unit: "s" } },
-          ...(timed ? [{ role: AdviceArgumentRole.Time, range: { start: 27, end: 37 }, concept: "bedtime" }] : [])
-        ] }] };
       }
     };
-    const parsed = parsePublicSig(source, options);
-    expect(requests).toContain(source);
-    const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    const definition = resolveMedicationInstructionAction("clinic-agitation", options, true)!;
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence, origin: "semantic-resolver",
+      predicate: { lemma: definition.code, display: definition.display, i18n: definition.i18n,
+        semanticClass: definition.semanticClass, realizer: definition.realizer,
+        codings: medicationInstructionActionCodings(definition) },
+      span: { start: 0, end: source.length }, sourceText: source, args: [
+        { role: AdviceArgumentRole.Container, text: "bottle", normalized: "bottle", conceptId: "bottle",
+          span: { start: 8, end: 14 }, i18n: { th: "ขวด" },
+          coding: { system: "http://snomed.info/sct", code: "68276009", display: "Bottle" } },
+        { role: AdviceArgumentRole.Duration, text: "ten seconds", span: { start: 15, end: 26 },
+          quantity: { value: 10, unit: "s" } },
+        ...(timed ? [{ role: AdviceArgumentRole.Time, text: "lights-out", normalized: "bedtime",
+          conceptId: "bedtime", i18n: { th: "นอน" }, span: { start: 27, end: 37 },
+          coding: { system: "http://snomed.info/sct", code: "21029003", display: "Bedtime" } }] : [])
+      ]
+    }] };
+    const rows: FhirDosage[] = [{ extension: [buildInstructionGraphExtension(graph)!] }];
+    const action = fromFhirDosage(rows[0]).meta.canonical.clauses[0].instructionGraph!.actions[0];
     expect(action.predicate.realizer).toBe(realizer);
     expect(action.args).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: AdviceArgumentRole.Container, conceptId: "bottle" }),
       expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 10, unit: "s" } })
     ]));
-    const r6 = toDosageDetails(parsed.fhir), before = JSON.stringify(parsed.fhir);
-    for (const input of [parsed.fhir, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+    const r6 = toDosageDetails(rows), before = JSON.stringify(rows);
+    for (const input of [rows, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(english).toContain("Agitate bottle for 10 seconds");
       expect(english.match(/10 seconds/gu)).toHaveLength(1);
@@ -2706,7 +2721,7 @@ describe("round45 saved instruction meaning", () => {
         expect(thai.match(/นอน/gu)).toHaveLength(1);
       }
     }
-    expect(JSON.stringify(parsed.fhir)).toBe(before);
+    expect(JSON.stringify(rows)).toBe(before);
   });
 
   it.each(["PHS", "HS"])("preserves independent current %s beside Swallow whole", event => {

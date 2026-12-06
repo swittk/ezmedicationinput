@@ -15,7 +15,7 @@ import { projectHpsgSignToState } from "../src/hpsg/projection";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, parseTimingAdministrationDuration, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import {
   calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse, projectCanonicalCourse,
-  getEmaQuantityComparator, getMedicationInstructionAction,
+  getEmaQuantityComparator, getMedicationInstructionAction, fromFhirDosage,
   parseInstructionActions,
   getDosageCondition,
   nextDueDoses, nextDueDosesDetailed,
@@ -26,9 +26,11 @@ import {
   toFhirR5Dosages
 } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
+import { AdviceArgumentRole, AdviceForce, type CanonicalInstructionGraph } from "../src/types";
 import { EventTiming, FhirPeriodUnit, RouteCode, type FhirDosage, type FhirDosageDetails, type FhirQuantity, type FhirR6DosageInstruction, type FhirR6Quantity, type ParseOptions } from "../src/types";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL, getQuantityComparator } from "../src/fhir-quantity-operator";
 import { formatZonedIso } from "../src/execution/calendar";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 /** Scalar dose/rate choices use SimpleQuantity at either wire boundary.
  * Their operator survives in the existing extension; native clinical facts
@@ -3099,23 +3101,26 @@ describe("round40 supported decimal dose periods", () => {
 });
 
 
-it("keeps the supported semantic resolver's configured realization with its typed result", () => {
-  const options: ParseOptions = {
-    instructionActionMap: { "clinic-agitate": {
-      code: "clinic-agitate", semanticClass: "preparation", display: "Agitate", procedural: true,
-      realizer: "result", realizerConfig: { locales: { th: { fallbackObject: "ยา" } } }
-    } },
-    instructionConceptMap: { frothy: { code: "foam", role: "result", display: "foam", i18n: { th: "ฟอง" } } },
-    instructionSemanticResolvers: () => ({ actions: [{ action: "clinic-agitate", range: { start: 0, end: 20 },
-      args: [{ role: "result", range: { start: 14, end: 20 }, concept: "frothy" }] }] })
-  };
-  const parsed = parsePublicSig("Agitate until frothy", options);
+it("keeps supplied configured realization with its typed result", () => {
+  const source = "Agitate until frothy";
+  // The caller supplied a Result without an Until relation. The actual SIG
+  // grammar may retain authored Until; this is the independent typed-data contract.
+  const supplied: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+    force: AdviceForce.Sequence, origin: "semantic-resolver",
+    predicate: { lemma: "clinic-agitate", semanticClass: "preparation", display: "Agitate",
+      realizer: "result", realizerConfig: { locales: { th: { fallbackObject: "ยา" } } } },
+    span: { start: 0, end: 20 }, sourceText: source,
+    args: [{ role: AdviceArgumentRole.Result, text: "frothy", normalized: "foam", conceptId: "foam",
+      i18n: { en: "foam", th: "ฟอง" }, span: { start: 14, end: 20 } }]
+  }] };
+  const row: FhirDosage = { extension: [buildInstructionGraphExtension(supplied)!] };
+  const parsed = fromFhirDosage(row);
   const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
   expect(action.predicate).toMatchObject({ realizer: "result",
     realizerConfig: { locales: { th: { fallbackObject: "ยา" } } } });
   expect(action.args[0]).toMatchObject({ role: "result", conceptId: "foam", span: { start: 14, end: 20 } });
   expect(parsed.longText).toBe("Agitate to form foam.");
-  for (const input of [parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
+  for (const input of [toDosageDetails([row]), JSON.parse(JSON.stringify(row))]) {
     expect(formatSig(input, "long", { locale: "en" })).toBe("Agitate to form foam.");
     expect(formatSig(input, "long", { locale: "th" })).toContain("ฟอง");
     expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.actions[0].predicate)

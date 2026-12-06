@@ -7086,14 +7086,13 @@ describe("instruction quantities and typed temporal complements", () => {
       expect(input).toEqual(before);
     }
   });
-  it("retains the configured force of an already accepted semantic proposal", async () => {
+  it("retains the configured force of a selected registered lexical action", async () => {
     const { realizeInstructionGraph } = await import("../src/instruction-graph");
     const instructionActionMap = { "clinic-assessment": { code: "clinic-assessment", semanticClass: "procedure",
-      display: "Obtain a clinical assessment", procedural: true, defaultForce: AdviceForce.Warning } };
-    const parsed = parseSig("shake bottle before use and seek assessment", { instructionActionMap,
-      instructionSemanticResolvers: request => ({ actions: [{ action: "clinic-assessment", range: { start: 0, end: request.sourceText.length } }] }) });
+      display: "Obtain a clinical assessment", aliases: ["seek assessment"], procedural: true, defaultForce: AdviceForce.Warning } };
+    const parsed = parseSig("shake bottle before use and seek assessment", { instructionActionMap });
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
-    expect(graph.actions).toContainEqual(expect.objectContaining({ origin: "semantic-resolver", force: AdviceForce.Warning }));
+    expect(graph.actions).toContainEqual(expect.objectContaining({ authoredOccurrenceId: "28:43:clinic-assessment", force: AdviceForce.Warning }));
     expect(realizeInstructionGraph(graph, "en", { onlyWarnings: true, instructionActionMap })).toContain("Obtain a clinical assessment");
   });
 });

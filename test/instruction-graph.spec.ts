@@ -724,134 +724,56 @@ describe("procedural instruction graph", () => {
   });
 
 
-  it("accepts only terminology-valid semantic resolver proposals for opaque spans", () => {
-    const requests: string[] = [];
-    let observedRange: { start: number; end: number } | undefined;
-    let observedOpaque: string | undefined;
-    const parsed = parseSig("shake bottle before use and croon a song", {
+  it("selects registered action and concept aliases and preserves independently supplied provenance", () => {
+    const source = "shake bottle before use and croon a song";
+    const parsed = parseSig(source, {
       instructionActionMap: {
-        sing: {
-          code: "sing",
-          semanticClass: "activity",
-          display: "Sing",
-          i18n: { th: "ร้องเพลง" },
-          procedural: true
-        }
+        sing: { code: "sing", semanticClass: "activity", display: "Sing",
+          i18n: { th: "ร้องเพลง" }, aliases: ["croon"], procedural: true }
       },
       instructionConceptMap: {
-        "a song": {
-          code: "song",
-          role: "object",
-          display: "a song",
-          i18n: { th: "เพลง" }
-        }
-      },
-      instructionSemanticResolvers: (request) => {
-        requests.push(request.sourceText);
-        observedRange = { ...request.range };
-        observedOpaque = request.existingGraph.opaqueSpans?.[0]?.text;
-        return {
-          actions: [
-            {
-              action: "sing",
-              range: { start: 0, end: 12 },
-              confidence: 0.91,
-              args: [
-                {
-                  role: "object",
-                  range: { start: 6, end: 12 },
-                  concept: "a song"
-                }
-              ]
-            }
-          ]
-        };
+        "a song": { code: "song", role: AdviceArgumentRole.Object, display: "a song", i18n: { th: "เพลง" } }
       }
     });
-
-    expect(requests).toEqual(["croon a song"]);
-    expect(observedRange).toEqual({ start: 28, end: 40 });
-    expect(observedOpaque).toBe("croon a song");
     const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
     expect(graph?.actions.map((action) => action.predicate.lemma)).toEqual(["shake", "sing"]);
     expect(graph?.opaqueSpans).toBeUndefined();
-    expect(graph?.coverage).toMatchObject({
-      opaqueCharacters: 0,
-      ratio: 1,
-      complete: true
-    });
+    expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, ratio: 1, complete: true });
     expect(graph?.actions[1]).toMatchObject({
-      origin: "semantic-resolver",
-      confidence: 0.91,
+      authoredOccurrenceId: "28:40:sing",
+      span: { start: 28, end: 40 },
+      sourceText: "croon a song",
       predicate: { lemma: "sing", display: "Sing", i18n: { th: "ร้องเพลง" } },
-      args: [expect.objectContaining({ conceptId: "song", normalized: "a song" })]
+      args: [expect.objectContaining({ conceptId: "song", normalized: "a song", span: { start: 34, end: 40 } })]
+    });
+    expect(fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph?.actions[1]).toMatchObject({
+      authoredOccurrenceId: "28:40:sing", predicate: { lemma: "sing", display: "Sing" }
     });
 
-    const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
-    expect(restored?.actions[1]).toMatchObject({
-      origin: "semantic-resolver",
-      confidence: 0.91,
-      predicate: { lemma: "sing", display: "Sing" }
+    // Already typed caller provenance remains ordinary input data. It is not
+    // evidence that the SIG parser executed an external semantic callback.
+    const supplied: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence,
+      origin: "semantic-resolver", confidence: 0.91, span: { start: 28, end: 40 }, sourceText: "croon a song",
+      predicate: { lemma: "sing", semanticClass: "activity", display: "Sing", i18n: { th: "ร้องเพลง" } },
+      args: [{ role: AdviceArgumentRole.Object, text: "a song", normalized: "a song",
+        conceptId: "song", i18n: { th: "เพลง" }, span: { start: 34, end: 40 } }]
+    }] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(supplied)!] };
+    const before = JSON.stringify(row);
+    const restored = fromFhirDosage(row).meta.normalized.instructionGraph;
+    expect(restored?.actions[0]).toMatchObject({
+      origin: "semantic-resolver", confidence: 0.91,
+      predicate: { lemma: "sing", display: "Sing" }, span: { start: 28, end: 40 }
     });
+    expect(JSON.stringify(row)).toBe(before);
   });
 
-  it("rejects unregistered or out-of-bounds semantic proposals without hiding opaque text", () => {
-    const unregistered = parseSig("croon a song", {
-      instructionSemanticResolvers: () => ({
-        actions: [{ action: "invented-action", range: { start: 0, end: 12 } }]
-      })
-    });
-    expect(unregistered.meta.canonical.clauses[0]?.instructionGraph?.actions).toEqual([]);
-    expect(unregistered.meta.canonical.clauses[0]?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("croon a song");
 
-    const outOfBounds = parseSig("croon a song", {
-      instructionActionMap: {
-        sing: { code: "sing", semanticClass: "activity", display: "Sing", procedural: true }
-      },
-      instructionSemanticResolvers: () => ({
-        actions: [{ action: "sing", range: { start: 0, end: 100 } }]
-      })
-    });
-    expect(outOfBounds.meta.canonical.clauses[0]?.instructionGraph?.actions).toEqual([]);
-    expect(outOfBounds.meta.canonical.clauses[0]?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("croon a song");
-  });
 
-  it("supports asynchronous model-backed semantic resolvers without changing parseSig sync safety", async () => {
-    const options = {
-      instructionActionMap: {
-        hum: { code: "hum", semanticClass: "activity", display: "Hum", procedural: true }
-      },
-      instructionSemanticResolvers: async (request: any) => ({
-        actions: [{ action: "hum", range: { start: 0, end: request.sourceText.length }, confidence: 0.8 }]
-      })
-    };
 
-    expect(() => parseSig("murmur quietly", options)).toThrow(/parseSigAsync/);
-    const parsed = await parseSigAsync("murmur quietly", options);
-    const action = parsed.meta.canonical.clauses[0]?.instructionGraph?.actions[0];
-    expect(action).toMatchObject({
-      origin: "semantic-resolver",
-      confidence: 0.8,
-      predicate: { lemma: "hum" }
-    });
-    expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.coverage).toMatchObject({
-      opaqueCharacters: 0,
-      complete: true,
-      ratio: 1
-    });
-  });
 
-  it("does not mistake resolver-thrown message text for the local async-resolver sentinel", () => {
-    const parsed = parseSig("murmur quietly", {
-      instructionSemanticResolvers: () => {
-        throw new Error("resolver says use parseSigAsync for a different reason");
-      }
-    });
-    expect(parsed.warnings).toContain(
-      "Instruction semantic resolver failed; opaque clinician text was preserved."
-    );
-    expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("murmur quietly");
-  });
+
 
   it("lets caller-owned actions select declarative argument and realization families", () => {
     const parsed = parseSig("twirl bottle before use", {
@@ -1010,17 +932,7 @@ describe("procedural instruction graph", () => {
     expect(parsed.longText).toBe("ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร จากนั้นดื่มทันที.");
   });
 
-  it("fails open to preserved opaque text when an async semantic resolver throws", async () => {
-    const parsed = await parseSigAsync("sing a song", {
-      instructionSemanticResolvers: async () => {
-        throw new Error("model unavailable");
-      }
-    });
-    expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("sing a song");
-    expect(parsed.warnings).toContain(
-      "Instruction semantic resolver failed; opaque clinician text was preserved."
-    );
-  });
+
 
   it("keeps a Thai bruised-site injection prohibition complete and bilingual through R5", () => {
     const source = "ฉีดอินซูลิน 5 ยูนิตใต้ผิวหนังที่หน้าท้องหรือต้นขา สลับตำแหน่งทุกครั้ง ห้ามฉีดบริเวณที่ช้ำ";
@@ -5237,24 +5149,27 @@ describe("round62 review: instruction argument ownership", () => {
       }
     });
 
-  it.each([false, true])("selects exact case-sensitive saved proposal codes independently of map order: %s", reverse => {
+  it.each([false, true])("selects exact case-sensitive registered codes for supplied graphs independently of map order: %s", reverse => {
     const lower = { code: "clinic-rinse", display: "Rinse gently", semanticClass: "prepare", procedural: true };
     const upper = { code: "CLINIC-RINSE", display: "Rinse thoroughly", semanticClass: "prepare", procedural: true };
     const source = "Agitate bottle";
     for (const [code, display] of [["clinic-rinse", "Rinse gently"], ["CLINIC-RINSE", "Rinse thoroughly"]]) {
       const options: ParseOptions = {
-        instructionActionMap: reverse ? { thorough: upper, gentle: lower } : { gentle: lower, thorough: upper },
-        instructionSemanticResolvers: request => request.sourceText === source ? { actions: [{
-          action: code, range: { start: 0, end: source.length },
-          args: [{ role: AdviceArgumentRole.Container, range: { start: 8, end: 14 }, concept: "bottle" }]
-        }] } : undefined
+        instructionActionMap: reverse ? { thorough: upper, gentle: lower } : { gentle: lower, thorough: upper }
       };
-      const parsed = parsePublicSig(source, options);
-      const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+      const definition = resolveMedicationInstructionAction(code, options, true)!;
+      const action: AdviceFrame = {
+        force: AdviceForce.Sequence, origin: "semantic-resolver",
+        predicate: { lemma: definition.code, display: definition.display,
+          semanticClass: definition.semanticClass, codings: medicationInstructionActionCodings(definition) },
+        span: { start: 0, end: source.length }, sourceText: source,
+        args: [{ role: AdviceArgumentRole.Container, text: "bottle", normalized: "bottle",
+          conceptId: "bottle", span: { start: 8, end: 14 } }]
+      };
       expect(action.predicate).toMatchObject({ lemma: code, display });
       expect(action.predicate.codings).toContainEqual(expect.objectContaining({ code }));
       const saved = parseInstructionGraphExtension([buildInstructionGraphExtension({
-        sourceText: "", sourceLocale: "en", actions: [fresh(action)]
+        sourceText: source, sourceLocale: "en", actions: [fresh(action)]
       })!])!;
       expect(saved.actions[0].predicate.lemma).toBe(code);
       expect(realizeInstructionGraph(saved, "en")).toContain(display);
@@ -5665,13 +5580,14 @@ describe("round66 persisted primary action and amount ownership", () => {
     expect(rows).toEqual(before);
   });
 
-  it("remaps the same owners when an existing semantic resolver inserts an earlier action", () => {
+  it("retains the same owners beside an earlier registered lexical action", () => {
     const source = "local procedure; Disperse 2 tablets in 100 mL water, then swallow slowly with water at 10:00";
-    const parsed = parsePublicSig(source, { ...options, instructionSemanticResolvers: request => ({
-      actions: [{ action: "cover", range: { start: 0, end: request.sourceText.length }, args: [{
-        role: AdviceArgumentRole.Object, range: { start: 0, end: request.sourceText.length }, concept: "occlusive dressing"
-      }] }]
-    }) });
+    const parsed = parsePublicSig(source, { ...options,
+      instructionActionMap: { ...options.instructionActionMap,
+        local: { ...getMedicationInstructionAction("cover")!, aliases: ["local"] } },
+      instructionConceptMap: { procedure: { ...getMedicationInstructionConcept("occlusive_dressing")!,
+        role: AdviceArgumentRole.Object, aliases: ["procedure"] } }
+    });
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["cover", "disperse", "swallow"]);
     expect(graph.primaryOwnership).toEqual({ administrationActionIndex: 2, dose: { actionIndex: 1, argumentIndex: 0 } });
@@ -6255,20 +6171,28 @@ describe("round73 selected negated site attachment", () => {
 });
 
 describe("round73 registered Time beside an oral procedure duration", () => {
-  it.each([false, true])("keeps the built-in mouth-rinsing amount, duration and accepted Time (%s)", timed => {
+  it.each([false, true])("keeps supplied built-in mouth-rinsing amount, duration and Time (%s)", timed => {
     const source = "Mouthwash fifteen millilitres thirty seconds" + (timed ? " lights-out" : "");
-    const requests: string[] = [];
-    const parsed = parsePublicSig(source, { unitMap: { s: "s" }, instructionSemanticResolvers: request => {
-      requests.push(request.sourceText);
-      if (request.sourceText !== source) return undefined;
-      return { actions: [{ action: "rinse_mouth", range: { start: 0, end: source.length }, args: [
-        { role: AdviceArgumentRole.Amount, range: { start: 10, end: 29 }, quantity: { value: 15, unit: "mL" } },
-        { role: AdviceArgumentRole.Duration, range: { start: 30, end: 44 }, quantity: { value: 30, unit: "s" } },
-        ...(timed ? [{ role: AdviceArgumentRole.Time, range: { start: 45, end: source.length }, concept: "bedtime" }] : [])
-      ] }] };
-    } });
-    expect(requests).toContain(source);
-    const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    const definition = getMedicationInstructionAction("rinse_mouth")!;
+    // These quantities and the Time identity are supplied facts, not a claim
+    // that written-number source text was recognized by the SIG grammar.
+    const supplied: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence, origin: "semantic-resolver",
+      predicate: { lemma: definition.code, display: definition.display, i18n: definition.i18n,
+        semanticClass: definition.semanticClass, realizer: definition.realizer,
+        codings: medicationInstructionActionCodings(definition) },
+      span: { start: 0, end: source.length }, sourceText: source, args: [
+        { role: AdviceArgumentRole.Amount, text: "fifteen millilitres",
+          span: { start: 10, end: 29 }, quantity: { value: 15, unit: "mL" } },
+        { role: AdviceArgumentRole.Duration, text: "thirty seconds",
+          span: { start: 30, end: 44 }, quantity: { value: 30, unit: "s" } },
+        ...(timed ? [{ role: AdviceArgumentRole.Time, text: "lights-out", normalized: "bedtime",
+          conceptId: "bedtime", i18n: { th: "นอน" }, span: { start: 45, end: source.length },
+          coding: { system: "http://snomed.info/sct", code: "21029003", display: "Bedtime" } }] : [])
+      ]
+    }] };
+    const rows: FhirDosage[] = [{ extension: [buildInstructionGraphExtension(supplied)!] }];
+    const frame = fromFhirDosage(rows[0]).meta.canonical.clauses[0].instructionGraph!.actions[0];
     expect(frame.predicate.realizer).toBe("amount-duration");
     for (const [role, phrase] of [[AdviceArgumentRole.Amount, "fifteen millilitres"],
       [AdviceArgumentRole.Duration, "thirty seconds"], ...(timed ? [[AdviceArgumentRole.Time, "lights-out"]] : [])]) {
@@ -6280,14 +6204,14 @@ describe("round73 registered Time beside an oral procedure duration", () => {
       expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } })
     ]));
     if (timed) expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "bedtime" }));
-    const before = JSON.stringify(parsed.fhir), r6 = toDosageDetails(parsed.fhir);
+    const before = JSON.stringify(rows), r6 = toDosageDetails(rows);
     for (const input of [JSON.parse(before), JSON.parse(JSON.stringify(r6)), JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Rinse mouth 15 mL for 30 seconds" + (timed ? " at bedtime." : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที" + (timed ? "ก่อนนอน." : "."));
     }
-    expect(JSON.stringify(parsed.fhir)).toBe(before);
+    expect(JSON.stringify(rows)).toBe(before);
   });
 });
 
@@ -10202,19 +10126,23 @@ describe("review semantic action relations and resolved site counts", () => {
   });
 
   it.each([["both ear canals", 2], ["ear canal", undefined]] as const)(
-    "retains the registered target count from semantic proposal %s", (site, count) => {
+    "retains supplied coded anatomical target count and source text for %s", (site, count) => {
       const source = "medicate selected locations";
-      const parsed = parsePublicSig(source, {
-        instructionActionMap: { sitecare: { code: "sitecare", semanticClass: "administration", display: "Treat", procedural: true } },
-        instructionSemanticResolvers: request => ({ actions: [{ action: "sitecare",
-          range: { start: 0, end: request.sourceText.length },
-          args: [{ role: "site", concept: site, range: { start: 9, end: request.sourceText.length } }] }] })
-      });
-      const original = parsed.meta.canonical.clauses[0].instructionGraph!;
+      const supplied: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+        force: AdviceForce.Sequence, origin: "semantic-resolver",
+        predicate: { lemma: "sitecare", semanticClass: "administration", display: "Treat" },
+        span: { start: 0, end: source.length }, sourceText: source,
+        args: [{ role: AdviceArgumentRole.Site, text: "selected locations", normalized: site,
+          span: { start: 9, end: source.length },
+          coding: { system: "http://snomed.info/sct", code: "181178004", display: "Entire external auditory canal" },
+          ...(count === undefined ? {} : { administrationTargetCount: count }) }]
+      }] };
+      const row: FhirDosage = { extension: [buildInstructionGraphExtension(supplied)!] };
+      const original = fromFhirDosage(row).meta.canonical.clauses[0].instructionGraph!;
       const graphs = [original,
         parseInstructionGraphExtension([buildInstructionGraphExtension(original)!])!,
-        fromFhirDosage(JSON.parse(JSON.stringify(parsed.fhir[0]))).meta.canonical.clauses[0].instructionGraph!,
-        parseInstructionGraphExtension(JSON.parse(JSON.stringify(parsed.fhirNext)).step[0].component[0].extension)!];
+        fromFhirDosage(JSON.parse(JSON.stringify(row))).meta.canonical.clauses[0].instructionGraph!,
+        parseInstructionGraphExtension(JSON.parse(JSON.stringify(toDosageDetails([row]))).step[0].component[0].extension)!];
       for (const graph of graphs) {
         const siteArgument = graph.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Site)!;
         expect(siteArgument.coding?.code).toBe("181178004");
@@ -13740,11 +13668,9 @@ describe("selected graph relation and opaque source precedence", () => {
     const source = "Take 1 tablet daily; " + (resolved ? "local procedure; " : "") +
       (before ? "wash hands; " + warning : warning + "; wash hands");
     const parsed = parsePublicSig(source, resolved ? {
-      instructionSemanticResolvers: request => request.sourceText === "local procedure" ? {
-        actions: [{ action: "cover", range: { start: 0, end: request.sourceText.length },
-          args: [{ role: AdviceArgumentRole.Object, concept: "occlusive dressing",
-            range: { start: 0, end: request.sourceText.length } }] }]
-      } : undefined
+      instructionActionMap: { local: { ...getMedicationInstructionAction("cover")!, aliases: ["local"] } },
+      instructionConceptMap: { procedure: { ...getMedicationInstructionConcept("occlusive_dressing")!,
+        role: AdviceArgumentRole.Object, aliases: ["procedure"] } }
     } : undefined), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -14094,19 +14020,13 @@ describe("unowned source relation recovery admission", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
-  it.each([false, true])("retains unresolved prose between sequence markers for its resolver (%s)", resolve => {
+  it.each([false, true])("retains prose between sequence markers with optional lexical registration (%s)", resolve => {
     const source = "Take 1 tablet daily; wash hands then local procedure then dry hands";
-    const requests: string[] = [];
-    const parsed = parsePublicSig(source, { instructionSemanticResolvers: request => {
-      requests.push(request.sourceText);
-      const start = request.sourceText.indexOf("local procedure");
-      return resolve && start >= 0 ? { actions: [{
-        action: "cover", range: { start, end: start + "local procedure".length },
-        args: [{ role: AdviceArgumentRole.Object, concept: "occlusive dressing",
-          range: { start, end: start + "local procedure".length } }]
-      }] } : undefined;
-    } });
-    expect(requests.some(text => text.includes("local procedure"))).toBe(true);
+    const parsed = parsePublicSig(source, resolve ? {
+      instructionActionMap: { local: { ...getMedicationInstructionAction("cover")!, aliases: ["local"] } },
+      instructionConceptMap: { procedure: { ...getMedicationInstructionConcept("occlusive_dressing")!,
+        role: AdviceArgumentRole.Object, aliases: ["procedure"] } }
+    } : undefined);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
