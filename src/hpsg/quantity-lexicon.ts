@@ -65,6 +65,11 @@ for (const definition of COMPOUND_DOSE_UNITS) {
   compoundDoseUnitsByHead.set(definition.head, definitions);
 }
 
+/** Reuse the declared head index before entering context-dependent compound matching. */
+export function hasCompoundDoseUnitHead(lower: string): boolean {
+  return compoundDoseUnitsByHead.has(lower);
+}
+
 /** Explicit compound medication units share one declared lexical span. Context-
  * licensed bare units remain the responsibility of their admitting construction.
  * A selecting construction may expose the final word before its attached complement. */

@@ -1,4 +1,4 @@
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
@@ -871,7 +871,8 @@ function unitAfter(context: HpsgClauseContext, start: number): UnitMatch | undef
     const nested = unitAfter(context, start + 1);
     return nested ? { unit: nested.unit, tokens: [token, ...nested.tokens] } : undefined;
   }
-  const compound = matchCompoundDoseUnit(context, start, lower);
+  const compound = hasCompoundDoseUnitHead(lower)
+    ? matchCompoundDoseUnit(context, start, lower) : undefined;
   if (compound) {
     return compound;
   }
