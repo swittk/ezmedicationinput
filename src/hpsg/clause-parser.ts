@@ -121,7 +121,8 @@ function withLexicalArguments(
             if (!calendar || calendar.alternative || calendar.end !== temporal.length || !temporal.length) continue;
             const first = sign.tokens.indexOf(temporal[0]);
             const marker = sign.tokens[first - 1];
-            if (marker && argument.relation && resolveActionRelationSurface(normalizeTokenLower(marker)) === argument.relation)
+            if (marker && argument.relation && argument.relation !== AdviceRelation.Until &&
+                resolveActionRelationSurface(normalizeTokenLower(marker)) === argument.relation)
               temporal.unshift(marker);
             for (const token of temporal) omitted.add(token.index);
             slots.push({ role: "administration-schedule",

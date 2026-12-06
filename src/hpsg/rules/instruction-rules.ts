@@ -520,6 +520,10 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
               }
             }
           }
+          // Until governs the local weekday complement. Keep that selected
+          // governor with the head; only the nominal is an open daughter.
+          if (withholdingDaughters.length && argument.relation === AdviceRelation.Until)
+            temporalStart = nominalStart;
           if (withholdingDaughters.length) {
             let temporal: SelectedScheduleDaughterBuilder | undefined;
             for (const member of tokens.slice(temporalStart)) if (member.sourceEnd <= argument.span.end)

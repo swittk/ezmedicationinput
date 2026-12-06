@@ -1474,7 +1474,7 @@ function selectedWithholdingCalendar(
   members: HpsgSynsem["valence"]["instructionWithholding"],
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   actions: readonly AdviceFrame[] | undefined
-): { adjunct: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
+): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   const frames: AdviceFrame[] = [];
   for (const candidate of members ?? []) {
@@ -1486,20 +1486,27 @@ function selectedWithholdingCalendar(
     const first = Math.min(...selected.map(value => value.sourceRange.start));
     const last = Math.max(...selected.map(value => value.sourceRange.end));
     // A list's first weekday cannot discharge its whole Time complement.
-    if (!member.frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
-        first <= argument.span.start && argument.span.end <= last)) continue;
-    const days = Array.from(new Set(selected.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
+    const complete = member.frame.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+      first <= argument.span.start && argument.span.end <= last);
+    if (!complete.length) continue;
+    frames.push(member.frame);
+    // The selected weekday refines this withholding sense even under Until,
+    // but only a bare/On/In calendar selects recurring excluded weekdays.
+    const recurring = selected.filter(constraint => complete.some(argument =>
+      (!argument.relation || argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
+      argument.span!.start <= constraint.sourceRange.start && constraint.sourceRange.end <= argument.span!.end));
+    if (!recurring.length) continue;
+    const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
       (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
-    const ranges = selected.map(constraint => constraint.sourceRange);
+    const ranges = recurring.map(constraint => constraint.sourceRange);
     const value: HpsgClinicalAdjunctFeature = {
       conditionTarget: { ...member.target, excludedWeekdays: days }, localRanges: ranges,
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
     };
     adjunct = mergeClinicalAdjunct(adjunct, value);
     if (!adjunct) return undefined;
-    frames.push(member.frame);
   }
-  return adjunct && { adjunct, frames };
+  return frames.length ? { adjunct, frames } : undefined;
 }
 
 /** An adjacent complete weekday phrase fills the selected withholding head's
@@ -1873,7 +1880,7 @@ export function unifySynsem(
   if (clinicalAdjunct === undefined &&
       left.cont.clinicalAdjunct && right.cont.clinicalAdjunct) return undefined;
   const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions);
-  if (calendarWithholding) {
+  if (calendarWithholding?.adjunct) {
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;
   }
