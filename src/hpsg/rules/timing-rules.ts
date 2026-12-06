@@ -2014,8 +2014,7 @@ function relativeAdministrationIntervalSign(
   if (hasStartLead && !hasLeadingRelation) return undefined;
   const durationStart = relationStart + (hasLeadingRelation ? 1 : 0);
   const duration = recognized ?? clinicalDurationAt(context, durationStart, true);
-  // A qualified or ranged interval does not assert an exact administration instant.
-  if (!duration || duration.comparator || duration.maximum !== undefined) return undefined;
+  if (!duration || duration.comparator) return undefined;
   // The registered onset relation plus Immediate names the treatment origin;
   // it cannot be selected as the inherited method's run time.
   const hasOriginTail = treatmentStartOriginAt(context, duration.end, durationStart);
@@ -2029,11 +2028,25 @@ function relativeAdministrationIntervalSign(
     : undefined;
   if (!treatmentOrigin && !hasLeadingRelation && (!trailing || context.state.consumed.has(trailing.index) ||
       trailingRelation !== AdviceRelation.After)) return undefined;
+  const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
+  if (!tokens) return undefined;
+  if (duration.maximum !== undefined) {
+    // The complete temporal range owns both endpoints without choosing an instant.
+    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+    for (const token of tokens) owned.add(token.index);
+    const consumedTokenIndices: number[] = [];
+    for (let index = 0; index < tokens.length; index++)
+      if (start + index < durationStart || start + index >= duration.end)
+        consumedTokenIndices.push(tokens[index].index);
+    return {
+      ...authoredEventOffset(context, tokens, "hpsg.lex.instruction.relativeIntervalRange"),
+      // Its relation is understood; the unresolved measure remains authored source.
+      consumedTokenIndices
+    };
+  }
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
   const civilMonth = duration.unit === FhirPeriodUnit.Month && Number.isInteger(duration.value) && duration.value > 0;
   if (minutes === undefined && !civilMonth) return undefined;
-  const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
-  if (!tokens) return undefined;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
     relativeAdministrationInterval: { value: duration.value, unit: duration.unit },
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
