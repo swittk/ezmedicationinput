@@ -1,5 +1,6 @@
 import lexicalSource from "./hpsg/lexical-classes.json";
 import { getMedicationLexerLocalePack } from "./lexer/locale";
+import type { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
 import { inferMedicationLocale } from "./locale-detection";
 import {
   CanonicalCalendarEventExpr,
@@ -39,7 +40,7 @@ export interface MedicationDateLexicon {
   eventLead?: string;
   endInclusiveExtra?: string;
   monthBoundary?: string;
-  relations?: Partial<typeof lexicalSource.temporalDateRelations>;
+  relations?: Partial<typeof TEMPORAL_DATE_RELATION_SOURCES>;
 }
 
 export interface MedicationDateLexicalFeatures {
