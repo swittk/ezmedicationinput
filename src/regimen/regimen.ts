@@ -443,7 +443,9 @@ export function scopeSequentialPhaseSemantics(
       const followingEarlierClock = precedingClock &&
         followingSchedule?.timeOfDay?.some(clock => precedingClock > clock);
       const followingEvent = !followingSchedule?.timeOfDay?.length &&
-        followingSchedule?.when?.some(event => event !== SequenceEventTiming.Immediate);
+        (followingSchedule?.when?.some(event => event !== SequenceEventTiming.Immediate) ||
+          followingSchedule?.eventAlternatives?.some(alternative =>
+            alternative.when?.some(event => event !== SequenceEventTiming.Immediate)));
       if (precedingClock && states[prior[0]].primaryClause.prn?.enabled !== true &&
           (followingEvent || followingEarlierClock || hasIndependentRecurrence(followingSchedule, false))) {
         // The selected sequential construction kept this bare point before

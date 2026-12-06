@@ -117,8 +117,16 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
     if (schedule.timingReference === "previous") {
       target.duration = 1;
       target.durationUnit = FhirPeriodUnit.Day;
-    } else target.count = dividedCount ??
-      Math.max(1, (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+    } else {
+      target.count = dividedCount ??
+        Math.max(1, (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+      if (dividedCount === undefined && schedule.eventAlternatives?.length) {
+        // The selected single-day onset locates each option's own positions once.
+        target.eventAlternatives = schedule.eventAlternatives.map(alternative => ({
+          ...alternative, count: Math.max(1, alternative.when?.length ?? 0)
+        }));
+      }
+    }
   }
   if (clinicalDuration || schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
     const target = writable();
