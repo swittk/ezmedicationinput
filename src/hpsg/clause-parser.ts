@@ -330,7 +330,7 @@ function hasClinicalAdjunctAnalysis(sign: HpsgSign): boolean {
 
 
 function hasOpenConstituentValence(sign: HpsgSign): boolean {
-  return Boolean(sign.synsem.cont.utterance?.pending) || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.maximumBound || sign.synsem.valence.instructionSiteEllipsis ||
+  return Boolean(sign.synsem.cont.utterance?.pending) || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.maximumBound || sign.synsem.valence.instructionSiteEllipsis || sign.synsem.valence.site?.lateralComplementRequired ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 

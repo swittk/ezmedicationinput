@@ -204,9 +204,9 @@ function isBetterSign(
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.cont.utterance?.pending || hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
+  const candidateOpenEvent = candidate.synsem.cont.utterance?.pending || hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis || candidate.synsem.valence.site?.lateralComplementRequired ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.cont.utterance?.pending || hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
+  const bestOpenEvent = best.synsem.cont.utterance?.pending || hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis || best.synsem.valence.site?.lateralComplementRequired ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
@@ -437,7 +437,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const sign = matches[matchIndex];
         enqueue(sign);
         const syntax = sign.synsem.cont.eventSyntax;
-        const openCandidate = hasOpenInstructionDirective(sign.synsem) || syntax?.kind === "modifier" ||
+        const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
           syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
         if (lexicalCoverage && !openCandidate)
           for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;

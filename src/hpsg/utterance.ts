@@ -1,5 +1,6 @@
 import { equalStructuredValues } from "../stable-structure";
-import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
+import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirPeriodUnit } from "../types";
@@ -39,7 +40,7 @@ function movedLink(
 function sourceRange(sign: HpsgSign): TextRange {
   return { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
 }
-function closed(sign: HpsgSign): boolean {
+function closed(sign: HpsgSign, lateralComplement = false): boolean {
   const s = sign.synsem;
   // A withholding head cannot expose an independent clause while its actual
   // target or Time remains outside that constituent.
@@ -53,6 +54,7 @@ function closed(sign: HpsgSign): boolean {
           condition.sourceStart <= link.sourceRange.start && link.sourceRange.end <= condition.sourceEnd &&
           condition.sourceEnd <= condition.targetStart))) && !s.valence.opaqueInstruction &&
     !s.valence.instructionCondition && !s.valence.maximumBound && !s.valence.instructionSiteEllipsis &&
+    (lateralComplement || !s.valence.site?.lateralComplementRequired) &&
     !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
@@ -70,6 +72,15 @@ function administration(sign: HpsgSign): boolean {
   // inventing a numeric Amount. The bare lexical head is not yet complete.
   const closure = selectedDirectiveClosure(sign), origin = selectedActionOrigin(reference.frame);
   return closure.closed && closure.heads.some(directive => selectedActionOrigin(directive.frame) === origin);
+}
+/** An authored Amount can carry a side whose anatomical head is still open. */
+function lateralSiteFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem, amount = s.head.dose;
+  return !s.cont.utterance && Boolean(s.valence.site?.lateralComplement) && closed(sign, true) &&
+    Boolean(amount && !amount.defaulted && amount.attachmentClass !== "procedure" && s.head.method?.headClass !== "procedure" &&
+      (amount.value !== undefined || amount.range || amount.clinicalQuantity) &&
+      s.valence.temporal?.doseRanges?.some(range =>
+        sign.tokens[0].sourceStart <= range.start && range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd));
 }
 /** A selected anatomical complement can retain an omitted administration head.
  * Its actual preceding Wait/Then daughter must discharge that obligation. */
@@ -1931,6 +1942,27 @@ function join(
         successor.synsem.head.schedule.attachmentClass === "procedure" ||
         successor.synsem.cont.eventSelections?.some(event => event.representation !== "schedule")) return undefined;
   }
+  const lateral = successor.synsem.valence.site;
+  if (lateral?.lateralComplement) {
+    const source = predecessor.synsem.valence.site;
+    if (connective.kind !== "coordination" || connector?.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
+        !source || source.lateralComplement || !hasSiteCode(source) || source.attachmentClass === "procedure" ||
+        !lateralSiteFragment(memberSigns.get(successor)!) || !lateral.range ||
+        predecessor.sourceRange.end > connective.sourceRange.start ||
+        lateral.range.start < connective.sourceRange.end) return undefined;
+    const definition = lateralBodySiteDefinition(source, lateral.lateralComplement);
+    if (!definition) return undefined;
+    const { lateralComplement: _side, lateralComplementRequired: _pending, ...site } = lateral;
+    successor = changedMember(successor, { ...successor.synsem, valence: {
+      ...successor.synsem.valence, site: { ...site, text: definition.text,
+        i18n: definition.i18n, coding: definition.coding, routeHint: definition.routeHint,
+        treatmentLocus: definition.treatmentLocus ? true : undefined,
+        administrationTargetCount: definition.administrationTargetCount ?? getBodySiteAdministrationTargetCount(definition),
+        lookupRequest: site.lookupRequest ? { ...site.lookupRequest,
+          canonical: normalizeBodySiteKey(definition.text ?? site.text ?? "") } : undefined
+      }
+    } });
+  }
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
   const sequential = connective.kind === "sequence";
   // An actual sequence marker licenses a new cadence for the preceding Amount.
@@ -2290,6 +2322,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective?.implicit && right.synsem.cont.utterance?.pending?.condition)
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
+        connective.kind === "coordination" && lateralSiteFragment(right) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {

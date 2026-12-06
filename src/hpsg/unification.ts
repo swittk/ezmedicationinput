@@ -193,6 +193,8 @@ function mergeSite(
 ): HpsgSiteFeature | undefined {
   if (!left) return right;
   if (!right) return left;
+  if (left.lateralComplement !== right.lateralComplement ||
+      left.lateralComplementRequired !== right.lateralComplementRequired) return undefined;
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
@@ -213,7 +215,7 @@ function mergeSite(
   ) {
     return undefined;
   }
-  return {
+  const merged: HpsgSiteFeature = {
     attachmentClass: mergedClass,
     text: mergeOptionalScalar(left.text, right.text),
     i18n: mergeI18nRecords(left.i18n, right.i18n),
@@ -236,6 +238,9 @@ function mergeSite(
     preparationHeads: left.preparationHeads ?? right.preparationHeads,
     coordination: left.coordination ?? right.coordination
   };
+  if (left.lateralComplement) merged.lateralComplement = left.lateralComplement;
+  if (left.lateralComplementRequired) merged.lateralComplementRequired = true;
+  return merged;
 }
 
 function atomicSite(site: HpsgSiteFeature): HpsgAdministrationTargetFeature {
@@ -253,6 +258,7 @@ function coordinatedSite(
   marker: "conjunction" | "disjunction",
   context: HpsgUnificationContext
 ): HpsgSiteFeature | undefined {
+  if (left.lateralComplement || right.lateralComplement) return undefined;
   const preferred = preferredAttachment(left, right);
   if (preferred || left.actionOwner && right.actionOwner &&
       selectedActionOrigin(left.actionOwner) !== selectedActionOrigin(right.actionOwner) ||

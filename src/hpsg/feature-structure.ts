@@ -364,6 +364,8 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.head.schedule ? "T" : "",
     synsem.valence.site ? "S" : "",
     synsem.valence.site?.locationOnly ? "L" : "",
+    synsem.valence.site?.lateralComplement ?? "",
+    synsem.valence.site?.lateralComplementRequired ? "R" : "",
     synsem.valence.prn ? "P" : "",
     synsem.valence.temporal ? "E" : "",
     synsem.valence.instructions?.length ? "I" : "",
@@ -648,8 +650,13 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (schedule) headFeatures.SCHEDULE = schedule;
 
   const valenceFeatures: Record<string, HpsgFeatureNode> = {};
-  const site = synsem.valence.site ? featureNode("site-feature", synsem.valence.site.locationOnly
-    ? { LOCATION_ONLY: featureAtom(true, "boolean") } : {}) : undefined;
+  const site = synsem.valence.site ? featureNode("site-feature", {
+    ...(synsem.valence.site.locationOnly ? { LOCATION_ONLY: featureAtom(true, "boolean") } : {}),
+    ...(synsem.valence.site.lateralComplement
+      ? { LATERAL_COMPLEMENT: featureAtom(synsem.valence.site.lateralComplement, "string") } : {}),
+    ...(synsem.valence.site.lateralComplementRequired
+      ? { LATERAL_COMPLEMENT_REQUIRED: featureAtom(true, "boolean") } : {})
+  }) : undefined;
   const prn = optionalFeature(Boolean(synsem.valence.prn), "prn-feature");
   const instructions = optionalFeature(Boolean(synsem.valence.instructions?.length), "instruction-feature");
   const patientInstruction = optionalFeature(Boolean(synsem.valence.patientInstruction), "patient-instruction-feature");

@@ -273,6 +273,10 @@ export interface HpsgSiteCoordinationFeature {
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
+  /** Registered side available to the anatomical head of its selected conjunction. */
+  lateralComplement?: string;
+  /** A bare side cannot close as a Site without that selected anatomical head. */
+  lateralComplementRequired?: true;
   /** Registered locative governor of this anatomical lexical daughter. */
   locativeGovernor?: AdviceRelation;
   /** An intrinsic locative daughter has no selected anatomical nominal head. */
