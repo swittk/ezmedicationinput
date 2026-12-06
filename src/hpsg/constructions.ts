@@ -894,7 +894,10 @@ function guardPredicateConstituent(
     // atom merely because a later delimiter offers a longer candidate.
     if (context.proceduralList && !guard.licensesBareIf &&
         guard.expression?.kind === "predicate" && !guard.expression.instruction &&
-        members.some(token => /^[,;:]$/u.test(token.original))) return undefined;
+        members.some(token => {
+          const delimiter = conditionDelimiterSourceStart(token);
+          return delimiter !== undefined && from <= delimiter && delimiter < to;
+        })) return undefined;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
@@ -1273,6 +1276,13 @@ export function instructionConditionDaughter(
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }
 
+/** A terminal colon may share its source token with a clinical number. The
+ * delimiter remains grammatical provenance, outside the predicate daughter. */
+function conditionDelimiterSourceStart(token: Token): number | undefined {
+  if (/^[,;:]$/u.test(token.original)) return token.sourceStart;
+  return (token.sourceText ?? token.original).endsWith(":") ? token.sourceEnd - 1 : undefined;
+}
+
 export function conditionTokens(
   context: HpsgClauseContext,
   startSource: number,
@@ -1310,10 +1320,14 @@ function intrinsicConditionSign(
   relation: AdviceRelation
 ): HpsgSign | undefined {
   const first = context.tokens[start];
-  const tokens = conditionTokens(context, first.sourceStart, end);
+  // Retain the original lexical token even when its terminal delimiter lies
+  // just beyond this candidate's predicate extent. Never rebuild that extent
+  // from whole-token bounds: the actual predicate daughter owns it.
+  const tokens = context.tokens.filter(token => token.sourceStart >= first.sourceStart &&
+    token.sourceStart < end && !context.state.consumed.has(token.index));
   while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
-  if (!tokens.length || tokens[tokens.length - 1].sourceEnd <= markerEnd) return undefined;
-  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  if (!tokens.length || end <= markerEnd) return undefined;
+  const sourceEnd = end;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
   if (!markerTokens.length) return undefined;
@@ -1392,9 +1406,9 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
     if (token.sourceStart < markerEnd) continue;
-    const surface = normalizeTokenLower(token);
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
-    if (token.original === "," || token.original === ":") ends.add(token.sourceStart);
+    const delimiter = conditionDelimiterSourceStart(token);
+    if (delimiter !== undefined) ends.add(delimiter);
     const action = actionMatchAt(context.tokens, cursor, context.options);
     if (action && token.sourceStart > markerEnd) {
       let boundary = cursor;
