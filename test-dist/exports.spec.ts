@@ -21,6 +21,8 @@ function runNode(args: string[], code: string): {
   resolveSymptomDefinitionType?: string;
   findSymptomDefinitionByCodingType?: string;
   symptomCount?: number;
+  distinctSymptomCodeCount?: number;
+  woundItchingText?: string;
   listAdviceRelationDefinitionsType?: string;
   localizeAdviceRelationType?: string;
   resolveActionRelationSurfaceType?: string;
@@ -103,6 +105,7 @@ describe("published package entrypoints", () => {
       `
         const mod = await import("ezmedicationinput");
         const actions = mod.parseInstructionActions("shake bottle then rinse");
+        const symptoms = mod.listSymptomDefinitions();
         process.stdout.write(JSON.stringify({
           parseSigType: typeof mod.parseSig,
           formatSigType: typeof mod.formatSig,
@@ -115,7 +118,9 @@ describe("published package entrypoints", () => {
           listSymptomDefinitionsType: typeof mod.listSymptomDefinitions,
           resolveSymptomDefinitionType: typeof mod.resolveSymptomDefinition,
           findSymptomDefinitionByCodingType: typeof mod.findSymptomDefinitionByCoding,
-          symptomCount: mod.listSymptomDefinitions().length,
+          symptomCount: symptoms.length,
+          distinctSymptomCodeCount: new Set(symptoms.map(definition => definition.coding?.code).filter(Boolean)).size,
+          woundItchingText: symptoms.find(definition => definition.i18n?.en === "wound itching")?.i18n?.th,
           listAdviceRelationDefinitionsType: typeof mod.listAdviceRelationDefinitions,
           localizeAdviceRelationType: typeof mod.localizeAdviceRelation,
           resolveActionRelationSurfaceType: typeof mod.resolveActionRelationSurface,
@@ -148,7 +153,9 @@ describe("published package entrypoints", () => {
       listSymptomDefinitionsType: "function",
       resolveSymptomDefinitionType: "function",
       findSymptomDefinitionByCodingType: "function",
-      symptomCount: 103,
+      symptomCount: 104,
+      distinctSymptomCodeCount: 103,
+      woundItchingText: "คันแผล",
       listAdviceRelationDefinitionsType: "function",
       localizeAdviceRelationType: "function",
       resolveActionRelationSurfaceType: "function",
