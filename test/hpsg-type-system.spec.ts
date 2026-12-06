@@ -19,6 +19,7 @@ import {
 import { combineSignFeatureStructures, signFeatureStructure } from "../src/hpsg/feature-structure";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { lexicalSign } from "../src/hpsg/signature";
+import { combineSigns } from "../src/hpsg/unification";
 import { tokenize, parseClauseState, parseClauseSign } from "../src/parser";
 import { applyCoordinatedCadenceScopes } from "../src/regimen/coordination-scope";
 import { createBoundaryPlan } from "../src/regimen/planner";
@@ -477,6 +478,36 @@ describe("HPSG structural equality hygiene", () => {
     expect(packed).not.toContain(incumbents[0]);
     expect(packed).toContain(incumbents[1]);
     expect(packed.some(sign => sign.synsem.head.dose?.value === 10)).toBe(true);
+  });
+
+  it("ranks adjacent mothers by the exact consumed union when daughter evidence overlaps", () => {
+    const context = clinicalRuleContext("1 tab daily");
+    const left = lexicalSign({ type: "dose-sign", rule: "test.dose", tokens: context.tokens.slice(0, 2),
+      consumedTokenIndices: [0, 1, 2],
+      synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
+    const right = lexicalSign({ type: "schedule-sign", rule: "test.daily", tokens: context.tokens.slice(2),
+      synsem: { head: { schedule: { frequency: 1, period: 1, periodUnit: "d" } }, valence: {}, cont: {} } });
+    expect(left.span.end).toBe(right.span.start);
+    const ordinary = combineSigns(left, right, context.deps, "test.join");
+    expect(ordinary).toBeDefined();
+    expect(ordinary!.consumedTokenIndices).toEqual([0, 1, 2]);
+    const incumbent = { ...ordinary!, score: ordinary!.score + 1 };
+    const offeredCounts: number[] = [];
+    const result = parseHpsgChart(context, {
+      lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+        start === 0 ? [incumbent, left] : start === 2 ? [right] : [] }],
+      phraseRules: [{ id: "test.join", combine: (ctx, first, second, acceptMother) => {
+        if (first !== left || second !== right) return undefined;
+        return combineSigns(first, second, ctx.deps, "test.join",
+          (type, start, end, synsem, consumedCount, score, evidenceCount) => {
+            offeredCounts.push(consumedCount);
+            return acceptMother!(type, start, end, synsem, consumedCount, score, evidenceCount);
+          });
+      } }]
+    });
+    expect(offeredCounts).toEqual([3]);
+    expect(result.signs).toContain(incumbent);
+    expect(result.best).toBe(incumbent);
   });
 
   it("keeps distinct doses on a hash collision while packing equivalent derivations", () => {

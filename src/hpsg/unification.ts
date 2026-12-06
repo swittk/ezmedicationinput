@@ -2787,11 +2787,13 @@ export function combineSigns(
     conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []);
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  // Only the adjacent rule supplies this callback: its daughter token sets
-  // are disjoint. Equal discarded mothers need no FS, token or evidence arrays.
+  // Consumed evidence may extend beyond a daughter's span. Preserve its
+  // exact union rank before packing, and reuse that union after materialization.
+  const consumed = new Set(left.consumedTokenIndices);
+  for (const index of right.consumedTokenIndices) consumed.add(index);
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
-      left.consumedTokenIndices.length + right.consumedTokenIndices.length, score,
+      consumed.size, score,
       left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
         (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
@@ -2821,8 +2823,6 @@ export function combineSigns(
   if (!fs) {
     return undefined;
   }
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
   const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
   if (scopedGuardEvidence)
