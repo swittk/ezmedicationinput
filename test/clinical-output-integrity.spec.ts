@@ -324,4 +324,27 @@ describe("selected accompaniment and directive scope", () => {
       }
     });
 
+  it("keeps the Thai oral prohibition distinct from generic withholding", () => {
+    for (const source of ["งดรับประทานยา", "Do not take by mouth"]) {
+      for (const input of parseExportViews(parseSig(source))) {
+        const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const actions = member.syntax!.instructionGraph!.actions;
+        expect(actions).toEqual(expect.arrayContaining([expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "take" }), polarity: "negate"
+        })]));
+        expect(actions.some(frame => frame.predicate.lemma === "withhold-administration")).toBe(false);
+        expect(formatSig(input, "long", { locale: "en" })).toMatch(/do not take/i);
+        expect(formatSig(input, "long", { locale: "th" })).toMatch(/(?:ห้าม|งด)รับประทาน/);
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+    for (const input of parseExportViews(parseSig("งดยา"))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions[0].predicate.lemma).toBe("withhold-administration");
+      expect(member.route).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en" })).toBe("Withhold administration.");
+    }
+  });
+
 });
