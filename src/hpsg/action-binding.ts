@@ -3,7 +3,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "..
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
-import type { HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
@@ -366,7 +366,7 @@ export function selectPreparedUseTimeDaughters(
 export function doseBindingAcceptsMethod(
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
 ): boolean {
-  if (!dose?.actionBinding || !method?.sourceRange) return true;
+  if (!dose?.actionBinding || !method?.sourceRange || method.headClass === "procedure") return true;
   const owner = dose.actionBinding.administration ?? dose.actionBinding.frame;
   return owner.span.start <= method.sourceRange.start && method.sourceRange.end <= owner.span.end;
 }
@@ -383,7 +383,33 @@ export function bindReferencedActionDose(
       reference.unit !== undefined && reference.unit !== dose.unit ||
       !actions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(binding.frame)) ||
       !actions.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(reference.frame))) return dose;
-  return { ...dose, actionBinding: { ...binding, administration: reference.frame } };
+  return { ...dose, attachmentClass: "administration",
+    actionBinding: { ...binding, administration: reference.frame } };
+}
+
+/** The selected lexical route discharges the provisional nominal at that same
+ * source occurrence. The actual primary head and its complete route survive. */
+export function bindSelectedRouteArgument(
+  actions: AdviceFrame[] | undefined, route: HpsgRouteFeature | undefined,
+  method: HpsgMethodFeature | undefined
+): AdviceFrame[] | undefined {
+  const source = route?.sourceRange;
+  if (!source || !method?.sourceRange || method.headClass === "procedure" || !actions?.length) return actions;
+  // A route entailed by the head is not an independent argument daughter.
+  if (source.start <= method.sourceRange.start && method.sourceRange.end <= source.end) return actions;
+  for (let index = 0; index < actions.length; index++) {
+    const owner = actions[index];
+    if (!selectedActionOwnsMethod(owner, method)) continue;
+    const nominal = owner.args.find(argument => argument.role === AdviceArgumentRole.Object &&
+      !argument.quantity && !argument.coding && !argument.conceptId && argument.span &&
+      argument.span.start === source.start && argument.span.end === source.end);
+    if (!nominal) continue;
+    const selected = selectActionArguments(owner, [nominal]);
+    const result = actions.slice();
+    result[index] = selected;
+    return result;
+  }
+  return actions;
 }
 
 /** The selected primary method and its exact dose daughter fill a provisional
