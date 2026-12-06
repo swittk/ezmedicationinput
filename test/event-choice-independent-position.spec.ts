@@ -87,8 +87,21 @@ describe("independent advice around a selected conditional hold", () => {
     expect(members).toHaveLength(2);
     expect(members.map(member => Boolean(member.predicate))).toEqual([true, false]);
     for (const [index, member] of members.entries()) {
-      expect(member.additionalInstructions?.some(row => row.text === "Swallow whole")).toBe(true);
-      expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).toBe(true);
+      // The selected graph owns this complete action in 0.3.3; requiring a
+      // duplicate legacy prose row would restore a removed interpretation owner.
+      const swallowing = member.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "swallow");
+      expect(swallowing).toHaveLength(1);
+      expect(swallowing![0]).toMatchObject({
+        predicate: { semanticClass: "ingest", codings: expect.arrayContaining([
+          expect.objectContaining({ system: "http://snomed.info/sct", code: "738995006" })
+        ]) },
+        args: expect.arrayContaining([expect.objectContaining({
+          role: "manner", conceptId: "whole", codings: expect.arrayContaining([
+            expect.objectContaining({ system: "http://snomed.info/sct", code: "255503000" })
+          ])
+        })]),
+        span: { start: 118, end: 131 }, sourceText: "Swallow whole"
+      });
       const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
       expect(formatSig(single, "long", { locale: "en", realizationMode: "normalized" })).toContain("Swallow whole");
       expect(formatSig(single, "long", { locale: "th", realizationMode: "normalized" })).toContain("กลืนทั้งเม็ด");
