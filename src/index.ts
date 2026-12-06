@@ -1278,11 +1278,10 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
 /** Apply display defaults without changing the supplied plain options. */
 function defaultFormatOptions(options?: FormatBatchOptions, separator?: string): FormatBatchOptions {
   if (options?.realizationMode !== undefined && separator === undefined) return options;
-  return {
-    ...options,
-    realizationMode: options?.realizationMode ?? "normalized",
-    ...(separator !== undefined ? { separator } : {}),
-  };
+  const result = { ...options };
+  result.realizationMode = options?.realizationMode ?? "normalized";
+  if (separator !== undefined) result.separator = separator;
+  return result;
 }
 
 export function formatSig(
