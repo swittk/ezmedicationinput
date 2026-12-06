@@ -761,30 +761,12 @@ export function timeArgumentCoversSingleScheduledEvent(
 
 export function primaryActionCoveredByCanonicalClause(
   frame: AdviceFrame,
-  actions: readonly AdviceFrame[],
   clause: CanonicalSigClause,
-  selectedOwner?: AdviceFrame | null,
+  selectedOwner: AdviceFrame | null | undefined,
   sourceFrame: AdviceFrame = frame
 ): boolean {
-  if (selectedOwner === null || !actionMatchesCanonicalMethod(frame, clause)) return false;
-  if (selectedOwner) {
-    // An explicit primary source span owns the canonical dose, even when a
-    // different earlier administration happens to use the same verb.
-    if (sourceFrame !== selectedOwner) return false;
-  } else {
-    // Without a selected source owner, retain the historical first-matching
-    // method behavior. A single scan avoids sorting/cloning the actions.
-    let first: AdviceFrame | undefined;
-    for (const candidate of actions) {
-      if (candidate.polarity === AdvicePolarity.Negate ||
-          !actionMatchesCanonicalMethod(candidate, clause)) continue;
-      if (!first || candidate.span.start < first.span.start ||
-          (candidate.span.start === first.span.start && candidate.span.end < first.span.end)) {
-        first = candidate;
-      }
-    }
-    if (first !== sourceFrame) return false;
-  }
+  // Coverage requires the selected action; graph order cannot supply one.
+  if (!selectedOwner || sourceFrame !== selectedOwner || !actionMatchesCanonicalMethod(frame, clause)) return false;
   // Site and schedule equality do not represent this valence's direct
   // object beside its temporal complement. Keep their composition together.
   const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
@@ -970,7 +952,7 @@ export function instructionGraphRichPrimaryAction(
       clause.schedule.activityTiming?.length
     )
   );
-  if (!hasCanonicalAdministration || primaryActionCoveredByCanonicalClause(action, graph.actions, clause, action)) return undefined;
+  if (!hasCanonicalAdministration || primaryActionCoveredByCanonicalClause(action, clause, action)) return undefined;
   const rich = action.relation || action.args.some(arg => [
     AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
     AdviceArgumentRole.Material, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,

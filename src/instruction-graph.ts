@@ -966,7 +966,7 @@ export function buildInstructionGraph(
       definitionCanRepresentPrimaryAdministration(definition) &&
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
-      primaryActionCoveredByCanonicalClause(actions[index], actions, clause,
+      primaryActionCoveredByCanonicalClause(actions[index], clause,
         selection.administrationSpans?.some(span => actions[index].span.start <= span.start &&
           span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction)
     );
@@ -2883,9 +2883,8 @@ function realizeInstructionGraphInternal(
       // An amountless action instead follows the explicit primary span,
       // including when an independent preparation supplied the dose.
       (!hasAmount || amountOwner === sourceFrame) &&
-      primaryActionCoveredByCanonicalClause(frame, graph.actions, options.omitCanonicalAdministration,
-        graph.primaryOwnership ? primaryAction >= 0 ? graph.actions[primaryAction] : null
-          : primary ? !hasAmount && primaryAction >= 0 ? graph.actions[primaryAction] : amountOwner : undefined,
+      primaryActionCoveredByCanonicalClause(frame, options.omitCanonicalAdministration,
+        primaryAction >= 0 ? graph.actions[primaryAction] : null,
         sourceFrame)) {
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
@@ -2984,7 +2983,7 @@ function realizeInstructionGraphInternal(
           Boolean(primary && amountOwner && amountOwner.span.end <= primary.start))
       : sourceFrame;
     if (editedPrimary && frame.args.length === 0 && options?.omitCanonicalAdministration &&
-        primaryActionCoveredByCanonicalClause(frame, graph.actions,
+        primaryActionCoveredByCanonicalClause(frame,
           options.omitCanonicalAdministration, sourceFrame, sourceFrame)) {
       // A removed stale Amount can leave only the administration already
       // rendered from current facts. Its index still owns graph conditions.

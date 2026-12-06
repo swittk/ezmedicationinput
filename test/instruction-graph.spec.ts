@@ -13366,12 +13366,14 @@ describe("selected canonical argument coverage", () => {
     const snapshot = JSON.stringify({ clause, actions });
     expect(actions).toHaveLength(1);
     expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Object)).toBe(true);
-    expect(primaryActionCoveredByCanonicalClause(actions[0], actions, clause)).toBe(true);
+    expect(primaryActionCoveredByCanonicalClause(actions[0], clause, actions[0])).toBe(true);
     const graph = { sourceText: source, actions };
+    // An independently supplied graph has no selected primary binding. Keep
+    // its action instead of choosing one to suppress from method/source order.
     for (const preferSourceText of [false, true])
       expect(realizeInstructionGraph(graph, "en", {
         omitCanonicalAdministration: clause, preferSourceText
-      }) ?? "").toBe("");
+      })).toMatch(/1 tablet|1 เม็ด/u);
     for (const input of [parsed.meta.canonical.course,
       JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(formatSig(input, "long", { locale: "en" }).match(/1 tablet/gu)).toHaveLength(1);
@@ -13392,7 +13394,7 @@ describe("selected canonical argument coverage", () => {
       const imported = parseInstructionGraphExtension(
         [JSON.parse(JSON.stringify(buildInstructionGraphExtension(graph)))])!;
       for (const current of [graph, imported]) {
-        expect(primaryActionCoveredByCanonicalClause(current.actions[0], current.actions, clause))
+        expect(primaryActionCoveredByCanonicalClause(current.actions[0], clause, current.actions[0]))
           .toBe(false);
         for (const preferSourceText of [false, true])
           expect(realizeInstructionGraph(current, "en", {
@@ -13408,15 +13410,15 @@ describe("selected canonical argument coverage", () => {
     const amountFrame = parseInstructionActions("Take 1 tablet")[0];
     const action: AdviceFrame = { ...amountFrame,
       args: [{ role: AdviceArgumentRole.Object, text: "1 tablet" }, ...amountFrame.args] };
-    expect(primaryActionCoveredByCanonicalClause(action, [action], clause)).toBe(true);
+    expect(primaryActionCoveredByCanonicalClause(action, clause, action)).toBe(true);
     const mismatch = { ...clause, dose: { ...clause.dose, value: 2 } };
-    expect(primaryActionCoveredByCanonicalClause(action, [action], mismatch)).toBe(false);
+    expect(primaryActionCoveredByCanonicalClause(action, mismatch, action)).toBe(false);
 
     const source = "Take the prescribed medicine 1 tablet daily";
     const parsed = parsePublicSig(source);
     const actions = parseInstructionActions(source);
-    expect(primaryActionCoveredByCanonicalClause(actions[0], actions,
-      parsed.meta.canonical.clauses[0])).toBe(false);
+    expect(primaryActionCoveredByCanonicalClause(actions[0],
+      parsed.meta.canonical.clauses[0], actions[0])).toBe(false);
     expect(realizeInstructionGraph({ sourceText: source, actions }, "en", {
       omitCanonicalAdministration: parsed.meta.canonical.clauses[0]
     })).toContain("prescribed");
