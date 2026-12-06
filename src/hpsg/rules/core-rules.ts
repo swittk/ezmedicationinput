@@ -45,6 +45,7 @@ import {
   CLOCK_LEAD_TOKENS,
   EVENT_PREPOSITIONS,
   COMPOUND_DOSE_UNITS,
+  COMPACT_LIST_SEPARATORS,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
   COUNT_CONNECTOR_WORDS_DATA,
@@ -1891,7 +1892,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lexicalRelation = resolveActionRelationSurface(lower);
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
       ? lexicalRelation : undefined;
-    if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation) {
+    const compactList = COMPACT_LIST_SEPARATORS.has(lower);
+    if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation && !compactList) {
       return [];
     }
     const boundaryPunctuation = /^[,;:.]$/u.test(token.original);
@@ -1907,7 +1909,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       : [token];
     const coordination = followingSequence ? "unknown" : followingCoordination !== "unknown"
       ? followingCoordination
-      : token.original === ","
+      : token.original === "," || compactList
         ? "conjunction"
         : coordinationConnectorKind(lower);
     const declared = resolveActionRelationSurfaceByGrammarFeature(lower, "detectInActionGap");
