@@ -372,7 +372,7 @@ export function selectPreparedUseTimeDaughters(
 export function doseBindingAcceptsMethod(
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
 ): boolean {
-  if (!dose?.actionBinding || !method?.sourceRange || method.headClass === "procedure") return true;
+  if (!dose?.actionBinding || !method?.sourceRange) return true;
   const owner = dose.actionBinding.administration ?? dose.actionBinding.frame;
   return owner.span.start <= method.sourceRange.start && method.sourceRange.end <= owner.span.end;
 }
@@ -384,7 +384,7 @@ export function bindReferencedActionDose(
   actions: readonly AdviceFrame[] | undefined
 ): HpsgDoseFeature | undefined {
   const reference = method?.doseReference, binding = dose?.actionBinding;
-  if (!reference || !binding || doseBindingAcceptsMethod(dose, method) ||
+  if (!reference || !binding || method?.headClass !== "administration" || doseBindingAcceptsMethod(dose, method) ||
       binding.frame.span.end > reference.frame.span.start ||
       reference.unit !== undefined && reference.unit !== dose.unit ||
       !actions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(binding.frame)) ||
