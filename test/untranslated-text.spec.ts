@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
+  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
   resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
   projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
@@ -968,4 +968,122 @@ describe("selected state route and PRN wording audit", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+});
+
+
+describe("FULL621116 selected wording and authored translation obligations", () => {
+  const translated = (text: string) => withPrimitiveTranslation(undefined, "th", text);
+  const course = (component: NonNullable<NonNullable<FhirR6DosageInstruction["step"]>[number]["component"]>[number]): FhirR6DosageInstruction =>
+    ({ step: [{ component: [component] }] });
+  const views = (input: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    return [input, native, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  const scheduled = (input: MultilingualDosageInput) => {
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 4, unit: "tab" });
+  };
+
+  it.each(["display", "translation-only", "whole-concept"] as const)(
+    "retains the selected coded route translation: %s", kind => {
+      const source = course({ ...tablet(), route: {
+        ...(kind === "whole-concept" ? { text: "Clinic route wording", _text: translated("วิธีให้ยาตามคลินิก") } : {}),
+        coding: [{ system: SNOMED, code: "26643006",
+          ...(kind !== "translation-only" ? { display: "Oral route" } : {}),
+          _display: translated("ทางปากตามฉลากคลินิก") }]
+      } });
+      const seed = JSON.stringify(source);
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const) {
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+            .toContain(kind === "whole-concept" ? "วิธีให้ยาตามคลินิก" : "ทางปากตามฉลากคลินิก");
+          expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+            .toContain(kind === "whole-concept" ? "Clinic route wording" : style === "short" ? "PO" : "orally");
+        }
+        expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(source.step![0].component![0].route);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+        scheduled(input);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
+
+  it.each(["translated-description", "raw-description", "expression", "reference"] as const)(
+    "localizes only a selected expression description without changing its audit contract: %s", kind => {
+      const expression = {
+        language: "text/fhirpath", description: "See renal dosing protocol",
+        ...(kind !== "raw-description" ? { _description: translated("ดูแนวทางปรับขนาดยาตามการทำงานของไต") } : {}),
+        ...(kind === "expression" ? { expression: "dose.value" } : {}),
+        ...(kind === "reference" ? { reference: "urn:clinic:renal-dose" } : {})
+      };
+      const source = course({ doseAndRate: [{ doseExpression: expression }] }), seed = JSON.stringify(source);
+      const detail = kind === "expression" ? "dose.value" : kind === "reference" ? "urn:clinic:renal-dose" :
+        kind === "translated-description" ? "ดูแนวทางปรับขนาดยาตามการทำงานของไต" : "See renal dosing protocol";
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(detail);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].expression).toEqual(expression);
+        expect(hasUntranslatedText(input, "th")).toBe(kind === "raw-description");
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(/calculated dose\/rate expression/);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
+
+  it("renders the translated numeric limit note and preserves its original safety value", () => {
+    const limit = { scope: "dosage" as const, valueInteger: 4, text: "Count the extra blue tablets too",
+      _text: translated("นับเม็ดสีฟ้าเพิ่มเติมด้วย") };
+    const source: FhirR6DosageInstruction = { ...course(tablet()), safety: { doseLimit: [limit] } };
+    const seed = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain("ให้ยา 4 ครั้ง (นับเม็ดสีฟ้าเพิ่มเติมด้วย)");
+        expect(th).not.toContain(limit.text);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(limit.text);
+      }
+      expect(importCanonicalCourse(input).safety?.limits?.[0]).toMatchObject({ scope: "dosage", count: 4, text: limit.text });
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      scheduled(input);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(seed);
+  });
+
+  it.each(["authored-target", "translated-target", "registered-target"] as const)(
+    "audits the separately displayed PRN spatial target: %s", kind => {
+      const target = kind === "registered-target"
+        ? { text: "left eye", coding: [{ system: SNOMED, code: "1290031003", display: "Left eye" }] }
+        : { text: "the skin around the dressing",
+          ...(kind === "translated-target" ? { _text: translated("ผิวหนังรอบวัสดุปิดแผล") } : {}) };
+      const source = course({ ...tablet(), asNeeded: true, asNeededFor: [
+        { text: "Pain", _text: translated("ปวด"), coding: [pain],
+          extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+            { url: "relationText", valueString: "around" }, { url: "target", valueCodeableConcept: target }
+          ] }] }
+      ] });
+      const seed = JSON.stringify(source);
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(
+            kind === "registered-target" ? "ตาซ้าย" : kind === "translated-target" ? "ผิวหนังรอบวัสดุปิดแผล" : target.text);
+        expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
+        expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+        scheduled(input);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
 });

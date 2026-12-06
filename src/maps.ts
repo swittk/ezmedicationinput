@@ -89,8 +89,9 @@ export function routeTextForDisplay(
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
-  if (code) return route.text;
   const coding = route.coding?.find(item => item.display);
+  if (code) return route.text ?? getPrimitiveTranslation(
+    (coding ?? route.coding?.find(item => item._display))?._display, locale);
   if (route.text !== undefined && route.text !== coding?.display) return route.text;
   return getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
 }

@@ -522,6 +522,17 @@ export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): bool
     site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
 }
 
+/** The canonical course owns only the complete matching duration quantity. */
+function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<CanonicalSigClause["schedule"]>): boolean {
+  const quantity = arg.role === AdviceArgumentRole.Duration ? arg.quantity : undefined;
+  return Boolean(quantity?.unit !== undefined &&
+    (quantity.range?.low ?? quantity.value) === schedule.duration &&
+    quantity.range?.high === schedule.durationMax &&
+    quantity.unit === schedule.durationUnit &&
+    (!schedule.durationMaxUnit || schedule.durationMaxUnit === quantity.unit) &&
+    quantity.comparator === schedule.durationComparator && schedule.durationMaxComparator === undefined);
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
@@ -532,7 +543,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
-  const activityDuration = hasActivities ? frame.args.find(arg => arg.role === AdviceArgumentRole.Duration) : undefined;
+  const activityDuration = hasActivities ? frame.args.find(arg =>
+    arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -573,13 +585,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     // The canonical course renders the same selected duration once. Match all
     // quantity endpoints, units and comparators; a different local duration
     // remains an independent action argument.
-    const quantity = arg.role === AdviceArgumentRole.Duration ? arg.quantity : undefined;
-    if (hasCourseDuration && quantity?.unit !== undefined &&
-        (quantity.range?.low ?? quantity.value) === schedule!.duration &&
-        quantity.range?.high === schedule!.durationMax &&
-        quantity.unit === schedule!.durationUnit &&
-        (!schedule!.durationMaxUnit || schedule!.durationMaxUnit === quantity.unit) &&
-        quantity.comparator === schedule!.durationComparator && schedule!.durationMaxComparator === undefined) {
+    if (hasCourseDuration && courseOwnsDuration(arg, schedule!)) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;

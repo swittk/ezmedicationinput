@@ -1582,6 +1582,7 @@ function provisionalFhirDisplay(
   showIncompleteLabel = true
 ): string {
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
+  const locale=options?.i18n?.locale ?? options?.locale ?? localization?.locale ?? "en";
   const prefix=words.incompleteInterpretation;
   const maximums: string[] = [];
   const limits: CanonicalDoseLimit[] = [];
@@ -1599,13 +1600,13 @@ function provisionalFhirDisplay(
   }
   for (const amount of (dosage as EzDosage).doseAndRate ?? []) {
     if (amount.doseExpression)
-      maximums.push(unevaluatedExpressionText(amount.doseExpression, "dose",words));
+      maximums.push(unevaluatedExpressionText(amount.doseExpression, "dose",words,locale));
     if (amount.rateExpression)
-      maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words));
+      maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words,locale));
   }
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
-    const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words }) : "";
+    const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words, locale }) : "";
     const body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;

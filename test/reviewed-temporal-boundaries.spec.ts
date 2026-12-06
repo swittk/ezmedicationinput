@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, toDosageDetails, toFhirR5Dosages,
+  nextDueDoses, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
   type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
 
@@ -266,4 +266,72 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+});
+
+
+describe("FULL621116 surviving Activity offset", () => {
+  it.each(["course-first", "offset-first", "unmeasured"] as const)(
+    "retains the selected Activity needed by the surviving Duration: %s", order => {
+      const sourceText = "Apply 1 g " + (order === "unmeasured" ? "" : "10 minutes ") + "after wound cleaning for 7 days";
+      const cleaning = { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+        code: "C65076", display: "Clean" };
+      const courseDuration = { role: AdviceArgumentRole.Duration, text: "7 days",
+        relation: AdviceRelation.For, quantity: { value: 7, unit: "d" } };
+      const offset = { role: AdviceArgumentRole.Duration, text: "10 minutes",
+        relation: AdviceRelation.After, quantity: { value: 10, unit: "min" } };
+      const durations = order === "unmeasured" ? [courseDuration]
+        : order === "course-first" ? [courseDuration, offset] : [offset, courseDuration];
+      const graph: CanonicalInstructionGraph = {
+        sourceText, sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+        actions: [{ force: AdviceForce.Instruction, predicate: { lemma: "apply",
+          semanticClass: "administration", display: "Apply", i18n: { th: "ทา" },
+          codings: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+          relation: AdviceRelation.After, args: [
+            { role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } },
+            ...durations,
+            { role: AdviceArgumentRole.Activity, text: "wound cleaning",
+              relation: AdviceRelation.After, coding: cleaning }
+          ], span: { start: 0, end: sourceText.length }, sourceText, sequenceIndex: 0 }]
+      };
+      const row: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+        method: { coding: [{ system: "http://snomed.info/sct", code: "738991002" }] },
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          boundsDuration: { value: 7, unit: "d" }, extension: [{
+            url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+            extension: [{ url: "relation", valueCode: "after" },
+              { url: "activity", valueCodeableConcept: { text: "wound cleaning", coding: [cleaning] } }]
+          }] } }, extension: [buildInstructionGraphExtension(graph)!]
+      };
+      const seed = JSON.stringify(row), native = importCanonicalCourse(row);
+      const projected = projectCanonicalCourse(native);
+      const checks = { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+      for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+        expect(member.syntax?.instructionGraph?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Duration))
+          .toMatchObject(durations);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (order === "unmeasured") {
+          expect(en.match(/after wound cleaning/g)).toHaveLength(1);
+          expect(th.match(/หลังwound cleaning/g)).toHaveLength(1);
+          expect(en).not.toContain("10 minutes");
+        } else {
+          expect(en).toContain("10 minutes after wound cleaning");
+          expect(th).toContain("10 นาทีหลังwound cleaning");
+          expect(en).not.toContain("after 10 minutes");
+        }
+        expect(en).toContain("for 7 days");
+        expect(th).toContain("เป็นเวลา 7 วัน");
+        expect(nextDueDoses(input, checks)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00",
+          "2027-01-03T08:00:00+00:00", "2027-01-04T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...checks, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "g" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(row)).toBe(seed);
+    });
 });

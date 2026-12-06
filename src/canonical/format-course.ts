@@ -166,9 +166,14 @@ function medicationFreeCourseWindows(
 export function unevaluatedExpressionText(
   expression: CanonicalExpression,
   kind: "dose" | "rate",
-  words?: CourseLanguage
+  words?: CourseLanguage,
+  locale?: string
 ): string {
-  const detail = expression.expression ?? expression.reference ?? expression.description ?? expression.name;
+  const detail = expression.expression ?? expression.reference ??
+    (expression.description !== undefined
+      ? getPrimitiveTranslation((expression as CanonicalExpression & { _description?: FhirR6PrimitiveElement })._description, locale) ??
+        expression.description
+      : expression.name);
   return (words ?? resolveCourseLanguage()).expression(kind, detail);
 }
 /** Preserve temporal units exactly. Locale rules own wording; calendar
@@ -818,13 +823,15 @@ export function formatDoseLimits(
     return formatAmount.call(localization, dose, style) ?? native.quantity(dose, style) ?? fallback;
   };
   for (const limit of limits) {
+    const note = (getPrimitiveTranslation(
+      (limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined)?._text, environment.locale) ?? limit.text)?.trim();
     const value = limit.amount
       ? amountText(limit.amount)
       : limit.count !== undefined
       ? words.administrations(String(limit.count))
       : limit.expression
-      ? unevaluatedExpressionText(limit.expression, "dose", words)
-      : limit.text?.trim() || words.unspecified;
+      ? unevaluatedExpressionText(limit.expression, "dose", words, environment.locale)
+      : note || words.unspecified;
     const label = limit.scope === "period" ? words.maxPeriodLabel
       : limit.scope === "administration" ? words.maxAdministrationLabel
       : limit.scope === "lifetime" ? words.maxLifetimeLabel
@@ -839,8 +846,8 @@ export function formatDoseLimits(
       rendered += labelled;
       if (limit.scope === "period") rendered += " (" + words.dosingPeriod(words.unspecified) + ")";
     }
-    if (limit.text?.trim() && (limit.amount || limit.count !== undefined || limit.expression))
-      rendered += " (" + limit.text.trim() + ")";
+    if (note && (limit.amount || limit.count !== undefined || limit.expression))
+      rendered += " (" + note + ")";
   }
   return rendered;
 }
@@ -1736,10 +1743,10 @@ export function formatCanonicalCourse(
             if (rateRange) expressions.push(amountLabel(amount, "rateRange", words) + rateRange);
             if (amount.expression)
               expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words) : "") +
-                unevaluatedExpressionText(amount.expression, "dose", words));
+                unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
             if (amount.rateExpression)
               expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words) : "") +
-                unevaluatedExpressionText(amount.rateExpression, "rate", words));
+                unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
           }
           if (component.carrierVolume) {
             const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;

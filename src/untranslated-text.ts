@@ -6,6 +6,7 @@ import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthore
 import { registeredMethodManner } from "./format";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
+import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
@@ -16,7 +17,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
-import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom } from "./prn";
+import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
@@ -26,7 +27,7 @@ import { relationHasGrammarFeature } from "./relation-terminology";
 import { instructionConditionRetainsAuthoredQualifier } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -288,6 +289,28 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
   return untranslatedWording(role, locale);
 }
 
+function untranslatedPrnReason(
+  reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
+): boolean {
+  const i18n = reason.i18n ?? getPrnReasonTextFallbackI18n(reason);
+  if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
+      _text: raw?._text }, locale, "prn", i18n, sourceLocale)) return true;
+  const spatial = reason.spatialRelation;
+  if (!spatial) return false;
+  const wording = localizedValue(i18n, locale) ?? reason.text ?? reason.coding?.display;
+  if (resolveLocatedPrnWording(reason, wording)?.coversSpatialRelation) return false;
+  const target = resolveBodySiteSpatialTargetText(spatial);
+  if (target === undefined) return false;
+  // Use the same selected target and primitive precedence as the preview.
+  // A symptom translation does not cover a separately appended location.
+  if (resolveBodySiteSpatialTargetText(spatial, locale) !== target ||
+      target === spatial.targetText && suppliedTranslation(locale, spatial.targetTextSource?._valueString) ||
+      target === spatial.targetConcept?.text && suppliedTranslation(locale, spatial.targetConcept._text)) return false;
+  return untranslatedWording({ text: target,
+    coding: spatial.targetCoding ? [spatial.targetCoding] : spatial.targetConcept?.coding },
+    locale, "site", undefined, sourceLocale);
+}
+
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
@@ -330,15 +353,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (reasons?.length) {
     for (let i = 0; i < reasons.length; i++) {
       const reason = reasons[i];
-      if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
-        _text: rawReasons?.[i]?._text }, locale, "prn",
-        reason.i18n ?? getPrnReasonTextFallbackI18n(reason), sourceLocale)) return true;
+      if (untranslatedPrnReason(reason, rawReasons?.[i], locale, sourceLocale)) return true;
     }
   } else if (syntax?.prn?.reason) {
     const reason = syntax.prn.reason;
-    if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
-      _text: rawReasons?.[0]?._text }, locale, "prn",
-      reason.i18n ?? getPrnReasonTextFallbackI18n(reason), sourceLocale)) return true;
+    if (untranslatedPrnReason(reason, rawReasons?.[0], locale, sourceLocale)) return true;
   }
 
   for (let i = 0; i < (a.additionalInstructions?.length ?? 0); i++) {
