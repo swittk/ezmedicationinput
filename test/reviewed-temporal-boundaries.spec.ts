@@ -53,6 +53,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       expect(en).toContain("10 mL");
       expect(en).toContain("30 seconds");
       expect(en).toContain("pain");
+      expect(en).toContain("at onset of pain");
+      expect(th).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
       expect(en).toMatch(/call your doctor/iu);
       expect(en.match(/pain/gu)).toHaveLength(1);
       expect(th).not.toContain("when pain starts");
