@@ -9879,6 +9879,8 @@ describe("single-source withholding on partitioned timing", () => {
         if (call) expect(preview.split(clinic)).toHaveLength(2);
         if (locale === "th") expect(preview).not.toMatch(/pulse|call the clinic/iu);
         if (opaque) expect(preview.split("follow clinic protocol")).toHaveLength(2);
+        expect(preview.match(locale === "en" ? /in the morning/gu : /ตอนเช้า/gu)).toHaveLength(1);
+        expect(preview.match(locale === "en" ? /at bedtime/gu : /ก่อนนอน/gu)).toHaveLength(1);
       }
       for (const pulse of [50, 80]) {
         const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",

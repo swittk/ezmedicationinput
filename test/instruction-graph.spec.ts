@@ -5131,6 +5131,30 @@ describe("round61 independent Time relation coverage", () => {
       }
       expect(JSON.stringify(graph)).toBe(before);
     });
+
+  it.each([AdviceRelation.Until, AdviceRelation.After])(
+    "retains a source-owned sleep nominal with an unmapped %s relation", relation => {
+      const original = parseInstructionActions("Hold the eyelid")[0];
+      const frame: AdviceFrame = { ...original, args: [...original.args, {
+        role: AdviceArgumentRole.Time, text: "sleep", normalized: EventTiming["Before Sleep"],
+        relation, i18n: { en: "sleep", th: "นอน" }
+      }] };
+      const graph = { sourceText: "", sourceLocale: "en", actions: [frame], primaryAdministrationSpan: frame.span };
+      const clause = { ...parsePublicSig("in the morning").meta.canonical.clauses[0],
+        sourceHasStructuredEvents: true, instructionGraph: graph };
+      const before = JSON.stringify(clause);
+      for (const locale of ["en", "th"]) {
+        const coverage = { singleScheduledEvent: false };
+        const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
+        expect(coverage.singleScheduledEvent).toBe(false);
+        expect(text).toContain(locale === "en" ? relation : relation === AdviceRelation.Until ? "จนกว่า" : "หลัง");
+        expect(text).toContain(locale === "en" ? "sleep" : "นอน");
+        const preview = formatCanonicalClause(clause, "long", resolveSigLocalization(locale), { realizationMode: "normalized" });
+        expect(preview.match(locale === "en" ? /in the morning/gu : /ตอนเช้า/gu)).toHaveLength(1);
+        expect(preview.match(locale === "en" ? /sleep/gu : /นอน/gu)).toHaveLength(1);
+      }
+      expect(JSON.stringify(clause)).toBe(before);
+    });
 });
 
 

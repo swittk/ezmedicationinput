@@ -508,6 +508,21 @@ export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefine
   return expression?.length === words.length ? expression.timing : undefined;
 }
 
+function relatedArgumentEventTiming(
+  frame: AdviceFrame, arg: AdviceArgument, timing: EventTiming
+): EventTiming | undefined {
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  const relationMapping = relation
+    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
+    : undefined;
+  // HS already encodes before sleep, so retain that authored qualifier.
+  // Declared direct-time heads (IN/ON) preserve the event point. Other
+  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
+  return relation === "before" && timing === EventTiming["Before Sleep"]
+    ? timing : relationMapping ? relationMapping.get(timing)
+    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+}
+
 function timeArgumentCoveredBySchedule(
   frame: AdviceFrame,
   arg: AdviceArgument,
@@ -519,16 +534,7 @@ function timeArgumentCoveredBySchedule(
     KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming : undefined
 ): boolean {
   if (!timing || !clause.schedule?.when?.length) return false;
-  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
-  const relationMapping = relation
-    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
-    : undefined;
-  // HS already encodes before sleep, so retain that authored qualifier.
-  // Declared direct-time heads (IN/ON) preserve the event point. Other
-  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
-  const related = relation === "before" && timing === EventTiming["Before Sleep"]
-    ? timing : relationMapping ? relationMapping.get(timing)
-    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+  const related = relatedArgumentEventTiming(frame, arg, timing);
   return related !== undefined && clause.schedule.when.indexOf(related) >= 0;
 }
 
@@ -625,6 +631,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
+      const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
       const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
@@ -632,11 +639,12 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
         (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===
         (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));
-      // A positively owned multi-event schedule renders its complete current
-      // list once. Other Time kinds and independently scoped actions remain.
-      if (directClock && (ownsClocks || mirrorsClock) || event &&
-          timeArgumentCoveredBySchedule(frame, arg, clause, event) &&
-          (hasOffset || (schedule?.when?.length ?? 0) > 1)) {
+      // A positively owned schedule renders its current event list. A split
+      // administration excludes sibling points; a matching singleton keeps its
+      // authored wording. Unmapped relations and independent Times remain.
+      if (directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
+          schedule?.when?.length && (hasOffset || schedule.when.length > 1 ||
+          schedule.when.indexOf(relatedEvent) < 0)) {
         changed = true;
         if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;
