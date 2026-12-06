@@ -529,6 +529,16 @@ describe("initial clock before selected event alternatives", () => {
           "2027-01-01T06:00:00+00:00",
           ...["2027-01-01", "2027-01-02", "2027-01-03"].map(day => day + "T" + clock + ":00+00:00")
         ]);
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time,
+          quantity: dose.administration.amounts?.[0].quantity.value,
+          unit: dose.administration.amounts?.[0].quantity.unit
+        }))).toEqual([
+          { time: "2027-01-01T06:00:00+00:00", quantity: 1, unit: "tab" },
+          ...["2027-01-01", "2027-01-02", "2027-01-03"].map(day => ({
+            time: day + "T" + clock + ":00+00:00", quantity: 2, unit: "tab"
+          }))
+        ]);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
       }

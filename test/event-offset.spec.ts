@@ -2268,6 +2268,8 @@ describe("selected activity timing alternatives", () => {
       expected: [{ anchors: ["HS"], activities: [] }, { anchors: [], activities: [["before", "256235009"]] }] },
     { id: "mixed-reversed-period", source: "Inhale 2 puffs at bedtime or before exercise.",
       expected: [{ anchors: ["HS"], activities: [] }, { anchors: [], activities: [["before", "256235009"]] }] },
+    { id: "mixed-period", source: "Inhale 2 puffs before exercise or at bedtime.",
+      expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
     { id: "mixed-thai", source: "สูด 2 พัฟ ก่อนออกกำลังกายหรือก่อนนอน",
       expected: [{ anchors: [], activities: [["before", "256235009"]] }, { anchors: ["HS"], activities: [] }] },
     { id: "activity-only", source: "Inhale 2 puffs before exercise or after exercise",

@@ -32,6 +32,13 @@ describe("one authored trailing event choice across eye doses", () => {
       const due = nextDueDosesDetailed(input, selected);
       expect(due.map(dose => dose.time)).toEqual(Array(2).fill("2027-01-01T" + clock + ":00+00:00"));
       expect(due.map(dose => dose.administration.amounts[0].quantity?.value).sort()).toEqual([1, 2]);
+      expect(due.map(dose => ({
+        target: dose.administration.target?.coding?.[0].code,
+        quantity: dose.administration.amounts[0].quantity?.value
+      }))).toEqual([
+        { target: "1290031003", quantity: 1 },
+        { target: "1290032005", quantity: 2 }
+      ]);
       expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 3, unit: "drop" });
     }
