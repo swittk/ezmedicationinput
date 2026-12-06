@@ -1785,16 +1785,19 @@ function translateSpatialSiteThai(
     }
   }
   const realization = getBodySiteRelationRealization(spatialRelation.relationText, "th");
-  if (!realization) {
+  const locative = realization ? undefined : resolveActionRelationSurface(spatialRelation.relationText);
+  const surface = realization?.surface ?? (relationHasSemanticClass(locative, "locative")
+    ? localizeAdviceRelation(locative, "th") : undefined);
+  if (!surface) {
     return undefined;
   }
   const target = translateSpatialTargetThai(spatialRelation);
   if (!target) {
     return undefined;
   }
-  return realization.strategy === "suffix"
-    ? `${target}${realization.surface}`
-    : `${realization.surface}${target}`;
+  return realization?.strategy === "suffix"
+    ? `${target}${surface}`
+    : `${surface}${target}`;
 }
 
 function appendBodySiteQualifierThai(
