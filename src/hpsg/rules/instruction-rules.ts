@@ -1,3 +1,4 @@
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
@@ -672,7 +673,7 @@ function instructionStartIsLicensed(
   start: number,
   hasLeadingSeparator: boolean
 ): boolean {
-  const token = tokensAvailable(context, start, 1)?.pop();
+  const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   const lower = token ? normalizeTokenLower(token) : "";
   if (siteModifierHasSign(context, start)) return false;
   const program = getProceduralActionProgram(context);

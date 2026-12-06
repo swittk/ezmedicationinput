@@ -61,6 +61,9 @@ import { CALENDAR_COMPLEMENT_DAY_MODIFIERS } from "./lexical-classes";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import type { TextRange } from "../types";
 
+// Shared absence is immutable; selected scopes copy before adding a requirement.
+const EMPTY_NONLOCAL: NonNullable<HpsgSign["synsem"]["nonlocal"]> = { scopeRequirements: [] };
+
 function withScopeRequirements(
   rule: HpsgLexicalRule<HpsgClauseContext>,
   opaqueSpans?: readonly TextRange[]
@@ -81,7 +84,7 @@ function withScopeRequirements(
           sourceStart = Math.min(sourceStart, token.sourceStart);
           sourceEnd = Math.max(sourceEnd, token.sourceEnd);
         }
-        const existing = sign.synsem.nonlocal?.scopeRequirements ?? [];
+        const existing = sign.synsem.nonlocal?.scopeRequirements ?? EMPTY_NONLOCAL.scopeRequirements!;
         let merged = existing;
         for (const requirement of conditions) {
           if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
@@ -110,28 +113,38 @@ function withScopeRequirements(
             (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
           }
         }
-        // These are plain immutable feature records. Native shallow copies
-        // retain every field without per-property descriptor construction.
-        const head = Object.assign({}, sign.synsem.head);
-        head.route = head.route ? Object.assign({}, head.route, { attachmentClass }) : undefined;
-        head.dose = head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined;
-        head.schedule = head.schedule ? Object.assign({}, head.schedule, { attachmentClass }) : undefined;
-        const valence = Object.assign({}, sign.synsem.valence);
-        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass }) : undefined;
-        const synsem = Object.assign({}, sign.synsem, {
-          head,
-          valence,
-          nonlocal: Object.assign({}, sign.synsem.nonlocal, { scopeRequirements: merged })
-        });
+        // Reuse immutable daughters whose selected attachment has not changed.
+        // Keep the same normalized empty scope record used for chart equality.
+        const original = sign.synsem;
+        let head = original.head, valence = original.valence;
+        const routeChanged = head.route && head.route.attachmentClass !== attachmentClass;
+        const doseChanged = head.dose && head.dose.attachmentClass !== attachmentClass;
+        const scheduleChanged = head.schedule && head.schedule.attachmentClass !== attachmentClass;
+        if (routeChanged || doseChanged || scheduleChanged) {
+          head = Object.assign({}, head);
+          if (routeChanged) head.route = Object.assign({}, head.route, { attachmentClass });
+          if (doseChanged) head.dose = Object.assign({}, head.dose, { attachmentClass });
+          if (scheduleChanged) head.schedule = Object.assign({}, head.schedule, { attachmentClass });
+        }
+        if (valence.site && valence.site.attachmentClass !== attachmentClass)
+          valence = Object.assign({}, valence, { site: Object.assign({}, valence.site, { attachmentClass }) });
+        const nonlocal = original.nonlocal?.scopeRequirements === merged ? original.nonlocal
+          : !original.nonlocal && merged === EMPTY_NONLOCAL.scopeRequirements ? EMPTY_NONLOCAL
+          : Object.assign({}, original.nonlocal, { scopeRequirements: merged });
+        if (head === original.head && valence === original.valence && nonlocal === original.nonlocal) return sign;
+        const synsem = Object.assign({}, original, { head, valence, nonlocal });
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.
         const left = sign.fs.features.LEFT_DTR;
         const right = sign.fs.features.RIGHT_DTR;
-        const fs = left?.kind === "node" && right?.kind === "node"
-          ? combineSignFeatureStructures(left, right, sign.type,
-            sign.construction?.headSide, synsem)!
-          : signFeatureStructure(sign.type, synsem);
+        // Attachment classes do not change the typed feature graph's shape.
+        // Rebuild that graph only when the selected scope requirements changed.
+        const fs = merged === existing ? sign.fs
+          : left?.kind === "node" && right?.kind === "node"
+            ? combineSignFeatureStructures(left, right, sign.type,
+              sign.construction?.headSide, synsem)!
+            : signFeatureStructure(sign.type, synsem);
         return Object.assign({}, sign, { synsem, fs });
       });
     }

@@ -1,3 +1,4 @@
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
@@ -399,7 +400,7 @@ function anchorTargetsTypedNonSiteConcept(
   context: HpsgClauseContext,
   start: number
 ): boolean {
-  const current = tokensAvailable(context, start, 1)?.[0];
+  const current = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   if (!current || !resolveActionRelationSurface(normalizeTokenLower(current))) return false;
   for (let cursor = start + 1; cursor < Math.min(context.limit, start + 4); cursor += 1) {
     const candidate = context.tokens[cursor];
@@ -543,7 +544,7 @@ function sitePredicateSign(
 
 /** Opaque-source admission defers to the same relative-site daughters as the chart. */
 export function siteRelativeHasSign(context: HpsgClauseContext, start: number): boolean {
-  const token = tokensAvailable(context, start, 1)?.[0];
+  const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   return Boolean(token && (siteRelativeMarkerSign(token, normalizeTokenLower(token)) ||
     sitePredicateSign(context, start)));
 }
@@ -556,7 +557,7 @@ const NON_SITE_ANCHORED_PARTS = Array.from(
  * one, procedure-owned anatomy cannot become the medication site. */
 export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.site", (context, start) => {
-    const token = tokensAvailable(context, start, 1)?.[0];
+    const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) {
       return [];
     }
@@ -960,7 +961,7 @@ export function bareSiteHasSign(context: HpsgClauseContext, start: number): bool
   // The containing nominal owns its registered article even though the bare
   // site's source span deliberately starts at the anatomy. Keep an exact
   // configured article-bearing sign first, and reuse that same cached sign.
-  const token = tokensAvailable(context, start, 1)?.[0];
+  const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   return Boolean(token && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(token)) &&
     bareSiteHasSign(context, start + 1));
 }
@@ -972,7 +973,7 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     const signs: HpsgSign[] = [];
-    const first = tokensAvailable(context, start, 1)?.[0];
+    const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!first) {
       return [];
     }

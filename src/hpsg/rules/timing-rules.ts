@@ -400,7 +400,7 @@ function separatedDoseFrequencyAt(context: HpsgClauseContext, start: number): {
 
 export function multiplicativeDoseFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.doseFrequency.multiplicative", (context, start) => {
-    const first = tokensAvailable(context, start, 1)?.[0];
+    const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!first) {
       return [];
     }
@@ -791,7 +791,7 @@ const DISTRIBUTIVE_SINGLE_DOSE_KINDS = new Set([
  */
 export function cadenceFirstImplicitSingleDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.cadenceFirstImplicitSingleDose", (context, start) => {
-    const cadence = tokensAvailable(context, start, 1)?.[0];
+    const cadence = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!cadence) return [];
     const periodUnit = mapFrequencyAdverb(normalizeTokenLower(cadence));
     if (!periodUnit) return [];
@@ -1167,7 +1167,7 @@ function shiftCalendarIsoDate(value: string, days: number): string | undefined {
 
 export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.calendarDateList", (context, start) => {
-    const first = tokensAvailable(context, start, 1)?.[0];
+    const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!first) return [];
     const match = context.dateSpans.find((span) => span.start === first.sourceStart);
     if (!match || match.unresolved || !match.events.length) return [];
@@ -1224,7 +1224,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timing", (context, start) => {
     const monthlyOrdinal = monthlyOrdinalWeekdaySign(context, start);
     if (monthlyOrdinal) return [monthlyOrdinal];
-    const token = tokensAvailable(context, start, 1)?.[0];
+    const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) {
       return [];
     }
@@ -2513,7 +2513,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
-    const first = tokensAvailable(context, start, 1)?.[0];
+    const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input)) {
       return [];
     }
@@ -3313,7 +3313,7 @@ export function durationNominalAt(
 
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.limit", (context, start) => {
-    const token = tokensAvailable(context, start, 1)?.[0];
+    const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) {
       return [];
     }
