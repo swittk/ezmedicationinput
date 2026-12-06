@@ -489,13 +489,8 @@ function codingFromPrnDefinition(
       system: coding.system ?? SNOMED_SYSTEM,
       extension: cloneExtensions(coding.extension),
       _display: clonePrimitiveElement(coding._display),
-      // Definition translations belong to the complete authored reason.
-      // A different Coding display keeps its separately owned translation.
       i18n: coding.i18n ?? (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
-        hasSnomedFindingSitePostcoordination(coding.code) ||
-        definition?.text && coding.display && definition.text !== coding.display &&
-        normalizePrnReasonKey(definition.text) !== normalizePrnReasonKey(coding.display)
-          ? undefined : definition?.i18n)
+        hasSnomedFindingSitePostcoordination(coding.code) ? undefined : definition?.i18n)
     }
     : undefined;
 }

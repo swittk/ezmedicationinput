@@ -604,7 +604,11 @@
         "coding": {
           "system": "http://snomed.info/sct",
           "code": "418363000",
-          "display": "Itching of skin"
+          "display": "Itching of skin",
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          }
         },
         "text": "Wound itching",
         "aliases": [
