@@ -1502,8 +1502,13 @@ function selectedConditionAnchors(
     if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
   }
   const measured = target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined;
-  const sameOffset = !measured || target.offset === schedule?.offset &&
-    target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax;
+  const concreteOffset = schedule?.offset;
+  const sameOffset = !measured || target.offset === concreteOffset &&
+    target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax ||
+    target.offset === undefined && concreteOffset !== undefined &&
+    schedule?.offsetMin === undefined && schedule?.offsetMax === undefined &&
+    (target.offsetMin === undefined || concreteOffset >= target.offsetMin) &&
+    (target.offsetMax === undefined || concreteOffset <= target.offsetMax);
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
   return { times, events };

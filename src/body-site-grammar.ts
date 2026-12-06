@@ -170,6 +170,21 @@ function bodySiteModifierPrefix(words: readonly string[], following?: string): s
   return words.filter(word => coordinationConnectorKind(word) !== "conjunction");
 }
 
+/** Resolve the selected token nominal while retaining the anatomical head's
+ * authored/provider identity. Only registered modifiers use lexical normalization. */
+export function resolveBodySiteTokenNominal(
+  parts: readonly Token[], customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
+  authored = parts.map(part => part.original).join(" ")
+): ResolvedBodySitePhrase | undefined {
+  let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
+  if (!resolved?.coding && !resolved?.definition) {
+    const selected = parts.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
+      ? normalizeTokenLower(part) : part.original).join(" ");
+    if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+  }
+  return resolved;
+}
+
 /** Complete registered nominal evidence only. A caller must still license its
  * grammatical role; this lookup does not attach a site or suppress an action. */
 export function bodySiteModifierNominalAt(
@@ -202,15 +217,7 @@ export function bodySiteModifierNominalAt(
     }
     if (end <= index + 1) continue;
     const daughter = parts.slice(start, end);
-    const authored = daughter.map(part => part.original).join(" ");
-    let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
-    if (!resolved?.coding && !resolved?.definition) {
-      // The lexer already selected the modifier's meaning. Keep the anatomical
-      // head's exact authored/provider identity while composing that modifier.
-      const selected = daughter.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
-        ? normalizeTokenLower(part) : part.original).join(" ");
-      if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
-    }
+    const resolved = resolveBodySiteTokenNominal(daughter, customSiteMap, context);
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
       site = resolved;

@@ -460,8 +460,10 @@ function elapsedProcedureConditionOwner(
   const reasonEnd = knownPrnNominalEndBefore(context, index, context.state.input.length);
   if (reasonEnd === undefined) return undefined;
   const next = program.frames.find(candidate => candidate.span.start >= reasonEnd);
-  // A later sentence cannot take this complete indication from the procedure.
-  if (next && /[.!?;]/u.test(context.state.input.slice(reasonEnd, next.span.start))) return "procedure-prn";
+  // A separate condition or prohibition cannot take this complete indication
+  // from the measured procedure.
+  if (next && (next.polarity === AdvicePolarity.Negate ||
+      hasConditionalAdviceBoundary(context, reasonEnd, next.span.start))) return "procedure-prn";
   // A following conditional directive can use this known symptom as its
   // own antecedent. An expel step completes the measured oral procedure.
   return !next || frame.predicate.semanticClass === "cleanse" &&

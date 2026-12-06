@@ -1363,6 +1363,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           (hasEventTimingMeaning(token) ||
             hasTimingAbbreviationMeaning(token) ||
             token.kind === LexKind.TimeLike ||
+            clockEnds?.get(index) !== undefined ||
             mapFrequencyAdverb(lexeme(token)) !== undefined ||
             FREQUENCY_SIMPLE_WORDS[lexeme(token)] !== undefined ||
             RELATIVE_INTERVAL_TRAILING_RELATIONS.has(lexeme(token)) ||
@@ -1516,7 +1517,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         };
         // Lazy typed evidence lets each construction reject on cheap facts before running HPSG.
         // No negative vocabulary guess can suppress a licensed grammatical construction.
-        let leftValue: ProbeSummary | undefined = adjacentHead?.left;
+        const selectedLeftActivity = selectedActivityContext && selectedActivityContext.end <= site.start
+          ? true : undefined;
+        let leftValue: ProbeSummary | undefined = selectedLeftActivity ? undefined : adjacentHead?.left;
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
@@ -1524,7 +1527,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           TREATMENT_PERIOD_START_LEADS.has(lexeme(tokens[site.rightIndex]))
           ? treatmentRelativePeriodStartAt(tokens, site.rightIndex) : undefined;
         if (sourceOnset) {
-          const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
           const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
           // A postposed onset completes the same dose, retaining any local
           // runtime or delay. An independent head or established recurrence/
@@ -1539,7 +1542,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         // clause when its actual administration is the later daughter.
         if (site.kind === 'sequence' || site.kind === 'coordination' &&
             semanticConnectorKind(site) === 'conjunction') {
-          const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
           const graph = left.clause.instructionGraph;
           const owner = graph && canReceivePostposedOnset(left)
             ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
@@ -1557,7 +1560,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           }
         }
         if (site.kind === 'sequence' && phaseAdjustmentAt(tokens, site.rightIndex)) {
-          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
           if (!prefix.hasHead && !prefix.hasDose &&
               (prefix.relativeAdministrationInterval || prefix.clause.schedule?.administrationOffsetMinutes !== undefined)) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
@@ -1576,7 +1579,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           rightDateSpan: claims.some(c => c.kind === 'calendar-date-list' && c.start >= rightStart && c.end <= end),
           leftTargetCue: targetCue(start, site.start),
           rightTargetCue: targetCue(rightStart, end),
-          get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start)); },
+          get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity)); },
           get right() {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             const selectedSite = right.clause.site;
@@ -1596,7 +1599,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               }
             }
             if (lateralTarget) {
-              const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+              const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
               const anatomy = left.clause.site;
               if (left.complete && left.hasDose && anatomy?.coding?.code) {
                 const contextual = evidence.probe(rightStart, end, undefined, anatomy);
@@ -1608,7 +1611,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             }
             if ((right.complete && right.hasSchedule) || right.hasDose || right.method ||
                 site.kind !== 'coordination' || semanticConnectorKind(site) !== 'disjunction') return right;
-            const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+            const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity));
             if (!left.complete || !left.hasDose || !left.hasSchedule) return right;
             // The whole selected administration must already own this Activity.
             // Its elliptical daughter gains a governor, never a synthetic dose

@@ -2428,8 +2428,14 @@ function measuredEventOffsetSign(
       "hpsg.lex.instruction.eventOffset.qualifiedNominal");
   }
 
-  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
+  const qualifiedEndAt = (start: number): number | undefined => {
+    const end = qualifiedMealStateNominalEnd(context.tokens, start, context.options, context.state.input);
+    return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
+  };
+  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt);
   if (!events) return undefined;
+  if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
+    "hpsg.lex.instruction.eventOffset.qualifiedNominal");
   const { timings, members: eventTokens } = events;
   const schedule = eventOffsetSchedule(quantity, timings);
   if (sharedQuantity) {
@@ -3416,9 +3422,13 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
+      const next = context.tokens[duration.span.end];
+      const sharedQuantity = bare && next && coordinationConnectorKind(normalizeTokenLower(next)) === "disjunction"
+        ? eventOffsetQuantityAt(context, start) : undefined;
       const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
         qualifiedEventAdviceAt(context, duration.span.end) ||
-        opaqueEventOffsetTokens(context, start, duration.span.end));
+        opaqueEventOffsetTokens(context, start, duration.span.end) ||
+        sharedQuantity && measuredEventOffsetSign(context, start, sharedQuantity));
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.
       const boundedNominalOwned = bare && previous &&
@@ -3732,14 +3742,10 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     if (unit) {
       const window = semanticActivityWindowAt(context, index + 2, true);
       if (window) return true;
-      const relationToken = context.tokens[index + 2];
-      const relation = relationToken ? mealRelationFromToken(normalizeTokenLower(relationToken)) : undefined;
-      if (relation === "before" || relation === "after") {
-        // Use the same complete measured-event constituent as chart selection,
-        // including a shared event governed by alternative measured relations.
-        const quantity = eventOffsetQuantityAt(context, index);
-        if (quantity && measuredEventOffsetSign(context, index, quantity)?.synsem.head.schedule) return true;
-      }
+      // The complete selected quantity owns any shared relation after a
+      // second measured alternative; index + 2 need not be the relation.
+      const quantity = eventOffsetQuantityAt(context, index);
+      if (quantity && measuredEventOffsetSign(context, index, quantity)) return true;
     }
   }
   if (compactFrequencyParts(lower)) return true;

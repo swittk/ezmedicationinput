@@ -14,7 +14,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteTokenNominal, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -816,10 +816,14 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       return {
         isProbe: rawSourceText.includes("{") || rawSourceText.includes("}"),
         sourceText,
-        resolved: resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
-          bodySiteContext: context.options?.context?.bodySiteContext,
-          allowTerminalModifierInheritance: true
-        })
+        resolved: modifierNominal &&
+            context.tokens[modifierNominal.start].sourceStart === displayTokens[0].sourceStart &&
+            context.tokens[modifierNominal.end - 1].sourceEnd === displayTokens[displayTokens.length - 1].sourceEnd
+          ? modifierNominal.site
+          : resolveBodySiteTokenNominal(displayTokens, context.options?.siteCodeMap, {
+              bodySiteContext: context.options?.context?.bodySiteContext,
+              allowTerminalModifierInheritance: true
+            }, sourceText)
       };
     };
     let { sourceText, isProbe, resolved } = resolveCollectedSite();

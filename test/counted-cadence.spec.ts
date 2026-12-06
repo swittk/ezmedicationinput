@@ -281,7 +281,7 @@ describe("cadence and guard after a dotted dose unit", () => {
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
       expect(member.schedule?.recurrence).toMatchObject(expected);
       expect(member.schedule?.recurrence?.periodUnit).toBe("periodUnit" in expected ? expected.periodUnit : undefined);
-      expect(member.predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
     }
   });
 
@@ -299,10 +299,12 @@ describe("cadence and guard after a dotted dose unit", () => {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(2);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.period).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.periodUnit).toBeUndefined();
       expect(members[0].predicate).toBeUndefined();
       expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[1].schedule?.recurrence).toMatchObject(everyEightHours);
-      expect(members[1].predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
     }
   });
 });

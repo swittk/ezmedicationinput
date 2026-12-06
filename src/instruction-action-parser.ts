@@ -3884,14 +3884,17 @@ function actionCandidateIsNominalComplement(
   options?: ParseOptions,
   argumentStart = index
 ): boolean {
-  if (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration") return false;
+  const previous = parts[index - 1];
+  // An overt determiner selects an object nominal even when its final noun
+  // is also a registered action (for example, "swallow the rinse").
+  const determined = Boolean(governor && index > argumentStart && INSTRUCTION_NOMINAL_ARTICLES.has(key(previous)));
+  if (!determined && (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration")) return false;
   // A later nominal head can follow a modifier or a preceding noun. An
   // explicit coordinator still introduces its own possible directive.
-  const previous = parts[index - 1];
   if (index > argumentStart && (previous?.kind !== "WORD" ||
       ACTION_COORDINATION_CONNECTORS.has(key(previous)) || ACTION_SEQUENCE_MARKERS.has(key(previous)))) return false;
   const candidate = actionMatchAt(parts, index, options);
-  if (candidate?.definition.argumentParser !== "object-duration") return false;
+  if (!candidate || !determined && candidate.definition.argumentParser !== "object-duration") return false;
   const next = parts[index + candidate.length];
   // This candidate has no direct object of its own. Its registered argument
   // relation can qualify the complete nominal just as a terminal boundary can;
@@ -5156,10 +5159,10 @@ export function parseInstructionActionProgram(
     const complementLead = connector[connector.length - 1];
     const complementRelation = complementLead
       ? resolveAdviceRelationSurface(key(complementLead)) : undefined;
-    const scopedWithout = Boolean(left && !prefixed && complementRelation === AdviceRelation.Without &&
+    const scopedWithout = Boolean(left && !prefixed?.explicitDirective && complementRelation === AdviceRelation.Without &&
       withinActionDirectiveScope(parts, left.span.end, baseOffset + complementLead.sourceStart, baseOffset));
     const scopedPrefix = prefixed?.requiresCoordination;
-    const activityCoordination = left && (!prefixed || scopedPrefix) && activeWithout &&
+    const activityCoordination = left && (!prefixed?.explicitDirective || scopedPrefix) && activeWithout &&
       withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[start].sourceStart, baseOffset)
       ? key(parts[start - 1]) === "," ? "conjunction"
         : actionListCoordination(parts, cursor, start, argumentStart, options)
@@ -5460,7 +5463,9 @@ export function parseInstructionActionProgram(
       if (nextPrefixed && !actionCandidateBelongsToCurrentFrame(parts, nextPrefixed.actionIndex,
           argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
-        end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
+        end = ACTION_COORDINATION_CONNECTORS.has(previousKey) || previousKey === "," ||
+          resolveActionRelationSurface(previousKey) ||
+          resolveAdviceRelationSurface(previousKey) === AdviceRelation.Without ? index - 1 : index;
         followingActionStart = index;
         if (governedActivity && nextPrefixed.polarity !== AdvicePolarity.Negate && nextPrefixed.match &&
             definitionCanRepresentPrimaryAdministration(nextPrefixed.match.definition))
@@ -5669,7 +5674,7 @@ export function parseInstructionActionProgram(
       const independentAfterWithout = continuesWithout && !activityForm;
       const coordinatedWithout = hasWithoutComplement && continuesWithout && activityForm;
       if (left && (scopedWithout && left.polarity === AdvicePolarity.Negate || coordinatedWithout) &&
-          (!prefixed || scopedPrefix)) {
+          (!prefixed?.explicitDirective || scopedPrefix)) {
         const activityStart = coordinatedWithout ? previousWithout!.span!.start : frame.span.start;
         const activityText = sourceText.slice(activityStart - baseOffset, frame.span.end - baseOffset);
         const activity: AdviceArgument = {
@@ -5698,7 +5703,7 @@ export function parseInstructionActionProgram(
         continue;
       }
       if (left && scopedWithout &&
-          left.polarity !== AdvicePolarity.Negate && !prefixed) {
+          left.polarity !== AdvicePolarity.Negate && !prefixed?.explicitDirective) {
         // A positive action with a negated gerund complement supplies
         // explicit polarity to the subordinate action; the medication dose
         // and manner remain owned by the positive administration.
