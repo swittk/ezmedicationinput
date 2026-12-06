@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
+  buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
+  nextDueDoses, parseSig, toDosageDetails, toFhirR5Dosages,
+  type CanonicalInstructionGraph, type FhirDosage
+} from "../src/index";
+
+const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const views = (parsed: ReturnType<typeof parseSig>) => [
+  fresh(parsed.meta.canonical.course!),
+  fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+  fresh(parsed.fhirNext)
+];
+const query = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+  frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+};
+
+describe("selected temporal boundaries and independent clock ownership", () => {
+  it("keeps the rinse indication before a sentence boundary and a separately conditional call", () => {
+    const source = "Rinse 10 mL twice daily for 30 seconds when pain starts. Then call your doctor if bleeding continues.";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(member.route).toBeUndefined();
+      expect(member.target).toBeUndefined();
+      expect(member.syntax?.prn?.reason).toMatchObject({ triggerPhase: "onset", coding: { code: "22253000" } });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(source);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse", "call"]);
+      expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+      }));
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.If, toActionIndex: 1,
+        condition: expect.objectContaining({ text: "bleeding continues" })
+      }));
+      expect(graph.relations?.some(relation => relation.kind === AdviceRelation.When)).toBe(false);
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("10 mL");
+      expect(en).toContain("30 seconds");
+      expect(en).toContain("pain");
+      expect(en).toMatch(/call your doctor/iu);
+      expect(en.match(/pain/gu)).toHaveLength(1);
+      expect(th).not.toContain("when pain starts");
+      expect(en).toContain("bleeding continues");
+      expect(th).toContain("10 มิลลิลิตร");
+      expect(th).toContain("30 วินาที");
+      expect(th).toContain("โทรติดต่อแพทย์ของคุณ");
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["exercise ends", "exercise"])("keeps the complete selected event in before %s", event => {
+    const source = "Inhale 2 puffs before " + event, parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+      expect(member.schedule?.recurrence?.activityTiming).toHaveLength(1);
+      const selected = member.schedule!.recurrence!.activityTiming![0];
+      expect(selected).toMatchObject({ relation: "before", activity: { text: event } });
+      if (event === "exercise") expect(selected.activity.coding?.code).toBe("256235009");
+      else expect(selected.activity.coding).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
+        expect(text).not.toContain(". Ends");
+      }
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([undefined, AdviceRelation.After])("keeps a supplied clock's own relation when its Activity is covered: %s", clockRelation => {
+    const coding = { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", code: "C65076", display: "Clean" };
+    const source = "Apply 1 g after cleaning " + (clockRelation ? "after" : "at") + " 08:00";
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [{
+        force: AdviceForce.Instruction,
+        predicate: { lemma: "apply", semanticClass: "administration", display: "Apply", i18n: { th: "ทา" },
+          codings: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+        relation: AdviceRelation.After, args: [
+          { role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } },
+          { role: AdviceArgumentRole.Activity, text: "cleaning", relation: AdviceRelation.After, coding },
+          { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00:00", ...(clockRelation ? { relation: clockRelation } : {}) }
+        ], span: { start: 0, end: source.length }, sourceText: source, sequenceIndex: 0
+      }]
+    };
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      method: { text: "Apply", coding: [{ system: "http://snomed.info/sct", code: "738991002" }] },
+      timing: { repeat: { extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+        extension: [{ url: "relation", valueCode: "after" },
+          { url: "activity", valueCodeableConcept: { text: "cleaning", coding: [coding] } }]
+      }] } }, extension: [buildInstructionGraphExtension(graph)!]
+    };
+    const inputs = [importCanonicalCourse(fresh([row])), fresh([row]), fresh(toDosageDetails([row]))];
+    for (const input of inputs) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(member.schedule?.recurrence?.activityTiming?.[0]).toMatchObject({ relation: "after", activity: { text: "cleaning", coding } });
+      const selected = member.syntax!.instructionGraph!.actions[0];
+      expect(selected.relation).toBe(AdviceRelation.After);
+      expect(selected.args.find(argument => argument.role === AdviceArgumentRole.Time)?.relation).toBe(clockRelation);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("after cleaning")).toHaveLength(2);
+      if (clockRelation) {
+        expect(en).toContain("after 08:00");
+        expect(th).toContain("หลัง08:00");
+      } else {
+        expect(en).toMatch(/at (?:08:00|8:00 am)/u);
+        expect(en).not.toContain("after 08:00");
+        expect(th).toMatch(/เวลา\s*08:00/u);
+        expect(th).not.toContain("หลัง08:00");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains a decimal range after the trailing slash without turning it into a clock", () => {
+    const source = "Take 1 tablet at 08:00/ 1.25 to 1.5 tablets at 20:00", parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[1].amounts?.[0].range).toMatchObject({
+        low: { value: 1.25, unit: "tab" }, high: { value: 1.5, unit: "tab" }
+      });
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps both Thai amounts beside a three-token clock and a dash", () => {
+    const source = "กิน 1 เม็ด เวลา 8:00 น. - 2 เม็ด เวลา 20:00 น.", parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "scheduled" });
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+});

@@ -59,6 +59,7 @@ import {
   WORKFLOW_ACTION_RELATION_LEADS,
   WORKFLOW_CONTINUATION_LICENSES,
   WORKFLOW_NOUNS,
+  WORKFLOW_EVENT_PHASE_VERBS,
   WORKFLOW_START_WORDS
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
@@ -1088,6 +1089,11 @@ function administrationWindowInstructionAt(
   if (coordinated) return coordinated;
   const definition = administrationWindowTemplateAt(context, start, "instruction");
   if (!definition) return registeredActivityTimingAt(context, start);
+  const next = context.tokens[start + definition.parts.length];
+  if (definition.activity && next && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(next))) {
+    const complete = registeredActivityTimingAt(context, start);
+    if (complete && complete.tokens.length > definition.parts.length) return complete;
+  }
   const tokens = context.tokens.slice(start, start + definition.parts.length);
   if (definition.relation && definition.activity) {
     const activity = resolveMedicationInstructionConcept(definition.activity, context.options);

@@ -965,14 +965,17 @@ function procedureGapAfterPrimary(
 ): (TextRange & { procedureReference?: EmbeddedProcedureReference }) | undefined {
   const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
   const definition = action && frameActionDefinition(action, options);
-  if (!action || !definition?.definesDose || definition.argumentParser !== "amount-duration") return undefined;
+  if (!action || !definition?.definesDose) return undefined;
+  let ownsProcedureGap = definition.argumentParser === "amount-duration";
   let reference: AdviceFrame | undefined;
   if (program?.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
+    if (!selectedAdviceFrameMatchesGraph(frame, action)) continue;
+    ownsProcedureGap = true;
     const measured = cadence.measuredReference;
-    if (!measured || !selectedAdviceFrameMatchesGraph(frame, action)) continue;
-    reference = actions.find(candidate => candidate.span.start === measured.start && candidate.span.end === measured.end);
+    if (measured) reference = actions.find(candidate => candidate.span.start === measured.start && candidate.span.end === measured.end);
     break;
   }
+  if (!ownsProcedureGap) return undefined;
   const after = reference?.span.end ?? action.span.end;
   let end = reference ? sourceEnd : Infinity;
   for (const next of actions) {

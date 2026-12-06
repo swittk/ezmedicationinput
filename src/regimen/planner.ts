@@ -301,7 +301,7 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
     // A clock followed by a new complete amount keeps the original connector
     // outside both daughters. Whole quantity-range claims still veto this seam.
     if (adjacent && previous?.original.length === 1 && RANGE_CONNECTORS.has(lexeme(previous)) &&
-        (clockEnds?.get(i - 2) === i - 1 || clockEnds?.get(i - 3) === i - 1)) {
+        (clockEnds?.get(i - 2) === i - 1 || clockEnds?.get(i - 3) === i - 1 || clockEnds?.get(i - 4) === i - 1)) {
       sites.push({ start: previous.sourceStart, end: previous.sourceEnd,
         tokenIndex: i - 1, lastTokenIndex: i - 1, rightIndex: i,
         kind: 'adjacent-dose', surface: previous.original });
