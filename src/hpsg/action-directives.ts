@@ -32,6 +32,24 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
       (action.polarity ?? AdvicePolarity.Affirm) !== directive.requiredPolarity)));
 }
 
+/** An actual independent THEN closes the command boundary. Its right action
+ * cannot await a shared negative directive from outside that selected sequence.
+ * Actual coordination still supplies its own shared-directive possibility. */
+export function selectedInstructionDirectivesCompatible(synsem: HpsgSynsem): boolean {
+  const relations = synsem.cont.instructionRelations;
+  if (!relations?.length) return true;
+  for (const directive of synsem.valence.instructionDirectives ?? []) {
+    if (!directive.requiredPolarity) continue;
+    const origin = selectedActionOrigin(directive.frame);
+    const action = synsem.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
+    if (!action || (action.polarity ?? AdvicePolarity.Affirm) === directive.requiredPolarity) continue;
+    if (synsem.valence.instructionCoordinations?.some(edge => selectedActionOrigin(edge.right) === origin)) continue;
+    if (relations.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action && selectedActionOrigin(relation.to.action) === origin)) return false;
+  }
+  return true;
+}
+
 function temporalArgument(argument: AdviceArgument, frame: AdviceFrame): boolean {
   return argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
     (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
