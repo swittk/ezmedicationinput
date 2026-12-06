@@ -201,32 +201,18 @@ function frameIsProcedural(frame: AdviceFrame, options?: ParseOptions): boolean 
     (frameActionDefinition(frame, options)?.procedural ?? false);
 }
 
-function frameOverlapsPrimaryMethod(frame: AdviceFrame, clause: CanonicalSigClause): boolean {
-  for (const evidence of clause.evidence) {
-    if (evidence.lexicalCategory !== "method") continue;
-    for (const span of evidence.spans) {
-      if (frame.span.start < span.end && span.start < frame.span.end) return true;
-    }
-  }
-  return false;
-}
-
 function frameIsSecondaryAdministration(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
-  options?: ParseOptions,
-  primaryAdministrationSpan?: TextRange
+  primaryAction: AdviceFrame | null,
+  options?: ParseOptions
 ): boolean {
   if (frame.polarity === AdvicePolarity.Negate) return true;
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
-  if (!clause.method) return true;
-  // The selected method head identifies the administration occurrence. Other
-  // admitted method daughters remain independent authored actions, including
-  // unmeasured instructions whose manner also has a standardized advice code.
-  return primaryAdministrationSpan
-    ? !(frame.span.start < primaryAdministrationSpan.end && primaryAdministrationSpan.start < frame.span.end)
-    : !frameOverlapsPrimaryMethod(frame, clause);
+  if (!clause.method || !primaryAction) return true;
+  // Only the actual selected head identifies the primary occurrence.
+  return selectedActionOrigin(frame) !== selectedActionOrigin(primaryAction);
 }
 
 /**
@@ -267,12 +253,13 @@ function codedAdviceOwningManner(
 function frameIsPrimaryAdministrationWithExtraMeaning(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
+  primaryAction: AdviceFrame | null,
   options?: ParseOptions
 ): boolean {
-  if (frame.polarity === AdvicePolarity.Negate || !clause.method) return false;
+  if (frame.polarity === AdvicePolarity.Negate || !clause.method || !primaryAction ||
+      selectedActionOrigin(frame) !== selectedActionOrigin(primaryAction)) return false;
   const definition = frameActionDefinition(frame, options);
-  if (!definitionCanRepresentPrimaryAdministration(definition) ||
-      !frameOverlapsPrimaryMethod(frame, clause)) return false;
+  if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
   // A selected adjunct row may already own a nominal complement of this
   // authored head. Keep extra head meaning only when no selected row carries
@@ -926,8 +913,8 @@ export function buildInstructionGraph(
     )) continue;
     if (
       consumesSelectedPreparation(frame) || ownsSelectedMeasuredNominal(frame) || frameIsProcedural(frame, options) ||
-      frameIsSecondaryAdministration(frame, clause, options, primaryAdministrationSpan) ||
-      frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, options) ||
+      frameIsSecondaryAdministration(frame, clause, selectedPrimaryAction, options) ||
+      frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, selectedPrimaryAction, options) ||
       ownsTemporalEdge(frame)
     ) {
       pushActionIfUnique(actions, frame);
