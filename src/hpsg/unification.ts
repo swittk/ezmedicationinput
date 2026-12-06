@@ -1764,6 +1764,49 @@ export function selectAlternativeCondition(
     ...(antecedent.calendarDayCondition ? { calendarDayCondition: inverse } : {}) };
 }
 
+/** A completed preparation can share its actual peripheral recipient with
+ * the selected administration head. Both owners remain on that same Site;
+ * ordinary Site/route unification supplies the license, never the absence of
+ * another recipient or the mere presence of a measured dose. */
+function shareSelectedEventRecipient(
+  method: HpsgMethodFeature | undefined, route: HpsgRouteFeature | undefined,
+  site: HpsgSiteFeature | undefined, events: HpsgSynsem["cont"]["eventSelections"],
+  context: HpsgUnificationContext
+): { route: HpsgRouteFeature; site: HpsgSiteFeature } | undefined {
+  if (method?.headClass !== "administration" || method.procedureHead) return undefined;
+  let selected: { route: HpsgRouteFeature; site: HpsgSiteFeature } | undefined;
+  for (const event of events ?? []) {
+    const administration = event.owner;
+    if (!administration || !selectedActionOwnsMethod(administration, method)) continue;
+    for (const daughter of event.daughters) {
+      if (daughter.relation !== "before" && daughter.relation !== "after") continue;
+      const inner = daughter.nominal.actionSynsem;
+      const recipient = inner?.valence.site, recipientRoute = inner?.head.route;
+      const action = inner?.valence.instructionActions?.[0];
+      if (!inner?.head.method?.procedureHead || inner.head.dose || !action ||
+          !recipient?.range || !recipient.actionOwner || !recipientRoute?.sourceRange ||
+          !(recipient.coding || recipient.spatialRelation?.targetCoding) ||
+          selectedActionOrigin(recipient.actionOwner) !== selectedActionOrigin(action) ||
+          !(recipient.locativeGovernor || action.args.some(argument =>
+            argument.role === AdviceArgumentRole.Site && argument.relation &&
+            argument.span?.start === recipient.range!.start && argument.span.end === recipient.range!.end)) ||
+          recipientRoute.sourceRange.start >= recipient.range.end ||
+          recipient.range.start >= recipientRoute.sourceRange.end ||
+          !action.args.some(argument => argument.span && argument.span.end <= recipient.range!.start &&
+            (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Material ||
+              argument.role === AdviceArgumentRole.Substance))) continue;
+      const shared: HpsgSiteFeature = { ...recipient, administrationOwner: administration,
+        attachmentClass: "administration" };
+      const sharedRoute: HpsgRouteFeature = { ...recipientRoute, attachmentClass: "administration" };
+      const combinedRoute = mergeRoute(selected?.route ?? route, sharedRoute, context);
+      const combinedSite = mergeSite(selected?.site ?? site, shared, context);
+      if (!combinedRoute || !combinedSite) continue;
+      selected = { route: combinedRoute, site: combinedSite };
+    }
+  }
+  return selected;
+}
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -1840,7 +1883,7 @@ export function unifySynsem(
   const rightRoute = scopeSelectedRoute(right.head.route, rightMethod ?? method, rightRouteSite, instructionActions, dose);
   instructionActions = bindSelectedRouteArgument(instructionActions, leftRoute, method);
   instructionActions = bindSelectedRouteArgument(instructionActions, rightRoute, method);
-  const route = mergeRoute(leftRoute, rightRoute, context);
+  let route = mergeRoute(leftRoute, rightRoute, context);
   if (route === undefined && left.head.route && right.head.route) {
     return undefined;
   }
@@ -2042,10 +2085,12 @@ export function unifySynsem(
   const ownsMethod = (site: HpsgSiteFeature | undefined): boolean => Boolean(
     method?.sourceRange && site?.actionOwner &&
     site.actionOwner.span.start <= method.sourceRange.start && method.sourceRange.end <= site.actionOwner.span.end);
-  const site = distinctSiteHeads
+  let site = distinctSiteHeads
     ? ownsMethod(leftSite) ? leftSite : ownsMethod(rightSite) ? rightSite : undefined
     : mergeSite(leftSite, rightSite, context);
   if (site === undefined && leftSite && rightSite) return undefined;
+  const sharedRecipient = shareSelectedEventRecipient(method, route, site, eventSelections, context);
+  if (sharedRecipient) { site = sharedRecipient.site; route = sharedRecipient.route; }
   if (!selectedSiteAcceptsDose(site, dose, route)) return undefined;
   const prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
