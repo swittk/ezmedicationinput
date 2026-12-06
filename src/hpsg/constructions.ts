@@ -959,14 +959,14 @@ function guardPredicateConstituent(
     const selected = knownLeaf(from, to);
     if (selected) return atom(from, to, coordinated, selected);
     const members = tokenRange(from, to);
-    if (members.length < 2 || members.length > 32) return undefined;
+    if (members.length < 2) return undefined;
     let cursor = 0, count = 0;
     let result: HpsgSign | undefined;
     while (cursor < members.length) {
       if (members[cursor].original === ",") return undefined;
       let selectedEnd = -1;
       let selectedLeaf: HpsgInstructionPredicateSelection | undefined;
-      for (let last = Math.min(cursor + 7, members.length - 1); last >= cursor; last--) {
+      for (let last = members.length - 1; last >= cursor; last--) {
         const next = members[last + 1];
         if (members[last].original === ",") continue;
         if (next && next.original !== "," &&
@@ -976,12 +976,15 @@ function guardPredicateConstituent(
           selectedEnd = last; selectedLeaf = candidate; break;
         }
       }
-      if (selectedEnd < 0 || ++count > 8) return undefined;
+      if (selectedEnd < 0) return undefined;
+      count++;
       const daughter = atom(members[cursor].sourceStart, members[selectedEnd].sourceEnd, false, selectedLeaf);
       if (!daughter) return undefined;
       result = result ? coordinateGuardPredicates(result, daughter, listOperator,
         "hpsg.cx.guard.predicate-list-coordination") : daughter;
       if (!result) return undefined;
+      // Each registered daughter advances beyond its actual last token;
+      // the finite source interval supplies the construction's bound.
       cursor = selectedEnd + 1;
       if (members[cursor]?.original === ",") cursor++;
     }
