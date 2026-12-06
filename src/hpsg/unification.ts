@@ -2607,13 +2607,22 @@ export function combineSigns(
   right = completeWithholdingTargets(right, left);
   // Independent actual heads join only after each daughter owns its authored
   // complements. An open head still combines with its own nominal or Amount.
+  // A complete prepared Amount may select its consuming head before that head's
+  // Time closes; the existing preparation/use mother must prove that relation.
+  let requiresPreparationUse = false;
   const leftActualHeads = selectedDirectiveClosure(left);
   if (leftActualHeads.heads.length) {
     const rightActualHeads = selectedDirectiveClosure(right);
     if (!leftActualHeads.closed || !rightActualHeads.closed) {
       for (const a of leftActualHeads.heads) {
         for (const b of rightActualHeads.heads) {
-          if (selectedActionOrigin(a.frame) !== selectedActionOrigin(b.frame)) return undefined;
+          if (selectedActionOrigin(a.frame) !== selectedActionOrigin(b.frame)) {
+            const binding = left.synsem.head.dose?.actionBinding;
+            const use = right.synsem.head.method;
+            if (!leftActualHeads.closed || !binding?.preparation || binding.administration ||
+                !use?.sourceRange || use.headClass === "procedure") return undefined;
+            requiresPreparationUse = true;
+          }
         }
       }
     }
@@ -2654,6 +2663,7 @@ export function combineSigns(
     selectedConstruction.construction.operation === "coordinate-actions");
   if (directives === null) return undefined;
   const preparation = preparationUseDaughters(left, right, directives?.left ?? refinement.left, directives?.right ?? refinement.right);
+  if (requiresPreparationUse && !preparation) return undefined;
   const treatment = bindTreatmentSiteDaughters(left, right,
     preparation?.left ?? directives?.left ?? refinement.left, preparation?.right ?? directives?.right ?? refinement.right);
   const eventLeft = treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left;
