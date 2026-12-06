@@ -546,15 +546,24 @@ function prnReasons(a: CanonicalAdministration) {
   return reason?.reasons ?? (reason?.reason ? [reason.reason] : []);
 }
 
-function symptomTextCoding(text: string | undefined) {
-  return resolveWholePrnSymptom(text)?.coding;
+/** A broad finding code does not account for an independently authored qualifier. */
+function stockPrnWording(
+  row: CanonicalConcept, registered: ReturnType<typeof resolveWholePrnSymptom>
+): ReturnType<typeof resolveWholePrnSymptom> | true {
+  if (!row.coding?.length) return undefined;
+  for (const coding of row.coding) {
+    if (!coding.code) continue;
+    if (!row.text?.trim()) return true;
+    if (registered?.coding?.code === coding.code &&
+        codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)) return registered;
+    const complete = resolveCompletePrnWording({ text: row.text, coding });
+    if (complete) return complete.symptom;
+  }
+  return undefined;
 }
 
-/** A broad finding code does not account for an independently authored qualifier. */
-export function prnUsesStockWording(row: CanonicalConcept, registered = symptomTextCoding(row.text)): boolean {
-  return Boolean(row.coding?.some(coding => coding.code && (!row.text?.trim() ||
-    registered?.code === coding.code && codingSystemWithSnomedDefault(registered) === codingSystemWithSnomedDefault(coding) ||
-    resolveCompletePrnWording({ text: row.text, coding }))));
+export function prnUsesStockWording(row: CanonicalConcept): boolean {
+  return Boolean(stockPrnWording(row, resolveWholePrnSymptom(row.text)));
 }
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,
@@ -573,8 +582,13 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
     if (!sameSet(identities(aRow), identities(bRow)) || !sameSpatial(a.spatialRelation, b.spatialRelation))
       return differenceAt(state, path, primary, other);
     if (a.text === b.text) continue;
-    const aLabel = symptomTextCoding(a.text), bLabel = symptomTextCoding(b.text);
-    const aStock = prnUsesStockWording(aRow, aLabel), bStock = prnUsesStockWording(bRow, bLabel);
+    const aWhole = resolveWholePrnSymptom(a.text), bWhole = resolveWholePrnSymptom(b.text);
+    const aMeaning = stockPrnWording(aRow, aWhole), bMeaning = stockPrnWording(bRow, bWhole);
+    // Registered symptoms can share a broad code while preserving different qualifiers.
+    if (aMeaning && bMeaning && aMeaning !== true && bMeaning !== true && aMeaning.text !== bMeaning.text)
+      return differenceAt(state, slot, a.text, b.text);
+    const aLabel = aWhole?.coding, bLabel = bWhole?.coding;
+    const aStock = Boolean(aMeaning), bStock = Boolean(bMeaning);
     if (aLabel?.code && bLabel?.code && codedIdentity(aLabel) !== codedIdentity(bLabel))
       return differenceAt(state, slot, a.text, b.text);
     if (aStock && bStock) continue;

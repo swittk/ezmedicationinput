@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import type { FormatBatchOptions, FormatOptions, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
+import type { FormatBatchOptions, FormatOptions, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
   CanonicalBoundary,
@@ -25,6 +25,7 @@ import { instructionGraphAdviceAssociation, instructionGraphPrimaryConditionBody
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
+import { getPrimitiveTranslation } from "../fhir-translations";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
@@ -425,12 +426,19 @@ function formatCalendarStepWindow(
   );
 }
 
+function measureUnitTranslation(measure: CanonicalMeasure | undefined, locale?: string): string | undefined {
+  const element = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!element?.extension?.length) return undefined;
+  const wording = getPrimitiveTranslation(element, locale);
+  return wording?.trim() ? wording : undefined;
+}
+
 /** Source-less native dose/rate ranges retain both independently authored
  * endpoints and their unit/operators, never a guessed shared unit or value. */
-export function rateRangePreview(range: CanonicalRange): string | undefined {
+export function rateRangePreview(range: CanonicalRange, locale?: string): string | undefined {
   const low = range.low,
     high = range.high;
-  const unit = (q: CanonicalMeasure | undefined) => q?.unit ?? getDoseQuantityUnit(q);
+  const unit = (q: CanonicalMeasure | undefined) => measureUnitTranslation(q, locale) ?? q?.unit ?? getDoseQuantityUnit(q);
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
   const lower = low?.value === undefined ? undefined : (lowComparator ?? "") + low.value;
@@ -1130,7 +1138,7 @@ function formatCanonicalBaseNative(
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
     if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range))) {
-      const text = rateRangePreview(amount.range);
+      const text = rateRangePreview(amount.range, env.locale);
       if (text) {
         let dose: CanonicalDoseExpr | string = text;
         if (!doseRangeNeedsEndpointPreview(amount.range)) {
@@ -1667,7 +1675,7 @@ export function formatCanonicalCourse(
             // without introducing invalid R5 dose/rate choices.
             if (amount.rate && (amount.rate.value !== undefined || amount.rate.unit || amount.rate.code)) {
               const rate = amount.rate;
-              const unit = rate.unit ?? rate.code;
+              const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
               expressions.push(
                 amountLabel(amount, "rate", words) +
                   (rate.value === undefined
@@ -1678,8 +1686,8 @@ export function formatCanonicalCourse(
             }
             const numerator = amount.rateRatio?.numerator;
             const denominator = amount.rateRatio?.denominator;
-            const numeratorUnit = numerator?.unit ?? numerator?.code;
-            const denominatorUnit = denominator?.unit ?? denominator?.code;
+            const numeratorUnit = measureUnitTranslation(numerator, environment.locale) ?? numerator?.unit ?? numerator?.code;
+            const denominatorUnit = measureUnitTranslation(denominator, environment.locale) ?? denominator?.unit ?? denominator?.code;
             // The existing carrier quantity belongs to the first dose/rate entry.
             const carrierMaterial = amountIndex === 0
               ? component.syntax?.clinicalQuantity?.carrierMaterial?.text : undefined;
@@ -1705,7 +1713,7 @@ export function formatCanonicalCourse(
                     : "")
               );
             }
-            const rateRange = amount.rateRange && rateRangePreview(amount.rateRange);
+            const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
             if (rateRange) expressions.push(amountLabel(amount, "rateRange", words) + rateRange);
             if (amount.expression)
               expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words) : "") +
@@ -1715,7 +1723,7 @@ export function formatCanonicalCourse(
                 unevaluatedExpressionText(amount.rateExpression, "rate", words));
           }
           if (component.carrierVolume) {
-            const carrier = component.carrierVolume, unit = carrier.unit ?? carrier.code;
+            const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;
             expressions.push(words.carrierVolumeLabel +
               (carrier.value === undefined ? words.unspecified : (getQuantityComparator(carrier) ?? "") + carrier.value) +
               (unit ? " " + unit : "") + (component.carrierMaterial ? " " + component.carrierMaterial : ""));

@@ -458,7 +458,7 @@ function createThaiLocalization(): SigLocalization {
     doseUnitLabels: THAI_DOSE_UNIT_LABELS,
     course: THAI_COURSE,
     formatDose: (dose, style, scope) => {
-      const amount = typeof dose === "string" ? dose : scope ? formatDoseThaiPerTarget(dose)
+      const amount = typeof dose === "string" ? dose : scope ? formatDoseThaiQuantity(dose, true)
         : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiLong(dose);
       return amount && scope ? (scope.site?.perTargetI18n?.th ?? "แต่ละจุด") + " " + amount : amount;
     },
@@ -476,7 +476,7 @@ const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
   quantity: (dose, style) => typeof dose === "string" ? dose
-    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiPerTarget(dose)
+    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiQuantity(dose)
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;
@@ -1228,7 +1228,7 @@ function formatDoseThaiLong(dose: CanonicalDoseExpr | undefined): string | undef
   return undefined;
 }
 
-function formatDoseThaiPerTarget(dose: CanonicalDoseExpr | undefined): string | undefined {
+function formatDoseThaiQuantity(dose: CanonicalDoseExpr | undefined, perTarget = false): string | undefined {
   if (!dose) return undefined;
   if (dose.range) {
     if (dose.range.low !== undefined && dose.range.high !== undefined) {
@@ -1247,7 +1247,7 @@ function formatDoseThaiPerTarget(dose: CanonicalDoseExpr | undefined): string | 
   if (dose.value !== undefined) {
     const quantity = quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
     return dose.unit
-      ? `${quantity} ${dose.unit.toLowerCase() === "spray" ? "ครั้ง" : formatUnitThai(dose.unit, dose.value, "long")}`
+      ? `${quantity} ${perTarget && dose.unit.toLowerCase() === "spray" ? "ครั้ง" : formatUnitThai(dose.unit, dose.value, "long")}`
       : quantity;
   }
   return undefined;
@@ -2343,7 +2343,7 @@ function formatLongThai(
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
-    ? formatDoseThaiPerTarget(clause.dose)
+    ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =

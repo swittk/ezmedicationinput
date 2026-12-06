@@ -726,6 +726,38 @@ function sourceAmountLabelOffset(text: string, label: string): number {
     (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
 }
 
+/** Remove only the selected Amount occurrence from its containing nominal. */
+export function argumentWithoutSourceAmount(arg: AdviceArgument, sourceAmount: AdviceArgument): AdviceArgument | undefined {
+  if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
+    const text = arg.text ?? "";
+    const labelOffset = sourceAmountLabelOffset(text, sourceAmount.text ?? "");
+    // Disjoint source spans identify independent quantities even when
+    // their values and units happen to match.
+    const ownsSource = arg.span && sourceAmount.span
+      ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
+      : !arg.relation && labelOffset >= 0;
+    if (ownsSource) {
+      const unlinked = labelOffset >= 0
+        ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
+      const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+      const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
+      const quantity = sourceAmount.quantity;
+      const sharesSourceQuantity = quantity && arg.quantity &&
+        quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
+        quantity.comparator === arg.quantity.comparator &&
+        quantity.range?.low === arg.quantity.range?.low &&
+        quantity.range?.high === arg.quantity.range?.high;
+      if (!remaining && (!arg.quantity || sharesSourceQuantity)) return undefined;
+      // Amount owns the current dose. This Object keeps its remaining drug
+      // description and any independent quantity, never a second dose copy.
+      return { ...arg,
+        ...(sharesSourceQuantity ? { quantity: undefined } : {}),
+        text: remaining, normalized: remaining || undefined, i18n: undefined };
+    }
+  }
+  return arg;
+}
+
 /** Realize the current Amount without rewriting its saved graph.
  * Its source label may also be embedded in a larger Object ('1 tablet of
  * amoxicillin'); remove only the owned amount, keeping the drug name and the
@@ -749,35 +781,8 @@ export function frameWithReconciledAmount(
       if (replacement) args.push({ ...arg, quantity: replacement, i18n: undefined });
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
-      const text = arg.text ?? "";
-      const labelOffset = sourceAmountLabelOffset(text, sourceAmount.text ?? "");
-      // Disjoint source spans identify independent quantities even when
-      // their values and units happen to match.
-      const ownsSource = arg.span && sourceAmount.span
-        ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
-        : !arg.relation && labelOffset >= 0;
-      if (ownsSource) {
-        const unlinked = labelOffset >= 0
-          ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
-        const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
-        const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
-        const quantity = sourceAmount.quantity;
-        const sharesSourceQuantity = quantity && arg.quantity &&
-          quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
-          quantity.comparator === arg.quantity.comparator &&
-          quantity.range?.low === arg.quantity.range?.low &&
-          quantity.range?.high === arg.quantity.range?.high;
-        if (!remaining && (!arg.quantity || sharesSourceQuantity)) continue;
-        // Amount owns the current dose. This Object keeps its remaining drug
-        // description and any independent quantity, never a second dose copy.
-        args.push({ ...arg,
-          ...(sharesSourceQuantity ? { quantity: undefined } : {}),
-          text: remaining, normalized: remaining || undefined, i18n: undefined });
-        continue;
-      }
-    }
-    args.push(arg);
+    const nominal = argumentWithoutSourceAmount(arg, sourceAmount);
+    if (nominal) args.push(nominal);
   }
   return { ...frame, sourceText: "", args };
 }

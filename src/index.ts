@@ -1191,14 +1191,14 @@ export async function parseSigAsync(
  * presence of Dosage.text (which may be unused during structured editing).
  * Ordinary one-entry SIGs exit at the single optional-field check. */
 function appendSourceLessRateRanges(
-  displayed: string, dosage: FhirDosage, words: CourseLanguage
+  displayed: string, dosage: FhirDosage, words: CourseLanguage, locale?: string
 ): string {
   const entries = dosage.doseAndRate;
   if (!entries?.length) return displayed;
   if (entries.length === 1 && !entries[0].rateRange) return displayed;
   const expressions: string[] = [];
   for (const entry of entries) {
-    const range = entry.rateRange && rateRangePreview(rangeFromFhir(entry.rateRange)!);
+    const range = entry.rateRange && rateRangePreview(rangeFromFhir(entry.rateRange)!, locale);
     if (range) expressions.push(words.rateRangeLabel + range);
   }
   return expressions.length
@@ -1357,7 +1357,8 @@ export function formatSig(
       displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
     }
     return appendSourceLessRateRanges(displayed, dosage,
-      resolveCourseLanguage(options?.locale,options?.i18n,localization));
+      resolveCourseLanguage(options?.locale,options?.i18n,localization),
+      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
   }
   const quantity = dosage.doseAndRate?.[0];
   // Retain source wording for weight-based amounts whose projected dose
@@ -1390,7 +1391,8 @@ export function formatSig(
     displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
   }
   return appendSourceLessRateRanges(displayed, dosage,
-    resolveCourseLanguage(options?.locale,options?.i18n,localization));
+    resolveCourseLanguage(options?.locale,options?.i18n,localization),
+      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
 }
 
 export function formatSigBatch(
@@ -1686,8 +1688,8 @@ function fromFhirDosageInternal(
       shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
     }
     const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
-    shortText = appendSourceLessRateRanges(shortText, dosage, words);
-    computedLong = appendSourceLessRateRanges(computedLong, dosage, words);
+    shortText = appendSourceLessRateRanges(shortText, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+    computedLong = appendSourceLessRateRanges(computedLong, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
   }
   if (typeof edit === "object" && options?.realizationMode === "roundtrip") {
     // The explicit replacement is independently authored prose. Current

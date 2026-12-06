@@ -122,7 +122,7 @@ import {
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
-  frameWithReconciledAmount,
+  frameWithReconciledAmount, argumentWithoutSourceAmount,
   instructionHasCompleteFrameEvidence,
   instructionSourceRange,
   primaryInstructionOwnership,
@@ -2573,6 +2573,11 @@ function realizeAction(
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
+  if (realizerKey === "site-relation" && amount && amountArgument && themeArg && theme &&
+      (theme === themeArg.text || theme === themeArg.normalized)) {
+    const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
+    if (nominal !== themeArg) theme = nominal ? argumentText(nominal) : undefined;
+  }
   if (defaultArguments?.additionalObjects?.length)
     theme = [theme, ...defaultArguments.additionalObjects.map(arg => argumentText(arg))].filter(Boolean).join(" ");
   const container = first(AdviceArgumentRole.Container);
