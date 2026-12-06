@@ -398,7 +398,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
         preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
       const procedural = isProceduralInstructionFrame(context, frame);
-      if ((!procedural || head?.definition.administrationMethod) && !frame.modality &&
+      if ((!procedural || head?.definition.administrationMethod) &&
           frame.polarity !== AdvicePolarity.Negate &&
           !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
           frame.args.some(argument =>

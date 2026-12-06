@@ -1362,6 +1362,12 @@ export function selectedDoseArgumentBinding(
   }
   const binding = action.dose?.actionBinding;
   if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
+  // This actual Amount belongs to a procedure without an administration
+  // dose license. Retain its selected quantity locally instead of admitting
+  // the independent numeric reading as a medication dose.
+  if (complement && !binding && action.attachmentClass === "procedure")
+    return { ...dose, attachmentClass: "procedure",
+      actionBinding: { frame: action.frame, argument: complement.argument } };
   // A declared dose head or caller's exact primary method can accept this
   // actual quantity without a unit. Defaults remain the separate unit owner;
   // no registered material or independently owned noun is replaced.

@@ -12754,6 +12754,11 @@ describe("shared warning polarity before an unregistered tail", () => {
     expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
     expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
     expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
+    if (source === "Do not crush, should chew, or break.") {
+      const chew = actions.find(action => action.predicate.lemma === "chew");
+      expect(chew?.modality).toBe(AdviceModality.Should);
+      expect(chew?.sourceText).toBe("should chew, or break");
+    }
   });
 
   it("retains the already complete known final action list", () => {

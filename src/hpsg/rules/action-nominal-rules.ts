@@ -4,15 +4,20 @@ import { selectedActionValenceAt } from "../procedural-context";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
-import { doseLexicalRule } from "./core-rules";
+import { connectorLexicalRule, doseLexicalRule } from "./core-rules";
 
 const AMOUNT_RULE = doseLexicalRule();
+const CONNECTOR_RULE = connectorLexicalRule();
 
 function combineMeasuredNominal(
-  amount: HpsgSign, tokens: HpsgSign["tokens"], nominal: AdviceArgument, headSide: "left" | "right",
+  context: HpsgClauseContext, amount: HpsgSign, tokens: HpsgSign["tokens"], nominal: AdviceArgument, headSide: "left" | "right",
   binding: NonNullable<HpsgDoseFeature["actionBinding"]>
 ): HpsgSign | undefined {
-  const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
+  // A selected neutral connector, such as a per-dose marker, is not a
+  // medication noun. Preserve that existing daughter and its source evidence.
+  const connector = CONNECTOR_RULE.match(context, tokens[0].index).find(candidate =>
+    candidate.span.end === tokens[tokens.length - 1].index + 1);
+  const noun = connector ?? lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
     lexicalCategory: "instruction", tokens,
     synsem: { head: {}, valence: { nominalArgument: nominal }, cont: {} }, score: tokens.length });
   const left = headSide === "left" ? amount : noun;
@@ -94,8 +99,8 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
             sign = { ...amountSign, synsem, fs: { ...amountSign.fs,
               features: { ...amountSign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
           }
-          if (before.length) sign = combineMeasuredNominal(sign, before, nominal.argument, "right", binding);
-          if (sign && after.length) sign = combineMeasuredNominal(sign, after, nominal.argument, "left", binding);
+          if (before.length) sign = combineMeasuredNominal(context, sign, before, nominal.argument, "right", binding);
+          if (sign && after.length) sign = combineMeasuredNominal(context, sign, after, nominal.argument, "left", binding);
           if (sign) signs.push(sign);
         }
       }

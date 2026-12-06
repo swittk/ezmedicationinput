@@ -1,3 +1,4 @@
+import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
@@ -393,6 +394,25 @@ export function bindSelectedDoseArgument(
   method: HpsgMethodFeature | undefined, unboundDoseRange?: TextRange
 ): AdviceFrame[] | undefined {
   const binding = dose?.actionBinding, source = binding?.argument.span;
+  const nominal = binding?.nominal;
+  // The selected measured nominal and Amount identify the same medication
+  // quantity. Its generic medication noun is discharged by that actual head;
+  // unknown or independently qualified nominal content remains an argument.
+  if (actions?.length && binding && nominal && !binding.preparation &&
+      dose?.attachmentClass !== "procedure" && !nominal.relation && !nominal.components?.length &&
+      (nominal.conceptId === "product" || nominal.conceptId === "medication-dose" ||
+        isMedicationDosageFormConcept(nominal.conceptId))) {
+    const origin = selectedActionOrigin(binding.frame);
+    const index = actions.findIndex(frame => selectedActionOrigin(frame) === origin);
+    if (index >= 0) {
+      const selected = selectActionArguments(actions[index], [nominal]);
+      if (selected !== actions[index]) {
+        const result = actions.slice();
+        result[index] = selected;
+        return result;
+      }
+    }
+  }
   const reference = method?.doseReference;
   // A selected generic medication reference is filled by this same primary
   // head's following Amount. The nominal stays in authored source, while the
