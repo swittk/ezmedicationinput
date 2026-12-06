@@ -1698,7 +1698,7 @@ function buildParseResult(
     Boolean(adjunct?.condition && guardRanges?.length && guardRanges.every(range =>
       clause.raw.start <= range.start && range.end <= clause.raw.end));
   const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
-    clause.clinicalQuantity ||
+    clause.clinicalQuantity || clause.dose?.allocation === "per-target" ||
     ((adjunct?.localRanges?.length || authoredConditionSource) && !guardRenderedByInstruction) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||
