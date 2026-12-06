@@ -532,6 +532,8 @@ interface CadenceNominal {
   score: number;
   scheduleDefault?: HpsgSign["evidence"][number]["scheduleDefault"];
   countedIntervalStart?: number;
+  /** The cadence head still selects its actual event nominal in the chart. */
+  eventStart?: number;
   /** Complete authored timing whose event occurrences have no day interval. */
   unresolved?: { eventStart: number };
 }
@@ -952,7 +954,7 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
   return {
-    end: event.end, schedule: { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event.when] },
+    end: event.end, eventStart: start + 1, schedule: { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event.when] },
     rule: "hpsg.lex.schedule.eventPhrase.preposition", score: 14 + event.end - start
   };
 }
@@ -989,7 +991,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   let cursor = start + 1;
   let sawCue = simple !== undefined;
   let cadence: HpsgScheduleFeature | undefined;
-  let countedIntervalStart: number | undefined;
+  let countedIntervalStart: number | undefined, eventStart: number | undefined;
   let score = 10;
   while (quantityTokenAvailable(context, cursor)) {
     const surface = normalizeTokenLower(context.tokens[cursor]);
@@ -1008,6 +1010,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
         if (simple === 1 && interval.rule === "hpsg.lex.schedule.separatedInterval") countedIntervalStart = cursor;
         cursor = interval.end;
         cadence = interval.schedule;
+        eventStart = interval.eventStart;
         score += interval.score;
         break;
       }
@@ -1034,7 +1037,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   }
   return {
     end: cursor, schedule: withCountedCadence(cadence, value, valueMax),
-    rule: "hpsg.lex.schedule.frequency", score, countedIntervalStart
+    rule: "hpsg.lex.schedule.frequency", score, countedIntervalStart, eventStart
   };
 }
 
@@ -1072,11 +1075,27 @@ function unresolvedEventCadenceHead(
   });
 }
 
+/** The cadence contributes only its own frequency/interval; the selected
+ * complete nominal supplies the event or retains unresolved authored timing. */
+function eventCadenceHead(context: HpsgClauseContext, start: number, cadence: CadenceNominal): HpsgSign {
+  const eventStart = cadence.eventStart!, schedule = cadence.schedule;
+  return lexicalSign({
+    type: "event-head-sign", rule: cadence.rule, tokens: context.tokens.slice(start, eventStart),
+    synsem: { head: {}, valence: {}, cont: { eventSyntax: {
+      kind: "head", heads: [{ start, end: eventStart, recurring: true, cadence: {
+        period: schedule.period!, periodUnit: schedule.periodUnit!,
+        frequency: schedule.frequency, frequencyMax: schedule.frequencyMax, timingCode: schedule.timingCode
+      } }]
+    } } }, score: cadence.score - (cadence.end - eventStart)
+  });
+}
+
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
     const nominal = independentCountFrequencyAt(context, start);
     return nominal?.unresolved ? [unresolvedEventCadenceHead(
       context, start, nominal.unresolved.eventStart, nominal.rule)]
+      : nominal?.eventStart !== undefined ? [eventCadenceHead(context, start, nominal)]
       : cadenceSigns(context.tokens, start, nominal);
   });
 }
@@ -1139,7 +1158,8 @@ function alternateEventCadenceAt(
     const periodUnit = mapIntervalUnit(definition.periodUnit);
     if (!periodUnit) continue;
     return {
-      end: event?.end ?? end, rule: "hpsg.lex.schedule.alternateEventCadence",
+      end: event?.end ?? end, ...(selectsEvent ? { eventStart: start + eventOffset } : {}),
+      rule: "hpsg.lex.schedule.alternateEventCadence",
       schedule: { period: definition.period, periodUnit, when: [event?.when ?? definition.when] },
       score: 24 + definition.parts.length
     };
@@ -1152,7 +1172,8 @@ export function alternateEventCadenceRule(): HpsgLexicalRule<HpsgClauseContext> 
     const cadence = alternateEventCadenceAt(context, start);
     if (cadence?.unresolved) return [unresolvedEventCadenceHead(
       context, start, cadence.unresolved.eventStart, cadence.rule)];
-    return cadenceSigns(context.tokens, start, cadence);
+    return cadence?.eventStart !== undefined ? [eventCadenceHead(context, start, cadence)]
+      : cadenceSigns(context.tokens, start, cadence);
   });
 }
 

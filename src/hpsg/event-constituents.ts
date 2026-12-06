@@ -68,6 +68,8 @@ export interface HpsgEventHead {
   quantity?: EventOffsetQuantity;
   /** EVERY contributes overt recurrence independently of a civil onset. */
   recurring?: true;
+  /** Intrinsic counted/alternate cadence, completed by this head's actual nominal. */
+  cadence?: Pick<HpsgScheduleFeature, "period" | "periodUnit" | "frequency" | "frequencyMax" | "timingCode">;
   /** An authored connector supplies no executable temporal relation. */
   unresolved?: true;
   /** A non-temporal nominal governor selected by the advice lexicon. */
@@ -395,6 +397,9 @@ function selectedNominalFrame(context: HpsgClauseContext, daughter: HpsgEventCom
 function selectedTiming(daughter: HpsgEventComplement): EventTiming | undefined {
   const { nominal, relation } = daughter;
   if (daughter.timing) return daughter.timing;
+  if (daughter.cadence && nominal.event &&
+      (nominal.event.timing === EventTiming.Meal || nominal.event.timing === EventTiming["Before Meal"] ||
+        nominal.event.timing === EventTiming["After Meal"])) return undefined;
   if (!nominal.event || relation === "without" || daughter.unresolved || daughter.nominalRelation ||
       daughter.quantity && !relation) return undefined;
   return relation ? eventTimingForRelation(nominal.event, nominal.lead, relation)?.timing : nominal.event.timing;
@@ -441,7 +446,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       { ...single.nominal.argument, relation: single.relation as AdviceRelation,
         span: sourceRange(context, single.nominal.start, single.nominal.end) }];
   }
-  if (daughters.some(daughter => daughter.unresolved || daughter.quantity ||
+  if (daughters.some(daughter => daughter.unresolved || daughter.cadence && !selectedTiming(daughter) || daughter.quantity ||
       (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
           daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
@@ -628,7 +633,9 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
         (events, branch) => events.concat(branch.when ?? []), []) };
     }
     if (selection.daughters.some(daughter => daughter.recurring)) {
-      schedule.period = 1; schedule.periodUnit = FhirPeriodUnit.Day;
+      const cadence = selection.daughters.find(daughter => daughter.cadence)?.cadence;
+      if (cadence) Object.assign(schedule, cadence);
+      else { schedule.period = 1; schedule.periodUnit = FhirPeriodUnit.Day; }
     }
     if (selection.kind === "daypart-relation") {
       schedule.frequency = selection.daughters.length; schedule.period = 1; schedule.periodUnit = FhirPeriodUnit.Day;
@@ -715,7 +722,8 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
   if (nominal.kind === "activity") return head.relation === "before" || head.relation === "after" ||
     head.relation === "with" && nominal.argument?.role === AdviceArgumentRole.Activity &&
       nominal.argument.relation === AdviceRelation.With;
-  if (head.unresolved) return Boolean(head.quantity || head.recurring && nominal.event &&
+  if (head.cadence) return nominal.kind === "qualified-meal" || Boolean(nominal.event && nominal.event.timing !== EventTiming.Immediate);
+  if (head.unresolved) return Boolean(head.quantity || head.recurring && nominal.kind === "qualified-meal" || head.recurring && nominal.event &&
     (nominal.event.timing === EventTiming.Meal || nominal.event.timing === EventTiming["Before Meal"] ||
       nominal.event.timing === EventTiming["After Meal"]));
   if (head.nominalRelation) return nominal.argument?.role === AdviceArgumentRole.MealState;

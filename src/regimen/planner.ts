@@ -910,8 +910,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               boundary.kind === 'punctuation' ||
               boundary.kind === 'sequence' && phaseAdjustmentAt(tokens, boundary.rightIndex)) &&
             boundary.start >= frame.span.start && boundary.end <= site.start) &&
-          frame.args.some(arg => arg.role === 'object' || arg.role === 'amount' ||
-            arg.role === 'duration');
+          frame.args.some(arg => {
+            if (arg.role === 'object' || arg.role === 'amount' || arg.role === 'duration') return true;
+            // The intrinsic Time only admits a bounded selected-clause probe.
+            if (arg.role !== AdviceArgumentRole.Time ||
+                !isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) return false;
+            const span = actionArgumentSpan(input, frame, arg);
+            return span !== undefined && span.start <= site.start && span.end >= site.end;
+          });
       });
       if (!owner) continue;
       // A procedural action graph may span a later independent order in its
@@ -929,6 +935,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         claim.kind === 'procedural-argument' &&
         claim.start === owner.span.start && claim.end === ownerEnd
       )) continue;
+      const selectedWithholdingTime = !owner.args.some(argument =>
+        argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Amount ||
+        argument.role === AdviceArgumentRole.Duration);
+      if (selectedWithholdingTime) {
+        const selected = evidence.probe(owner.span.start, ownerEnd);
+        // Only the actual selected head and its complete Time daughter own
+        // this seam. A lexical frame cannot assign the standing dose a choice.
+        if (!selected.clause.instructionGraph?.actions.some(action =>
+            selected.start + action.span.start === owner.span.start &&
+            isMedicationWithholdingHeadCandidate(frameActionDefinition(action, options), action.polarity === AdvicePolarity.Negate) &&
+            action.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+              selected.start + argument.span.start <= site.start && selected.start + argument.span.end >= site.end))) continue;
+      }
       if (site.kind === 'coordination' &&
           clockEnds?.get(site.rightIndex) === undefined) {
         const selectedNominal = owner.args.some(argument => {
@@ -945,7 +964,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         id: 'typed-procedural-complement:' + owner.span.start + ':' + ownerEnd,
         kind: 'procedural-argument',
         start: owner.span.start, end: ownerEnd,
-        producer: 'typed.action.valence',
+        producer: selectedWithholdingTime ? 'hpsg.selected-withholding-time' : 'typed.action.valence',
         resolved: true, policy: 'no-external-split'
       });
     }
