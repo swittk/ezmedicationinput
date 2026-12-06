@@ -861,8 +861,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               boundary.kind === 'punctuation' ||
               boundary.kind === 'sequence' && phaseAdjustmentAt(tokens, boundary.rightIndex)) &&
             boundary.start >= frame.span.start && boundary.end <= site.start) &&
-          frame.args.some(arg => arg.role === 'object' || arg.role === 'amount' ||
-            arg.role === 'duration');
+          frame.args.some(arg => {
+            if (arg.role === 'object' || arg.role === 'amount' || arg.role === 'duration') return true;
+            // A selected withholding Time nominal owns its internal clock
+            // choice. It cannot split the standing medication into alternatives.
+            if (arg.role !== AdviceArgumentRole.Time ||
+                !isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) return false;
+            const span = actionArgumentSpan(input, frame, arg);
+            return span !== undefined && span.start <= site.start && span.end >= site.end;
+          });
       });
       if (!owner) continue;
       // A procedural action graph may span a later independent order in its
