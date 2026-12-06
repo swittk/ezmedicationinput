@@ -1,7 +1,7 @@
 import { hasOpenInstructionDirective } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { doseBindingAcceptsMethod, hasOpenActionDose, selectedActionOrigin } from "./action-binding";
+import { doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { selectedActionValenceAt } from "./procedural-context";
@@ -87,7 +87,28 @@ function withLexicalArguments(
     match(context, start) {
       const signs = rule.match(context, start);
       if (!signs.length) return signs;
-      return signs.map((sign) => {
+      const amountReadings: HpsgSign[] = [];
+      for (const sign of signs) {
+        const dose = sign.synsem.head.dose;
+        if (sign.type !== "dose-sign" || !dose || dose.actionBinding || !sign.tokens.length) continue;
+        const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+        const binding = selectedDoseArgumentBinding(context, dose, first, last, sign.span.start)?.actionBinding;
+        const head = binding && intrinsicActionDirective(binding.frame)?.head;
+        if (!binding || !head) continue;
+        // A prefixed and a bare lexical reading share the actual verb head,
+        // but each licenses its own Amount. Keep those intrinsic alternatives
+        // until the selected head/complement mother discharges one identity.
+        for (const action of prepareInstructionCandidates(context).actions) {
+          if (action.frame === binding.frame) continue;
+          const candidate = intrinsicActionDirective(action.frame)?.head;
+          if (!candidate || candidate.start !== head.start || candidate.end !== head.end) continue;
+          const selected = selectedDoseArgumentBinding(context, dose, first, last, sign.span.start, action);
+          if (!selected?.actionBinding || selected.actionBinding.frame !== action.frame) continue;
+          const synsem = { ...sign.synsem, head: { ...sign.synsem.head, dose: selected } };
+          amountReadings.push({ ...sign, synsem, fs: signFeatureStructure(sign.type, synsem) });
+        }
+      }
+      return (amountReadings.length ? signs.concat(amountReadings) : signs).map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
         const original = sign.synsem;
         // Only these existing lexical daughters can acquire a selected binding.

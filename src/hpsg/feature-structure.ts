@@ -428,7 +428,7 @@ function instructionConditionFeature(value: NonNullable<HpsgSynsem["valence"]["i
   });
 }
 
-function instructionConditionAntecedentsFeature(values: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>): HpsgFeatureNode {
+function instructionConditionDaughtersFeature(values: readonly NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[]): HpsgFeatureNode {
   let result = featureNode("instruction-condition-antecedent-list-end");
   for (let index = values.length - 1; index >= 0; index--) result = featureNode("instruction-condition-antecedent-list-cell", {
     FIRST: instructionConditionFeature(values[index]), REST: result
@@ -451,6 +451,9 @@ function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]
 
 /** Expand the existing selected AVM only when its feature values are read. */
 function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"] {
+  const predicateDaughters: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[] = [];
+  for (const scope of synsem.cont.scopedAdministrations ?? [])
+    if (scope.condition.predicateDaughter) predicateDaughters.push(scope.condition.predicateDaughter);
   const base = synsemFeatureStructure({ ...synsem,
     head: { ...synsem.head,
       method: synsem.head.method ? { ...synsem.head.method, procedureHead: undefined } : undefined,
@@ -460,7 +463,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
      instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
     temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
     site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
-    cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined,
+    cont: { ...synsem.cont, condition: undefined, scopedAdministrations: undefined,
+      eventSyntax: undefined, eventSelections: undefined,
       instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
@@ -477,7 +481,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     VALENCE: synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner ? featureNode("valence", {
       ...valence.features,
       ...(synsem.valence.instructionCondition ? { INSTRUCTION_CONDITION: instructionConditionFeature(synsem.valence.instructionCondition) } : {}),
-      ...(synsem.valence.instructionConditionAntecedents?.length ? { CONDITION_ANTECEDENTS: instructionConditionAntecedentsFeature(synsem.valence.instructionConditionAntecedents) } : {}),
+      ...(synsem.valence.instructionConditionAntecedents?.length ? { CONDITION_ANTECEDENTS: instructionConditionDaughtersFeature(synsem.valence.instructionConditionAntecedents) } : {}),
       ...(synsem.valence.instructionWithholding?.length ? { INSTRUCTION_WITHHOLDING: instructionWithholdingFeature(synsem.valence.instructionWithholding) } : {}),
       ...(synsem.valence.nominalArgument ? { NOMINAL: selectedActionArgumentFeature(synsem.valence.nominalArgument) } : {}),
       ...(synsem.valence.instructionAmounts?.length ? { AMOUNTS: selectedAmountsFeature(synsem.valence.instructionAmounts) } : {}),
@@ -511,6 +515,14 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
           CONTINUATION: selectedActionFeature(synsem.cont.administrationTechnique.continuation)
         } : {})
       }) } : {}),
+      ...(synsem.cont.condition ? { CONDITION: featureNode("condition-feature",
+        synsem.cont.condition.predicateDaughter ? {
+          PREDICATE_DAUGHTER: instructionConditionFeature(synsem.cont.condition.predicateDaughter)
+        } : {}) } : {}),
+      ...(synsem.cont.scopedAdministrations?.length ? {
+        SCOPED_ADMINISTRATION: featureNode("scoped-administration-feature",
+          predicateDaughters?.length ? { PREDICATE_DAUGHTERS: instructionConditionDaughtersFeature(predicateDaughters) } : {})
+      } : {}),
       ...(synsem.cont.eventSyntax ? { EVENT_SYNTAX: eventSyntaxFeature(synsem.cont.eventSyntax) } : {}),
       ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {}),
       ...(synsem.cont.instructionRelations?.length
@@ -524,7 +536,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique) {
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
+      synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
     // Type and shallow appropriateness remain available immediately. Actual

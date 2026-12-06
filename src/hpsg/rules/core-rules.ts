@@ -2,6 +2,8 @@ import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { selectedActionValenceAt } from "../procedural-context";
+import { intrinsicActionDirective } from "../action-binding";
+import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
@@ -36,6 +38,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_SEQUENCE_MARKERS,
   ACTION_DIRECTIVE_PREFIXES,
+  ACTION_DIRECTIVE_SUBJECTS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
   BODY_SITE_PARTITIVE_HEADS,
@@ -296,25 +299,39 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
 
 export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.directiveMarker", (context, start) => {
-    const available = tokensAvailable(context, start, 1);
-    const marker = available?.[0];
-    if (!available || !marker || !POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker))) return [];
-    const target = context.tokens[start + 1];
-    if (!target || context.state.consumed.has(target.index)) return [];
-    const targetLower = normalizeTokenLower(target);
-    const definition = resolveMedicationInstructionAction(targetLower, context.options);
-    if (!definition || definition.procedural || !definition.administrationMethod?.code) return [];
-    return [lexicalSign({
-      type: "connector-sign",
-      rule: "hpsg.lex.directiveMarker",
-      tokens: available,
-      synsem: { head: {}, valence: {}, cont: { clauseKind: "administration" } },
-      score: 6
-    })];
+    const first = context.tokens[start];
+    if (!first) return [];
+    const markerIndex = ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(first)) ? start + 1 : start;
+    const marker = context.tokens[markerIndex];
+    if (!marker || !POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker))) return [];
+    const available = tokensAvailable(context, start, markerIndex - start + 1);
+    const target = context.tokens[markerIndex + 1];
+    if (!available || !target || context.state.consumed.has(target.index)) return [];
+    const action = selectedActionValenceAt(context, first.sourceStart, target.sourceEnd);
+    const directive = action && intrinsicActionDirective(action.frame);
+    if (!action || action.frame.span.start !== first.sourceStart || !directive ||
+        directive.head.start !== target.sourceStart || action.definition?.procedural ||
+        !action.definition?.administrationMethod?.code) return [];
+    // The registered prefix and actual method head select one intrinsic modal
+    // action. An empty marker would discard its modality or leave its subject
+    // outside the administration while selecting the shorter bare-verb reading.
+    const prefix = lexicalSign({
+      type: "connector-sign", rule: "hpsg.lex.directiveMarker", tokens: available,
+      synsem: { head: {}, valence: { instructionDirectives: [directive] },
+        cont: { clauseKind: "administration" } }, score: 6
+    });
+    const signs: HpsgSign[] = [];
+    for (const method of methodLexicalRule(action).match(context, markerIndex + 1)) {
+      const head = method.synsem.head.method?.sourceRange;
+      if (!head || head.start !== directive.head.start || head.end !== directive.head.end) continue;
+      const selected = combineSigns(prefix, method, context.deps, "hpsg.cx.directive-method");
+      if (selected) signs.push(selected);
+    }
+    return signs;
   });
 }
 
-export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.method", (context, start) => {
     const single = tokensAvailable(context, start, 1);
     const first = single?.[0];
@@ -347,7 +364,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
     const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
     if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
-    const actionValence = selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
+    const actionValence = directive ?? selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
     // Dose capability leaves a procedure provisional. Its actual selected
     // Amount binding can promote the method when the daughters compose.
     const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
@@ -1333,11 +1350,11 @@ function comparativeDoseAt(
  * their existing representation instead of being replaced by a scalar. */
 export function selectedDoseArgumentBinding(
   context: HpsgClauseContext, dose: HpsgDoseFeature | undefined, sourceStart: number, sourceEnd: number,
-  sourceTokenStart?: number
+  sourceTokenStart?: number, selectedHead?: ActionValenceSelection
 ): HpsgDoseFeature | undefined {
   if (!dose || dose.actionBinding || dose.attachmentClass === "procedure" ||
       dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
-  let action = selectedActionValenceAt(context, sourceStart, sourceEnd);
+  let action = selectedHead ?? selectedActionValenceAt(context, sourceStart, sourceEnd);
   let unfilledHead = false;
   // The numeric grammar can supply a unitless Amount even when the lexical
   // action reader ended at the following cadence. Its adjacent lexical head

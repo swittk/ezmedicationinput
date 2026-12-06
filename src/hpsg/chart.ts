@@ -86,7 +86,8 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   addClinical(clinical);
   for (const member of scoped ?? []) {
     addClinical(member.clinicalAdjunct);
-    ranges.push({ start: member.condition.sourceStart, end: member.condition.sourceEnd });
+    const predicate = member.condition.predicateDaughter ?? member.condition;
+    ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
   }
   if (!ranges.length) return 0;
   // Compare owned lexical source, excluding spaces between daughter tokens.

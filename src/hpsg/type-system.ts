@@ -622,10 +622,14 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     NEGATIVE_REQUIRED: { valueType: "boolean" }, TARGET_SOURCE: { valueType: "json" },
     TARGET_COMPLETE: { valueType: "boolean" }
   } },
-  { name: "condition-feature", parents: ["top"] },
+  { name: "condition-feature", parents: ["top"], features: {
+    PREDICATE_DAUGHTER: { valueType: "instruction-condition-daughter-feature" }
+  } },
   { name: "clinical-adjunct-feature", parents: ["top"] },
   { name: "guard-feature", parents: ["top"] },
-  { name: "scoped-administration-feature", parents: ["top"] },
+  { name: "scoped-administration-feature", parents: ["top"], features: {
+    PREDICATE_DAUGHTERS: { valueType: "instruction-condition-antecedent-list" }
+  } },
   { name: "coordination-marker-feature", parents: ["top"] },
   { name: "site-relative-marker-feature", parents: ["top"] },
   { name: "site-predicate-feature", parents: ["top"] },

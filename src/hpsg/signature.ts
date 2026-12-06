@@ -412,6 +412,8 @@ export interface HpsgInstructionWithholdingDaughter {
 }
 
 export interface HpsgConditionFeature {
+  /** The selected predicate retains its clinical extent inside the full grammatical scope. */
+  predicateDaughter?: HpsgInstructionConditionDaughter;
   relation: AdviceRelation;
   text: string;
   fullText: string;

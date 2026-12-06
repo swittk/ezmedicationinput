@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceModality, AdviceRelation, formatSig, importCanonicalCourse, nextDueDoses,
-  parseSig, projectCanonicalCourse
+  AdviceModality, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition, formatSig,
+  importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
 describe("conditional administration daughter order", () => {
@@ -33,6 +33,43 @@ describe("conditional administration daughter order", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "You should take 1 tablet daily at bedtime.", locale: "en", guarded: false },
+    { source: "ควรกิน 1 เม็ด ก่อนนอน วันละครั้ง", locale: "th", guarded: false },
+    { source: "Only if SBP > 160, you should take 1 tablet at bedtime.", locale: "en", guarded: true }
+  ])("retains the adjacent modal dose and bedtime eligibility: $source", fixture => {
+    const options = { locale: fixture.locale }, optionsBefore = JSON.stringify(options);
+    const parsed = parseSig(fixture.source, options), original = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2, eventClock: { HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "take")?.modality)
+        .toBe(AdviceModality.Should);
+      if (fixture.guarded)
+        expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      else expect(member.predicate).toBeUndefined();
+      for (const sbp of [150, 170]) {
+        const context = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { sbp }) };
+        const eligible = !fixture.guarded || sbp > 160;
+        expect(nextDueDoses(input, context)).toEqual(eligible
+          ? ["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...context, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: eligible ? 3 : 0, unit: "tab", quantityKind: "scheduled" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+    expect(JSON.stringify(options)).toBe(optionsBefore);
   });
 
   it("keeps the same undosed modal and Time under its condition", () => {

@@ -891,6 +891,7 @@ export function selectedInstructionCondition(
     fullText: sourceText?.(Math.min(first.sourceStart, daughter.sourceStart), Math.max(last.sourceEnd, daughter.sourceEnd)) ??
       daughter.text + " " + frames.map(frame => frame.sourceText).join(" "),
     sourceStart: daughter.sourceStart, sourceEnd: delimiter,
+    predicateDaughter: daughter,
     targetStart: first.sourceStart, targetEnd: last.sourceEnd, frames, safety,
     ...(daughter.predicate ? { predicate: daughter.predicate } : {}),
     ...(daughter.predicateTiming ? { predicateTiming: daughter.predicateTiming } : {}) };
