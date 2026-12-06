@@ -1,6 +1,9 @@
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
+import { projectHpsgSignToState } from "./hpsg/projection";
+import type { HpsgSign } from "./hpsg/signature";
+import type { HpsgClauseContext } from "./hpsg/rule-context";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
@@ -378,6 +381,22 @@ export function findUnparsedTokenGroups(
   return groups;
 }
 
+function clauseProjectionDependencies(
+  state: ParserState, options?: ParseOptions
+): HpsgClauseContext["deps"] {
+  return {
+    addDayOfWeekList,
+    addWhen,
+    isCompatibleRouteRefinement,
+    markToken,
+    normalizeSiteText: normalizeBodySiteKey,
+    sourceText: (start, end) => state.input.slice(start, end),
+    recordEvidence,
+    refreshMethodSurface: (target) => refreshMethodSurface(target, options),
+    setRoute
+  };
+}
+
 function parseTypedClauseSign(
   state: ParserState,
   rawTokens: LexToken[],
@@ -396,17 +415,7 @@ function parseTypedClauseSign(
     clinicalCache: {},
     inheritedAdministration,
     inheritedSite,
-    deps: {
-      addDayOfWeekList,
-      addWhen,
-      isCompatibleRouteRefinement,
-      markToken,
-      normalizeSiteText: normalizeBodySiteKey,
-      sourceText: (start, end) => state.input.slice(start, end),
-      recordEvidence,
-      refreshMethodSurface: (target) => refreshMethodSurface(target, options),
-      setRoute
-    },
+    deps: clauseProjectionDependencies(state, options),
     project
   });
 }
@@ -433,6 +442,18 @@ export function parseInstructionActions(input: string, baseOffset = 0, options?:
   }));
 }
 
+/** Lower one actual selected clause daughter using the original token coordinates. */
+export function projectSelectedClauseSign(
+  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions
+): ParserState {
+  const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
+  state.selectedHpsgSign = sign;
+  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
+  const schedule = sign.synsem.head.schedule;
+  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined);
+  return state;
+}
+
 export function parseClauseState(
   input: string,
   options?: ParseOptions,
@@ -445,6 +466,7 @@ export function parseClauseState(
   const state = new ParserState(input, tokens, customSiteHints);
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
+  state.selectedHpsgSign = sign;
 
   const schedule = sign?.synsem.head.schedule;
   finalizeClause(

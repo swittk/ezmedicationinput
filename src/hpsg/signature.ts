@@ -1069,6 +1069,8 @@ export interface PlannerMetrics {
 }
 export interface BoundaryPlan {
   experimental: true;
+  /** Actual whole-input chart mother; no boundary proposal chooses its meaning. */
+  selectedHpsgSign?: HpsgSign;
   segments: HpsgSigSegment[];
   claims: StructuralClaim[];
   decisions: BoundaryDecision[];
