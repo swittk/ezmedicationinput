@@ -17,6 +17,7 @@ import { equalStructuredValues, hashStructuredValue } from "../stable-structure"
 import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
+  HpsgMotherAcceptance,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -2633,7 +2634,8 @@ export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
   context: HpsgUnificationContext,
-  rule: string
+  rule: string,
+  acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   // An open maximum can only be closed by its quantity-duration construction.
   if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
@@ -2772,6 +2774,18 @@ export function combineSigns(
   }
   if (synsem.valence.instructionConditionAntecedents?.length &&
       !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;
+  const scopedGuardEvidence = selectedConstruction.construction.operation === "scope" &&
+    nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
+    conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []);
+  const score = left.score + right.score +
+    (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
+  // Only the adjacent rule supplies this callback: its daughter token sets
+  // are disjoint. Equal discarded mothers need no FS, token or evidence arrays.
+  if (acceptMother && !acceptMother(selectedConstruction.motherType,
+      Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
+      left.consumedTokenIndices.length + right.consumedTokenIndices.length, score,
+      left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
+        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
@@ -2803,9 +2817,7 @@ export function combineSigns(
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
-  if (selectedConstruction.construction.operation === "scope" &&
-      nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
-      conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []))
+  if (scopedGuardEvidence)
     evidence.push({ rule: "hpsg.cx.guard.administration-scope", tokenIndices });
   if (preparation) evidence.push({ rule: "hpsg.cx.preparation-use", tokenIndices });
   if (refinement.qualifiedDaypartTokens) {
@@ -2830,7 +2842,6 @@ export function combineSigns(
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
     warnings: appendUnique(left.warnings, right.warnings),
     evidence,
-    score: left.score + right.score +
-      (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1)
+    score
   };
 }

@@ -766,6 +766,13 @@ export interface HpsgLexicalRule<TContext> {
   match(context: TContext, start: number): HpsgSign[];
 }
 
+/** Existing chart packing for a completed mother, before its derivation is
+ * materialized. The accepting rule returns that same meaning and rank. */
+export type HpsgMotherAcceptance = (
+  type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
+  consumedTokenCount: number, score: number, evidenceCount: number
+) => boolean;
+
 export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
@@ -774,7 +781,7 @@ export interface HpsgPhraseRule<TContext> {
   selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
   acrossUnparsed?: true;
-  combine(context: TContext, left: HpsgSign, right: HpsgSign): HpsgSign | undefined;
+  combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
 }
 
 export interface HpsgGrammar<TContext> {

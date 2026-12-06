@@ -431,6 +431,54 @@ describe("HPSG structural equality hygiene", () => {
     expect(result.best).toBe(complete);
   });
 
+  it("retains distinct meanings and incumbents until a preferred mother materializes", () => {
+    const tokens = tokenize("1 tab");
+    const makeSign = (rule: string, start: number, end: number, value: number, score = 1) =>
+      lexicalSign({ type: "dose-sign", rule, tokens: tokens.slice(start, end), score,
+        synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} } });
+    const incumbents = Array.from({ length: 9 }, (_, index) =>
+      makeSign("test.incumbent", 0, 2, index + 1));
+    const first = makeSign("test.first", 0, 1, 20);
+    const second = makeSign("test.second", 1, 2, 21);
+    const proposals = [
+      { value: 1, score: 0 },
+      { value: 10, score: 1 },
+      { value: 1, score: 20 },
+      { value: 2, score: 30, failsMaterialization: true },
+      { value: 2, score: 0 }
+    ];
+    const admitted: boolean[] = [];
+    const materialized: number[] = [];
+    const hash = vi.spyOn(structuredValues, "hashStructuredValue").mockReturnValue(7);
+    let result: ReturnType<typeof parseHpsgChart>;
+    try {
+      result = parseHpsgChart({ tokens }, {
+        lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+          start === 0 ? [...incumbents, first] : [second] }],
+        phraseRules: proposals.map(proposal => ({ id: "test.proposal", combine: (_context, left, right, acceptMother) => {
+          if (left !== first || right !== second) return undefined;
+          const synsem = proposal.value <= incumbents.length ? incumbents[proposal.value - 1].synsem
+            : { ...incumbents[0].synsem, head: { dose: { value: proposal.value, unit: "tab" } } };
+          const accepted = acceptMother!("dose-sign", 0, 2, synsem, 2, proposal.score, 1);
+          admitted.push(accepted);
+          if (!accepted || proposal.failsMaterialization) return undefined;
+          materialized.push(proposal.value);
+          return makeSign("test.materialized", 0, 2, proposal.value, proposal.score);
+        } }))
+      });
+    } finally {
+      hash.mockRestore();
+    }
+    expect(admitted).toEqual([false, true, true, true, false]);
+    expect(materialized).toEqual([10, 1]);
+    const packed = result!.signs.filter(sign => sign.span.start === 0 && sign.span.end === 2);
+    expect(packed).toHaveLength(10);
+    expect(packed.find(sign => sign.synsem.head.dose?.value === 1)?.score).toBe(20);
+    expect(packed).not.toContain(incumbents[0]);
+    expect(packed).toContain(incumbents[1]);
+    expect(packed.some(sign => sign.synsem.head.dose?.value === 10)).toBe(true);
+  });
+
   it("keeps distinct doses on a hash collision while packing equivalent derivations", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,

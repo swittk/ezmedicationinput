@@ -578,8 +578,8 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
-  combine: (context, left, right) =>
-    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
+  combine: (context, left, right, acceptMother) =>
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
 }, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {

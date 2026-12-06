@@ -6,6 +6,8 @@ import { equalStructuredValues, hashStructuredValue } from "../stable-structure"
 import { Token } from "../parser-state";
 import {
   HpsgGrammar,
+  HpsgMotherAcceptance,
+  HpsgSynsem,
   HpsgPhraseRule,
   HpsgSign,
   HpsgType
@@ -222,22 +224,25 @@ function canCombine(rule: HpsgPhraseRule<HpsgChartContext>, left: HpsgSign, righ
   return typeMatches(left.type, rule.left) && typeMatches(right.type, rule.right);
 }
 
-function isBetterDerivation(candidate: HpsgSign, existing: HpsgSign): boolean {
-  const candidateOpenDose = hasOpenActionDose(candidate.synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
+function isBetterDerivation(
+  type: HpsgType, synsem: HpsgSynsem, consumedTokenCount: number,
+  score: number, evidenceCount: number, existing: HpsgSign
+): boolean {
+  const candidateOpenDose = hasOpenActionDose(synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
   if (candidateOpenDose !== existingOpenDose) return !candidateOpenDose;
-  const candidateScopes = candidate.synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  const candidateScopes = synsem.nonlocal?.scopeRequirements?.length ?? 0;
   const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   if (candidateScopes !== existingScopes) return candidateScopes < existingScopes;
-  if (candidate.consumedTokenIndices.length !== existing.consumedTokenIndices.length) {
-    return candidate.consumedTokenIndices.length > existing.consumedTokenIndices.length;
+  if (consumedTokenCount !== existing.consumedTokenIndices.length) {
+    return consumedTokenCount > existing.consumedTokenIndices.length;
   }
-  if (candidate.score !== existing.score) {
-    return candidate.score > existing.score;
+  if (score !== existing.score) {
+    return score > existing.score;
   }
-  if (candidate.evidence.length !== existing.evidence.length) {
-    return candidate.evidence.length < existing.evidence.length;
+  if (evidenceCount !== existing.evidence.length) {
+    return evidenceCount < existing.evidence.length;
   }
-  const candidateSpecific = candidate.type !== "clause-sign" && candidate.type !== "phrase-sign";
+  const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
   const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
   return candidateSpecific && !existingSpecific;
 }
@@ -252,6 +257,16 @@ interface ChartEntry {
 }
 
 type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
+
+interface ChartAdmission {
+  key: string;
+  flat: boolean;
+  indexed?: Map<number, ChartEntry[]>;
+  hash: number;
+  bucket?: ChartEntry[];
+  slot: number;
+  replacement: number;
+}
 
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
@@ -283,10 +298,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
   }[]>();
 
-  function chartKey(sign: HpsgSign): string {
-    const { type, span } = sign;
+  function chartKey(type: HpsgType, start: number, end: number): string {
     const packedType = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-    return `${packedType}|${span.start}|${span.end}`;
+    return `${packedType}|${start}|${end}`;
   }
 
   const addToIndex = (index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry) => {
@@ -295,13 +309,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     else index.set(key, [entry]);
   };
 
-  const enqueue = (sign: HpsgSign): void => {
-    if (sign.span.end > limit || sign.span.start < 0 || sign.span.end <= sign.span.start) return;
-    const key = chartKey(sign);
+  const prepareEnqueue = (
+    type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
+    consumedTokenCount: number, score: number, evidenceCount: number
+  ): ChartAdmission | undefined => {
+    if (end > limit || start < 0 || end <= start) return undefined;
+    const key = chartKey(type, start, end);
     const cell = cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
-    const hash = indexed ? hashStructuredValue(sign.synsem, meaningHashes) : 0;
+    const hash = indexed ? hashStructuredValue(synsem, meaningHashes) : 0;
     const bucket = flat ? cell : indexed?.get(hash);
     let slot = signs.length;
     let replacement = -1;
@@ -310,16 +327,29 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // indexed cells where different meanings may have the same hash.
       for (let index = 0; index < bucket.length; index++) {
         const existing = bucket[index], existingSign = existing.sign;
-        if (!existingSign || !equalStructuredValues(existingSign.synsem, sign.synsem)) continue;
-        if (!isBetterDerivation(sign, existingSign)) return;
+        if (!existingSign || !equalStructuredValues(existingSign.synsem, synsem)) continue;
+        if (!isBetterDerivation(type, synsem, consumedTokenCount, score, evidenceCount, existingSign)) return undefined;
         slot = existing.slot;
         replacement = index;
-        existing.slot = -1;
-        existing.sign = undefined;
         break;
       }
     }
 
+    return { key, flat, indexed, hash, bucket, slot, replacement };
+  };
+
+  const enqueue = (sign: HpsgSign, prepared?: ChartAdmission): void => {
+    const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
+      sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
+    if (!admission) return;
+    const { key, flat, indexed, hash, bucket, slot, replacement } = admission;
+    // A preferred duplicate replaces the incumbent only after its feature
+    // structure and complete derivation have actually been materialized.
+    if (replacement >= 0) {
+      const existing = bucket![replacement];
+      existing.slot = -1;
+      existing.sign = undefined;
+    }
     const entry: ChartEntry = {
       sign, slot, agendaIndex: agenda.length, leftVisitedUntil: 0, rightVisitedUntil: 0
     };
@@ -371,10 +401,20 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   }
 
+  // One synchronous pending insertion reuses the exact packing decision. It
+  // holds no second meaning index and is discarded if materialization fails.
+  let pendingAdmission: ChartAdmission | undefined;
+  const acceptMother: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence) => {
+    pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence);
+    return pendingAdmission !== undefined;
+  };
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    const combined = rule.combine(context, left, right);
-    if (combined) enqueue(combined);
+    pendingAdmission = undefined;
+    const combined = rule.combine(context, left, right, acceptMother);
+    const admission = pendingAdmission;
+    pendingAdmission = undefined;
+    if (combined) enqueue(combined, admission);
   };
   const combinePair = (
     left: HpsgSign, right: HpsgSign, rules: readonly HpsgPhraseRule<TContext>[]
