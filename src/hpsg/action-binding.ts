@@ -266,8 +266,8 @@ export function preparationUseDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
-  if (!binding?.preparation || binding.administration || !method?.sourceRange ||
-      method.headClass === "procedure" || left.span.end !== right.span.start ||
+  if (!binding?.preparation || binding.administration ||
+      method?.headClass === "procedure" || left.span.end !== right.span.start ||
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
   const preparation = selectedActionOrigin(binding.frame);
@@ -280,6 +280,34 @@ export function preparationUseDaughters(
   if (!preparationActions?.some(action => selectedActionOrigin(action) === preparation) ||
       preparationActions.some(action => selectedActionOrigin(action) !== preparation &&
         preparation.span.end <= selectedActionOrigin(action).span.start && !continuesPreparation(action))) return undefined;
+  if (!method?.sourceRange) {
+    const independent = rightSynsem.head.dose, route = rightSynsem.head.route;
+    const amounts = rightSynsem.valence.temporal?.doseRanges, source = binding.argument.span;
+    const local = leftSynsem.valence.temporal;
+    if (!independent || independent.actionBinding || independent.attachmentClass === "procedure" ||
+        independent.defaulted || !independent.unit || !amounts || amounts.length !== 1 ||
+        !route?.sourceRange || route.attachmentClass === "procedure" || !source ||
+        rightSynsem.valence.instructionActions?.length || leftSynsem.valence.prn?.enabled ||
+        local?.recurrenceRanges?.length || local?.clocks?.length || local?.eventAnchors?.length ||
+        preparation.span.end > amounts[0].start || preparation.span.end > route.sourceRange.start) return undefined;
+    const connects = (range: TextRange | undefined) => range &&
+      preparation.span.end <= range.start && range.end <= Math.min(amounts[0].start, route.sourceRange!.start);
+    const daughters = [leftSynsem, rightSynsem];
+    if (!daughters.some(daughter =>
+        daughter.cont.instructionRelationMarkers?.some(marker => marker.kind === "then" && connects(marker.sourceRange)) ||
+        daughter.cont.coordinationMarker?.coordination === "conjunction" &&
+          connects(daughter.cont.coordinationMarker.sourceRange)) ||
+        daughters.some(daughter => daughter.cont.instructionRelationMarkers?.some(marker =>
+          marker.kind !== "then" && connects(marker.sourceRange)) ||
+          daughter.cont.coordinationMarker && daughter.cont.coordinationMarker.coordination !== "conjunction" &&
+            connects(daughter.cont.coordinationMarker.sourceRange))) return undefined;
+    // The independent Amount and Route retain their own clinical source. The
+    // selected preparation keeps its measured argument in its existing frame.
+    return { left: { ...leftSynsem, head: { ...leftSynsem.head,
+      dose: { ...dose, attachmentClass: "procedure" } }, valence: { ...leftSynsem.valence,
+      temporal: local && { ...local, doseRanges: local.doseRanges?.filter(range =>
+        range.start !== source.start || range.end !== source.end) } } }, right: rightSynsem };
+  }
   const use = rightSynsem.valence.instructionActions?.find(action => {
     const origin = selectedActionOrigin(action);
     return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
