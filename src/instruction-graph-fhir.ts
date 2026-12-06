@@ -1003,8 +1003,16 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
         if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
         continue;
       }
-      if (field.url === "spanStart") { start ??= field.valueInteger; continue; }
-      if (field.url === "spanEnd") { end ??= field.valueInteger; continue; }
+      if (field.url === "spanStart") {
+        start ??= field.valueInteger;
+        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url === "spanEnd") {
+        end ??= field.valueInteger;
+        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
       if (field.url !== "condition") continue;
       const child = parseConditionExtension(field);
       if (!child) return undefined;

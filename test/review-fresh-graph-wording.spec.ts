@@ -94,6 +94,10 @@ function compoundConditionInput(operator: "all" | "any" | "not") {
   const condition: FhirExtension = { url: "condition", extension: [
     { url: "operator", valueCode: operator },
     { url: "text", valueString: text, _valueString: companion },
+    { url: "spanStart", valueInteger: 3, _valueInteger: { id: "condition-start",
+      extension: [{ url: "urn:clinic:source-boundary", valueString: "start" }] } },
+    { url: "spanEnd", valueInteger: 3 + text.length, _valueInteger: { id: "condition-end",
+      extension: [{ url: "urn:clinic:source-boundary", valueString: "end" }] } },
     ...operands.map(value => ({ url: "condition", extension: [
       { url: "role", valueCode: "condition" }, { url: "text", valueString: value }
     ] }))
@@ -223,17 +227,48 @@ describe("fresh graph wording ownership", () => {
         expect(conditions?.[1].relation).toBe(id === "inline-same" ? undefined : AdviceRelation.Unless);
       } else if (id.startsWith("compound-")) {
         const operator = id.slice("compound-".length);
-        expect(graph?.relations?.[0].condition).toMatchObject({ operator,
-          sourceExtensions: [{ url: "text", _valueString: {
+        expect(graph?.relations?.[0].condition).toMatchObject({ operator });
+        expect(graph?.relations?.[0].condition?.sourceExtensions).toContainEqual(expect.objectContaining({
+          url: "text", _valueString: {
             id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
-          } }]
-        });
+          }
+        }));
+        const expectedOperands = operator === "not" ? ["dizzy"] : ["dizzy", "nauseated"];
+        const importedCondition = graph!.relations![0].condition!;
+        expect("operator" in importedCondition).toBe(true);
+        if (!("operator" in importedCondition)) throw new Error("Expected a compound condition");
+        expect(importedCondition.operands).toHaveLength(expectedOperands.length);
+        expect(importedCondition.operands.map(operand => "operator" in operand ? operand.operator : operand.text))
+          .toEqual(expectedOperands);
+        const expectedText = operator === "not" ? "not dizzy" :
+          operator === "all" ? "dizzy and nauseated" : "dizzy or nauseated";
+        expect(importedCondition.span).toEqual({ start: 3, end: 3 + expectedText.length });
+        for (const name of ["spanStart", "spanEnd"] as const) {
+          const id = name === "spanStart" ? "start" : "end";
+          expect(importedCondition.sourceExtensions).toContainEqual({
+            url: name, valueInteger: name === "spanStart" ? 3 : 3 + expectedText.length,
+            _valueInteger: { id: "condition-" + id,
+              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] }
+          });
+        }
         const projection = projectCanonicalCourse(course);
         for (const row of [projection.fhir[0], projection.fhirNext.step![0].component![0]]) {
           const marker = row.extension?.find(field =>
             field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
           const relation = marker?.extension?.find(field => field.url === "graphRelation");
           const condition = relation?.extension?.find(field => field.url === "condition");
+          const operands = condition?.extension?.filter(field => field.url === "condition");
+          expect(operands, view).toHaveLength(expectedOperands.length);
+          expect(operands?.map(operand => operand.extension?.find(field => field.url === "text")?.valueString), view)
+            .toEqual(expectedOperands);
+          for (const [name, value, id] of [
+            ["spanStart", 3, "start"], ["spanEnd", 3 + expectedText.length, "end"]
+          ] as const) {
+            const span = condition?.extension?.find(field => field.url === name);
+            expect(span?.valueInteger, view).toBe(value);
+            expect(span?._valueInteger, view).toEqual({ id: "condition-" + id,
+              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] });
+          }
           const text = condition?.extension?.find(field => field.url === "text");
           expect(text?._valueString, view).toEqual({
             id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
@@ -268,6 +303,8 @@ describe("fresh graph wording ownership", () => {
       } else if (id === "route-known") {
         expect(en).toContain("intravenously");
         expect(th).toContain("เข้าหลอดเลือดดำ");
+        expect(th).toContain("เส้นเลือดที่กำหนด");
+        expect(thShort).toContain("เส้นเลือดที่กำหนด");
         expect(hasUntranslatedText(value, "th")).toBe(false);
       } else if (id === "method-display-th") {
         expect(en).toContain("การให้ยาตามที่กำหนด");

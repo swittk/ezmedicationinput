@@ -840,7 +840,8 @@ export function formatNativeCanonicalClause(
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const rendered = style === "short"
-    ? native.short(clause, words, resolvedMethod, localization?.locale, administrationTimingNote)
+    ? native.short(clause, words, resolvedMethod,
+      options?.i18n?.locale ?? options?.locale ?? localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote);
   const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&

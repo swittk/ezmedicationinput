@@ -2004,15 +2004,15 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
   return findPrnReasonDefinitionByCoding(system, code.split(":")[0] ?? code);
 }
 
-function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
+function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
   // A Thai source reason is already a surface proposition (e.g. "มีไข้",
   // "ปวด", "มีอาการปวด"). Preserve it instead of replacing it with a
   // nominal terminology label such as "ไข้". Coded terminology is used when
   // we actually need to translate a non-Thai/no-source reason into Thai.
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
-  const reasonTranslation = reason.i18n?.th?.trim();
-  const translated = reasonTranslation || getPrnReasonTextFallbackI18n(reason)?.th?.trim();
+  const reasonTranslation = localizedValue(reason.i18n, locale);
+  const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason), locale);
   let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);
@@ -2093,10 +2093,10 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: Tha
   return text;
 }
 
-function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
+function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], locale: string, ordinaryLead?: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
   const phrases = reasons
     .map((reason) => {
-      const text = translatePrnReasonThai(reason, sharedSite)?.trim();
+      const text = translatePrnReasonThai(reason, locale, sharedSite)?.trim();
       // A code-only onset reason still contributes a PRN alternative.
       // Keep its missing label visible without inventing a symptom.
       if (!text && ordinaryLead !== undefined && reason.triggerPhase === "onset")
@@ -2110,6 +2110,7 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinary
 
 function formatAsNeededThai(
   clause: CanonicalSigClause,
+  locale: string,
   embeddedAfterVerb = false,
   sharedSite?: ThaiRenderedSiteMeaning
 ): string | undefined {
@@ -2121,11 +2122,11 @@ function formatAsNeededThai(
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn.reason?.triggerPhase === "onset";
   if (hasOnset) return joinPrnReasonsThai(
-    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead, sharedSite);
+    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], locale, lead, sharedSite);
   const joined = clause.prn.reasons?.length
-    ? joinPrnReasonsThai(clause.prn.reasons, undefined, sharedSite)
+    ? joinPrnReasonsThai(clause.prn.reasons, locale, undefined, sharedSite)
     : undefined;
-  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {}, sharedSite);
+  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {}, locale, sharedSite);
   // Thai condition morphology has two realization contexts. With preceding
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
@@ -2145,7 +2146,7 @@ function formatAdministrationClockThai(time: string): string | undefined {
 }
 
 function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THAI_COURSE,
-  resolvedMethod?: MedicationInstructionActionDefinition, _requestedLocale = "th",
+  resolvedMethod?: MedicationInstructionActionDefinition, requestedLocale = "th",
   administrationTimingNote?: string): string {
   const schedule = scheduleOf(clause);
   const parts: string[] = [];
@@ -2243,7 +2244,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   const clockWindow = describeClockWindow(schedule, THAI_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
   if (administrationTimingNote) parts.push("(" + administrationTimingNote + ")");
-  const asNeeded = formatAsNeededThai(clause, false);
+  const asNeeded = formatAsNeededThai(clause, requestedLocale, false);
   if (asNeeded) {
     parts.push(asNeeded);
   }
@@ -2495,6 +2496,7 @@ function formatLongThai(
   if (siteFirst && siteWording) siteWording.coding = undefined;
   const asNeeded = formatAsNeededThai(
     clause,
+    conditionLocale,
     prnCanAttachToVerb || prnCanAttachToGenericObject,
     !richPrimaryGraphText ? siteWording : undefined
   );

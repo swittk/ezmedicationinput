@@ -1086,4 +1086,97 @@ describe("FULL621116 selected wording and authored translation obligations", () 
       }
       expect(JSON.stringify(source)).toBe(seed);
     });
+
+  describe("FULL621167 PRN locale and separate administration target", () => {
+    it.each(["whole-display", "concept-first", "qualified"] as const)(
+      "uses only complete PRN Coding translations: %s", kind => {
+        const label = kind === "qualified" ? "Pain at the drain site while standing" : "Pain at the drain site";
+        const concept = withPrimitiveTranslation(undefined, "en", label);
+        const source = course({ ...tablet(), asNeeded: true, asNeededFor: [{
+          text: label,
+          _text: kind === "concept-first" ? withPrimitiveTranslation(concept, "th", "ปวดบริเวณสายระบายตามคำสั่ง") : concept,
+          coding: [{ system: "urn:clinic:symptom", code: "drain-site-pain", display: "Pain at the Drain Site",
+            _display: translated("ปวดบริเวณสายระบาย") }]
+        }] });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input);
+          for (const style of ["short", "long"] as const) {
+            const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+            expect(th).toContain(kind === "qualified" ? label :
+              kind === "concept-first" ? "ปวดบริเวณสายระบายตามคำสั่ง" : "ปวดบริเวณสายระบาย");
+            if (kind !== "qualified") expect(th).not.toContain(label);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(kind === "qualified");
+          expect(hasUntranslatedText(input, "en")).toBe(false);
+          expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+          scheduled(input);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+
+    it.each(["regional", "regional-and-base", "base"] as const)(
+      "realizes the requested PRN regional translation with base fallback: %s", kind => {
+        const companion = kind === "regional" ? withPrimitiveTranslation(undefined, "th-TH", "ปวดบริเวณสายระบายเฉพาะที่") :
+          kind === "base" ? translated("ปวดบริเวณสายระบาย") :
+          withPrimitiveTranslation(translated("ปวดบริเวณสายระบาย"), "th-TH", "ปวดบริเวณสายระบายเฉพาะที่");
+        const source = course({ ...tablet(), asNeeded: true, asNeededFor: [{
+          text: "Pain at the drain site", _text: companion,
+          coding: [{ system: "urn:clinic:symptom", code: "drain-site-pain", display: "Pain at the drain site" }]
+        }] });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input);
+          for (const style of ["short", "long"] as const) {
+            const th = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+            expect(th).toContain(kind === "base" ? "ปวดบริเวณสายระบาย" : "ปวดบริเวณสายระบายเฉพาะที่");
+            expect(th).not.toContain("Pain at the drain site");
+          }
+          expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+          expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+          scheduled(input);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+
+    it.each(["authored-target", "translated-target", "registered-target"] as const)(
+      "audits the separate administration spatial target without a site concept: %s", kind => {
+        const target = kind === "registered-target"
+          ? { text: "left eye", coding: [{ system: SNOMED, code: "1290031003", display: "Left eye" }] }
+          : { text: "the blue dressing",
+            ...(kind === "translated-target" ? { _text: translated("วัสดุปิดแผลสีฟ้า") } : {}) };
+        const source = course({ ...tablet(), route: { coding: [{ system: SNOMED, code: "6064005" }] },
+          method: { coding: [{ system: SNOMED, code: "738991002" }] },
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+          site: { extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+            { url: "relationText", valueString: "around" }, { url: "target", valueCodeableConcept: target }
+          ] }] }
+        });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input), administration = importCanonicalCourse(input).stages[0].administrations[0];
+          expect(administration.target?.text).toBeUndefined();
+          expect(administration.target?.coding).toBeUndefined();
+          expect(administration.siteSpatialRelation).toMatchObject({ relationText: "around", targetText: target.text });
+          if (kind === "registered-target") expect(administration.siteSpatialRelation?.targetCoding)
+            .toMatchObject({ system: SNOMED, code: "1290031003" });
+          if (kind === "translated-target") expect(administration.siteSpatialRelation?.targetConcept).toEqual(target);
+          for (const style of ["short", "long"] as const)
+            expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(
+              kind === "registered-target" ? "ตาซ้าย" : kind === "translated-target" ? "วัสดุปิดแผลสีฟ้า" : target.text);
+          expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
+          expect(nextDueDoses(input, query)).toEqual([
+            "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+          ]);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 4, unit: "g" });
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+  });
+
 });
