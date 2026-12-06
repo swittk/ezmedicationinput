@@ -632,6 +632,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
       const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
+      const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
       const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
@@ -642,9 +643,11 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       // A positively owned schedule renders its current event list. A split
       // administration excludes sibling points; a matching singleton keeps its
       // authored wording. Unmapped relations and independent Times remain.
+      // A prepared-use Immediate selected as local is absent from the standing
+      // event list. Its action argument remains visible beside that schedule.
       if (directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
-          schedule?.when?.length && (hasOffset || schedule.when.length > 1 ||
-          schedule.when.indexOf(relatedEvent) < 0)) {
+          schedule?.when?.length && (currentEvent ? hasOffset || schedule.when.length > 1
+            : relatedEvent !== EventTiming.Immediate)) {
         changed = true;
         if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;
