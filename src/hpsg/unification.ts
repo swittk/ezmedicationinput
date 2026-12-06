@@ -171,7 +171,9 @@ function mergeRoute(
     merged = { code: left.code, attachmentClass: mergedClass, text: left.text };
   } else return undefined;
   if (productFormKey) merged.productFormKey = productFormKey;
-  merged.sourceRange = left.sourceRange ?? right.sourceRange;
+  // The retained product-form identity keeps the source of its selected daughter.
+  const product = left.productFormKey ? left : right.productFormKey ? right : undefined;
+  merged.sourceRange = product?.sourceRange ?? left.sourceRange ?? right.sourceRange;
   return merged;
 }
 
