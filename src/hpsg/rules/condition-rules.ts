@@ -1068,6 +1068,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const action = actionMatchAt(context.tokens, cursor, context.options);
       if (action && token.sourceStart > markerEnd) {
         let boundary = cursor;
+        let explicitConsequent = false;
         // The registered directive prefix is an intrinsic head daughter; its
         // tokens are not part of the preceding predicate complement.
         for (const directive of ACTION_DIRECTIVE_PREFIXES) {
@@ -1075,6 +1076,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           if (first > start && context.tokens[first].sourceStart >= markerEnd &&
               directive.parts.every((part, offset) => normalizeTokenLower(context.tokens[first + offset]) === part)) {
             boundary = first;
+            explicitConsequent = !directive.polarity && !directive.modality && !directive.force;
             break;
           }
         }
@@ -1083,6 +1085,9 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
         const end = context.tokens[boundary].sourceStart;
         ends.add(end);
+        // An overt affirmative imperative starts the consequent. Its complete
+        // action cannot also extend the preceding opaque predicate.
+        if (explicitConsequent) break;
       }
       if (cursor === context.limit - 1) ends.add(token.sourceEnd);
     }

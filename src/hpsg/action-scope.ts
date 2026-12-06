@@ -867,6 +867,11 @@ export function selectedPrnTargetCompatible(
         frame.force === AdviceForce.Caution) &&
       sourceText?.(frame.span.end, source.start).trim() === "");
   }
+  // The selected administration already contains this complete indication.
+  // A following independent procedure does not become its new PRN target.
+  if (owner.valence.instructionActions?.some(frame =>
+      frame.span.start <= source.start && source.end <= frame.span.end &&
+      conditionTargetIsAdministration(owner, [frame]))) return true;
   const actions = target.valence.instructionActions;
   if (!actions?.length) return true;
   let adjacent: AdviceFrame | undefined;

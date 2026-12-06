@@ -445,10 +445,11 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
           lexicalCategory: "instruction", tokens: members,
           synsem: { head: {}, valence: { nominalArgument: nominal.argument }, cont: {} }, score: members.length });
-        // The actual unmeasured nominal closes this head. Only a selected
-        // medication reference licenses its administration reading; a material
-        // or other authored object remains that action's procedural argument.
-        const synsem: HpsgSynsem = doseReference ? sign.synsem : { ...sign.synsem,
+        // A selected medication reference or actual Site keeps the method's
+        // existing administration reading. A material or other unmeasured
+        // object alone remains that action's procedural argument.
+        const synsem: HpsgSynsem = doseReference || selectedAction.args.some(argument =>
+          argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
           head: { ...sign.synsem.head,
             method: { ...sign.synsem.head.method!, headClass: "procedure" },
             route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined
