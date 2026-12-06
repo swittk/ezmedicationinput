@@ -1,4 +1,4 @@
-import { serializeAdministrationTechnique } from "./administration-technique";
+import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
@@ -2262,8 +2262,13 @@ export function deserializeCanonicalContext(
   const clause = createEmptyCanonicalClause(rawText);
   clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
-  const routeText = dosage.route?.text ?? (!routeCode
-    ? dosage.route?.coding?.find(coding => coding.display)?.display : undefined);
+  clause.administrationTechnique = administrationTechniqueFromCodings(dosage.route?.coding);
+  // A compound technique has its own typed realization. Keep any separate
+  // physical route; the complete supplied concept remains on the administration.
+  const routeText = clause.administrationTechnique
+    ? routeCode && ROUTE_TEXT[routeCode]
+    : dosage.route?.text ?? (!routeCode
+      ? dosage.route?.coding?.find(coding => coding.display)?.display : undefined);
   if (routeCode || routeText) {
     clause.route = {
       code: routeCode,

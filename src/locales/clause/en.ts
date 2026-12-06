@@ -224,6 +224,15 @@ function resolveRouteGrammar(clause: CanonicalSigClause, textRoute?: RouteCode):
   return (textRoute ? ROUTE_GRAMMAR[textRoute] : undefined) ?? DEFAULT_ROUTE_GRAMMAR;
 }
 
+function administrationTechniqueWording(kind: CanonicalSigClause["administrationTechnique"]) {
+  switch (kind) {
+    case "swish-spit": return { short: "swish and spit", verb: "Swish", continuation: "and spit out" };
+    case "swish-swallow": return { short: "swish and swallow", verb: "Swish", continuation: "and swallow" };
+    case "occlusive-dressing": return { short: "occlusive dressing", verb: "Apply", continuation: "and cover with an occlusive dressing" };
+    default: return undefined;
+  }
+}
+
 function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
   resolvedMethod?: SigLongContext["resolvedMethod"]): string {
   const manner = registeredMethodManner(clause.method, resolvedMethod);
@@ -233,7 +242,7 @@ function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
   if (methodText) {
     return methodText;
   }
-  return grammar.verb;
+  return administrationTechniqueWording(clause.administrationTechnique)?.verb ?? grammar.verb;
 }
 
 function pluralize(unit: string, value: number): string {
@@ -1066,6 +1075,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   if (dosePart) {
     parts.push(dosePart);
   }
+  const technique = administrationTechniqueWording(clause.administrationTechnique);
+  if (technique) parts.push(technique.short);
   const routeCode = clause.route?.code;
   const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
   const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true);
@@ -1421,6 +1432,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       segments.push(routePart);
     }
     appendLongAdministrationTiming(segments, timingParts);
+    const technique = administrationTechniqueWording(clause.administrationTechnique);
+    if (technique) segments.push(technique.continuation);
     if (roundTrip && sitePart && asNeededPart) {
       segments.push(sitePart);
     }

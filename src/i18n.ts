@@ -1000,6 +1000,15 @@ const THAI_EARLY_SITE_ROUTES = new Set<RouteCode>([
   RouteCode["Intravitreal route (qualifier value)"]
 ]);
 
+function administrationTechniqueWordingThai(kind: CanonicalSigClause["administrationTechnique"]) {
+  switch (kind) {
+    case "swish-spit": return { short: "กลั้วปากแล้วบ้วนทิ้ง", verb: "กลั้วปาก", continuation: "แล้วบ้วนทิ้ง" };
+    case "swish-swallow": return { short: "กลั้วปากแล้วกลืน", verb: "กลั้วปาก", continuation: "แล้วกลืน" };
+    case "occlusive-dressing": return { short: "ปิดคลุมด้วยแผ่นปิดแบบทึบ", verb: "ทา", continuation: "แล้วปิดคลุมด้วยแผ่นปิดแบบทึบ" };
+    default: return undefined;
+  }
+}
+
 function resolveThaiMethodVerb(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
@@ -1047,7 +1056,7 @@ function resolveThaiMethodVerb(
     return label ? selectThaiApplyLabel(textAction?.code, label, unit) ?? label : methodText;
   }
 
-  return grammar.verb;
+  return administrationTechniqueWordingThai(clause.administrationTechnique)?.verb ?? grammar.verb;
 }
 
 function joinThaiVerbAndBody(
@@ -2153,6 +2162,8 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
+  const technique = administrationTechniqueWordingThai(clause.administrationTechnique);
+  if (technique) parts.push(technique.short);
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false);
   if (routeDisplay?.kind) {
     parts.push(routeDisplay.text);
@@ -2504,6 +2515,8 @@ function formatLongThai(
     segments.push(routePart);
   }
   appendLongAdministrationTiming(segments, timingParts);
+  const technique = administrationTechniqueWordingThai(clause.administrationTechnique);
+  if (technique) segments.push(technique.continuation);
   // Round-trip wording keeps the medication target before its PRN condition:
   // a following locative would instead become part of the parsed symptom.
   const siteBeforePrn = siteFirst || options?.realizationMode === "roundtrip";

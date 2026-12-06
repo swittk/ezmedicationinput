@@ -22,3 +22,20 @@ export function serializeAdministrationTechnique(
       display: spit ? "Swish and Spit Route of Administration" : "Swish and Swallow Route of Administration" }
   ] } };
 }
+
+/** Exact standardized route codes are explicit interchange facts. */
+export function administrationTechniqueFromCodings(
+  codings: readonly { system?: string; code?: string }[] | undefined
+): CanonicalAdministrationTechnique | undefined {
+  for (const coding of codings ?? []) {
+    if (coding.system === "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration") {
+      if (coding.code === "SWISHSPIT") return "swish-spit";
+      if (coding.code === "SWISHSWAL") return "swish-swallow";
+      if (coding.code === "OCDRESTA") return "occlusive-dressing";
+    } else if (coding.system === "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl") {
+      if (coding.code === "C38302") return "swish-spit";
+      if (coding.code === "C38303") return "swish-swallow";
+    }
+  }
+  return undefined;
+}

@@ -19,7 +19,7 @@ import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/paral
 import { resolveBodySiteTargetText, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
-  routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
+  routeCodeFromCodings, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
@@ -30,6 +30,7 @@ import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { getPrimitiveTranslation } from "../fhir-translations";
+import { administrationTechniqueFromCodings } from "../administration-technique";
 
 const quantity = (
   value: number | undefined,
@@ -783,9 +784,13 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     }
   }
   const routeCode = routeCodeFromCodings(a.route?.coding);
-  if(a.route){
-    const routeText = a.route.text ?? (!routeCode
-      ? a.route.coding?.find(coding => coding.display)?.display : undefined);
+  const codedTechnique = administrationTechniqueFromCodings(a.route?.coding);
+  result.administrationTechnique = codedTechnique ?? base?.administrationTechnique;
+  const routeText = codedTechnique
+    ? routeCode && ROUTE_TEXT[routeCode]
+    : a.route?.text ?? (!routeCode
+      ? a.route?.coding?.find(coding => coding.display)?.display : undefined);
+  if(routeCode || routeText){
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
     result.route=same&&base?.route?Object.assign({},base.route):{};
     result.route.code=routeCode;
