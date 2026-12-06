@@ -2763,11 +2763,13 @@ export function combineSigns(
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
-  // A fronted condition takes the complete explicitly sequenced program.
-  // Do not close it over only the left action and then reintroduce the actual
-  // selected successor as an independent administration. The sequence first
-  // forms its ordinary mother, which the same antecedent can then select.
-  if (synsem.cont.scopedAdministrations?.length && synsem.cont.instructionRelations?.length) {
+  // A fronted condition selects the complete action program. Its actual
+  // coordination or sequence must close before the antecedent can select it.
+  // Closing only the first action cannot make the selected successor independent.
+  if (synsem.cont.scopedAdministrations?.length &&
+      (synsem.cont.instructionRelations?.length || selectedConstruction.construction.operation === "coordinate-actions")) {
+    const coordination = selectedConstruction.construction.operation === "coordinate-actions"
+      ? left.synsem.cont.coordinationMarker ?? right.synsem.cont.coordinationMarker : undefined;
     const tokens = [...left.tokens, ...right.tokens];
     for (const scope of synsem.cont.scopedAdministrations) {
       const condition = scope.condition;
@@ -2775,7 +2777,21 @@ export function combineSigns(
           condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) continue;
       const owns = (frame: AdviceFrame) => condition.frames.some(selected =>
         selectedActionOrigin(selected) === selectedActionOrigin(frame));
-      for (const relation of synsem.cont.instructionRelations) {
+      const marker = coordination?.sourceRange;
+      if (marker && left.synsem.valence.instructionActions?.some(from =>
+          owns(from) && from.span.end <= marker.start)) {
+        for (const to of right.synsem.valence.instructionActions ?? []) {
+          if (owns(to) || to.span.start < marker.end || right.synsem.cont.scopedAdministrations?.some(other =>
+              marker.end <= other.condition.sourceStart && other.condition.sourceEnd <= to.span.start) ||
+              tokens.some(token => condition.sourceEnd <= token.sourceStart && token.sourceEnd <= to.span.start &&
+                /^[;.!?]$/u.test(token.original))) continue;
+          const selected = right.tokens.filter(token => to.span.start <= token.sourceStart && token.sourceEnd <= to.span.end);
+          if (selected.length && selected[0].sourceStart === to.span.start &&
+              selected[selected.length - 1].sourceEnd === to.span.end &&
+              selected.every((token, index) => !index || selected[index - 1].index + 1 === token.index)) return undefined;
+        }
+      }
+      for (const relation of synsem.cont.instructionRelations ?? []) {
         const from = relation.from.action, to = relation.to.action;
         if (relation.implicit || relation.kind !== AdviceRelation.Then || !from || !to ||
             !owns(from) || owns(to) || tokens.some(token =>

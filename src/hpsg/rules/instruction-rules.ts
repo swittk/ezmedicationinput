@@ -1050,6 +1050,11 @@ function selectInstructionRows(
   }
   const selected: ReturnType<typeof selectAdditionalInstructionFromFrames> & CanonicalAdditionalInstructionExpr =
     selectAdditionalInstructionFromFrames(text, frames);
+  // A declared conjunction alone is an open grammatical daughter, not opaque
+  // advice. Preserve any actual frame, code or caller-supplied nominal meaning.
+  if (!frames.length && !selected.coding?.code &&
+      coordinationConnectorKind(text.trim().toLowerCase()) !== "unknown" &&
+      !resolveMedicationInstructionConcept(text, context.options)) return [];
   if (!selected.coding?.code && frames.length === 1)
     selected.text = realizeSelectedInstructionAction(frames[0], "en") || text;
   if (!frames.length && selected.coding?.code) {

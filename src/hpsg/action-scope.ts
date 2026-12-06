@@ -672,6 +672,9 @@ export function selectedInstructionCondition(
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter?.predicate || targetSign.synsem.valence.instructionCondition) return undefined;
+  // A selected conjunction still needs its other action daughter. A condition
+  // cannot discharge that open valence by swallowing the marker into its target.
+  if (targetSign.synsem.cont.coordinationMarker) return undefined;
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
