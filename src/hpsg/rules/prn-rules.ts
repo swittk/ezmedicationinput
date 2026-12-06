@@ -1,3 +1,4 @@
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import { actionMatchAt } from "../../instruction-action-parser";
 import {
@@ -546,7 +547,7 @@ function parsePrnReasonAtoms(
 
 export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.symptomAdjustment", (context, start) => {
-    const lead = tokensAvailable(context, start, 1)?.[0];
+    const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!lead || !SYMPTOM_ADJUSTMENT_LEADS.has(normalizeTokenLower(lead))) return [];
 
     const body: Token[] = [];
@@ -824,7 +825,7 @@ export function prnNominalOwnsUnresolvedToken(context: HpsgClauseContext, index:
 
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
-    const lead = tokensAvailable(context, start, 1)?.[0];
+    const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!lead) {
       return [];
     }

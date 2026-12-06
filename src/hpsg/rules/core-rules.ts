@@ -1,3 +1,4 @@
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { selectedActionValenceAt } from "../procedural-context";
@@ -723,7 +724,7 @@ export function hasGovernedRouteAt(tokens: readonly Token[], start: number, opti
 
 export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.filler.medicationObject", (context, start) => {
-    const token = tokensAvailable(context, start, 1)?.[0];
+    const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) return [];
     const lower = normalizeTokenLower(token);
     const next = context.tokens[start + 1];
@@ -967,7 +968,7 @@ function unitAfter(context: HpsgClauseContext, start: number): UnitMatch | undef
   }
   const direct = normalizeUnit(lower, context.options);
   if (direct) {
-    const dot = tokensAvailable(context, start + 1, 1)?.[0];
+    const dot = (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined);
     return { unit: direct, tokens: dot && dottedDoseUnitAt(context.tokens, start) ? [token, dot] : [token] };
   }
   return undefined;
@@ -1852,7 +1853,7 @@ function overBelongsToTypedClinicalQuantity(context: HpsgClauseContext, position
 
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.connector", (context, start) => {
-    const token = tokensAvailable(context, start, 1)?.[0];
+    const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) {
       return [];
     }
@@ -1876,7 +1877,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const following = token.original === ","
-      ? tokensAvailable(context, start + 1, 1)?.[0]
+      ? (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined)
       : undefined;
     const followingCoordination = following
       ? coordinationConnectorKind(normalizeTokenLower(following))

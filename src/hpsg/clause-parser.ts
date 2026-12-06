@@ -89,6 +89,12 @@ function withLexicalArguments(
       if (!signs.length) return signs;
       return signs.map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
+        const original = sign.synsem;
+        // Only these existing lexical daughters can acquire a selected binding.
+        // Every other immutable sign already has its complete feature graph.
+        if (!original.head.dose && !original.valence.instructionActions?.length &&
+            !original.valence.instructionWithholding?.length &&
+            (!original.valence.site || original.valence.site.actionOwner)) return sign;
         let sourceStart = Infinity, sourceEnd = -Infinity;
         for (const token of sign.tokens) {
           sourceStart = Math.min(sourceStart, token.sourceStart);
@@ -96,16 +102,23 @@ function withLexicalArguments(
         }
         // These are plain immutable feature records. Native shallow copies
         // retain every field without per-property descriptor construction.
-        const head = Object.assign({}, sign.synsem.head);
-        head.dose = selectedDoseArgumentBinding(context, head.dose, sourceStart, sourceEnd, sign.span.start);
-        const valence = Object.assign({}, sign.synsem.valence);
+        let head = original.head;
+        const dose = selectedDoseArgumentBinding(context, head.dose, sourceStart, sourceEnd, sign.span.start);
+        if (dose !== head.dose) {
+          head = Object.assign({}, head);
+          head.dose = dose;
+        }
+        let valence = original.valence;
         if (valence.instructionActions?.length && !valence.instructionWithholding?.length) {
           const candidates = valence.instructionActions.map(frame => selectedWithholdingDaughter(context, frame, Boolean(head.method)))
             .filter((value): value is NonNullable<typeof value> => Boolean(value));
-          if (candidates.length) valence.instructionWithholding = candidates.map(value =>
-            value.targetSource?.every(range => sign.tokens.some(token =>
-              token.sourceStart === range.start && token.sourceEnd === range.end))
-              ? { ...value, targetComplete: true } : value);
+          if (candidates.length) {
+            valence = Object.assign({}, valence);
+            valence.instructionWithholding = candidates.map(value =>
+              value.targetSource?.every(range => sign.tokens.some(token =>
+                token.sourceStart === range.start && token.sourceEnd === range.end))
+                ? { ...value, targetComplete: true } : value);
+          }
         }
         // Every lexical carrier of this same selected action exposes its complete
         // weekday Time as an actual schedule daughter. A full advice row cannot
@@ -136,8 +149,10 @@ function withLexicalArguments(
             evidence: sign.evidence.map(value => ({ ...value,
               tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) };
         }
-        if (valence.instructionWithholding?.some(value => value.targetSource)) {
-          valence.instructionWithholding = valence.instructionWithholding.map(value => value.targetSource
+        const withholding = valence.instructionWithholding;
+        if (withholding?.some(value => value.targetSource)) {
+          if (valence === original.valence) valence = Object.assign({}, valence);
+          valence.instructionWithholding = withholding.map(value => value.targetSource
             ? { ...value, targetComplete: value.targetSource.every(range => sign.tokens.some(token =>
                 token.sourceStart === range.start && token.sourceEnd === range.end)) ? true as const : undefined }
             : value);
@@ -147,12 +162,13 @@ function withLexicalArguments(
           const recipient = candidate?.complements.find(complement =>
             complement.argument.role === AdviceArgumentRole.Site && complement.span &&
             complement.span.start < sourceEnd && sourceStart < complement.span.end);
-          if (recipient) valence.site = { ...valence.site, actionOwner: candidate!.frame };
+          if (recipient) {
+            if (valence === original.valence) valence = Object.assign({}, valence);
+            valence.site = { ...valence.site!, actionOwner: candidate!.frame };
+          }
         }
-        const synsem = Object.assign({}, sign.synsem, {
-          head,
-          valence
-        });
+        if (head === original.head && valence === original.valence) return sign;
+        const synsem = Object.assign({}, original, { head, valence });
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.

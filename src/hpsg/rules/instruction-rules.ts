@@ -1,3 +1,4 @@
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
@@ -943,7 +944,7 @@ function instructionStartIsLicensed(
   start: number,
   hasLeadingSeparator: boolean
 ): boolean {
-  const token = tokensAvailable(context, start, 1)?.pop();
+  const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   const lower = token ? normalizeTokenLower(token) : "";
   if (siteModifierHasSign(context, start)) return false;
   const frames = getProceduralFrames(context);
