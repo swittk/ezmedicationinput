@@ -310,7 +310,13 @@ function applyClinicalAdjunct(
   const clinical = clause.clinicalAdjuncts ?? {};
   // The selected constituent already owns these facts and their scope.
   // Projection preserves that decision even when its administration is elliptical.
-  if (adjunct.conditionTarget) clinical.conditionTarget = adjunct.conditionTarget;
+  if (adjunct.conditionTarget) {
+    clinical.conditionTarget = adjunct.conditionTarget;
+    if (adjunct.conditionTarget.allocationUnresolved) {
+      const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
+      if (state.warnings.indexOf(warning) === -1) state.warnings.push(warning);
+    }
+  }
   if (adjunct.courseStart) clinical.courseStart = adjunct.courseStart;
   if (adjunct.courseEnd) clinical.courseEnd = adjunct.courseEnd;
   if (adjunct.treatmentPause)

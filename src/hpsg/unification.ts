@@ -3108,6 +3108,14 @@ export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosu
   return result;
 }
 
+/** A closed withholding reference still awaits its selected administration. */
+export function pendingConditionalTarget(synsem: HpsgSynsem): HpsgClinicalAdjunctFeature | undefined {
+  const value = synsem.cont.clinicalAdjunct;
+  return (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
+    !synsem.valence.instructionCondition && !synsem.nonlocal?.scopeRequirements?.length &&
+    value?.condition && value.conditionTarget && value.withholding?.frames.length ? value : undefined;
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -3118,6 +3126,10 @@ export function combineSigns(
   // Whole-clause daughters close only through their typed utterance constructions.
   if (left.synsem.cont.utterance || right.synsem.cont.utterance) return undefined;
   if (left.type === "utterance-adjunct-phrase" || right.type === "utterance-adjunct-phrase") return undefined;
+  if (pendingConditionalTarget(left.synsem) && right.synsem.head.dose &&
+      right.synsem.head.dose.attachmentClass !== "procedure" ||
+      pendingConditionalTarget(right.synsem) && left.synsem.head.dose &&
+      left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
   for (const [marker, daughter] of [[left, right], [right, left]] as const) {
