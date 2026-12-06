@@ -1168,7 +1168,8 @@ export function adviceTemplateRepresentedActions(
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
-  for (const rule of ADDITIONAL_INSTRUCTION_RULES) {
+  for (let index = 0; index < ADDITIONAL_INSTRUCTION_RULES.length; index++) {
+    const rule = ADDITIONAL_INSTRUCTION_RULES[index];
     if (rule.definition.coding?.system !== system) {
       continue;
     }
