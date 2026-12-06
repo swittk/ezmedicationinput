@@ -5163,7 +5163,9 @@ export function instructionActionLexicalCandidates(
     let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       const nextHead = heads[index];
-      if (nextHead && nextHead.actionStart > actionStart) {
+      // A governed nominal keeps its extent; independent heads remain in the chart.
+      if (nextHead && nextHead.actionStart > actionStart &&
+          !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
         // A complete registered event nominal keeps its internal action word.
         // Leave its governor and nominal to the actual event daughter; every
         // independent head candidate remains available to the same chart.
