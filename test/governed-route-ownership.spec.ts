@@ -41,6 +41,30 @@ describe("governed route source ownership", () => {
     }
   });
 
+  it("keeps the priming amount and first-use event on the selected preparation", () => {
+    const source = sources[5][0];
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "spray" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+      const graph = members[0].syntax?.instructionGraph;
+      const prime = graph?.actions.find(action => action.predicate.lemma === "prime");
+      expect(prime?.sourceText).toBe(source.slice(0, source.indexOf(";")));
+      expect(prime?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 6, unit: "spray" }
+      }));
+      expect(prime?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, relation: "before", text: "first use"
+      }));
+      expect(graph?.opaqueSpans ?? []).toEqual([]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("closes the selected amount before the complete route governor", () => {
     const source = "Inhale 2 puffs via inhalation twice daily";
     const action = parseInstructionActionProgram(source).frames[0];

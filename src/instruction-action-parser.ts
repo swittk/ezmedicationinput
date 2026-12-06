@@ -5151,16 +5151,27 @@ export function instructionActionLexicalCandidates(
     const { start, actionStart, argumentStart, prefix, match } = head;
     const definition = match.definition;
     let end = argumentStart;
-    while (end < parts.length && !/^[;.!?]$/u.test(key(parts[end])) &&
+    while (end < parts.length && !/^[;.!?]$/u.test(parts[end].lower) &&
         !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) end++;
     // An exact registered nominal is one lexical alternative even when one
     // of its words also names an action. Its complete provider meaning wins.
     const wholeNominal = argumentStart < end
       ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
+    let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       const nextHead = heads[index];
-      if (nextHead && nextHead.actionStart > actionStart) { end = index; break; }
+      if (nextHead && nextHead.actionStart > actionStart) {
+        // A complete registered event nominal keeps its internal action word.
+        // Leave its governor and nominal to the actual event daughter; every
+        // independent head candidate remains available to the same chart.
+        const activity = activityRelationStart === undefined ? undefined
+          : activityEventNominalAt({ tokens: parts, options, limit: end }, activityRelationStart + 1);
+        end = activity?.end === end ? activityRelationStart! : index;
+        break;
+      }
+      if (relationHasSemanticClass(actionArgumentRelation(key(parts[index])), "temporal"))
+        activityRelationStart = index;
       const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
       if (cadenceEnd === undefined) continue;
       if (prefix?.polarity !== AdvicePolarity.Negate &&
