@@ -66,11 +66,12 @@ describe("concurrent independent treatment sequences", () => {
     expect(result.meta.canonical.clauses).toHaveLength(2);
     const donor = result.meta.canonical.clauses[0];
     const recipient = result.meta.canonical.clauses[1];
-    const expectedStart = input.indexOf("08:00");
+    const clockSource = "at 08:00";
+    const expectedStart = input.indexOf(clockSource);
     const original = donor.schedule?.evidence?.find(e => e.rule === "hpsg.lex.schedule.timeOfDay");
     const inherited = recipient.schedule?.evidence?.find(e => e.rule === "hpsg.lex.schedule.timeOfDay");
-    expect(original?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + 5, text: "08:00" });
-    expect(inherited?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + 5, text: "08:00" });
+    expect(original?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + clockSource.length, text: clockSource });
+    expect(inherited?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + clockSource.length, text: clockSource });
     for (const span of inherited?.spans ?? []) {
       expect(input.slice(span.start, span.end)).toBe(span.text);
     }
@@ -6401,7 +6402,7 @@ describe("independently bounded delayed target administrations", () => {
       item.spans.some(span => span.text === data.bound))).toBe(true);
     expect(boundEvidence.some(item => item.spans.some(span => span.text === "for 4 doses"))).toBe(false);
     expect(leftSyntax?.evidence?.some(item => item.scheduleFields?.includes("timeOfDay") &&
-      item.spans.some(span => span.text === "08:00"))).toBe(true);
+      item.spans.some(span => span.text === "at 08:00"))).toBe(true);
     expect(parsed.input).toBe(source);
     expect(parsed).toStrictEqual(savedParsed);
   });
