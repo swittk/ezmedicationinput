@@ -1,6 +1,6 @@
 import { LexKind } from "../lexer/token-types";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible } from "./action-scope";
+import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -1326,6 +1326,26 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       .map(member => selectWithholdingTarget(member, condition!.frames))
       .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
     if (selected.length) {
+      // A postfix withholding predicate closes its actual action daughter.
+      // An earlier independently selected cadence or instruction remains outside;
+      // it can compose with the already closed withholding constituent normally.
+      if (condition.targetEnd <= condition.sourceStart) {
+        let firstAction = condition.targetEnd;
+        for (const member of selected) firstAction = Math.min(firstAction, member.frame.span.start);
+        // A separately commanded preceding action cannot share this postfix
+        // guard without an actual selected overt coordination.
+        if (condition.frames.length > selected.length &&
+            !target.valence.instructionCoordinations?.some(edge => !edge.implicit) &&
+            condition.frames.some(frame => frame.span.end <= firstAction && !selected.some(member =>
+              selectedActionOrigin(member.frame) === selectedActionOrigin(frame)))) return undefined;
+        if (condition.targetStart < firstAction && (
+          target.head.schedule?.sourceRanges?.some(range => range.end <= firstAction &&
+            !selectedActionScope(range, condition!.frames, target.head.dose, target.head.method).owner) ||
+          target.valence.instructions?.some(instruction => instruction.frames?.some(frame =>
+            frame.span.end <= firstAction && !condition!.frames.some(selectedFrame =>
+              selectedActionOrigin(selectedFrame) === selectedActionOrigin(frame))))
+        )) return undefined;
+      }
       condition = { ...condition, frames: condition.frames.map(frame => selected.find(member =>
         selectedActionOrigin(member.frame) === selectedActionOrigin(frame))?.frame ?? frame) };
       target = { ...target, valence: { ...target.valence, instructionActions: target.valence.instructionActions?.map(action =>
@@ -1931,7 +1951,9 @@ export function unifySynsem(
       if (!bound.instructions?.some(instruction => instruction.frames?.some(selected =>
           selectedActionOrigin(selected) === origin))) {
         bound.instructions = mergeInstructions(bound.instructions, [{
-          text: frame.sourceText, frames: [frame], attachment: "independent"
+          text: frame.sourceText, frames: [frame], attachment: "independent",
+          evidence: [{ rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
+            spans: [{ ...frame.span, text: frame.sourceText }] }]
         }]);
       }
     }
