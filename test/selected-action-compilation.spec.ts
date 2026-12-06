@@ -229,6 +229,7 @@ describe("selected complement mother ownership", () => {
     expect(support.condition?.predicate).toMatchObject({ kind: "state", finding: { code: "386692008" } });
     expect(support.administration).toBe(selectedActionOrigin(sign.synsem.head.dose!.actionBinding!.frame));
     expect(sign.synsem.valence.instructionActions!.map(frame => frame.predicate.lemma)).toEqual(["take"]);
+    expect(selectedInstructionActions(sign.synsem).map(frame => frame.predicate.lemma)).toEqual(["take"]);
     expect(support.frame.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Object, AdviceArgumentRole.Object]);
     expect(selectedActions(sign).map(frame => atom(frame, "PREDICATE"))).toEqual(["take"]);
     const complements = nodes(sign.fs).filter(node => node.type === "instruction-complement-feature" && atom(node, "KIND") === "support");

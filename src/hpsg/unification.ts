@@ -4,7 +4,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1288,6 +1288,8 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   const conditionAntecedents = mergeConditionAntecedents(
     mergeConditionAntecedents(conditionSign.synsem.valence.instructionConditionAntecedents,
       target.valence.instructionConditionAntecedents), closedDaughter ? [closedDaughter] : undefined);
+  if (!selectedSupportConditionsCompatible(target.valence.instructionSupports, conditionAntecedents) ||
+      !selectedSupportConditionsCompatible(conditionSign.synsem.valence.instructionSupports, conditionAntecedents)) return undefined;
   const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
@@ -2034,7 +2036,10 @@ export function unifySynsem(
   const supports = left.valence.instructionSupports?.length || right.valence.instructionSupports?.length
     ? composeInstructionSupports(left.valence.instructionSupports, right.valence.instructionSupports,
       left.cont.clinicalAdjunct, right.cont.clinicalAdjunct, instructionActions, dose, method) : undefined;
-  if (supports) instructionActions = supports.actions;
+  if (supports) {
+    if (!selectedSupportConditionsCompatible(supports.supports, instructionConditionAntecedents)) return undefined;
+    instructionActions = supports.actions;
+  }
   let temporal = mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal);
   if (constraints?.length || clocks?.length || eventAnchors?.length) {
     // The selected temporal value may be a shared daughter. Override only a

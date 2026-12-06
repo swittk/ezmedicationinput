@@ -4,7 +4,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "..
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
-import type { HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
@@ -166,16 +166,47 @@ export function composeInstructionManners(
   return { manners: consumed ? manners.length ? manners : undefined : members, consumed };
 }
 
+function supportConditionCoversArguments(
+  support: HpsgInstructionSupport, frame: AdviceFrame, start: number, end: number
+): boolean {
+  return frame.polarity !== "negate" && !frame.modality && frame.args.length > 0 &&
+    support.sourceRange.end <= start && frame.span.end <= end && frame.args.every(argument =>
+      (argument.role === "object" || argument.role === "theme") && !argument.coding?.code &&
+      !argument.conceptId && argument.span && start <= argument.span.start && argument.span.end <= end);
+}
+
 function supportCondition(
   support: HpsgInstructionSupport, adjunct: HpsgClinicalAdjunctFeature | undefined, frame: AdviceFrame
 ): HpsgInstructionSupport {
-  if (support.condition || !adjunct?.condition || adjunct.withholding || frame.polarity === "negate" ||
-      frame.modality || !frame.args.length) return support;
-  const range = adjunct.localRanges.find(candidate => support.sourceRange.end <= candidate.start &&
-    frame.span.end <= candidate.end && frame.args.every(argument =>
-      (argument.role === "object" || argument.role === "theme") && !argument.coding?.code &&
-      !argument.conceptId && argument.span && candidate.start <= argument.span.start && argument.span.end <= candidate.end));
+  if (support.condition || !adjunct?.condition || adjunct.withholding) return support;
+  const range = adjunct.localRanges.find(candidate =>
+    supportConditionCoversArguments(support, frame, candidate.start, candidate.end));
   return range ? { ...support, condition: { predicate: adjunct.condition, sourceRange: range } } : support;
+}
+
+/** A selected typed complement cannot also close over a different action.
+ * Its actual support head, or that head's bound administration, owns it. */
+export function selectedSupportConditionsCompatible(
+  supports: readonly HpsgInstructionSupport[] | undefined,
+  conditions: readonly HpsgClosedInstructionCondition[] | undefined
+): boolean {
+  if (!supports?.length || !conditions?.length) return true;
+  for (const support of supports) for (const condition of conditions) {
+    const origin = selectedActionOrigin(support.frame);
+    // A later condition on another action cannot reopen a completed support
+    // complement as an additional action target.
+    if (support.condition && support.condition.sourceRange.end <= condition.sourceStart &&
+        condition.frames.some(frame => selectedActionOrigin(frame) === origin) &&
+        condition.frames.some(frame => selectedActionOrigin(frame) !== origin)) return false;
+    if (!condition.clinicalGuard || !condition.clinicalCondition ||
+        !supportConditionCoversArguments(support, support.frame, condition.sourceStart, condition.sourceEnd)) continue;
+    const administration = support.administration && selectedActionOrigin(support.administration);
+    if (!condition.frames.some(frame => {
+      const selected = selectedActionOrigin(frame);
+      return selected === origin || selected === administration;
+    })) return false;
+  }
+  return true;
 }
 
 /** The support head and condition are actual opposite daughters. Their selected

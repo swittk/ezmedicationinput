@@ -186,7 +186,11 @@ export function selectedInstructionActions(synsem: HpsgSynsem) {
   for (const relation of synsem.cont.instructionRelations ?? [])
     for (const endpoint of [relation.from, relation.to]) {
       const action = endpoint.action;
-      if (action && !actions.some(selected => selectedActionOrigin(selected) === selectedActionOrigin(action)))
+      // A bound support remains an actual complement of its administration.
+      // An earlier relation endpoint cannot publish it again as an action.
+      if (action && !synsem.valence.instructionSupports?.some(support => support.administration &&
+          selectedActionOrigin(support.frame) === selectedActionOrigin(action)) &&
+          !actions.some(selected => selectedActionOrigin(selected) === selectedActionOrigin(action)))
         actions.push(action);
     }
   return actions.sort((left, right) => selectedActionOrigin(left).span.start - selectedActionOrigin(right).span.start);
