@@ -319,6 +319,11 @@ export interface HpsgInstructionDirective {
   activityForm?: "nonfinite" | "dual-use";
   /** A complete registered head supplies its own complement. */
   implicitComplement?: true;
+  /** Intrinsic Amount alternatives of a measured accompaniment. The selected
+   * administration mother closes one; the procedural nominal remains intact. */
+  accompanimentAmounts?: readonly {
+    amount: AdviceArgument; nominal: AdviceArgument; sourceRange: TextRange;
+  }[];
   complementRelation?: import("../types").AdviceRelation.Without;
   requiredPolarity?: import("../types").AdvicePolarity;
 }

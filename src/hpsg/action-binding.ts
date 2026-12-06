@@ -2,7 +2,8 @@ import { isMedicationDosageFormConcept } from "../instruction-concept-terminolog
 import { registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
-import { argumentEventTiming } from "../instruction-graph-ownership";
+import { hasRecurringSchedule } from "./schedule-recurrence";
+import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
 import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -854,11 +855,67 @@ function overlaps(left: TextRange, right: TextRange): boolean {
   return left.start < right.end && right.start < left.end;
 }
 
+type AccompanimentAmount = NonNullable<HpsgInstructionDirective["accompanimentAmounts"]>[number];
+
+function accompanimentDose(frame: AdviceFrame, candidate: AccompanimentAmount): HpsgDoseFeature {
+  const quantity = candidate.amount.quantity!;
+  return { value: quantity.value, range: quantity.range, unit: quantity.unit,
+    comparator: quantity.comparator, attachmentClass: "administration",
+    actionBinding: { frame: selectedActionOrigin(frame), argument: candidate.amount, nominal: candidate.nominal } };
+}
+
+/** The actual Method, measured WITH nominal and local administration cadence
+ * close the head's optional Amount valence. A Material-only or elapsed-only
+ * procedure keeps its original arguments; no source lookahead selects a dose. */
+export function measuredAccompanimentDaughters(
+  left: HpsgSynsem, right: HpsgSynsem
+): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+  const close = (target: HpsgSynsem, adjunct: HpsgSynsem): HpsgSynsem | undefined => {
+    const method = target.head.method, actions = target.valence.instructionActions;
+    if (!method?.sourceRange || !actions?.length || target.head.dose || adjunct.head.dose || adjunct.head.method)
+      return undefined;
+    const cadence = [target, adjunct].some(daughter =>
+      daughter.valence.temporal?.recurrenceRanges?.length && hasRecurringSchedule(daughter.head.schedule, false));
+    if (method.headClass !== "administration" && !cadence) return undefined;
+    const index = actions.findIndex(frame => selectedActionOwnsMethod(frame, method));
+    if (index < 0) return undefined;
+    const owner = actions[index], origin = selectedActionOrigin(owner);
+    if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
+        owner.force === AdviceForce.Caution || adjunct.valence.instructionActions?.some(frame =>
+          selectedActionOrigin(frame) !== origin)) return undefined;
+    const directive = target.valence.instructionDirectives?.find(value => selectedActionOrigin(value.frame) === origin);
+    if (!directive?.accompanimentAmounts?.length) return undefined;
+    const events = [...target.cont.eventSelections ?? [], ...adjunct.cont.eventSelections ?? []];
+    const candidates = directive.accompanimentAmounts.filter(candidate => candidate.amount.quantity &&
+      sameArgumentQuantity(candidate.amount, candidate.nominal) && events.some(event => event.representation === "instruction" &&
+        (!event.owner || selectedActionOrigin(event.owner) === origin) &&
+        event.daughters.some(daughter => daughter.relation === AdviceRelation.With &&
+          daughter.nominal.argument === candidate.nominal)));
+    // The head has one Amount slot. Distinct measured nominal daughters keep
+    // their unresolved alternatives instead of choosing one by source order.
+    if (candidates.length !== 1) return undefined;
+    const candidate = candidates[0], dose = accompanimentDose(owner, candidate);
+    const frame = preserveSelectedActionOrigin(owner, { ...owner, args: [...owner.args, candidate.amount] });
+    const selected = actions.slice(); selected[index] = frame;
+    return { ...target, head: { ...target.head, dose, method: { ...method, headClass: "administration" } },
+      valence: { ...target.valence, instructionActions: selected,
+        instructions: target.valence.instructions?.map(row => row.frames?.some(value => value === owner || value === origin)
+          ? { ...row, frames: row.frames.map(value => value === owner || value === origin ? frame : value) } : row) } };
+  };
+  const selectedLeft = close(left, right);
+  if (selectedLeft) return { left: selectedLeft, right };
+  const selectedRight = close(right, left);
+  return selectedRight ? { left, right: selectedRight } : undefined;
+}
+
 /** An actual selected measured nominal discharges the exact Amount licensed
  * by its selected head. Source containment and typed quantity must both agree. */
 function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
   if (event.representation !== "instruction") return undefined;
-  const dose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
+  const closed = intrinsicActionDirective(frame)?.accompanimentAmounts?.find(candidate =>
+    frame.args.indexOf(candidate.amount) >= 0);
+  const dose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose ??
+    (closed ? accompanimentDose(frame, closed) : undefined);
   const amount = dose?.actionBinding?.argument, quantity = amount?.quantity, source = amount?.span;
   if (!quantity || !source) return undefined;
   return event.arguments?.some(argument => {

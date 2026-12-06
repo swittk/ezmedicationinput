@@ -1,5 +1,6 @@
 import { parseInstructionActions as selectedInstructionActions } from "./parser";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
+import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
@@ -3483,7 +3484,7 @@ function buildActionFrame(
   authoredBoundStart?: number,
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch
-): AdviceFrame | undefined {
+): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"] } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
@@ -3931,14 +3932,34 @@ function buildActionFrame(
   };
   if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true)
     refineMedicationInstructionWithholdingSense(frame, definition);
+  // The registered dose-capable head retains its measured WITH alternative
+  // without changing the Material reading. Only an actual administration
+  // construction can select this Amount; elapsed procedures keep the nominal.
+  let accompanimentAmounts: Array<NonNullable<HpsgInstructionDirective["accompanimentAmounts"]>[number]> | undefined;
+  if (definition.definesDose && definition.acceptsAmount && definition.argumentParser === "site-relation" &&
+      !args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) {
+    for (const nominal of args) {
+      if (!nominal.quantity || !nominal.span || nominal.relation !== AdviceRelation.With ||
+          nominal.role !== AdviceArgumentRole.Substance && nominal.role !== AdviceArgumentRole.Material) continue;
+      const start = partIndexForAbsoluteSourceStart(parts, nominal.span.start, offset);
+      const end = partIndexAfterAbsoluteSourceEnd(parts, nominal.span.end, offset);
+      const amount = start === undefined || end === undefined ? undefined
+        : parseQuantityArgument(parts, start, end, input, offset, options);
+      if (amount?.span && nominal.span.start <= amount.span.start && amount.span.end <= nominal.span.end)
+        (accompanimentAmounts ??= []).push({ amount, nominal, sourceRange: nominal.span });
+    }
+  }
   if (prefixed?.preposedTheme) {
     const bounds = prefixed.preposedTheme;
     const theme = argumentFromParts(parts, bounds.start, bounds.end, input, undefined, options);
-    if (theme) return composePreposedContactTheme(frame, {
-      ...theme, span: rangeFor(parts, bounds.start, bounds.end, offset)
-    });
+    if (theme) {
+      const selected = composePreposedContactTheme(frame, {
+        ...theme, span: rangeFor(parts, bounds.start, bounds.end, offset)
+      });
+      return selected ? { frame: selected, accompanimentAmounts } : undefined;
+    }
   }
-  return frame;
+  return { frame, accompanimentAmounts };
 }
 
 interface PrefixedActionMatch {
@@ -5262,9 +5283,10 @@ export function instructionActionLexicalCandidates(
         (ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1])) ||
          actionArgumentRelation(key(parts[end - 1])) ||
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
-    const frame = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+    const built = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
-    if (!frame) continue;
+    if (!built) continue;
+    const { frame, accompanimentAmounts } = built;
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     registerIntrinsicActionDirective(frame, {
@@ -5273,7 +5295,8 @@ export function instructionActionLexicalCandidates(
       ...(prefix?.requiresCoordination ? { dependent: true as const } : {}),
       ...(activityForm ? { activityForm } : {}),
       ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
-      ...(requiredPolarity ? { requiredPolarity } : {})
+      ...(requiredPolarity ? { requiredPolarity } : {}),
+      ...(accompanimentAmounts ? { accompanimentAmounts } : {})
     });
     frames.push(frame);
     if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)

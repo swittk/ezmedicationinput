@@ -83,7 +83,8 @@ function hasInstructionComplements(synsem: HpsgSynsem): boolean {
 
 function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   const members: HpsgFeatureNode[] = [];
-  for (const directive of synsem.valence.instructionDirectives ?? []) members.push(featureNode("instruction-complement-feature", {
+  for (const directive of synsem.valence.instructionDirectives ?? []) {
+    members.push(featureNode("instruction-complement-feature", {
     KIND: featureAtom("directive-head", "string"), OWNER: selectedActionFeature(directive.frame),
     SOURCE_START: featureAtom(directive.head.start, "number"), SOURCE_END: featureAtom(directive.head.end, "number"),
     ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
@@ -91,7 +92,14 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(directive.activityForm ? { FORM: featureAtom(directive.activityForm, "string") } : {}),
     ...(directive.complementRelation ? { RELATION: featureAtom(directive.complementRelation, "string") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
-  }));
+    }));
+    for (const candidate of directive.accompanimentAmounts ?? []) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("accompaniment-amount", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(candidate.amount),
+      SOURCE_START: featureAtom(candidate.sourceRange.start, "number"),
+      SOURCE_END: featureAtom(candidate.sourceRange.end, "number")
+    }));
+  }
   for (const coordination of synsem.valence.instructionCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {
     KIND: featureAtom("action-coordination", "string"), OWNER: selectedActionFeature(coordination.left),
     COORDINATE: selectedActionFeature(coordination.right), COORDINATION: featureAtom(coordination.coordination, "string"),
