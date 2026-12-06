@@ -259,11 +259,16 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       : { text };
     const existing = result.filter(nominal => nominal.kind === "activity" && nominal.end === end);
     if (existing.length) for (const nominal of existing) nominal.temporalActivity = temporalActivity;
-    else result.push({ start, end, kind: "activity", lead, temporalActivity,
-      argument: { role: AdviceArgumentRole.Activity, text,
-        ...(activity && !hasEventPhase ? { normalized: activity.display,
-          i18n: activity.i18n, coding: activity.coding } : {}) },
-      specificity: nominalSpecificity(context, start, end, 3) });
+    else {
+      // Keep the registered noun's complete concept identity on its selected argument.
+      const argument = activity && !hasEventPhase
+        ? nominalArgument(context, registeredActivity.start, end) : undefined;
+      result.push({ start, end, kind: "activity", lead, temporalActivity,
+        argument: argument ? { ...argument, text } : { role: AdviceArgumentRole.Activity, text,
+          ...(activity && !hasEventPhase ? { normalized: activity.display,
+            i18n: activity.i18n, coding: activity.coding } : {}) },
+        specificity: nominalSpecificity(context, start, end, 3) });
+    }
   }
   const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(lead) ? start + 1 : start;
   if (context.tokens[nominalStart]) {
