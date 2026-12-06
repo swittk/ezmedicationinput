@@ -1960,7 +1960,7 @@ export function unifySynsem(
     left, right, instructionActions, mergedInstructions, context.sourceLocale);
   if (materialReferences) instructionActions = materialReferences.actions;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
-    materialReferences?.instructions ?? mergedInstructions, context.sourceText);
+    materialReferences?.instructions ?? mergedInstructions, context.sourceText, instructionAmounts);
   instructionActions = bound.actions;
   eventSelections = bound.events ?? eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);

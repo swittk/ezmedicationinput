@@ -5,7 +5,7 @@ import { relationHasSemanticClass } from "../relation-terminology";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
-import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
@@ -923,12 +923,23 @@ export function measuredAccompanimentDaughters(
 
 /** An actual selected measured nominal discharges the exact Amount licensed
  * by its selected head. Source containment and typed quantity must both agree. */
-function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): HpsgDoseFeature | undefined {
+function measuredComplementDose(
+  frame: AdviceFrame, event: HpsgEventSelection, selectedAmounts?: readonly HpsgInstructionAmount[]
+): HpsgDoseFeature | undefined {
   if (event.representation !== "instruction") return undefined;
   const closed = intrinsicActionDirective(frame)?.accompanimentAmounts?.find(candidate =>
     frame.args.indexOf(candidate.amount) >= 0);
-  const dose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose ??
+  const lexicalDose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose ??
     (closed ? accompanimentDose(frame, closed) : undefined);
+  const binding = lexicalDose?.actionBinding;
+  // Rebinding the same Event retains its actual Amount's selected scope. The
+  // lexical license cannot promote a preparation's already procedural Dose.
+  const selectedDose = binding && selectedAmounts?.find(member => {
+    const candidate = member.dose.actionBinding;
+    return candidate && candidate.argument === binding.argument &&
+      selectedActionOrigin(candidate.frame) === selectedActionOrigin(binding.frame);
+  })?.dose;
+  const dose = selectedDose ?? lexicalDose;
   const amount = dose?.actionBinding?.argument, quantity = amount?.quantity, source = amount?.span;
   if (!quantity || !source) return undefined;
   return event.arguments?.some(argument => {
@@ -1163,7 +1174,8 @@ export function bindSelectedActionEvents(
   actions: AdviceFrame[] | undefined,
   events: readonly HpsgEventSelection[] | undefined,
   instructions: CanonicalAdditionalInstructionExpr[] | undefined,
-  sourceText?: (start: number, end: number) => string
+  sourceText?: (start: number, end: number) => string,
+  selectedAmounts?: readonly HpsgInstructionAmount[]
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
   if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule" ||
@@ -1189,7 +1201,7 @@ export function bindSelectedActionEvents(
     if (ownerIndex < 0) continue;
     const owner = selected[ownerIndex];
     const reading = selectEventTimeReading(owner, event);
-    const measuredDose = measuredComplementDose(owner, reading);
+    const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
     const bound = bindEvent(owner, reading, sourceText);
     // A changed or cached frame ends with the event completed by bindEvent.
