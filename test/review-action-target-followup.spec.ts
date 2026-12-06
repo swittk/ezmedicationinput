@@ -259,9 +259,25 @@ describe("FULL6203456970 selected advice owners", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  it("keeps bare Suck as the ordinary administration technique", () => {
+    const actions = parseInstructionActions("Suck");
+    expect(actions[0].predicate.lemma).toBe("suck");
+    expect(actions[0].predicate.semanticClass).not.toBe("repeat");
+    expect(actions[0].predicate.semanticComponents?.some(part => part.role === "operation")).toBeFalsy();
+    const parsed = parseSig("Suck");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.method?.coding?.[0].code).toBe("764498003");
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("retains the Suck technique in the registered repeated form and leaves generic Repeat generic", () => {
-    for (const source of ["อมซ้ำ", "ทำซ้ำ"]) {
-      const technique = source === "อมซ้ำ";
+    const generated = formatSig(parseSig("อมซ้ำ").meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" });
+    for (const source of ["อมซ้ำ", generated, "ทำซ้ำ"]) {
+      const technique = source !== "ทำซ้ำ";
       for (const { input, before, member, graph } of views(source)) {
         expect(member.amounts).toBeUndefined();
         expect(member.schedule?.recurrence).toBeUndefined();
@@ -352,6 +368,51 @@ describe("preparation vehicles and modified conditional directives", () => {
       expect(nextDueDoses(input, {
         from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
       })).toEqual([]);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL6207856110 quantified reference clock coordination", () => {
+  it.each(["or", "and"] as const)("keeps %s clocks on the referenced tablet, preserving the mouthwash administration", connector => {
+    const source = "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am " + connector + " 8 pm, then spit out";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.choice).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swish", "take", "spit"]);
+      expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "s" })
+      }));
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" })
+      }));
+      const times = graph.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      if (connector === "or") {
+        expect(times).toHaveLength(1);
+        expect(times[0].text).toBe("8 am or 8 pm");
+      } else {
+        expect(times.map(arg => arg.normalized)).toEqual(["08:00:00", "20:00:00"]);
+      }
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+      ]));
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...query, limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 20, unit: "mL" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("5");
+        expect(text).toContain("30");
+        if (connector === "or") expect(text).toContain("8 am or 8 pm");
+      }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }

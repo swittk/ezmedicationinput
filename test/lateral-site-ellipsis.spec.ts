@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSig, formatSig, importCanonicalCourse, toFhirR5Dosages,
-  nextDueDoses, calculateTotalUnits, RouteCode } from "../src/index";
+  nextDueDoses, nextDueDosesDetailed, calculateTotalUnits, RouteCode } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
@@ -95,6 +95,41 @@ describe("coordinated lateral-site ellipsis", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("left naris");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("รูจมูกซ้าย");
     }
+  });
+
+  it.each([
+    "Instill 1 drop in the left eye and right 2 drops daily, at 8 am",
+    "Instill 1 drop in the left eye and right 2 drops daily at 8 am"
+  ])("retains an admitted side through the selected clock continuation: %s", source => {
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "drop" }, { value: 2, unit: "drop" }
+      ]);
+      expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005"]);
+      expect(members.map(member => member.schedule?.recurrence)).toMatchObject([
+        { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] },
+        { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] }
+      ]);
+      const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
+      expect(due.map(item => item.time)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00"]);
+      expect(due.map(item => item.administration.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005"]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "drop" });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("left eye"); expect(en).toContain("right eye");
+        expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const selectedSite = parsed.meta.canonical.clauses[1].site!;
+    expect(source.slice(selectedSite.range!.start, selectedSite.range!.end)).toBe("right");
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
 });
