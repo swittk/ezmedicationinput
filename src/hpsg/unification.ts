@@ -1288,20 +1288,31 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   const conditionAntecedents = mergeConditionAntecedents(
     mergeConditionAntecedents(conditionSign.synsem.valence.instructionConditionAntecedents,
       target.valence.instructionConditionAntecedents), closedDaughter ? [closedDaughter] : undefined);
+  const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
+  let adjunct: HpsgClinicalAdjunctFeature | undefined;
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
-      conditionTargetIsAdministration(target, condition.frames)) {
-    if (predicateDaughter.alternative && conditionSign.synsem.head.dose && target.head.dose) return undefined;
-    // Eligibility retains the intrinsic predicate extent. The closed advice
-    // relation separately owns an actually selected consequent delimiter.
+      (administrationTarget || target.valence.instructionSupports?.length)) {
+    // Eligibility retains the intrinsic predicate extent. The selected support
+    // head can own this opposite daughter before its measured antecedent joins.
     const range = { start: predicateDaughter.sourceStart, end: predicateDaughter.sourceEnd };
-    const adjunct: HpsgClinicalAdjunctFeature = {
+    adjunct = {
       condition: predicateDaughter.clinicalCondition,
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
       localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.administration", kind: "condition", ranges: [range] }]
     };
+  }
+  const supportComposition = adjunct && target.valence.instructionSupports?.length
+    ? composeInstructionSupports(target.valence.instructionSupports, undefined, undefined, adjunct,
+        targetSign.synsem.valence.instructionActions, target.head.dose, target.head.method)
+    : undefined;
+  const supportOwnsCondition = supportComposition?.supports?.some(support =>
+    support.condition?.predicate === adjunct?.condition && condition!.frames.some(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(support.frame)));
+  if (adjunct && (administrationTarget || supportOwnsCondition)) {
+    if (predicateDaughter!.alternative && conditionSign.synsem.head.dose && target.head.dose) return undefined;
     let clinicalAdjunct = mergeClinicalAdjunct(target.cont.clinicalAdjunct, adjunct);
     if (!clinicalAdjunct) return undefined;
-    const outside = predicateDaughter.alternative ? conditionSign.synsem : undefined;
+    const outside = predicateDaughter!.alternative ? conditionSign.synsem : undefined;
     const prior = outside?.cont.clinicalAdjunct;
     // The completed antecedent can withhold an earlier authored dose while
     // this alternative supplies its own administration. The existing target
@@ -1313,10 +1324,14 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       if (!clinicalAdjunct) return undefined;
       clinicalAdjunct = { ...clinicalAdjunct, withholding: prior.withholding };
     }
-    const instructionActions = mergeInstructionActions(outside?.valence.instructionActions,
-      target.valence.instructionActions);
+    let scopedActions = target.valence.instructionActions;
+    if (supportComposition && supportComposition.actions !== targetSign.synsem.valence.instructionActions)
+      scopedActions = supportComposition.actions?.map(action => scopedActions?.find(scoped =>
+        selectedActionOrigin(scoped) === selectedActionOrigin(action)) ?? action);
+    const instructionActions = mergeInstructionActions(outside?.valence.instructionActions, scopedActions);
     if (instructionActions === null) return undefined;
     return { ...target, valence: { ...outside?.valence, ...target.valence,
+      ...(supportComposition ? { instructionSupports: supportComposition.supports } : {}),
       instructionCondition: undefined, instructionActions,
       instructionConditionAntecedents: conditionAntecedents,
       instructions: mergeInstructions(outside?.valence.instructions, target.valence.instructions),
@@ -1328,8 +1343,7 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
           ? [...outside.cont.eventSelections, ...target.cont.eventSelections ?? []] : target.cont.eventSelections,
         scopeClosed: true } };
   }
-  if (predicateDaughter?.prnReading && !predicateDaughter.clinicalGuard &&
-      conditionTargetIsAdministration(target, condition.frames)) {
+  if (predicateDaughter?.prnReading && !predicateDaughter.clinicalGuard && administrationTarget) {
     const prn = mergePrn(target.valence.prn, { ...predicateDaughter.prnReading, conditional: undefined });
     if (!prn) return undefined;
     return { ...target, valence: { ...target.valence, prn,
