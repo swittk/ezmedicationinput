@@ -228,14 +228,12 @@ function withConfiguredRouteOwnership(
     }),
     phraseRules: grammar.phraseRules.map(rule => rule !== PHRASE_RULES[0] ? rule : {
       ...rule,
-      combine(context, left, right) {
-        const combined = rule.combine(context, left, right);
-        if (combined && configuredRoutes) {
-          const compound = configuredRouteCoveringSplit(configuredRoutes, left, right);
-          // Preserve alternatives and source coverage without rewarding the
-          // same configured constituent with duplicate lexical/join credit.
-          if (compound) combined.score -= compound.score - compound.tokens.length + 1;
-        }
+      combine(context, left, right, acceptMother) {
+        const compound = configuredRoutes && configuredRouteCoveringSplit(configuredRoutes, left, right);
+        const combined = rule.combine(context, left, right, compound ? undefined : acceptMother);
+        // A covering compound changes the score, so chart admission follows
+        // that adjustment. Unaffected joins retain their early admission.
+        if (combined && compound) combined.score -= compound.score - compound.tokens.length + 1;
         return combined;
       }
     })

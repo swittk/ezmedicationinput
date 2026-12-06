@@ -5,6 +5,7 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import { combineSigns } from "../src/hpsg/unification";
+import * as unification from "../src/hpsg/unification";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
 import { RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
@@ -691,4 +692,24 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
     expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
   });
+});
+
+it("preserves early chart admission with an unused configured route", () => {
+  const source = "Take 1 tablet daily";
+  const expected = parsePublicSig(source);
+  const original = unification.combineSigns;
+  const admissions: boolean[] = [];
+  const spy = vi.spyOn(unification, "combineSigns").mockImplementation((...args) => {
+    if (args[3] === "hpsg.phrase.unify-adjacent") admissions.push(typeof args[4] === "function");
+    return original(...args);
+  });
+  try {
+    const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
+    expect(parsed.fhir).toEqual(expected.fhir);
+    expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
+    expect(admissions.length).toBeGreaterThan(0);
+    expect(admissions.every(Boolean)).toBe(true);
+  } finally {
+    spy.mockRestore();
+  }
 });
