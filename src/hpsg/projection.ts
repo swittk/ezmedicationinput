@@ -482,9 +482,10 @@ export function projectHpsgSignToState(
     }
   }
   state.selectedInstructionRelations = sign.synsem.cont.instructionRelations;
-  const technique = sign.synsem.cont.administrationTechnique?.kind;
-  state.primaryClause.administrationTechnique = technique === "occlusive-dressing" ||
-    technique === "swish-spit" || technique === "swish-swallow" ? technique : undefined;
+  const technique = sign.synsem.cont.administrationTechnique;
+  state.primaryClause.administrationTechnique = technique?.kind === "occlusive-dressing" ||
+    technique?.kind === "swish-spit" || technique?.kind === "swish-swallow" ? technique.kind : undefined;
+  state.selectedAdministrationHead = state.primaryClause.administrationTechnique ? technique?.head : undefined;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;

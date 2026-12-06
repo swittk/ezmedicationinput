@@ -814,6 +814,8 @@ export function buildInstructionGraph(
   program: Pick<InstructionActionProgram, "frames" | "opaqueSpans">,
   selection: {
     primaryAdministrationSpan?: TextRange;
+    /** Actual selected compound head, independent of whether it has an Amount. */
+    administrationHead?: AdviceFrame;
     /** Actual selected administration head, distinct from a dose-only source span. */
     administrationHeadSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
@@ -835,8 +837,10 @@ export function buildInstructionGraph(
   lowerSelectedAdviceCodings(clause, fullInputFrames, input, sourceLocale);
   const primaryAdministrationSpan = selection.primaryAdministrationSpan;
   const administrationHead = selection.administrationHeadSpan;
-  const selectedPrimaryAction = fullInputFrames.find(frame => administrationHead &&
-    frame.span.start <= administrationHead.start && administrationHead.end <= frame.span.end) ?? null;
+  const selectedHeadOrigin = selection.administrationHead && selectedActionOrigin(selection.administrationHead);
+  const selectedPrimaryAction = fullInputFrames.find(frame => selectedHeadOrigin
+    ? selectedActionOrigin(frame) === selectedHeadOrigin
+    : administrationHead && frame.span.start <= administrationHead.start && administrationHead.end <= frame.span.end) ?? null;
   const consumingOrigin = selection.dose?.administration &&
     selectedActionOrigin(selection.dose.administration) !== selectedActionOrigin(selection.dose.frame)
     ? selectedActionOrigin(selection.dose.administration) : undefined;

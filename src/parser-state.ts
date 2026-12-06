@@ -48,6 +48,8 @@ export class ParserState {
   selectedInstructionConditions?: readonly import("./hpsg/signature").HpsgClosedInstructionCondition[];
   /** Actual event constituents remain available to bounded source-ownership probes. */
   selectedEventConstituents?: readonly import("./hpsg/event-constituents").HpsgEventSelection[];
+  /** Actual selected compound head, when its construction supplies the administration. */
+  selectedAdministrationHead?: import("./types").AdviceFrame;
   selectedAdministrationHeadRange?: import("./types").TextRange;
   selectedAdministrationHeadRanges?: import("./types").TextRange[];
   selectedInstructionDoseBinding?: import("./hpsg/signature").HpsgDoseFeature["actionBinding"];
