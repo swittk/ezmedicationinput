@@ -1515,75 +1515,114 @@ function clearPartitionedConditionTarget(
   delete clinical.conditionTarget;
 }
 
-/** The anchored daughter owns the single source tail beginning at its
- * selected conditional withholding. Keep the standing dose's primary and
- * preceding preparation, including any typed graph ownership they need. */
-function retainDirectionsBeforeWithholding(clause: CanonicalSigClause, source = clause): void {
-  const graph = clause.instructionGraph;
-  const clinical = clause.clinicalAdjuncts;
-  const condition = clinical?.condition ?? source.clinicalAdjuncts?.condition;
-  if (!graph?.primaryAdministrationSpan || !graph.relations || !clinical?.localRanges?.length ||
-      condition?.kind !== 'not' || clinical.conditionTarget?.condition) return;
-  let end: number | undefined, withholdingAction: AdviceFrame | undefined;
-  for (const relation of graph.relations) {
-    const span = relation.span;
-    if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
-        !clinical.localRanges.some(range => range.start <= span.start && span.end <= range.end)) continue;
-    const action = graph.actions[relation.toActionIndex];
-    if (action?.predicate.semanticClass !== 'withhold-administration') continue;
-    // Separate selected actions can have different target daughters.
-    if (withholdingAction && withholdingAction !== action) return;
-    withholdingAction = action;
-    const start = Math.min(span.start, action.span.start);
-    end = end === undefined ? start : Math.min(end, start);
+/** Remove a completely bound withholding action only from its nonowning
+ * daughters. Independent actions and shared antecedents retain their owners. */
+function retainDirectionsOutsideWithholding(
+  clause: CanonicalSigClause,
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
+  preserveFollowingDirections: boolean
+): void {
+  const graph = clause.instructionGraph, sources = target.sourceActionRanges;
+  if (!sources?.length || !graph?.primaryAdministrationSpan || !graph.relations) return;
+  const removed = new Set<number>();
+  // A negated administration remains a complete authored warning when an
+  // individual timing daughter is viewed on its own.
+  for (const [index, action] of graph.actions.entries()) {
+    if (sources.some(source => action.span.start === source.start && action.span.end === source.end) &&
+        action.predicate.semanticClass === 'withhold-administration')
+      removed.add(index);
   }
-  if (end === undefined || end < graph.primaryAdministrationSpan.end) return;
-  const boundary = end;
-  const firstTail = graph.actions.findIndex(action => action.span.end > boundary);
-  if (firstTail < 0 || graph.actions[firstTail].span.start < boundary) return;
+  if (!removed.size || sources.some(source => source.start < graph.primaryAdministrationSpan!.end)) return;
   const primary = graph.primaryOwnership;
-  if (primary?.administrationActionIndex !== undefined && primary.administrationActionIndex >= firstTail ||
-      primary?.dose && primary.dose.actionIndex >= firstTail) return;
+  if (primary?.administrationActionIndex !== undefined && removed.has(primary.administrationActionIndex) ||
+      primary?.dose && removed.has(primary.dose.actionIndex)) return;
 
-  // The full authored tail still lives in the anchored daughter. Only the
-  // corresponding patient fragments and typed rows stay on this prefix.
-  clause.patientInstruction = directionsBeforeSourceBoundary(graph, clause.patientInstruction, boundary);
+  // Concurrent timing daughters share one authored tail. Every alternative
+  // retains independent directions, including after a nested anchor split.
+  const firstRemovedStart = Math.min(...[...removed].map(index => graph.actions[index].span.start));
+  if (!preserveFollowingDirections) for (const [index, action] of graph.actions.entries())
+    if (action.span.start >= firstRemovedStart) removed.add(index);
+
+  const retainedRelations = graph.relations.filter(relation => !removed.has(relation.toActionIndex) &&
+    (relation.fromActionIndex === undefined || !removed.has(relation.fromActionIndex)));
+  const excluded: Array<Pick<CanonicalSourceSpan, "start" | "end">> =
+    graph.actions.filter((_, index) => removed.has(index)).map(action => action.span);
+  if (!preserveFollowingDirections) excluded.push({ start: firstRemovedStart, end: Infinity });
+  for (const relation of graph.relations) {
+    if (!relation.span || !removed.has(relation.toActionIndex) ||
+        !relationHasGrammarFeature(relation.kind, 'conditionScope')) continue;
+    // Another selected action can share this exact antecedent.
+    if (!retainedRelations.some(other => other.span?.start === relation.span!.start &&
+        other.span.end === relation.span!.end)) excluded.push(relation.span);
+  }
+  for (const connector of graph.connectorSpans ?? []) {
+    let before: number | undefined, after: number | undefined;
+    for (const [index, action] of graph.actions.entries()) {
+      if (action.span.end <= connector.start &&
+          (before === undefined || graph.actions[before].span.end < action.span.end)) before = index;
+      if (action.span.start >= connector.end &&
+          (after === undefined || graph.actions[after].span.start > action.span.start)) after = index;
+    }
+    if (before !== undefined && removed.has(before) || after !== undefined && removed.has(after))
+      excluded.push(connector);
+  }
+  const outside = (span: Pick<CanonicalSourceSpan, "start" | "end">) =>
+    excluded.every(range => span.end <= range.start || span.start >= range.end);
+  for (const range of excluded)
+    clause.patientInstruction = directionsOutsideSourceRange(graph, clause.patientInstruction, range);
   const instructions = clause.additionalInstructions?.filter(row => row.unresolvedMaximum ||
-    (row.frames?.length ? row.frames.every(frame => frame.span.end <= boundary)
+    (row.frames?.length ? row.frames.every(frame => outside(frame.span))
       : row.evidence?.some(item => item.lexicalCategory === 'instruction' && item.spans.length &&
-        item.spans.every(span => span.end <= boundary)) ||
-        (instructionSourceRange(graph, row.text)?.end ?? Infinity) <= boundary));
+        item.spans.every(outside)) ||
+        (() => { const range = instructionSourceRange(graph, row.text); return range && outside(range); })()));
   clause.additionalInstructions = instructions?.length ? instructions : undefined;
+  const scopes = clause.instructionScopes?.filter(scope => !scope.target || outside(scope.target));
+  clause.instructionScopes = scopes?.length ? scopes : undefined;
 
-  const actions = graph.actions.slice(0, firstTail);
-  const relations = graph.relations.filter(relation => relation.toActionIndex < firstTail &&
-    (relation.fromActionIndex === undefined || relation.fromActionIndex < firstTail) &&
-    (!relation.span || relation.span.end <= boundary));
-  const opaqueSpans = graph.opaqueSpans?.filter(span => span.end <= boundary);
+  const remapped = new Map<number, number>(), actions: AdviceFrame[] = [];
+  for (const [index, action] of graph.actions.entries()) if (!removed.has(index)) {
+    remapped.set(index, actions.length);
+    actions.push(action);
+  }
+  const relations = retainedRelations.map(relation => ({ ...relation,
+    toActionIndex: remapped.get(relation.toActionIndex)!,
+    ...(relation.fromActionIndex === undefined ? undefined :
+      { fromActionIndex: remapped.get(relation.fromActionIndex)! }) }));
+  const opaqueSpans = graph.opaqueSpans?.filter(outside);
   if (!actions.length && !opaqueSpans?.length) {
     delete clause.instructionGraph;
     return;
   }
+  if (primary?.administrationActionIndex !== undefined)
+    primary.administrationActionIndex = remapped.get(primary.administrationActionIndex);
+  if (primary?.dose) primary.dose.actionIndex = remapped.get(primary.dose.actionIndex)!;
   graph.actions = actions;
   graph.relations = relations.length ? relations : undefined;
   graph.opaqueSpans = opaqueSpans?.length ? opaqueSpans : undefined;
-  graph.connectorSpans = graph.connectorSpans?.filter(span => span.end <= boundary);
+  graph.connectorSpans = graph.connectorSpans?.filter(outside);
   graph.coverage = buildInstructionCoverage(actions, relations, opaqueSpans ?? []);
   graph.sourceProjectionVerified = false;
 }
 
-function directionsBeforeSourceBoundary(
-  graph: CanonicalInstructionGraph, text: string | undefined, end: number
+function directionsOutsideSourceRange(
+  graph: CanonicalInstructionGraph, text: string | undefined,
+  excluded: Pick<CanonicalSourceSpan, "start" | "end">
 ): string | undefined {
-  const exact = instructionSourceRange(graph, text);
-  if (exact && exact.end <= end) return text;
-  if (exact && exact.start < end) return graph.sourceText.slice(exact.start, end).replace(/[\s,;.!?]+$/u, '') || undefined;
-  if (exact || !text) return undefined;
-  // Consecutive selected patient excerpts may have been joined by HPSG.
+  if (!text) return undefined;
   const retained: string[] = [];
-  for (const fragment of text.split('; ')) {
+  for (const fragment of instructionSourceRange(graph, text) ? [text] : text.split('; ')) {
     const source = instructionSourceRange(graph, fragment);
-    if (source && source.end <= end) retained.push(fragment);
+    if (!source) continue;
+    if (source.end <= excluded.start || source.start >= excluded.end) {
+      retained.push(fragment);
+      continue;
+    }
+    const before = graph.sourceText.slice(source.start, Math.max(source.start, excluded.start));
+    const after = graph.sourceText.slice(Math.min(source.end, excluded.end), source.end);
+    for (const part of [before, after]) {
+      const trimmed = part.replace(/^[\s,;.!?]+|[\s,;.!?]+$/gu, '');
+      if (trimmed) retained.push(trimmed);
+    }
   }
   return retained.length ? retained.join('; ') : undefined;
 }
@@ -1613,11 +1652,12 @@ function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
   donorIndex: number,
-  owner = target
+  owner = target,
+  partitioned?: Set<ParserState>
 ): number {
   if (target.members?.some(member => member.site)) {
     for (const member of target.members)
-      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner);
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner, partitioned);
     return donorIndex;
   }
   const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length);
@@ -1672,6 +1712,7 @@ function partitionConditionTargetStates(
           if (index === donorIndex && daughters.length < sites.length - 1) {
             clearPartitionedConditionTarget(daughter, owner);
           }
+          if (partitioned?.has(state)) partitioned.add(daughter);
           daughters.push(daughter);
         }
         states.splice(index, 1, ...daughters);
@@ -1697,8 +1738,8 @@ function partitionConditionTargetStates(
           daughter.eventAlternativeProjection = {
             source: sourceAlternative, alternativeIndex: projection.alternativeIndex
           };
+          partitioned?.add(daughter);
           if (index === donorIndex) {
-            if (!matches[projectionIndex]) retainDirectionsBeforeWithholding(daughter.primaryClause);
             // The final daughter remains the source carrier while binding runs;
             // selected siblings retain their original alternative identity/order.
             if (projectionIndex < projections.length - 1) clearPartitionedConditionTarget(daughter, owner);
@@ -1717,6 +1758,8 @@ function partitionConditionTargetStates(
     const count = selected.times.length + selected.events.length;
     if (!count || count === total) continue;
     const selectedState = cloneConditionTargetState(state);
+    partitioned?.add(state);
+    partitioned?.add(selectedState);
     const selectedSchedule = selectedState.primaryClause.schedule!;
     // Retained source describes the unpartitioned anchor set. Neither daughter
     // independently owns replay of that complete source as its current directions.
@@ -1738,9 +1781,6 @@ function partitionConditionTargetStates(
       delete schedule.timingCode;
       delete selectedSchedule.timingCode;
     }
-    // The selected daughter retains the withholding. A remainder can already
-    // have had its target cleared while the source carrier still owns the guard.
-    retainDirectionsBeforeWithholding(state.primaryClause, states[donorIndex].primaryClause);
     if (index === donorIndex) clearPartitionedConditionTarget(state, owner);
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
@@ -1797,8 +1837,9 @@ export function scopeMedicationConditionTargets(
     const dayConstant = Boolean(predicate && clinical?.calendarDayCondition &&
       equalStructuredValues(clinical.calendarDayCondition, predicate));
     if (!predicate && !calendarTarget) continue;
+    const partitioned = new Set<ParserState>();
     for (const member of targets)
-      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex);
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, member, partitioned);
     donor = states[donorIndex];
     clinical = donor.primaryClause.clinicalAdjuncts!;
     const terminal = planSegmentIndex(plan, segments[donorIndex]);
@@ -1872,6 +1913,24 @@ export function scopeMedicationConditionTargets(
     }
     if (!unresolved && bindings.length && !target.hasUnconsumedSource &&
         !targets.some(member => member.hasUnconsumedSource)) {
+      // Binding supplies the complete per-action ownership before any graph
+      // daughter is pruned. Shared guards and later advice are independent.
+      const actionOwners = new Map<string, { target: typeof target; selected: Set<number> }>();
+      for (const binding of bindings) for (const range of binding.target.sourceActionRanges ?? []) {
+        const key = `${range.start}:${range.end}`;
+        const owner = actionOwners.get(key) ?? {
+          target: { ...binding.target, sourceActionRanges: [range] }, selected: new Set<number>()
+        };
+        for (const index of binding.selected) owner.selected.add(index);
+        actionOwners.set(key, owner);
+      }
+      for (const owner of actionOwners.values()) for (let index = 0; index <= donorIndex; index++) {
+        if (partitioned.has(states[index]) && segments[index] === segments[donorIndex] &&
+            !owner.selected.has(index))
+          retainDirectionsOutsideWithholding(states[index].primaryClause, owner.target,
+            Boolean(states[index].eventAlternativeProjection) ||
+            [...actionOwners.values()].some(other => other.selected.has(index)));
+      }
       markCompleteConditionTargetBinding(donor.primaryClause);
       const sourceAlternative = donor.eventAlternativeProjection?.source;
       if (sourceAlternative) for (const binding of bindings) for (const index of binding.selected) {
@@ -1927,7 +1986,8 @@ export function scopeMedicationConditionTargets(
       for (const index of binding.selected) {
         const recipient = states[index].primaryClause;
         const adjunct = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
-        if (predicate) {
+        // A local Duration remains bounded advice, not indefinite eligibility.
+        if (predicate && !binding.target.durationBounded) {
           composeMedicationCondition(adjunct, predicate, dayConstant);
         }
         if (excludedWeekdays?.length || sharedWeekdays?.length) {

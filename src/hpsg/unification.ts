@@ -1019,12 +1019,42 @@ function mergeCondition(
   return sameCondition(left, right) ? left : undefined;
 }
 
+/** Source occurrences distinguish authored actions, not their clinical target.
+ * Equal selected nominals can retain every occurrence without becoming a new
+ * predicate or collapsing two independently authored warning spans. */
+function conditionTargetMeaning(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const meaning = { ...target };
+  delete meaning.sourceActionRanges;
+  if (meaning.members) meaning.members = meaning.members.map(conditionTargetMeaning);
+  return meaning;
+}
+
+function mergeConditionTargetOccurrences(
+  left: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>,
+  right: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const ranges = [...(left.sourceActionRanges ?? [])];
+  for (const range of right.sourceActionRanges ?? []) {
+    if (!ranges.some(prior => prior.start === range.start && prior.end === range.end)) ranges.push(range);
+  }
+  return {
+    ...left,
+    ...(ranges.length ? { sourceActionRanges: ranges } : {}),
+    ...(left.members ? { members: left.members.map((member, index) =>
+      mergeConditionTargetOccurrences(member, right.members![index])) } : {})
+  };
+}
+
 function mergeConditionTargets(
   left: HpsgClinicalAdjunctFeature["conditionTarget"],
   right: HpsgClinicalAdjunctFeature["conditionTarget"]
 ): HpsgClinicalAdjunctFeature["conditionTarget"] {
   if (!left) return right;
   if (!right || equalStructuredValues(left, right)) return left;
+  if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
+    return mergeConditionTargetOccurrences(left, right);
   const members: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const append = (target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) => {
     // An aggregate owns its shared restriction; its members name selectors.
@@ -1410,7 +1440,14 @@ function selectWithholdingTarget(
   if (!selected) return undefined;
   if (member.requiresNegation && (!member.targetComplete ||
       selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
-  return member.requiresNegation ? { ...member, frame: selected } : member;
+  const target = { ...member.target, sourceActionRanges: [{ ...selected.span }] };
+  if (selected.args.some(argument => argument.role === AdviceArgumentRole.Duration))
+    target.durationBounded = true;
+  if (target.members) target.members = target.members.map(selector => ({
+    ...selector, sourceActionRanges: target.sourceActionRanges,
+    ...(target.durationBounded ? { durationBounded: true as const } : {})
+  }));
+  return { ...member, ...(member.requiresNegation ? { frame: selected } : {}), target };
 }
 
 /** Completion uses the exact intrinsic target tokens and actual daughter tokens.
