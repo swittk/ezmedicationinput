@@ -7105,6 +7105,8 @@ function nextDueDosesSingle(
       );
     }
     if (clocks.length === 0) return [];
+    // The configured clocks stay fixed while each civil day resolves its own offset.
+    const clockParts = clocks.map(parseClockParts);
     let currentDay = startOfLocalDay(from, timeZone);
     let iterations = 0;
     const maxIterations = calendarScanLimit(currentDay, courseEnd, effectiveLimit, repeat);
@@ -7114,8 +7116,8 @@ function nextDueDosesSingle(
       (!courseEnd || currentDay < courseEnd)
     ) {
       if (matchesCalendarDay(currentDay, dayFilter, enforceDayFilter, calendarDays, timeZone)) {
-        for (const clock of clocks) {
-          const zoned = makeZonedDateFromDay(currentDay, timeZone, clock);
+        for (let clockIndex = 0; clockIndex < clocks.length; clockIndex++) {
+          const zoned = makeZonedDateFromDay(currentDay, timeZone, clockParts[clockIndex]);
           if (!zoned) {
             continue;
           }
@@ -7131,7 +7133,7 @@ function nextDueDosesSingle(
           const iso = formatZonedIso(zoned, timeZone);
           if (!seen.has(iso)) {
             seen.add(iso);
-            results.push(emit ? emit(iso, clock) : iso);
+            results.push(emit ? emit(iso, clocks[clockIndex]) : iso);
             if (results.length === effectiveLimit) {
               break;
             }
