@@ -23,6 +23,7 @@ import { resolveSymptomDefinition } from "../../symptom-terminology";
 import {
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   relationHasGrammarFeature,
+  relationHasSemanticClass,
   resolveActionRelationSurface,
   resolveActionRelationSurfaceCandidates
 } from "../../relation-terminology";
@@ -840,6 +841,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       range = { start, end };
     }
     const routeHint = inherited?.routeHint ?? routeHintForSite(resolved, context.options?.siteCodeMap);
+    const governor = resolveActionRelationSurface(lower);
     const featureScore = resolved
       ? BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0
       : 0;
@@ -859,6 +861,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
           valence: {
             site: {
               text: displayText,
+              locativeGovernor: relationHasSemanticClass(governor, "locative") ? governor : undefined,
               i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
                 ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
                 : inherited?.i18n ?? resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,

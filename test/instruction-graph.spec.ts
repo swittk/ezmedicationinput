@@ -11556,17 +11556,49 @@ describe("composition hygiene and administration ownership", () => {
   });
 
   it("keeps a nested anatomical complement out of generic instruction fallback", () => {
-    const parsed = parsePublicSig("apply 1 FTU to lesion on back of left hand bid");
+    const source = "apply 1 FTU to lesion on back of left hand bid";
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.dose).toMatchObject({ value: 1, unit: "FTU" });
     expect(clause.site?.text).toContain("lesion");
-    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
-      const display = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(display).toMatch(/1 FTU/i);
-      expect(display).toMatch(/lesion/i);
-      expect(display).toMatch(/back of (?:the )?left hand/i);
-      expect(display).not.toMatch(/take on/i);
+    expect(clause.site?.coding?.code).toBe("95324001");
+    expect(clause.site?.range).toEqual({ start: 15, end: 42 });
+    expect(source.slice(clause.site!.range!.start, clause.site!.range!.end))
+      .toBe("lesion on back of left hand");
+    const query = {
+      from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 8, frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] } }
+    };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "FTU" });
+      expect(member.target?.coding?.[0].code).toBe("95324001");
+      expect(member.syntax?.site?.spatialRelation).toMatchObject({
+        relationText: "back", relationCoding: { code: "255551008" },
+        targetText: "left hand", targetCoding: { code: "85151006" },
+        sourceText: "on back of left hand"
+      });
+      for (const style of ["short", "long"] as const) {
+        const display = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(display).toMatch(/1 FTU/i);
+        expect(display).toMatch(/lesion/i);
+        expect(display).toMatch(/back of (?:the )?left hand/i);
+        expect(display).not.toMatch(/take on/i);
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/รอยโรค.*หลังมือซ้าย/u);
+      }
+      const due = nextDueDoses(input, query);
+      expect(due).toHaveLength(8);
+      expect(due[0]).toBe("2027-01-01T08:00:00+00:00");
+      expect(due[7]).toBe("2027-01-04T20:00:00+00:00");
+      expect(calculateTotalUnits({ dosage: input, ...query,
+        durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 8, unit: "FTU" });
+      expect(input).toEqual(before);
     }
+    expect(parsed).toEqual(saved);
   });
 
   it("keeps a standalone wash administration and a bare activity complement", () => {

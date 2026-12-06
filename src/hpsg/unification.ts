@@ -220,6 +220,7 @@ function mergeSite(
       right.administrationTargetCount
     ),
     range: left.range ?? right.range,
+    locativeGovernor: left.locativeGovernor ?? right.locativeGovernor,
     actionOwner: left.actionOwner ?? right.actionOwner,
     administrationOwner: left.administrationOwner ?? right.administrationOwner,
     preparationHeads: left.preparationHeads ?? right.preparationHeads,
@@ -2152,6 +2153,40 @@ function siteRelativeSynsem(
   };
 }
 
+/** A selected treatment locus keeps its identity while its adjacent locative
+ * anatomical daughter supplies the existing spatial target. */
+function locatedSiteSynsem(
+  headSign: HpsgSign, locationSign: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const site = headSign.synsem.valence.site;
+  const location = locationSign.synsem.valence.site;
+  const governorStart = locationSign.tokens[0]?.sourceStart;
+  if (!site?.treatmentLocus || site.spatialRelation || !site.range ||
+      !location?.locativeGovernor || !location.range || governorStart === undefined ||
+      site.range.end > governorStart) return undefined;
+  const locationRange = { start: governorStart, end: location.range.end };
+  const spatialRelation = location.spatialRelation
+    ? { ...location.spatialRelation, sourceText: context.sourceText?.(locationRange.start, locationRange.end)
+        ?? location.spatialRelation.sourceText }
+    : { relationText: location.locativeGovernor, targetText: location.text,
+        targetCoding: location.coding?.code ? { ...location.coding, code: location.coding.code } : undefined,
+        sourceText: context.sourceText?.(locationRange.start, locationRange.end) };
+  const base = unifySynsem(headSign.synsem, {
+    ...locationSign.synsem,
+    head: { ...locationSign.synsem.head, route: undefined },
+    valence: { ...locationSign.synsem.valence, site: undefined }
+  }, context);
+  if (!base?.valence.site) return undefined;
+  const range = { start: site.range.start, end: location.range.end };
+  return { ...base, valence: { ...base.valence, site: {
+    ...base.valence.site, spatialRelation, range,
+    // The coded nominal remains the selected treatment locus. The anatomical
+    // daughter has its own source-backed spatial carrier, not a composite code.
+    lookupRequest: base.valence.site.lookupRequest
+      ? { ...base.valence.site.lookupRequest, spatialRelation } : undefined
+  } } };
+}
+
 function restrictedSiteSynsem(
   headSign: HpsgSign,
   relativeSign: HpsgSign,
@@ -2810,6 +2845,8 @@ export function combineSigns(
       ? siteRelativeSynsem(left, right, context)
     : selectedConstruction.construction.operation === "restrict-site"
       ? restrictedSiteSynsem(target, nonHead, context)
+    : selectedConstruction.construction.operation === "locate-site"
+      ? locatedSiteSynsem(target, nonHead, context)
     : selectedConstruction.motherType === "site-coordination-phrase"
       ? siteCoordinationSynsem(selectedLeft, selectedRight, context)
     : selectedConstruction.construction.operation === "coordinate-actions"
@@ -2906,6 +2943,7 @@ export function combineSigns(
     selectedConstruction.construction.operation === "scope" ||
       selectedConstruction.construction.operation === "form-site-relative" ||
       selectedConstruction.construction.operation === "restrict-site" ||
+      selectedConstruction.construction.operation === "locate-site" ||
       selectedConstruction.motherType === "site-coordination-phrase" ||
       // The construction appends disjoint selected action daughters. Ordinary
       // feature equality cannot unify two different list heads into a sequence.

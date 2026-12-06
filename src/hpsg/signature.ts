@@ -120,6 +120,7 @@ export type HpsgConstructionOperation =
   | "scope"
   | "form-site-relative"
   | "restrict-site"
+  | "locate-site"
   | "coordinate-actions"
   | "repeat-course";
 
@@ -260,6 +261,8 @@ export interface HpsgSiteCoordinationFeature {
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
+  /** Registered locative governor of this anatomical lexical daughter. */
+  locativeGovernor?: AdviceRelation;
   /** A selected recipient belongs to its authored action head. */
   actionOwner?: AdviceFrame;
   /** Actual application daughter sharing a licensed preparation target. */
