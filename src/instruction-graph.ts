@@ -3578,7 +3578,8 @@ function realizeInstructionGraphInternal(
   }
   const coveredRanges: TextRange[] | undefined = patientRanges ? [] : undefined;
   const coveredActions = preview ? new Set<number>() : undefined;
-  const representedActions = preview ? new Set<number>() : undefined;
+  // Only composite summaries consume the per-action representation proof.
+  let representedActions: Set<number> | undefined;
   const renderedRows = preview ? new Set<number>() : undefined;
   let independentWithholdingRows: Set<number> | undefined;
   let rowByAction: Map<number, InstructionAdviceBinding[]> | undefined;
@@ -3587,6 +3588,7 @@ function realizeInstructionGraphInternal(
     // A generated composite is a coverage summary, not another wording owner
     // for each action. Authored rows and selected translations keep their path.
     if (binding.stockComposite) {
+      representedActions ??= new Set();
       coveredConditions ??= new Set();
       continue;
     }
@@ -3942,12 +3944,12 @@ function realizeInstructionGraphInternal(
       // Complete localized argument wording represents this typed member.
       // Retained opaque source nouns do not prove that a stock translation was
       // expressed. The existing locale provider owns that wording decision.
-      if (!direct && (!coveredConditions || !prefersAuthoredAction(frame, actionLocale)) ||
+      if (representedActions && (!direct && (!coveredConditions || !prefersAuthoredAction(frame, actionLocale)) ||
           direct && (binding && stockAdviceRepresentsAction(binding, actionIndex, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
-          sourceTextCoversFrameMeaning(frame))) representedActions?.add(actionIndex);
+          sourceTextCoversFrameMeaning(frame)))) representedActions.add(actionIndex);
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
           !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&

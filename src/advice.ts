@@ -1255,7 +1255,7 @@ function instantiateTemplateFrames(
         createArgument(
           templateArg.role,
           templateArg.text,
-          normalizeAdditionalInstructionKey(templateArg.text),
+          templateArg.normalized,
           templateArg.conceptId
         )
       );
