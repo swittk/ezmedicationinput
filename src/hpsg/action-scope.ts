@@ -64,8 +64,19 @@ export function selectedMethodScope(
   // The selected directive owns polarity. A lexical Amount binding may still
   // name the original affirmative head beneath that completed warning.
   if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
-      action.force === AdviceForce.Caution)
+      action.force === AdviceForce.Caution) {
+    // A completed warning keeps its own method on the action. It cannot occupy
+    // the primary slot of a different selected affirmative Amount owner.
+    if (doses.some(dose => {
+      const binding = dose?.actionBinding;
+      if (!binding) return false;
+      const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+      return owner !== selectedActionOrigin(action) && actions?.some(frame =>
+        selectedActionOrigin(frame) === owner && frame.polarity !== AdvicePolarity.Negate &&
+        frame.force !== AdviceForce.Warning && frame.force !== AdviceForce.Caution);
+    })) return undefined;
     return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+  }
   const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
   if (action.predicate.semanticClass === "ingest") {
     // A registered manner modifies the sole selected ingestion head. An
