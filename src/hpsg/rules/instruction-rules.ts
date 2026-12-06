@@ -782,6 +782,7 @@ function parseInstructionCandidates(
 ): CanonicalAdditionalInstructionExpr[] {
   let best: CanonicalAdditionalInstructionExpr[] = [];
   let bestScore = -1;
+  let hasFrames = false;
   for (const predicate of INSTRUCTION_PREDICATES) {
     const parsed = parseAdditionalInstructions(text, range, {
       defaultPredicate: predicate,
@@ -795,14 +796,18 @@ function parseInstructionCandidates(
       coding: instruction.coding,
       frames: instruction.frames
     }));
-    const score = instructions.reduce((sum, instruction) =>
-      sum + (instruction.coding?.code ? 4 : 0) + (instruction.frames?.length ? 2 : 0) + (instruction.text ? 1 : 0),
-      0
-    );
+    const score = instructions.reduce((sum, instruction) => {
+      const frameScore = instruction.frames?.length ? 2 : 0;
+      if (frameScore) hasFrames = true;
+      return sum + (instruction.coding?.code ? 4 : 0) + frameScore + (instruction.text ? 1 : 0);
+    }, 0);
     if (score > bestScore) {
       best = instructions;
       bestScore = score;
     }
+    // The default predicate is used only when constructing a recognized frame.
+    // Frameless text/code candidates are identical in every default context.
+    if (!hasFrames) break;
   }
   return best;
 }
