@@ -772,6 +772,8 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
   switch (value.kind) {
     case "predicate": {
       const predicate = value.value;
+      const wording = predicate.kind === "state" && value.instruction?.condition.aspect
+        ? value.instruction.condition : undefined;
       if (eligibility && predicate.kind === "state") {
         const options = eligibility.options;
         // Preserve an exact configured state before trying registered morphology.
@@ -787,10 +789,11 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         if (coding?.system && coding.code) {
           const { system, code, version, display } = coding;
           // Finding lookup may normalize the nominal, but the observation key remains authored.
-          return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) } };
+          return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) },
+            ...(wording ? { wording } : {}) };
         }
       }
-      return predicate;
+      return predicate.kind === "state" && wording ? { ...predicate, wording } : predicate;
     }
     case "measurement-complement": return { kind: "text", text: value.text };
     case "negation": return { kind: "not", condition: guardPredicateValue(value.operand, eligibility) };
