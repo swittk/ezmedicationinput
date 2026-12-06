@@ -152,6 +152,8 @@ export interface HpsgDurationComplement {
 export interface HpsgClockDaughter {
   sourceRange: TextRange;
   values: readonly string[];
+  /** Exact lexical Time nominals, separate from a governor/list's full range. */
+  arguments?: readonly AdviceArgument[];
   /** Actual lexical clock governor, distinct from an exact dosing point. */
   relation?: AdviceRelation;
   owner?: AdviceFrame;

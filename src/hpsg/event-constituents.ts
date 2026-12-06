@@ -39,6 +39,7 @@ import {
   type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
+import { preserveSelectedActionOrigin } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
@@ -797,20 +798,46 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
       const action = right.synsem.valence.instructionActions[0];
       const range = sourceRange(context, right.span.start, right.span.end);
-      // A selected clock can own its abbreviation's terminal punctuation after
-      // the action's authored argument span. That punctuation completes the
-      // same temporal reference; it does not introduce another action.
-      const completeEnd = action.span.end === range.end ||
-        right.synsem.valence.temporal?.clocks?.some(clock =>
-          clock.sourceRange.start <= action.span.end && clock.sourceRange.end === range.end) &&
-        right.tokens.every(token => token.sourceStart < action.span.end ||
-          token.kind === LexKind.Separator || token.kind === LexKind.Punctuation);
+      const temporal = right.synsem.valence.temporal;
+      const recurrences = temporal?.recurrenceRanges, clocks = temporal?.clocks;
+      // The actual Action mother can already include separate cadence/clock
+      // daughters beyond its lexical frame. Only those selected source ranges
+      // complete the nominal; a trailing coordinator or new head cannot do so.
+      const selectedEnd = recurrences?.some(source => source.end === range.end) ||
+        clocks?.some(clock => clock.sourceRange.end === range.end);
+      const completeEnd = action.span.end === range.end || selectedEnd &&
+        right.tokens.every(token => token.sourceEnd <= action.span.end ||
+          token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
+          recurrences?.some(source => source.start <= token.sourceStart && token.sourceEnd <= source.end) ||
+          clocks?.some(clock => clock.sourceRange.start <= token.sourceStart &&
+            token.sourceEnd <= clock.sourceRange.end));
       if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start && completeEnd) {
         const text = source(context, right.span.start, right.span.end);
+        let args = action.args;
+        const retainTime = (selected: AdviceArgument): void => {
+          const span = selected.span!;
+          if (span.start < range.start || span.end > range.end ||
+              args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+                argument.span.start < span.end && span.start < argument.span.end &&
+                (!selected.normalized || argument.normalized === selected.normalized))) return;
+          if (args === action.args) args = args.slice();
+          args.push(selected);
+        };
+        for (const recurrence of recurrences ?? []) retainTime({
+          role: AdviceArgumentRole.Time, text: context.state.input.slice(recurrence.start, recurrence.end), span: recurrence
+        });
+        for (const clock of clocks ?? []) for (const argument of clock.arguments ?? [])
+          retainTime(argument);
+        if (args !== action.args) args.sort((left, right) =>
+          (left.span?.start ?? action.span.start) - (right.span?.start ?? action.span.start));
+        const completed = args === action.args ? action : preserveSelectedActionOrigin(action,
+          { ...action, args, span: range, sourceText: text });
+        const actionSynsem = completed === action ? right.synsem : { ...right.synsem,
+          valence: { ...right.synsem.valence, instructionActions: [completed] } };
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
-          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action,
-          actionSynsem: right.synsem, specificity: 1 };
+          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action: completed,
+          actionSynsem, specificity: 1 };
         return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });

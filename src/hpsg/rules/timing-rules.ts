@@ -10,6 +10,7 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph";
+import { clockTimeArgument } from "../../instruction-action-parser";
 import { courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
@@ -25,7 +26,7 @@ import {
 import { annotateLexTokens, getDayOfWeekMeaning, TokenWordClass } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type AdviceArgument, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
 import {
   eventTimingExpressionAt,
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
@@ -2672,6 +2673,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const timeOfDay: string[] = [];
+    let clockArguments: AdviceArgument[] | undefined;
+    const clockRelation = CLOCK_LEAD_TOKENS.has(leadLower)
+      ? resolveActionRelationSurface(leadLower) : undefined;
     let pendingSeparator: Token | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
@@ -2692,13 +2696,17 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const relative = governor && resolveActionRelationSurface(normalizeTokenLower(governor));
       if (relative === AdviceRelation.Before || relative === AdviceRelation.After) {
         if (cursor !== start || context.state.consumed.has(governor.index)) break;
+        const argument = clockTimeArgument(parsed.tokens, 0, parsed.tokens.length, context.state.input, parsed.value);
+        argument.relation = relative;
+        argument.span = { start: parsed.tokens[0].sourceStart,
+          end: parsed.tokens[0].sourceStart + argument.text.length };
         return [lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.relativeClock",
           tokens: [governor, ...parsed.tokens],
           synsem: {
             head: { schedule: { timeOfDay: [parsed.value] } },
-            valence: { temporal: { clocks: [{ values: [parsed.value], relation: relative,
+            valence: { temporal: { clocks: [{ values: [parsed.value], relation: relative, arguments: [argument],
               sourceRange: { start: governor.sourceStart,
                 end: parsed.tokens[parsed.tokens.length - 1].sourceEnd } }] } },
             cont: { clauseKind: "administration" }
@@ -2711,6 +2719,11 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (pendingSeparator) consumed.push(pendingSeparator);
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
+      const argument = clockTimeArgument(parsed.tokens, 0, parsed.tokens.length, context.state.input, parsed.value);
+      if (clockRelation) argument.relation = clockRelation;
+      argument.span = { start: parsed.tokens[0].sourceStart,
+        end: parsed.tokens[0].sourceStart + argument.text.length };
+      (clockArguments ??= []).push(argument);
       cursor += parsed.tokens.length;
       const separator = context.tokens[cursor];
       if (!separator || context.state.consumed.has(separator.index)) {
@@ -2734,7 +2747,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: consumed,
         synsem: {
           head: { schedule: { timeOfDay } },
-          valence: {},
+          valence: { temporal: { clocks: [{ values: timeOfDay, arguments: clockArguments,
+            sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
           cont: { clauseKind: "administration" }
         },
         score: 10 + timeOfDay.length

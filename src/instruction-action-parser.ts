@@ -523,7 +523,7 @@ function trimActionRange(input: string, range: TextRange, offset: number): TextR
   return { start, end };
 }
 
-function clockTimeArgument(
+export function clockTimeArgument(
   parts: Lexeme[], start: number, end: number, input: string, normalized: string
 ): AdviceArgument {
   return { role: AdviceArgumentRole.Time, text: trimSemanticText(sourceFor(parts, start, end, input)), normalized };
