@@ -251,6 +251,7 @@
       },
       "frames": [],
       "relationAlternative": {
+        "neutralWording": { "text": "With or after food", "thai": "พร้อมหรือหลังอาหาร" },
         "relations": ["with", "after"],
         "argument": { "role": "substance", "conceptIds": ["food"] },
         "eventTimings": ["C"],

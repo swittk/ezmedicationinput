@@ -18,6 +18,7 @@ import {
   EventTiming,
   FhirCoding,
   MedicationInstructionActionDefinition,
+  RouteCode,
   TextRange
 } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
@@ -373,6 +374,7 @@ export interface SelectedAdviceRelationAlternative {
 }
 
 interface AdviceRelationAlternativeMatcherSource {
+  neutralWording?: { text: string; thai: string };
   relations: string[];
   argument: AdviceArgConceptMatcherSource;
   eventTimings: string[];
@@ -402,6 +404,7 @@ interface AdviceCodingRuleSource {
 interface AdviceCodingRule {
   id: string;
   definition: AdditionalInstructionDefinition;
+  relationAlternativeWording?: Pick<AdditionalInstructionDefinition, "text" | "i18n">;
   frames: AdviceFrameTemplate[];
   matcher: AdviceMatcher;
   relationAlternative?: AdviceRelationAlternativeMatcher;
@@ -414,6 +417,7 @@ interface AdviceRulesSource {
 export interface ParsedAdditionalInstruction {
   attachment?: CanonicalAdditionalInstructionExpr["attachment"];
   text?: string;
+  i18n?: Record<string, string>;
   coding?: FhirCoding & { i18n?: Record<string, string> };
   frames: AdviceFrame[];
 }
@@ -802,7 +806,7 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
     const normalized = normalizeAdditionalInstructionKey(thaiVerbSuffix);
     if (normalized) matcher = { anyOf: [matcher, { normalizedTexts: [normalized] }] };
   }
-  return {
+  const rule: AdviceCodingRule = {
     id: source.id,
     definition: createDefinitionFromSource(source.definition),
     frames,
@@ -810,6 +814,11 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
     relationAlternative: source.relationAlternative
       ? buildAdviceRelationAlternativeMatcher(source.relationAlternative) : undefined
   };
+  const neutralWording = source.relationAlternative?.neutralWording;
+  if (neutralWording) rule.relationAlternativeWording = {
+    text: neutralWording.text, i18n: { th: neutralWording.thai }
+  };
+  return rule;
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
@@ -2760,11 +2769,18 @@ export function resolveSelectedRelationAlternativeInstruction(
   if (!rules) return undefined;
   for (const rule of rules) {
     if (!matchesSelectedRelationAlternative(selected, rule.relationAlternative!)) continue;
-    return {
-      text: rule.definition.text,
-      coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+    // The selected relation choice supplies timing. Its actual action's
+    // route capability decides whether the registered oral wording applies.
+    const wording = rule.relationAlternativeWording &&
+      selectedAction?.verbRouteHint !== RouteCode["Oral route"]
+      ? rule.relationAlternativeWording : rule.definition;
+    const instruction: ParsedAdditionalInstruction = {
+      text: wording.text,
+      coding: cloneDefinitionCoding(rule.definition.coding, wording.i18n),
       frames: []
     };
+    if (wording !== rule.definition) instruction.i18n = wording.i18n;
+    return instruction;
   }
   return undefined;
 }
