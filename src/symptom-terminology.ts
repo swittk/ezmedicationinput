@@ -123,7 +123,8 @@ function defaultSymptomDefinitionByCoding(system: string, code: string, display?
   for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
     const coding = symptom.definition.coding;
     if (coding?.system === system && coding.code === code &&
-        (display === undefined || coding.display === display)) return symptom.definition;
+        (display === undefined || coding.display === display || coding.display !== undefined &&
+          normalizeSymptomKey(coding.display) === normalizeSymptomKey(display))) return symptom.definition;
   }
   return undefined;
 }

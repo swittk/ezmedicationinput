@@ -2935,8 +2935,10 @@ function samePrimaryConditionOccurrence(
   }
   const negativeLeaf = conditionNegative !== (condition.kind === "state" && !condition.expected);
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
-  if (requireFindingAgreement && condition.kind === "state" && (condition.finding || selected.coding) &&
-      !codingEquivalent(condition.finding, selected.coding)) return false;
+  if (requireFindingAgreement) {
+    const finding = condition.kind === "state" ? condition.finding : undefined;
+    if ((finding || selected.coding) && !codingEquivalent(finding, selected.coding)) return false;
+  }
   if (selected.measurement && condition.kind !== "measurement") return false;
   if (condition.kind === "measurement") {
     const measurement = selected.measurement;
@@ -3119,12 +3121,15 @@ function inlineInstructionConditions(
   frame: AdviceFrame, sourceLocale: string, targetLocale: string,
   relations?: readonly CanonicalInstructionRelation[], actionIndex?: number
 ): InstructionGraphPrimaryCondition[] | undefined {
+  if (frame.polarity !== AdvicePolarity.Negate) return undefined;
   const inheritedKind = frame.relation;
-  if (frame.polarity !== AdvicePolarity.Negate || !inheritedKind ||
-      !relationHasGrammarFeature(inheritedKind, "conditionScope")) return undefined;
-  const arguments_ = frame.args.filter(arg =>
-    (arg.role === AdviceArgumentRole.Free || arg.role === AdviceArgumentRole.Condition) && arg.text.trim());
-  if (!arguments_.length) return undefined;
+  let arguments_: AdviceArgument[] | undefined;
+  for (let index = 0; index < frame.args.length; index++) {
+    const argument = frame.args[index];
+    if ((argument.role === AdviceArgumentRole.Free || argument.role === AdviceArgumentRole.Condition) && argument.text.trim())
+      (arguments_ ??= []).push(argument);
+  }
+  if (!arguments_) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
   for (let start = 0; start < arguments_.length;) {
     const kind = arguments_[start].relation ?? inheritedKind;
@@ -3132,7 +3137,7 @@ function inlineInstructionConditions(
     while (end < arguments_.length && (arguments_[end].relation ?? inheritedKind) === kind) end++;
     const group = start === 0 && end === arguments_.length ? arguments_ : arguments_.slice(start, end);
     start = end;
-    if (!relationHasGrammarFeature(kind, "conditionScope")) continue;
+    if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
     // Occurrence coverage precedes locale callbacks. Distinct typed relations
     // retain their own source order; only equally governed arguments can join.
     if (group.length === 1 && actionIndex !== undefined && relations?.some(relation =>

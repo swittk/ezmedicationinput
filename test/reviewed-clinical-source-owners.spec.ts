@@ -52,6 +52,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("pain");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at onset of pain");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("when pain starts");
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);

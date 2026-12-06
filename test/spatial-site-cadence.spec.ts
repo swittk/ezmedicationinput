@@ -65,7 +65,7 @@ const fixtures = [
   }
 ];
 describe("spatial site followed by independently selected cadence", () => {
-  it.each(fixtures)("retains complete site and schedule: $id", ({ source, interval, englishSite, thaiAnatomy }) => {
+  it.each(fixtures)("retains complete site and schedule: $id", ({ id, source, interval, englishSite, thaiAnatomy }) => {
     const parsed = parseSig(source), parsedBefore = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -74,6 +74,8 @@ describe("spatial site followed by independently selected cadence", () => {
       expect.soft(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
       expect.soft(members[0].route?.coding?.[0].code).toBe("6064005");
       expect.soft(members[0].schedule?.recurrence?.courseLength?.value).toBe(3);
+      if (id === "en-appositive-measured" || id === "th-appositive-measured")
+        expect.soft(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
       expect.soft(nextDueDoses(input, query)).toEqual(expected(interval));
       expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 4, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 6, unit: "g" });

@@ -206,6 +206,8 @@ describe("registered imported wording and rendered header audit", () => {
 
   it.each([
     { label: "registered stock display", display: "Itching of skin", translated: true },
+    { label: "capitalized complete stock display", display: "Itching of Skin", translated: true },
+    { label: "spaced complete stock display", display: "  Itching   of Skin  ", translated: true },
     { label: "code-only stock finding", display: undefined, translated: true },
     { label: "unknown qualified display", display: "Itching of skin around the dressing", translated: false }
   ])("preserves complete PRN wording for $label", ({ display, translated }) => {
@@ -434,6 +436,30 @@ describe("FULL621116 supplied whole PRN translation ownership", () => {
       expect(projected.coding![0]._display!.id).toBe("clinic-display");
       expect(getPrimitiveTranslation(projected.coding![0]._display, "th")).toBe("อาการคันตามคำของคลินิก");
       if (conceptTranslation) expect(getPrimitiveTranslation(projected._text, "th")).toBe(conceptTranslation);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["wound itching", "itching"])("keeps wound translations on the authored reason: %s", surface => {
+    const source = "1 tab PO daily prn " + surface, parsed = parseSig(source);
+    for (const input of nativeViews(parsed.meta.canonical.course!)) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const nativeReason = member.syntax!.prn!.reasons![0];
+      const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor![0];
+      expect(reason.coding![0]).toMatchObject({ system: SNOMED, code: "418363000", display: "Itching of skin" });
+      expect(nativeReason.coding?.i18n?.th ?? "").not.toContain("คันแผล");
+      expect(getPrimitiveTranslation(reason.coding![0]._display, "th") ?? "").not.toContain("คันแผล");
+      if (surface === "wound itching") {
+        expect(nativeReason.i18n?.th).toContain("คันแผล");
+        for (const text of previews(input, "th")) expect(text).toContain("คันแผล");
+      } else {
+        expect(nativeReason.i18n?.th).toContain("คัน");
+        for (const text of previews(input, "th")) {
+          expect(text).toContain("คัน");
+          expect(text).not.toContain("คันแผล");
+        }
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });

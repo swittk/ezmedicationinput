@@ -7361,6 +7361,34 @@ describe("current graph realization families", () => {
     } finally { registerInstructionActionLocaleAdapter(original); }
   });
 
+
+  it.each(["explicit", "inherited"] as const)("retains a governed exception on a negative action: %s", owner => {
+    const source = "Do not take unless your clinician clears you";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "take", semanticClass: "administration" },
+      ...(owner === "inherited" ? { relation: AdviceRelation.Unless } : {}),
+      sourceText: source, span: { start: 0, end: source.length }, args: [{
+        role: AdviceArgumentRole.Condition, text: "your clinician clears you", i18n: { th: "แพทย์ของคุณอนุญาต" },
+        ...(owner === "explicit" ? { relation: AdviceRelation.Unless } : {})
+      }]
+    }] };
+    const supplied = publicViews(graph), original = JSON.stringify(graph);
+    for (const input of [supplied.native, JSON.parse(JSON.stringify([supplied.row])), JSON.parse(JSON.stringify(supplied.course))]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/do not take.*unless your clinician clears you/iu);
+      expect(th).toContain("เว้นแต่");
+      expect(th).toContain("แพทย์ของคุณอนุญาต");
+      expect(th).not.toContain("your clinician clears you");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "your clinician clears you" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(graph)).toBe(original);
+  });
+
   it.each(["matching", "different", "other indexed action"] as const)(
     "decides typed inline condition ownership before a registered argument joiner: %s", ownership => {
     const action: AdviceFrame = { force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
@@ -17435,6 +17463,31 @@ describe("independent structured condition display agreement", () => {
         }
       }
       expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
+  });
+
+
+  it.each([true, false])("keeps a coded withholding finding beside a text-only guard: %s", coded => {
+    const guard: MedicationCondition = { kind: "not", condition: { kind: "text", text: "eye pain" } };
+    const row = independentRow(guard, { role: AdviceArgumentRole.Condition, text: "eye pain",
+      coding: coded ? left : undefined, i18n: coded ? { en: "left eye pain", th: "ปวดตาซ้าย" } : undefined
+    }, "eye pain");
+    const original = JSON.stringify(row);
+    for (const input of [row, ...inputs(row)]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toEqual(guard);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (coded) {
+        expect(en).toContain("Hold if eye pain");
+        expect(th).toContain("ปวดตาซ้าย");
+      } else {
+        expect(en).not.toMatch(/\bhold\b/iu);
+        expect(th).not.toContain("งดการให้ยา");
+      }
+      expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(row)).toBe(original);
   });
