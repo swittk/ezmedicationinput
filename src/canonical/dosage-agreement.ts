@@ -349,7 +349,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         (a.unit === b.unit ? a.value === b.value :
           sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path));
       case "state": {
-        if (b.kind !== a.kind || b.expected !== a.expected) return false;
+        if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
         return a.finding || b.finding
           ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
           : a.name === b.name;
@@ -558,7 +558,8 @@ function stockPrnWording(
         codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)) return registered;
     const complete = resolveCompletePrnWording({ text: row.text, coding });
     // A shared anatomical code does not discharge an authored nominal restriction.
-    if (complete && !complete.site?.nominalModifiers?.length) return complete.symptom;
+    if (complete && !complete.site?.nominalModifiers?.length && !complete.site?.restrictions?.length)
+      return complete.symptom;
   }
   return undefined;
 }

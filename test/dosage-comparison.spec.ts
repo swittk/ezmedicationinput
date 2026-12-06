@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, FhirPeriodUnit, EventTiming,
+  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, toDosageDetails, setDosageCondition, AdviceArgumentRole, FhirPeriodUnit, EventTiming,
   type DosageComparisonInput, type CanonicalAdministration, type CanonicalCourse, type FhirDosage, type FhirR6DosageInstruction
 } from "../src";
 
@@ -434,5 +434,46 @@ describe("PR15 comparator retained meaning", () => {
     expect(compareDosages(opaque, opaqueReordered, { mode: "permissive" }).status).toBe("different");
     expect(areDosagesEquivalent(opaque, opaqueReordered, { mode: "permissive" })).toBe(false);
     expect([JSON.stringify(left), JSON.stringify(moved), JSON.stringify(paired)]).toEqual(snapshot);
+  });
+});
+
+describe("FULL621331 independent dosage agreement", () => {
+  const asInput = (row: FhirDosage, form: string): DosageComparisonInput =>
+    form === "native" ? importCanonicalCourse(row) : form === "r6" ? fresh(toDosageDetails([row])) : fresh(row);
+  const reason = (text?: string): FhirDosage => ({
+    ...dose(), asNeeded: true,
+    asNeededFor: [{ ...(text ? { text } : {}),
+      coding: [{ system: "http://snomed.info/sct", code: "418363000:363698007=82169009" }] }]
+  });
+  it.each(["native", "r5", "r6"])("retains typed PRN site restrictions in %s agreement", form => {
+    const restricted = asInput(reason("itching at left knee where there is rash"), form);
+    const unrestricted = asInput(reason("itching at left knee"), form);
+    expectResult(restricted, unrestricted, "different");
+    expect(combineMultilingualDosages({ en: restricted, th: unrestricted }).ok).toBe(false);
+    expectResult(unrestricted, asInput(reason(), form), "equivalent");
+    expect(combineMultilingualDosages({ en: unrestricted, th: asInput(reason(), form) }).ok).toBe(true);
+  });
+  const conditional = (aspect: "persists" | "worsens"): FhirDosage => {
+    const row = dose();
+    const text = "pain " + aspect;
+    const finding = { system: "http://snomed.info/sct", code: "22253000", display: "Pain" };
+    setDosageCondition(row, { kind: "state", name: "pain", text, expected: true, finding,
+      wording: { role: AdviceArgumentRole.Condition, text, normalized: "Pain", aspect, coding: finding } });
+    return row;
+  };
+  it.each(["native", "r5", "r6"])("retains administration predicate aspect in %s agreement", form => {
+    const persists = asInput(conditional("persists"), form);
+    const worsens = asInput(conditional("worsens"), form);
+    expect(importCanonicalCourse(persists).stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "state", name: "pain", wording: { aspect: "persists" } });
+    expect(importCanonicalCourse(worsens).stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "state", name: "pain", wording: { aspect: "worsens" } });
+    expectResult(persists, worsens, "different");
+    expect(combineMultilingualDosages({ en: persists, th: worsens }).ok).toBe(false);
+    const sameAspect = asInput(conditional("persists"), form);
+    // R6 retains its condition extension as unmodeled content under the default policy.
+    expectResult(persists, sameAspect, form === "r6" ? "indeterminate" : "equivalent");
+    expect(compareDosages(persists, sameAspect, { policy: { unknownContent: "exact" } }).status)
+      .toBe("equivalent");
   });
 });
