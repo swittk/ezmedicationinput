@@ -2359,12 +2359,20 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
       ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
-    if (times) {
-      for (const time of times) pushArgument(args, time);
-      // A complete temporal daughter leaves later governed material available
-      // to this preparation. The registered whole nominal wins over an
-      // apparent relation inside a provider-owned vehicle name.
-      let materialIndex = targetEnd;
+    // A selected initial Amount can be followed by a complete registered
+    // nominal. Preserve that whole daughter before splitting its relations.
+    const completeTail = !times && amountIndex === relIndex + 1 && tailStart === amountEnd
+      ? argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options) : undefined;
+    if (completeTail?.conceptId) {
+      pushArgument(args, completeTail);
+      return { args };
+    }
+    if (times || relationHasSemanticClass(relation, "locative") ||
+        relationHasGrammarFeature(relation, "accompanimentComplement")) {
+      if (times) for (const time of times) pushArgument(args, time);
+      // The same bounded complement walk owns Material-first and Time-first
+      // preparations, with complete registered nominals retaining precedence.
+      let materialIndex = times ? targetEnd : relIndex;
       while (materialIndex < segmentEnd) {
         const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
         if (!relationHasSemanticClass(materialRelation, "locative") &&
@@ -2380,12 +2388,18 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
               materialRelation, materialEnd, options, false, true) : undefined;
         if (materialTimes) for (const time of materialTimes) pushArgument(args, time);
         else {
-          const material = complete ?? argumentFromParts(parts, materialIndex + 1, materialEnd,
-            input, AdviceArgumentRole.Material, options);
-          if (!material) break;
-          const bounds = semanticArgumentBounds(parts, materialIndex + 1, materialEnd);
-          pushArgument(args, governedActionComplement(material, materialRelation,
-            rangeFor(parts, bounds.start, bounds.endExclusive, offset)));
+          // The selected initial Amount already owns this source extent.
+          // Only its residual nominal can also fill this bounded Material.
+          const materialStart = !complete && amountIndex === materialIndex + 1 &&
+              amountEnd !== undefined && amountEnd <= materialEnd ? amountEnd : materialIndex + 1;
+          if (materialStart < materialEnd) {
+            const material = complete ?? argumentFromParts(parts, materialStart, materialEnd,
+              input, AdviceArgumentRole.Material, options);
+            if (!material) break;
+            const bounds = semanticArgumentBounds(parts, materialStart, materialEnd);
+            pushArgument(args, governedActionComplement(material, materialRelation,
+              rangeFor(parts, bounds.start, bounds.endExclusive, offset)));
+          }
         }
         materialIndex = materialEnd;
       }
@@ -2750,6 +2764,20 @@ function trailingTimeArgument(
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options);
+  if (time && !time.argument.quantity && !time.argument.conceptId && c.duration?.quantity && c.duration.span &&
+      c.relIndex > c.argumentStart && c.relIndex < time.start &&
+      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset) === c.relIndex) {
+    const clock = parseClockAt(c.parts, time.start, c.segmentEnd);
+    const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
+    if (clock && time.start + clock.tokens.length === c.segmentEnd && start !== undefined && start >= c.argumentStart) {
+      // The selected Duration immediately precedes this clock's governor.
+      // It belongs to the Time, not to the preceding Object nominal.
+      time = { start, argument: { ...time.argument, relation: c.relation, quantity: c.duration.quantity,
+        text: sourceFor(c.parts, start, c.segmentEnd, c.input),
+        span: rangeFor(c.parts, start, c.segmentEnd, c.offset) } };
+    }
+  }
   if (!time && c.relIndex >= c.argumentStart && c.duration?.quantity && c.duration.span &&
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
     const bounds = semanticArgumentBounds(c.parts, c.relIndex + 1, c.relationTargetEnd);

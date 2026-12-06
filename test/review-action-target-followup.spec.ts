@@ -423,6 +423,64 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
 });
 
 
+describe("FULL621052 bounded preparation and measured Time", () => {
+  it.each([false, true])("bounds the Material before an independent Time=%s", hasTime => {
+    const source = "Sprinkle the granules in applesauce" + (hasTime ? " before breakfast" : "");
+    const direct = parseInstructionActions(source)[0];
+    expect(direct.predicate.lemma).toBe("sprinkle");
+    for (const value of views(source)) {
+      const action = value.graph.actions.find(frame => frame.predicate.lemma === "sprinkle")!;
+      const material = action.args.find(argument => argument.role === AdviceArgumentRole.Material);
+      expect(material).toMatchObject({ text: "applesauce", normalized: "applesauce", relation: AdviceRelation.In,
+        span: { start: source.indexOf("applesauce"), end: source.indexOf("applesauce") + "applesauce".length } });
+      const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      if (hasTime) expect(times).toEqual([expect.objectContaining({
+        text: "breakfast", normalized: EventTiming.Breakfast, relation: AdviceRelation.Before
+      })]);
+      else expect(times).toEqual([]);
+      expect(value.member.amounts).toBeUndefined();
+      expect(value.member.schedule).toBeUndefined();
+      expect(value.member.route).toBeUndefined();
+      expect(value.member.target).toBeUndefined();
+      expect(nextDueDoses(value.input, {
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      const en = formatSig(value.input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("Sprinkle the granules in applesauce");
+      expect(en.match(/breakfast/g) ?? []).toHaveLength(hasTime ? 1 : 0);
+      expect(value.graph.sourceText).toBe(source);
+      expect(JSON.stringify(value.input)).toBe(value.before);
+    }
+  });
+
+  it.each([false, true])("keeps the selected clock Time separate from the ring Object with offset=%s", measured => {
+    const source = "Reinsert the ring " + (measured ? "30 minutes " : "") + "before 8 am";
+    const direct = parseInstructionActions(source)[0];
+    expect(direct.predicate.lemma).toBe("reinsert");
+    for (const value of views(source)) {
+      const action = value.graph.actions.find(frame => frame.predicate.lemma === "reinsert")!;
+      expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object))
+        .toMatchObject({ text: "the ring", normalized: "the ring" });
+      const time = action.args.find(argument => argument.role === AdviceArgumentRole.Time)!;
+      expect(time).toMatchObject({ relation: AdviceRelation.Before, normalized: "08:00:00" });
+      if (measured) {
+        expect(time.quantity).toEqual({ value: 30, unit: "min" });
+        expect(time.text).toBe("30 minutes before 8 am");
+        expect(time.span).toEqual({ start: source.indexOf("30"), end: source.length });
+      } else expect(time.quantity).toBeUndefined();
+      expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Time)).toHaveLength(1);
+      expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Duration)).toHaveLength(0);
+      expect(value.member.amounts).toBeUndefined();
+      expect(value.member.schedule).toBeUndefined();
+      const en = formatSig(value.input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain(measured ? "30 minutes before 08:00" : "before 08:00");
+      expect(en.match(/30 minutes/g) ?? []).toHaveLength(measured ? 1 : 0);
+      expect(value.graph.sourceText).toBe(source);
+      expect(JSON.stringify(value.input)).toBe(value.before);
+    }
+  });
+});
+
 describe("FULL6210084242 selected wording and configured particles", () => {
   function wireViews(frame: AdviceFrame) {
     const row: FhirDosage = { extension: [buildInstructionGraphExtension({
