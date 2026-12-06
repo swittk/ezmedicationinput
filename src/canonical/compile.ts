@@ -754,8 +754,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
     result.schedule=schedule;
   }else result.schedule=a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
-  result.clinicalAdjuncts=Object.assign({},base?.clinicalAdjuncts,{condition:a.predicate,
-    calendarDayCondition:a.calendarPredicate,excludedDates:a.excludedDates,excludedWeekdays:a.excludedWeekdays});
+  result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
+  result.clinicalAdjuncts.condition=a.predicate;
+  result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;
+  result.clinicalAdjuncts.excludedDates=a.excludedDates;
+  result.clinicalAdjuncts.excludedWeekdays=a.excludedWeekdays;
   if (a.conditionTarget) result.clinicalAdjuncts.conditionTarget = a.conditionTarget;
   if (a.conditionAllocationUnresolved) result.clinicalAdjuncts.conditionTarget = {
     ...result.clinicalAdjuncts.conditionTarget, allocationUnresolved: true
@@ -763,7 +766,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   result.patientInstruction=a.patientInstruction;
   if (a.additionalInstructions || base?.additionalInstructions)
     result.additionalInstructions=additionalInstructionsForAdministration(a);
-  result.prn=a.asNeeded===false?undefined:a.asNeeded?Object.assign({},base?.prn,{enabled:true}):base?.prn;
+  if (a.asNeeded === false) result.prn=undefined;
+  else if (a.asNeeded) {
+    result.prn=base?.prn?Object.assign({},base.prn):{enabled:true};
+    result.prn.enabled=true;
+  } else result.prn=base?.prn;
   if (result.prn && a.provenance?.sourceTextVerified === false) {
     const prn = result.prn;
     let reasons = prn.reasons;
@@ -774,15 +781,20 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       reasons![index] = current;
     }
     const reason = prn.reason === prn.reasons?.[0] ? reasons?.[0] : prnReasonForDisplay(prn.reason);
-    if (reason !== prn.reason || reasons !== prn.reasons)
-      result.prn = Object.assign({}, prn, { reason, reasons });
+    if (reason !== prn.reason || reasons !== prn.reasons) {
+      result.prn = Object.assign({}, prn);
+      result.prn.reason = reason;
+      result.prn.reasons = reasons;
+    }
   }
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
     const routeText = a.route.text ?? (!routeCode
       ? a.route.coding?.find(coding => coding.display)?.display : undefined);
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
-    result.route=Object.assign({},same?base?.route:undefined,{code:routeCode,text:routeText});
+    result.route=same&&base?.route?Object.assign({},base.route):{};
+    result.route.code=routeCode;
+    result.route.text=routeText;
   }else result.route=undefined;
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
@@ -799,7 +811,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       a.siteReference?.display;
     // A decoded restriction belongs to the live site, independently of
     // whether its optional text was supplied or derived from that code.
-    result.site=Object.assign({},changedCode?undefined:base?.site,{text,administrationTargetCount:a.targetCount});
+    result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
+    result.site.text=text;
+    result.site.administrationTargetCount=a.targetCount;
     if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
   }else if(a.siteReference?.display)result.site={text:a.siteReference.display,administrationTargetCount:a.targetCount};
   else result.site=undefined;
@@ -810,7 +824,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
       a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
     const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
-    result.method=Object.assign({},same?base?.method:undefined,{text});
+    result.method=same&&base?.method?Object.assign({},base.method):{};
+    result.method.text=text;
     if(methodCode)result.method.coding=methodCode;
   }else result.method=undefined;
   return result;

@@ -1757,7 +1757,9 @@ export function retainedSourceProjectionFingerprint(dosage: FhirDosage | EzDosag
 export function dosageHasAgreedSourceText(
   dosage: FhirDosage | EzDosage | FhirR6Dosage
 ): boolean {
-  for (const marker of dosage.extension ?? []) {
+  // Coverage and legacy agreement both require an actual persisted marker.
+  if (!dosage.extension?.length) return false;
+  for (const marker of dosage.extension) {
     if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
     const fields = marker.extension?.find(field => field.url === "row")?.extension ?? marker.extension;
     const covered = fields?.find(field => field.url === "sourceTextAgreed")?.valueBoolean;
