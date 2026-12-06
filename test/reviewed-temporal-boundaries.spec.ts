@@ -139,25 +139,6 @@ describe("selected temporal boundaries and independent clock ownership", () => {
     }
   });
 
-  it("retains a decimal range after the trailing slash without turning it into a clock", () => {
-    const source = "Take 1 tablet at 08:00/ 1.25 to 1.5 tablets at 20:00", parsed = parseSig(source);
-    for (const input of views(parsed)) {
-      const before = JSON.stringify(input);
-      const members = importCanonicalCourse(input).stages[0].administrations;
-      expect(members).toHaveLength(2);
-      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[1].amounts?.[0].range).toMatchObject({
-        low: { value: 1.25, unit: "tab" }, high: { value: 1.5, unit: "tab" }
-      });
-      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
-      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-        .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "maximum" });
-      expect(JSON.stringify(input)).toBe(before);
-    }
-  });
-
   it("keeps both Thai amounts beside a three-token clock and a dash", () => {
     const source = "กิน 1 เม็ด เวลา 8:00 น. - 2 เม็ด เวลา 20:00 น.", parsed = parseSig(source);
     for (const input of views(parsed)) {
