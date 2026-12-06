@@ -531,15 +531,15 @@ function mergeTemporalValence(
     eventAnchors: appendUniqueStructured(left.eventAnchors, right.eventAnchors),
     dayOnset: left.dayOnset ?? right.dayOnset,
     durations: appendUniqueStructured(left.durations, right.durations),
-    doseRanges: appendUniqueStructured(left.doseRanges, right.doseRanges),
-    recurrenceRanges: appendUniqueStructured(left.recurrenceRanges, right.recurrenceRanges),
+    doseRanges: appendSourceRanges(left.doseRanges, right.doseRanges),
+    recurrenceRanges: appendSourceRanges(left.recurrenceRanges, right.recurrenceRanges),
     continuingOnset: left.continuingOnset ?? right.continuingOnset,
     singleDayOnset: left.singleDayOnset ?? right.singleDayOnset,
     independentPhaseOrigin: left.independentPhaseOrigin ?? right.independentPhaseOrigin,
     weeklySelectorFrequency: left.weeklySelectorFrequency ?? right.weeklySelectorFrequency,
     independentFrequency: left.independentFrequency ?? right.independentFrequency,
     countCadences: left.countCadences && right.countCadences
-      ? appendUniqueStructured(left.countCadences, right.countCadences)
+      ? appendSourceRanges(left.countCadences, right.countCadences)
       : left.countCadences ?? right.countCadences
   };
 }
@@ -817,6 +817,33 @@ function appendUniqueStructured<T>(left: T[] | undefined, right: T[] | undefined
   return result.length ? result : undefined;
 }
 
+/** TextRange has exactly two numeric bounds. Preserve the ordered union's
+ * original range objects without hashing their already typed fields. */
+function appendSourceRanges(left: TextRange[] | undefined, right: TextRange[] | undefined): TextRange[] | undefined {
+  if (!left?.length && !right?.length) return undefined;
+  if (left?.length === 1 && !right?.length) return left;
+  if (right?.length === 1 && !left?.length) return right;
+  if (left?.length === 1 && right?.length === 1) {
+    return left[0].start === right[0].start && left[0].end === right[0].end
+      ? left : [left[0], right[0]];
+  }
+  const result: TextRange[] = [];
+  const endsByStart = new Map<number, number | Set<number>>();
+  for (const ranges of [left, right]) for (const range of ranges ?? []) {
+    const ends = endsByStart.get(range.start);
+    if (ends === undefined) endsByStart.set(range.start, range.end);
+    else if (typeof ends === "number") {
+      if (ends === range.end) continue;
+      endsByStart.set(range.start, new Set([ends, range.end]));
+    } else {
+      if (ends.has(range.end)) continue;
+      ends.add(range.end);
+    }
+    result.push(range);
+  }
+  return result.length ? result : undefined;
+}
+
 function sameOccurrenceCap(
   left: HpsgScheduleFeature["occurrenceCap"],
   right: HpsgScheduleFeature["occurrenceCap"]
@@ -1019,7 +1046,7 @@ function mergeSchedule(
     attachmentClass: mergedClass,
     eventAlternatives: left.eventAlternatives ?? right.eventAlternatives,
     cycleDayConstraint: cycleConstraint,
-    sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
+    sourceRanges: appendSourceRanges(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
     timingReference: mergeOptionalScalar(left.timingReference, right.timingReference),
     treatmentStartOffsetDays: mergeOptionalScalar(left.treatmentStartOffsetDays, right.treatmentStartOffsetDays),
