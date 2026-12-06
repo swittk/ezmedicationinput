@@ -2660,10 +2660,30 @@ function completeInstructionAdviceWordingBinding(
           (externalCondition || actionIndices.length > 1 || !instruction.coding?.code));
 }
 
-/** Use the formatter's selected row proof for the untranslated-text audit. */
-export function instructionGraphOwnsAdviceWording(
-  graph: CanonicalInstructionGraph, instruction: CanonicalAdditionalInstructionExpr, locale: string
-): boolean {
+type InstructionAdviceAssociationGraph = {
+  actions: readonly AdviceFrame[];
+  sourceLocale?: string;
+};
+
+interface InstructionAdviceAssociationContext {
+  graph: CanonicalInstructionGraph;
+  locale: string;
+  codingGraph?: InstructionAdviceAssociationGraph;
+  source?: string;
+}
+
+type InstructionAdviceAssociation = ReturnType<typeof instructionGraphAdviceAssociation> & {
+  associationGraph: InstructionAdviceAssociationGraph;
+  definition: ReturnType<typeof composedAdviceCodingDefinition>;
+  wordingDefinition: ReturnType<typeof findAdditionalInstructionDefinitionByCoding>;
+  stockWording: boolean;
+};
+
+/** Association facts belong to one row; only graph scope is reused within the call. */
+function associateInstructionAdvice(
+  context: InstructionAdviceAssociationContext, instruction: CanonicalAdditionalInstructionExpr
+): InstructionAdviceAssociation {
+  const { graph, locale } = context;
   const coding = instruction.coding;
   const definition = coding?.code
     ? composedAdviceCodingDefinition(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
@@ -2673,21 +2693,41 @@ export function instructionGraphOwnsAdviceWording(
   const stockWording = Boolean(wordingDefinition &&
     isStockAdditionalInstructionWording(instruction.text ?? coding?.display, wordingDefinition) &&
     (!translation || translation === localizedValue(wordingDefinition.i18n, locale)));
-  const codingGraph = definition && stockWording ? {
+  // Localized realization uses the selected indexed qualifiers in the existing matcher.
+  // Parser promotion and imported-row association retain their original ownership.
+  if (definition && stockWording && !context.codingGraph) context.codingGraph = {
     actions: scopeAdviceCodingFrames(graph.actions,
       (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)),
     sourceLocale: graph.sourceLocale
-  } : graph;
-  let { actionIndices, codingProved } = instructionGraphAdviceAssociation(codingGraph, instruction);
-  if (!codingProved && stockWording && coding?.code && actionIndices.length) {
-    const selected = actionIndices.map(index => codingGraph.actions[index]);
-    codingProved = composedCodedAdviceActions(selected, coding, graph.sourceLocale).length > 0;
-  }
-  const binding: InstructionAdviceWordingBinding = {
-    instruction, actionIndices, codingProved, derivedQualifier: false, completeRow: false, graphOwnsWording: false
   };
-  completeInstructionAdviceWordingBinding(graph, binding, graph.sourceText.toLocaleLowerCase("en"), locale);
-  return binding.graphOwnsWording;
+  const associationGraph = definition && stockWording ? context.codingGraph! : graph;
+  // Extend the existing fresh result instead of copying it or allocating formatter rows.
+  const association = instructionGraphAdviceAssociation(associationGraph, instruction) as InstructionAdviceAssociation;
+  if (!association.codingProved && stockWording && coding?.code && association.actionIndices.length) {
+    const selected = association.actionIndices.map(index => associationGraph.actions[index]);
+    association.codingProved = composedCodedAdviceActions(selected, coding, graph.sourceLocale).length > 0;
+  }
+  association.associationGraph = associationGraph;
+  association.definition = definition;
+  association.wordingDefinition = wordingDefinition;
+  association.stockWording = stockWording;
+  return association;
+}
+
+/** Use the formatter's selected row proof, with context local to one audit. */
+export function createInstructionGraphAdviceWordingChecker(
+  graph: CanonicalInstructionGraph, locale: string
+): (instruction: CanonicalAdditionalInstructionExpr) => boolean {
+  const context: InstructionAdviceAssociationContext = { graph, locale };
+  return instruction => {
+    const { actionIndices, codingProved } = associateInstructionAdvice(context, instruction);
+    const binding: InstructionAdviceWordingBinding = {
+      instruction, actionIndices, codingProved, derivedQualifier: false, completeRow: false, graphOwnsWording: false
+    };
+    completeInstructionAdviceWordingBinding(graph, binding,
+      context.source ??= graph.sourceText.toLocaleLowerCase("en"), locale);
+    return binding.graphOwnsWording;
+  };
 }
 
 /** Select current occurrences once, before either locale chooses their wording. */
@@ -2698,29 +2738,13 @@ function collectGraphInstructionOwnership(
   source: string,
   locale: string
 ): InstructionAdviceBinding[] {
-  let codingGraph: { actions: readonly AdviceFrame[]; sourceLocale?: string } | undefined;
+  let context: InstructionAdviceAssociationContext | undefined;
   return instructions.map((instruction, rowIndex) => {
-    const coding = instruction.coding;
-    const definition = coding?.code
-      ? composedAdviceCodingDefinition(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
-    const wordingDefinition = coding?.code
-      ? findAdditionalInstructionDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
-    const translation = wordingDefinition ? localizedValue(instruction.i18n, locale) : undefined;
-    const stockWording = Boolean(wordingDefinition &&
-      isStockAdditionalInstructionWording(instruction.text ?? coding?.display, wordingDefinition) &&
-      (!translation || translation === localizedValue(wordingDefinition.i18n, locale)));
-    // Localized realization uses the selected indexed qualifiers in the existing matcher.
-    // Parser promotion and imported-row association retain their original ownership.
-    if (definition && stockWording && !codingGraph) codingGraph = { actions: scopeAdviceCodingFrames(graph.actions,
-      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)), sourceLocale: graph.sourceLocale };
-    let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
-    if (!codingProved && stockWording && coding?.code && actionIndices.length) {
-      const selected = actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]);
-      codingProved = composedCodedAdviceActions(selected, coding, graph.sourceLocale).length > 0;
-    }
+    const { actionIndices, codingProved, definition, wordingDefinition, stockWording, associationGraph } =
+      associateInstructionAdvice(context ??= { graph, locale, source }, instruction);
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
     const stockFrames = instruction.coding?.code && actionIndices.length
-      ? actionIndices.map(index => (definition && stockWording ? codingGraph! : graph).actions[index]) : undefined;
+      ? actionIndices.map(index => associationGraph.actions[index]) : undefined;
     const localizedStock = Boolean(stockWording && stockFrames && localizedValue(wordingDefinition?.i18n, locale));
     const binding: InstructionAdviceBinding = {
       instruction, actionIndices, rowIndex, codingProved, stockComposite, stockWording, stockFrames, localizedStock,
