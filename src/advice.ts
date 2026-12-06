@@ -2474,7 +2474,7 @@ function cloneDefinitionCoding(
     code: coding.code,
     display: coding.display,
     system: coding.system,
-    i18n
+    i18n: i18n ? { ...i18n } : undefined
   };
 }
 
@@ -2631,7 +2631,8 @@ export function resolveRegisteredAdditionalInstruction(
     coding: cloneDefinitionCoding(rule.definition.coding, wording.i18n),
     frames: instantiateTemplateFrames(rule.frames, sourceText, span)
   };
-  if (wording !== rule.definition) instruction.i18n = wording.i18n;
+  if (wording !== rule.definition) instruction.i18n = instruction.coding?.i18n ??
+    (wording.i18n ? { ...wording.i18n } : undefined);
   return instruction;
 }
 
