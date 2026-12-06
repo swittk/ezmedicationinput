@@ -217,13 +217,15 @@ interface NativeClauseRendering {
   dose: NonNullable<SigLocalization["formatDose"]>;
   /** An amount without administration or per-target wording, for scoped limits. */
   quantity: NonNullable<SigLocalization["formatDose"]>;
+  hasRouteWording: (route: RouteCode) => boolean;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
   long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
-  quantity: formatDoseEnglish
+  quantity: formatDoseEnglish,
+  hasRouteWording: route => Boolean(ROUTE_TEXT[route])
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
@@ -290,6 +292,11 @@ function registeredNativeClauseRendering(localization?: SigLocalization): Native
   if (exact) return exact;
   const separator = key.indexOf("-");
   return separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.native;
+}
+
+/** Route coverage comes from the same native data that realizes its wording. */
+export function hasNativeRouteWording(locale: string, route: RouteCode): boolean {
+  return registeredNativeClauseRendering(resolveSigLocalization(locale))?.hasRouteWording(route) ?? false;
 }
 
 export function resolveNativeClauseRendering(localization?: SigLocalization): NativeClauseRendering {
@@ -476,7 +483,8 @@ const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
   quantity: (dose, style) => typeof dose === "string" ? dose
-    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiQuantity(dose)
+    : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiQuantity(dose),
+  hasRouteWording: route => Boolean(THAI_ROUTE_GRAMMAR[route])
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;

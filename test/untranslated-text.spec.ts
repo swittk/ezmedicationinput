@@ -6,6 +6,7 @@ import {
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { setDosageCondition } from "../src/dosage-course";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
 import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
@@ -897,6 +898,70 @@ describe("authored headers and safety wording coverage", () => {
       const retained = policies.find(policy => policy?.ifExceeded === "Contact the clinic");
       expect(retained?.ifExceeded).toBe("Contact the clinic");
       if (translated) expect(getPrimitiveTranslation(retained?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("selected state route and PRN wording audit", () => {
+  it.each([
+    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: true, text: "คันช่องคลอด" },
+    { name: "คันช่องคลอด", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
+    { name: "vaginal itching", locale: "th", coded: false, uncovered: true, text: "vaginal itching" },
+    { name: "vaginal itching", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
+    { name: "คันช่องคลอด", locale: "en", coded: true, uncovered: false, text: "vaginal itching" }
+  ])("audits the actual state label: $name / $locale / coded=$coded", fixture => {
+    const row = tablet();
+    setDosageCondition(row, { kind: "state", name: fixture.name, text: fixture.name, expected: true,
+      ...(fixture.coded ? { finding: { system: SNOMED, code: "34363003" } } : {}) });
+    for (const input of wireInputs(row)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, fixture.locale)).toBe(fixture.uncovered);
+      expect(formatSig(input, "long", { locale: fixture.locale, realizationMode: "normalized" })).toContain(fixture.text);
+      expect(course.stages[0].administrations[0].predicate).toMatchObject({ kind: "state", name: fixture.name, expected: true });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { code: "72607000", text: "intrathecal", uncovered: true },
+    { code: "72607000", text: undefined, uncovered: true },
+    { code: "26643006", text: undefined, uncovered: false }
+  ])("requires actual route wording in the requested locale: $code", fixture => {
+    const row: FhirDosage = { ...tablet(), route: {
+      ...(fixture.text ? { text: fixture.text } : {}), coding: [{ system: SNOMED, code: fixture.code }]
+    } };
+    for (const input of wireInputs(row)) {
+      const before = JSON.stringify(input);
+      expect(hasUntranslatedText(input, "th")).toBe(fixture.uncovered);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      if (fixture.uncovered)
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("intrathecal");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route?.coding?.[0].code).toBe(fixture.code);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { display: "คันแผล", en: "wound itching", th: "คันแผล", uncovered: false },
+    { display: "itching", en: "itching", th: "คัน", uncovered: false },
+    { display: undefined, en: "itching", th: "คัน", uncovered: false },
+    { display: "คันแผลรุนแรง", en: "คันแผลรุนแรง", th: "คันแผลรุนแรง", uncovered: true }
+  ])("keeps the complete supplied PRN display: $display", fixture => {
+    const row: FhirDosage = { ...tablet(), asNeeded: true, asNeededFor: [
+      { coding: [{ system: SNOMED, code: "418363000", ...(fixture.display ? { display: fixture.display } : {}) }] }
+    ] };
+    const native = importCanonicalCourse([row]), projection = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"] as const) {
+        expect(hasUntranslatedText(input, locale)).toBe(fixture.uncovered);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(fixture[locale]);
+      }
+      const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor?.[0];
+      expect(reason?.coding?.[0].code).toBe("418363000");
+      expect(reason?.coding?.[0].display).toBe(fixture.display);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
