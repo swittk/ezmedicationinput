@@ -415,6 +415,8 @@ describe("Thai clinician free-text parsing", () => {
     ]);
 
     const pour = graph?.actions[1];
+    // The palm is the selected preparation destination, not the later Use target.
+    expect(result.meta.canonical.clauses[0]?.site?.coding?.code).not.toBe("731973001");
     expect(pour?.args.find((arg) => arg.role === "destination")).toMatchObject({
       normalized: "palm",
       coding: { system: "http://snomed.info/sct", code: "731973001" }

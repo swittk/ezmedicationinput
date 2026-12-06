@@ -342,6 +342,16 @@ export function scopeSelectedSite(
         argument.span.start <= site.range.start && site.range.end === argument.span.end &&
         (!site.actionOwner || selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action))) return undefined;
   }
+  if (!site.actionOwner && site.range && site.coding?.code) {
+    const destination = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Destination);
+    const argument = destination.argument;
+    // A complete selected anatomical destination owns its lexical Site even
+    // when the nominal's determiner precedes the bare anatomical span.
+    if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
+        site.range.end === argument.span.end && argument.coding?.code === site.coding.code &&
+        argument.coding.system === site.coding.system)
+      site = { ...site, actionOwner: destination.owner };
+  }
   if (!site.actionOwner) {
     // Route and site from the same lexical daughter share its selected scope.
     // An already admitted site needs no redundant administration record.
