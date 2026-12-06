@@ -119,10 +119,11 @@ export function resolveSymptomDefinition(
   return definition ? cloneDefinition(definition) : undefined;
 }
 
-function defaultSymptomDefinitionByCoding(system: string, code: string): SymptomDefinition | undefined {
+function defaultSymptomDefinitionByCoding(system: string, code: string, display?: string): SymptomDefinition | undefined {
   for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
     const coding = symptom.definition.coding;
-    if (coding?.system === system && coding.code === code) return symptom.definition;
+    if (coding?.system === system && coding.code === code &&
+        (display === undefined || coding.display === display)) return symptom.definition;
   }
   return undefined;
 }
@@ -141,7 +142,8 @@ export function defaultSymptomTextTranslations(
   system: string | undefined, code: string | undefined, wording: string | undefined
 ): Readonly<Record<string, string>> | undefined {
   if (system === undefined || !code) return undefined;
-  const definition = wording ? DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(wording)]
+  const definition = wording ? DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(wording)] ??
+      defaultSymptomDefinitionByCoding(system, code, wording)
     : defaultSymptomDefinitionByCoding(system, code);
   return definition?.coding?.system === system && definition.coding.code === code
     ? definition.i18n : undefined;

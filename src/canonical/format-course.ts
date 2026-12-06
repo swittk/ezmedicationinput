@@ -50,7 +50,7 @@ interface CourseFormatEnvironment {
 function courseEnvironment(options?: FormatOptions): CourseFormatEnvironment {
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization),
-    locale: localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en" };
+    locale: options?.i18n?.locale ?? options?.locale ?? localization?.locale ?? "en" };
 }
 
 function usesTargetScope(quantity: CanonicalMeasure | undefined): boolean {
