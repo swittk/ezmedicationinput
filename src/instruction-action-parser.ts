@@ -3242,9 +3242,9 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
     const directEnd = durationStart === undefined ? nominalEnd : Math.min(nominalEnd, durationStart);
     let nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
-    // A complete Site and a terminal Route are separate daughters of an
-    // affirmative method. Whole configured nominals keep their first match.
-    if (nominal && unresolvedObjectArgument(nominal) && c.polarity !== AdvicePolarity.Negate) {
+    // A complete Site and a terminal Route are separate daughters.
+    // Whole configured nominals keep their first match under either polarity.
+    if (nominal && unresolvedObjectArgument(nominal)) {
       const { endExclusive: routeEnd } = semanticArgumentBounds(parts, argumentStart, directEnd);
       const routePart = parts[routeEnd - 1];
       if (routeEnd > argumentStart + 1 &&
