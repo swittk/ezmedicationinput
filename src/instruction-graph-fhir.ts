@@ -514,7 +514,10 @@ function firstRelation(coding:FhirCoding|undefined,raw:string|undefined):AdviceR
 function parseTranslationNode(extension: FhirExtension): { locale?: string; text?: string; source: boolean } {
   let locale: FhirExtension | undefined, text: FhirExtension | undefined;
   let source = hasFieldMetadata(extension, "extension");
-  for (const node of extension.extension ?? []) switch (node.url) {
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const node = fields[index];
+    switch (node.url) {
     case "locale":
       if (!locale) locale = node;
       if (hasFieldMetadata(node, "valueCode")) source = true;
@@ -524,6 +527,7 @@ function parseTranslationNode(extension: FhirExtension): { locale?: string; text
       if (hasFieldMetadata(node, "valueString")) source = true;
       break;
     default: source = true;
+  }
   }
   return { locale: locale?.valueCode, text: text?.valueString, source };
 }
@@ -560,7 +564,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   const relationAlternatives:AdviceRelation[]=[];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
-  for(const entry of extension.extension??[])switch(entry.url){
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const entry = fields[index];
+    switch(entry.url){
     case "role":
       if(!role)role=entry;
       if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
@@ -621,7 +628,8 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         if (codingSources || hasFieldMetadata(entry, "valueCoding")) {
           if (!codingSources) {
             codingSources = [];
-            for (const coding of codings) codingSources.push({ url: "argumentCoding", valueCoding: coding });
+            for (let codingIndex = 0; codingIndex < codings.length; codingIndex++)
+              codingSources.push({ url: "argumentCoding", valueCoding: codings[codingIndex] });
           }
           codingSources.push(entry);
         }
@@ -638,7 +646,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     case "component":{
       let componentRole:FhirExtension|undefined,componentText:FhirExtension|undefined,componentCoding:FhirExtension|undefined;
       let componentSource:FhirExtension[]|undefined;
-      for(const part of entry.extension??[])switch(part.url){
+      const componentFields = entry.extension;
+      if (componentFields) for (let componentIndex = 0; componentIndex < componentFields.length; componentIndex++) {
+        const part = componentFields[componentIndex];
+        switch(part.url){
         case "role":
           if (!componentRole) componentRole = part;
           if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
@@ -652,6 +663,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
           if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding)) (componentSource ??= []).push(part);
           break;
         default:(componentSource??=[]).push(part);break;
+        }
       }
       const value=componentRole?.valueCode,body=componentText?.valueString;
       if((value==="head"||value==="qualifier"||value==="amount")&&body!==undefined){
@@ -662,6 +674,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       break;
     }
     default:(sourceExtensions??=[]).push(entry);break;
+  }
   }
   if(!role?.valueCode)return undefined;
   // Typed argument facts remain usable when their lexical label is absent.
@@ -677,7 +690,8 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(extension.id!==undefined)result.sourceId=extension.id;
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
   if(components.length)result.components=components;
-  if (codingSources) for (const field of codingSources) (sourceExtensions ??= []).push(field);
+  if (codingSources) for (let index = 0; index < codingSources.length; index++)
+    (sourceExtensions ??= []).push(codingSources[index]);
   sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
   if(sourceExtensions)result.sourceExtensions=sourceExtensions;
   if(spanStart?.valueInteger!==undefined&&spanEnd?.valueInteger!==undefined)
@@ -685,13 +699,17 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(quantity){
     let value:FhirExtension|undefined,low:FhirExtension|undefined,high:FhirExtension|undefined,unit:FhirExtension|undefined;
     let comparatorExtensions:FhirR6Extension[]|undefined;
-    for(const field of quantity.extension??[])switch(field.url){
+    const quantityFields = quantity.extension;
+    if (quantityFields) for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
+      const field = quantityFields[quantityIndex];
+      switch(field.url){
       case "value":if(!value)value=field;break;case "low":if(!low)low=field;break;
       case "high":if(!high)high=field;break;case "unit":if(!unit)unit=field;break;
       default:
         // The quantity decoder owns operators; unfamiliar annotations remain
         // retained data beside them and must survive a graph rebuild.
         (comparatorExtensions??=[]).push(field);break;
+      }
     }
     const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
     const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
@@ -1173,7 +1191,9 @@ function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCover
   let known: FhirExtension | undefined, opaque: FhirExtension | undefined,
     ratio: FhirExtension | undefined, complete: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
-  for (const field of extension.extension ?? []) {
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
     let valueKey: string | undefined;
     switch (field.url) {
       case "understoodCharacters": known ??= field; valueKey = "valueInteger"; break;
@@ -1237,7 +1257,10 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
  * element types until the existing URL discriminator selects this graph. */
 export function parseInstructionGraphExtension<T extends readonly Pick<FhirExtension,"url">[]>(extensions:T|undefined):CanonicalInstructionGraph|undefined {
   let graph:FhirExtension|undefined;
-  for(const item of extensions??[])if(item.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){graph=item as FhirExtension;break;}
+  if (extensions) for (let index = 0; index < extensions.length; index++) {
+    const item = extensions[index];
+    if (item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) { graph = item as FhirExtension; break; }
+  }
   if(!graph)return undefined;
   const actions: AdviceFrame[] = [];
   let relations: CanonicalInstructionRelation[] | undefined;
@@ -1246,7 +1269,10 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
-  for(const field of graph.extension??[])switch(field.url){
+  const fields = graph.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    switch(field.url){
     case "action":{const action=parseActionExtension(field);if(action)actions.push(action);break;}
     case "graphRelation": {
       const relation = parseGraphRelation(field);
@@ -1294,6 +1320,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
       }
       break;
     default:(sourceExtensions??=[]).push(field);
+  }
   }
   if (!actions.length && !opaque && (start?.valueInteger === undefined || end?.valueInteger === undefined)) return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
