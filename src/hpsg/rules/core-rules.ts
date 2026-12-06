@@ -346,10 +346,11 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
     if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
     const actionValence = selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
+    // Dose capability leaves a procedure provisional. Its actual selected
+    // Amount binding can promote the method when the daughters compose.
     const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
       methodDefinition.adviceClauseHead ||
       methodDefinition.procedural && !methodDefinition.primaryAdministrationHead &&
-        !methodDefinition.definesDose &&
         !actionValence?.frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
       ? "procedure" : "administration";
     const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)

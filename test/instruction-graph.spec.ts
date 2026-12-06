@@ -10854,14 +10854,16 @@ describe("review6c supported instruction owners", () => {
       definesDose: true, acceptsAmount: true
     } } };
     const parsed = parsePublicSig(surface + " 5 mL", options);
-    if (surface === "Oral rinse") {
-      const selected = parseClauseSign(surface + " 5 mL", options)!;
-      expect(selected.synsem.head.dose?.actionBinding?.frame.predicate.codings?.[0])
-        .toMatchObject({ system: "urn:clinic:actions", code: "oral-rinse" });
-      expect(selected.synsem.valence.instructionActions).toContain(selected.synsem.head.dose?.actionBinding?.frame);
-      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 5, unit: "mL" });
-      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
-    } else expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+    const selected = parseClauseSign(surface + " 5 mL", options)!;
+    const coding = surface === "Oral rinse" ? { system: "urn:clinic:actions", code: "oral-rinse" }
+      : { system: "http://snomed.info/sct", code: "782155003" };
+    expect(selected.synsem.head.dose?.actionBinding?.frame.predicate.codings?.[0]).toMatchObject(coding);
+    expect(selected.synsem.valence.instructionActions).toContain(selected.synsem.head.dose?.actionBinding?.frame);
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 5, unit: "mL" });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+    const codings = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0].predicate.codings ?? [];
+    expect(codings[0]).toMatchObject(coding);
+    expect(codings.some(value => value.system === "urn:clinic:actions")).toBe(surface === "Oral rinse");
   });
 });
 

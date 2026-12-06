@@ -748,6 +748,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "site-relation": {
       const object = siteRelationObject(c);
+      const amount = c.amount ? ` ${c.amount}` : "";
       const activity = siteRelationActivity(c);
       const relationTarget = c.time ?? activity;
       const manner = c.manner ? ` ${c.manner}` : "";
@@ -758,12 +759,12 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
         const target = object && (!c.site || !suppressSite(c)) ? ` ${object}` : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${target}${manner}${elapsed}${substance}${result} ${timePhrase}${activity ? ` ${activity}` : ""}`;
+          return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result} ${timePhrase}${activity ? ` ${activity}` : ""}`;
         }
-        return `${c.label}${target}${manner}${elapsed}${substance}${result} ${activity}`;
+        return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result} ${activity}`;
       }
-      if (object) return `${c.label} ${object}${manner}${elapsed}${substance}${result}`;
-      return `${c.label}${manner}${elapsed}${substance}${result}`;
+      if (object) return `${c.label}${amount} ${object}${manner}${elapsed}${substance}${result}`;
+      return `${c.label}${amount}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
       const object = siteRelationObject(c);
@@ -924,6 +925,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "site-relation": {
       const object = siteRelationObject(c);
+      const amount = thaiAsciiSeparated(c.amount);
       const activity = siteRelationActivity(c);
       const relationTarget = c.time ?? activity;
       const manner = c.manner ?? "";
@@ -934,12 +936,12 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         const target = object && (!c.site || !suppressSite(c)) ? object : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
+          return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
         }
-        return `${c.label}${target}${manner}${elapsed}${substance}${result}${activity}`;
+        return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${activity}`;
       }
-      if (object) return `${c.label}${object}${manner}${elapsed}${substance}${result}`;
-      return `${c.label}${manner}${elapsed}${substance}${result}`;
+      if (object) return `${c.label}${amount}${object}${manner}${elapsed}${substance}${result}`;
+      return `${c.label}${amount}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
       const object = siteRelationObject(c);

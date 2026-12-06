@@ -435,6 +435,8 @@
       "activityAliases": ["rinsing", "ล้างออก", "ล้างด้วย"],
       "dualUseActivityAliases": ["ล้างออก", "ล้างด้วย"],
       "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",
