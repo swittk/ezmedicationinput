@@ -232,9 +232,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   };
 
   for (let index = 0; index < limit; index += 1) {
-    for (const rule of grammar.lexicalRules) {
-      for (const sign of rule.match(context, index)) {
-        enqueue(sign);
+    const lexicalRules = grammar.lexicalRules;
+    for (let ruleIndex = 0; ruleIndex < lexicalRules.length; ruleIndex++) {
+      const rule = lexicalRules[ruleIndex];
+      const matches = rule.match(context, index);
+      for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
+        enqueue(matches[matchIndex]);
       }
     }
   }
@@ -249,7 +252,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     if (left.span.end !== right.span.start) {
       return;
     }
-    for (const rule of grammar.phraseRules) {
+    const phraseRules = grammar.phraseRules;
+    for (let ruleIndex = 0; ruleIndex < phraseRules.length; ruleIndex++) {
+      const rule = phraseRules[ruleIndex];
       if (!canCombine(rule, left, right)) {
         continue;
       }
@@ -292,7 +297,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   }
 
   let best: HpsgSign | undefined;
-  for (const sign of signs) {
+  for (let signIndex = 0; signIndex < signs.length; signIndex++) {
+    const sign = signs[signIndex];
     if (isBetterSign(sign, best)) {
       best = sign;
     }

@@ -415,7 +415,9 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   const leftTraits = signTraits(left);
   const rightTraits = signTraits(right);
   let ambiguousHeadedMatch = false;
-  for (const entry of INDEXED_CONSTRUCTION_SCHEMAS) {
+  const schemas = INDEXED_CONSTRUCTION_SCHEMAS;
+  for (let schemaIndex = 0; schemaIndex < schemas.length; schemaIndex++) {
+    const entry = schemas[schemaIndex];
     const schema = entry.schema;
     const match = schemaMatches(entry, leftTraits, rightTraits);
     if (!match) continue;
