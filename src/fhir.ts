@@ -1,3 +1,4 @@
+import { serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
@@ -16,7 +17,7 @@ import {
   selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
@@ -1556,7 +1557,7 @@ export function serializeCanonicalContext(
   if (instructionGraphExtension) {
     dosage.extension = [instructionGraphExtension];
   }
-  const technique = instructionGraphAdministrationTechnique(clause);
+  const technique = serializeAdministrationTechnique(clause.administrationTechnique);
   if (clause.route?.code || clause.route?.text) {
     const routeCode = clause.route?.code;
     const coding = routeCode ? ROUTE_SNOMED[routeCode] : undefined;

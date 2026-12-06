@@ -549,6 +549,9 @@ export function projectHpsgSignToState(
     }
   }
   state.selectedInstructionRelations = sign.synsem.cont.instructionRelations;
+  const technique = sign.synsem.cont.administrationTechnique?.kind;
+  state.primaryClause.administrationTechnique = technique === "occlusive-dressing" ||
+    technique === "swish-spit" || technique === "swish-swallow" ? technique : undefined;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;

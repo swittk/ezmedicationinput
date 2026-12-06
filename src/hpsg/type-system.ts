@@ -398,6 +398,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       EVENT_SYNTAX: { valueType: "event-syntax-feature" },
       EVENTS: { valueType: "event-selection-list" },
       INSTRUCTION_RELATIONS: { valueType: "instruction-relation-list" },
+      ADMINISTRATION_TECHNIQUE: { valueType: "administration-technique-feature" },
       INSTRUCTION_LINKERS: { valueType: "instruction-relation-list" },
       CLAUSE_KIND: { valueType: "string" },
       REGIMEN_ADJUSTMENT: { valueType: "string" },
@@ -508,6 +509,12 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     FROM: { valueType: "instruction-relation-endpoint", required: true },
     TO: { valueType: "instruction-relation-endpoint", required: true }
   } },
+  { name: "administration-technique-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true },
+    HEAD: { valueType: "selected-action-feature", required: true },
+    COMPLEMENT: { valueType: "selected-action-feature", required: true },
+    CONTINUATION: { valueType: "selected-action-feature" }
+  } },
   { name: "instruction-relation-list", parents: ["top"] },
   { name: "instruction-relation-list-end", parents: ["instruction-relation-list"] },
   { name: "instruction-relation-list-cell", parents: ["instruction-relation-list"], features: {
@@ -534,7 +541,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "action-argument-feature", parents: ["top"], features: {
     ROLE: { valueType: "string", required: true }, RELATION: { valueType: "string" },
     RELATION_ALTERNATIVES: { valueType: "json" },
-    CONCEPT: { valueType: "string" }, VALUE: { valueType: "string", required: true },
+    CONCEPT: { valueType: "string" }, SITE_REFERENCE: { valueType: "boolean" }, VALUE: { valueType: "string", required: true },
     QUANTITY: { valueType: "json" }, CODING: { valueType: "json" }
   } },
   { name: "event-syntax-feature", parents: ["top"], features: {

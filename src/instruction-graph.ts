@@ -17,10 +17,6 @@ import {
   realizeAdviceFramesText
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
-import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
-import { getBodySiteText } from "./body-site-lookup";
-import { normalizeAdministrationTargetCount } from "./body-site-target";
-import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
@@ -1192,126 +1188,6 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     const after = precedes(to, from);
     return before === after ? 0 : before ? -1 : 1;
   } };
-}
-
-function techniqueRecipientConcept(text: string) {
-  const exact = resolveMedicationInstructionConcept(text);
-  if (exact) return exact;
-  const nominal = withoutBodySiteNominalArticles(text);
-  return nominal === text ? undefined : resolveMedicationInstructionConcept(nominal);
-}
-
-/** An explicit procedure recipient must agree with the administration's
- * complete anatomy; a declared site reference inherits that selected target. */
-function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause["site"]): boolean {
-  if (arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
-  const recipientText = arg.text || arg.normalized || (arg.coding && getBodySiteText(arg.coding));
-  const targetText = site?.text || (site?.coding && getBodySiteText(site.coding));
-  const recipient = recipientText ? resolveBodySitePhrase(recipientText) : undefined;
-  const target = targetText ? resolveBodySitePhrase(targetText) : undefined;
-  const selectedCoding = arg.coding ?? arg.codings?.[0];
-  const concept = recipientText ? techniqueRecipientConcept(recipientText)
-    : arg.conceptId ? getMedicationInstructionConcept(arg.conceptId)
-      : selectedCoding?.system && selectedCoding.code
-        ? getMedicationInstructionConcept(selectedCoding.code, selectedCoding.system) : undefined;
-  const conceptReference = concept?.administrationSiteReference &&
-    (!arg.conceptId || arg.conceptId === concept.code) &&
-    (!arg.normalized || techniqueRecipientConcept(arg.normalized) === concept) &&
-    (!arg.coding || Boolean(arg.coding.system && arg.coding.code &&
-      getMedicationInstructionConcept(arg.coding.code, arg.coding.system) === concept)) &&
-    (!arg.codings?.length || arg.codings.every(coding => Boolean(coding.system && coding.code &&
-      getMedicationInstructionConcept(coding.code, coding.system) === concept)));
-  const siteReference = recipient?.definition?.administrationSiteReference &&
-    recipient.features.kind === "nominal" && !recipient.features.qualifier &&
-    !recipient.spatialRelation && !recipient.nominalModifiers?.length && !recipient.restrictions?.length &&
-    (!arg.conceptId || arg.conceptId === recipient.canonical) &&
-    (!arg.normalized || resolveBodySitePhrase(arg.normalized)?.canonical === recipient.canonical) &&
-    !arg.coding && !arg.codings?.length;
-  if (!arg.components?.length && (conceptReference || siteReference)) {
-    const count = arg.administrationTargetCount ?? recipient?.definition?.administrationTargetCount;
-    return count === undefined || Boolean(site) && normalizeAdministrationTargetCount(count) ===
-      normalizeAdministrationTargetCount(site?.administrationTargetCount ?? target?.definition?.administrationTargetCount);
-  }
-  if (!site) return false;
-  if (arg.coding?.code && site.coding?.code) {
-    const system = codingSystemWithSnomedDefault(arg.coding);
-    if (!system || system !== codingSystemWithSnomedDefault(site.coding) ||
-        arg.coding.code !== site.coding.code) return false;
-  }
-  if (!recipient || !target || recipient.canonical !== target.canonical) return false;
-  return normalizeAdministrationTargetCount(arg.administrationTargetCount ??
-      recipient.definition?.administrationTargetCount) ===
-    normalizeAdministrationTargetCount(site.administrationTargetCount ?? target.definition?.administrationTargetCount) &&
-    sameBodySiteSpatialRelation(recipient.spatialRelation, site.spatialRelation ?? target.spatialRelation) &&
-    equalStructuredValues(recipient.restrictions ?? [], site.restrictions ?? target.restrictions ?? []);
-}
-
-/** Select complete administration techniques from the already-composed clause
- * and action program. Interchange only projects these selected codings. */
-export function instructionGraphAdministrationTechnique(
-  clause: CanonicalSigClause
-): { route?: FhirCodeableConcept; method?: FhirCodeableConcept } | undefined {
-  const graph = clause.instructionGraph;
-  if (!graph?.actions.length) return undefined;
-  const actions = graph.actions;
-  const unqualified = (action: AdviceFrame, index: number, allowMandatory = false) =>
-    action.polarity !== AdvicePolarity.Negate &&
-    (action.modality === undefined || allowMandatory && action.modality === AdviceModality.Must) &&
-    !(action.relation && relationHasGrammarFeature(action.relation, "conditionScope")) &&
-    !graph.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
-      relationHasGrammarFeature(relation.kind, "conditionScope"));
-  const occlusiveTopical = clause.route?.code === "6064005" &&
-    clause.method?.coding?.code === "738991002" &&
-    codingSystemWithSnomedDefault(clause.method.coding) === SNOMED_SYSTEM && actions.some((action, index) =>
-      action.predicate.lemma === "cover" && unqualified(action, index, true) &&
-      action.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.conceptId === "occlusive_dressing" &&
-        instructionFrameMaterialRelation(action, arg) === AdviceRelation.With) &&
-      action.args.every(arg =>
-        (arg.role !== AdviceArgumentRole.Site && arg.role !== AdviceArgumentRole.Object &&
-         arg.role !== AdviceArgumentRole.Theme && arg.role !== AdviceArgumentRole.Container) ||
-        techniqueRecipientMatches(arg, clause.site)));
-  if (occlusiveTopical) return {
-    route: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
-      code: "OCDRESTA", display: "Occlusive dressing technique" }] },
-    method: { coding: [
-      { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
-        code: "C38286", display: "Occlusive Dressing Technique" },
-      { system: SNOMED_SYSTEM, code: "447056002", display: "Occlusive dressing technique" }
-    ] }
-  };
-  // Preserve the existing ordered oral-rinse technique decision. A separately
-  // administered tablet or lotion does not acquire the rinse's route.
-  const swishIndex = actions.findIndex((action, index) =>
-    action.predicate.lemma === "swish" && unqualified(action, index));
-  if (swishIndex < 0) return undefined;
-  const temporalOrder = instructionGraphTemporalOrder(graph);
-  const followsSwish = (index: number): boolean => {
-    const order = temporalOrder?.compare(swishIndex, index) ?? 0;
-    return order ? order < 0 : index > swishIndex;
-  };
-  const swishSpit = !clause.route?.code && !clause.method?.coding?.code &&
-    !actions.some(action => action.predicate.lemma === "swallow" && action.polarity !== AdvicePolarity.Negate) &&
-    actions.some((action, index) => action.predicate.lemma === "spit" &&
-      unqualified(action, index) && followsSwish(index));
-  const swishSwallow = !swishSpit &&
-    clause.route?.code === "26643006" && clause.method?.coding?.code === "738995006" &&
-    clause.dose?.unit === "mL" &&
-    !actions.some(action => action.predicate.lemma === "spit" && action.polarity !== AdvicePolarity.Negate) &&
-    actions.some((action, index) => action.predicate.lemma === "swallow" &&
-      unqualified(action, index) && !action.args.some(arg =>
-        arg.conceptId === "medication-tablet" || arg.conceptId === "medication-capsule") && followsSwish(index));
-  if (!swishSpit && !swishSwallow) return undefined;
-  const techniqueCoding = {
-    system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
-    code: swishSpit ? "SWISHSPIT" : "SWISHSWAL",
-    display: swishSpit ? "Swish and spit out, oromucosal" : "Swish and swallow, oromucosal"
-  };
-  return { route: { text: swishSpit ? "swish and spit, oromucosal" : techniqueCoding.display, coding: [
-    techniqueCoding,
-    { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
-      code: swishSpit ? "C38302" : "C38303",
-      display: swishSpit ? "Swish and Spit Route of Administration" : "Swish and Swallow Route of Administration" }
-  ] } };
 }
 
 function translatedQuantity(

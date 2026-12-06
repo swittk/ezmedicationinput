@@ -474,6 +474,10 @@ function argumentFromResolvedSite(
     text,
     normalized: resolved.canonical,
     conceptId: resolved.canonical,
+    ...(resolved.definition?.administrationSiteReference && resolved.features.kind === "nominal" &&
+      !resolved.features.qualifier && !resolved.spatialRelation &&
+      !resolved.nominalModifiers?.length && !resolved.restrictions?.length
+      ? { administrationSiteReference: true as const } : {}),
     coding: resolved.coding,
     codings: resolved.coding ? [resolved.coding] : undefined,
     ...(resolved.definition?.administrationTargetCount !== undefined

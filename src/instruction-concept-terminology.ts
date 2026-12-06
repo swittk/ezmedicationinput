@@ -247,6 +247,8 @@ export function argumentFromConceptDefinition(
     text: sourceText,
     normalized: definition.display,
     conceptId: definition.code,
+    ...(definition.administrationSiteReference && !definition.components?.length
+      ? { administrationSiteReference: true as const } : {}),
     ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
     coding: codings[0],
     codings,

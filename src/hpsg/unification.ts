@@ -1,3 +1,4 @@
+import { composeAdministrationTechnique } from "./administration-technique";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
@@ -2076,6 +2077,7 @@ export function unifySynsem(
   );
   const content: HpsgSynsem["cont"] = {
     clauseKind: left.cont.clauseKind ?? right.cont.clauseKind,
+    administrationTechnique: left.cont.administrationTechnique ?? right.cont.administrationTechnique,
     regimenAdjustment,
     condition,
     clinicalAdjunct,
@@ -2879,6 +2881,7 @@ export function combineSigns(
   if (!synsem) return undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(left, right, synsem);
+  synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
   // A measured follow-up refers to the preceding selected administration.
   // Without a sentence boundary, its THEN closes the earlier postfix guard;

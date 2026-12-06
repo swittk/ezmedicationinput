@@ -679,6 +679,17 @@ export interface HpsgInstructionSiteEllipsis {
   text: string;
 }
 
+/** One selected action construction and its still-open or completed disposition. */
+export interface HpsgAdministrationTechnique {
+  kind: import("../types").CanonicalAdministrationTechnique |
+    "oral-rinse-pending" | "oral-rinse-conflict" |
+    "oral-rinse-tail-spit" | "oral-rinse-tail-swallow" | "oral-rinse-tail-conflict";
+  head: AdviceFrame;
+  complement: AdviceFrame;
+  /** A selected Hold/Wait following the disposition keeps its path endpoint. */
+  continuation?: AdviceFrame;
+}
+
 export interface HpsgSynsem {
   head: {
     method?: HpsgMethodFeature;
@@ -731,6 +742,7 @@ export interface HpsgSynsem {
     coordinationMarker?: HpsgCoordinationMarkerFeature;
     instructionRelationMarkers?: readonly HpsgInstructionRelationMarker[];
     instructionRelations?: readonly HpsgInstructionRelation[];
+    administrationTechnique?: HpsgAdministrationTechnique;
     siteRelativeMarker?: HpsgSiteRelativeMarkerFeature;
     sitePredicate?: HpsgSitePredicateFeature;
     siteRestriction?: BodySiteRestriction;

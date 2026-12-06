@@ -32,6 +32,7 @@ function selectedActionArgumentFeature(argument: AdviceArgument): HpsgFeatureNod
   if (argument.relationAlternatives?.length)
     values.RELATION_ALTERNATIVES = featureAtom(argument.relationAlternatives, "json");
   if (argument.conceptId) values.CONCEPT = featureAtom(argument.conceptId, "string");
+  if (argument.administrationSiteReference) values.SITE_REFERENCE = featureAtom(true, "boolean");
   if (argument.quantity) values.QUANTITY = featureAtom({
     value: argument.quantity.value, range: argument.quantity.range,
     unit: argument.quantity.unit, comparator: argument.quantity.comparator
@@ -460,7 +461,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
     site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
     cont: { ...synsem.cont, eventSyntax: undefined, eventSelections: undefined,
-      instructionRelations: undefined, instructionRelationMarkers: undefined } });
+      instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
   const selected = featureNode("synsem", { ...base.features,
@@ -502,6 +503,14 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       }) } : {})
     }) : valence,
     CONT: featureNode("content", { ...content.features,
+      ...(synsem.cont.administrationTechnique ? { ADMINISTRATION_TECHNIQUE: featureNode("administration-technique-feature", {
+        KIND: featureAtom(synsem.cont.administrationTechnique.kind, "string"),
+        HEAD: selectedActionFeature(synsem.cont.administrationTechnique.head),
+        COMPLEMENT: selectedActionFeature(synsem.cont.administrationTechnique.complement),
+        ...(synsem.cont.administrationTechnique.continuation ? {
+          CONTINUATION: selectedActionFeature(synsem.cont.administrationTechnique.continuation)
+        } : {})
+      }) } : {}),
       ...(synsem.cont.eventSyntax ? { EVENT_SYNTAX: eventSyntaxFeature(synsem.cont.eventSyntax) } : {}),
       ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {}),
       ...(synsem.cont.instructionRelations?.length
@@ -515,7 +524,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length) {
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
     // Type and shallow appropriateness remain available immediately. Actual
@@ -605,7 +614,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length) {
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
     const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
@@ -638,7 +647,7 @@ export function combineSignFeatureStructures(
     hasTemporalDaughters(synsemOverride) || hasInstructionComplements(synsemOverride) ||
     synsemOverride.valence.instructionSiteEllipsis || synsemOverride.valence.site?.actionOwner ||
     synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length ||
-    synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length));
+    synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length || synsemOverride.cont.administrationTechnique));
   // Source-specific mothers are deliberately uncached. Do not retain empty
   // per-daughter maps or compute a finite-shape key for those candidates.
   let byType: Map<string, HpsgFeatureNode | null> | undefined;

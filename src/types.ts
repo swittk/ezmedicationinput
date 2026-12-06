@@ -1251,6 +1251,8 @@ export interface AdviceArgument {
   conceptId?: string;
   coding?: FhirCoding;
   codings?: FhirCoding[];
+  /** Intrinsic lexical reference to the selected administration site. */
+  administrationSiteReference?: true;
   /** Resolved anatomical multiplicity of this Site argument. */
   administrationTargetCount?: number;
   components?: InstructionConceptComponent[];
@@ -2413,6 +2415,9 @@ export interface CanonicalClinicalAdjuncts {
   evidence?: CanonicalEvidence[];
 }
 
+/** A complete administration technique selected by the clinical grammar. */
+export type CanonicalAdministrationTechnique = "occlusive-dressing" | "swish-spit" | "swish-swallow";
+
 export interface CanonicalSigClause {
   /** Current dose/timing proof for replaying retained source, including dose-less clauses. */
   sourceProjectionVerified?: boolean;
@@ -2433,6 +2438,8 @@ export interface CanonicalSigClause {
   site?: CanonicalSiteExpr;
   administrationTargetGroup?: CanonicalAdministrationTargetGroup;
   method?: CanonicalMethodExpr;
+  /** Selected compound technique; interchange maps this fact to terminology only. */
+  administrationTechnique?: CanonicalAdministrationTechnique;
   /** Only the executable schedule. Undefined when scheduling is unresolved. */
   schedule?: CanonicalScheduleExpr;
   /**
