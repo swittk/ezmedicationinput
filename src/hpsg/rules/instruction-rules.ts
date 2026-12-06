@@ -623,7 +623,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           head: { dose: selectedActionDose(context, frame) },
           valence: {
             instructionActions: directiveFrames,
-            instructionWithholding: withholdingDaughters,
+            ...(withholdingDaughters.length ? { instructionWithholding: withholdingDaughters } : {}),
             ...(frame.polarity === AdvicePolarity.Negate || directiveInstructions.length || withholdingDaughters.length
               ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
               : {})
