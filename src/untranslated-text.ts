@@ -25,7 +25,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, instructionGraphOwnsAdviceWording } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
@@ -384,7 +384,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   for (let i = 0; i < (a.additionalInstructions?.length ?? 0); i++) {
     const row = a.additionalInstructions![i], selected = syntax?.additionalInstructions?.[i];
     if (!untranslatedWording(row, locale, "advice", selected?.i18n, sourceLocale)) continue;
-    if (graphRepresents(graph, row.text)) continue;
+    if (graph?.actions.length && selected && instructionGraphOwnsAdviceWording(graph, selected, locale)) continue;
     // Only selected grammar/row-graph evidence licenses frames as whole wording.
     // A code's materialized stock template cannot erase an authored qualifier.
     if (selected?.frames?.length && selected.evidence?.length) {
