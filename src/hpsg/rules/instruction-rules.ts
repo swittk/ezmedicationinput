@@ -14,7 +14,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../ev
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -1267,6 +1267,59 @@ function administrationWindowInstructionAt(
   });
 }
 
+/** An exact registered entry can contain an actual Method and style daughter.
+ * The whole entry retains its intrinsic source ownership; neither daughter is
+ * borrowed from a competing generic Object interpretation of those tokens. */
+function registeredAdviceMethodSigns(
+  context: HpsgClauseContext, start: number, leading: Token[], tokens: Token[],
+  instruction: CanonicalAdditionalInstructionExpr,
+  definition: ReturnType<typeof frameActionDefinition>
+): HpsgSign[] {
+  if (instruction.frames?.length !== 1 || !definition?.administrationMethod?.code) return [];
+  const frame = instruction.frames[0];
+  if (frame.predicate.lemma !== definition.code || frame.polarity === AdvicePolarity.Negate) return [];
+  const head = actionMatchAt(context.tokens, start, context.options);
+  if (head?.definition !== definition) return [];
+  const qualifierStart = start + head.length;
+  const firstQualifier = context.tokens[qualifierStart];
+  if (!firstQualifier) return [];
+  const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(firstQualifier))
+    ? qualifierStart + 1 : qualifierStart;
+  const style = resolveAdviceStyleAt(context.tokens, nominalStart);
+  if (!style || context.tokens[style.end - 1]?.sourceEnd !== frame.span.end) return [];
+  const qualifierTokens = tokensAvailable(context, qualifierStart, style.end - qualifierStart);
+  if (!qualifierTokens) return [];
+  const qualifier: CanonicalAdditionalInstructionExpr = { ...instruction, attachment: "administration" };
+  const nominal = lexicalSign({
+    type: "instruction-sign", rule: "hpsg.lex.registeredAdvice.qualifier", tokens: qualifierTokens,
+    synsem: { head: {}, valence: { nominalArgument: style.argument, instructions: [qualifier] }, cont: {} }
+  });
+  const signs: HpsgSign[] = [];
+  const methods = methodLexicalRule({
+    frame, definition,
+    attachmentClass: definition.adviceClauseHead || definition.procedural && !definition.primaryAdministrationHead
+      ? "procedure" : "administration",
+    complements: []
+  }).match(context, start);
+  for (const method of methods) {
+    if (method.type !== "method-sign" || method.span.end !== qualifierStart) continue;
+    const selected = lexicalSign({
+      type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+      tokens: [...leading, ...tokens],
+      synsem: { ...method.synsem,
+        valence: { ...method.synsem.valence, instructions: [qualifier] } },
+      score: 18 + tokens.length + frame.args.length * 2
+    });
+    const fs = combineSignFeatureStructures(method.fs, nominal.fs, "head-complement-phrase", "left", selected.synsem);
+    if (!fs) continue;
+    signs.push({ ...selected, type: "head-complement-phrase", fs,
+      construction: { kind: "head-complement", operation: "unify", headSide: "left",
+        leftType: method.type, rightType: nominal.type },
+      evidence: [...method.evidence, ...nominal.evidence, ...selected.evidence] });
+  }
+  return signs;
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -1482,6 +1535,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (registeredAdvice) for (const lexicalFrame of registeredAdvice.frames)
         registerIntrinsicActionDirective(lexicalFrame, { head: lexicalFrame.span });
       instruction.attachment = "independent";
+      const registeredMethods = registeredAdvice &&
+        registeredAdviceMethodSigns(context, cursor, consumed, tokens, instruction, selectedAction);
+      if (registeredMethods?.length) return registeredMethods;
       return [lexicalSign({
         type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
         tokens: [...consumed, ...tokens],
