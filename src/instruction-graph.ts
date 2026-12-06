@@ -2713,9 +2713,8 @@ export function realizeInstructionAction(
       actionIndex = index;
     }
   }
-  const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale,
-    graph?.relations, actionIndex >= 0 ? actionIndex : undefined);
-  const conditions: InstructionGraphPrimaryCondition[] = inline ? [inline] : [];
+  const conditions = inlineInstructionConditions(frame, sourceLocale, actionLocale,
+    graph?.relations, actionIndex >= 0 ? actionIndex : undefined) ?? [];
   if (actionIndex >= 0) for (const relation of graph!.relations!) {
     if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex) continue;
     const condition = instructionGraphCondition(relation, frame, sourceLocale, actionLocale);
@@ -3021,6 +3020,26 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
   return false;
 }
 
+
+/** A separately owned time does not authorize a partial predicate to replace
+ * an authored qualifier. The realizer and wording audit share this decision. */
+export function instructionConditionRetainsAuthoredQualifier(
+  relation: CanonicalInstructionRelation, sourceLocale: string
+): boolean {
+  const condition = relation.condition, timing = relation.conditionTiming;
+  if (!relation.text || !condition || !timing ||
+      timing.span && relation.span && timing.span.start >= relation.span.start &&
+        timing.span.end <= relation.span.end) return false;
+  let body = conditionRelationBody(relation.text, relation.kind);
+  if (body && !("operator" in condition) && condition.aspect) {
+    const adapter = getInstructionActionLocaleAdapter(sourceLocale);
+    body = condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
+      : adapter.parseConditionWorsening?.(body) ?? body;
+  }
+  return Boolean(body &&
+    normalizedInstructionSurface(body) !== normalizedInstructionSurface(condition.text ?? ""));
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -3030,29 +3049,32 @@ function localizeConditionRelationText(
   if (!text && !relation.condition) return undefined;
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
-  // Retain source wording when the selected spans prove it includes the time.
-  // Otherwise realize that separately selected body before a wording shortcut.
+  // The relation owns its complete wording; a separately selected timing
+  // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
   const sourceOwnsTiming = timing?.span && relation.span &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
-  const timedPredicate = timing && !sourceOwnsTiming && relation.condition
-    ? realizeCodedCondition(relation.condition, targetLocale) : undefined;
-  if (text && sourceLanguage === targetLanguage && !timedPredicate) return text;
+  const separateTiming = timing && !sourceOwnsTiming ? joinLocalizedTokens(targetLocale, [
+    timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
+    translatedArgument(timing, targetLocale)]) : undefined;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
-  if (text && !timedPredicate && sourceLanguage === targetAdapter.locale &&
-      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))) return text;
+  if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
+      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))))
+    return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
+  if (text && separateTiming && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
+    return joinLocalizedTokens(targetLocale, [text, separateTiming]);
   // Selected daughters may cover only part of a compound relation's wording.
   // Keep any independent qualifier intact instead of translating only the tree.
   if (text && !timing && relation.condition && "operator" in relation.condition &&
       !selectedConditionCoversRelationSource(relation)) return text;
-  const predicate = timing && !sourceOwnsTiming ? timedPredicate
-    : relation.condition && realizeCodedCondition(relation.condition, targetLocale);
+  const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
-    const body = timing ? joinLocalizedTokens(targetLocale, [predicate,
-      timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
-      translatedArgument(timing, targetLocale)]) : predicate;
+    const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
+      : timing ? joinLocalizedTokens(targetLocale, [predicate,
+        timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
+        translatedArgument(timing, targetLocale)]) : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
@@ -3093,34 +3115,47 @@ export interface InstructionGraphPrimaryCondition {
 
 /** A negated action's inline condition uses the same condition realizer as edges.
  * A corresponding selected edge retains its own source placement and wording. */
-function inlineInstructionCondition(
+function inlineInstructionConditions(
   frame: AdviceFrame, sourceLocale: string, targetLocale: string,
   relations?: readonly CanonicalInstructionRelation[], actionIndex?: number
-): InstructionGraphPrimaryCondition | undefined {
-  const kind = frame.relation;
-  if (frame.polarity !== AdvicePolarity.Negate || !kind || !relationHasGrammarFeature(kind, "conditionScope")) return undefined;
+): InstructionGraphPrimaryCondition[] | undefined {
+  const inheritedKind = frame.relation;
+  if (frame.polarity !== AdvicePolarity.Negate || !inheritedKind ||
+      !relationHasGrammarFeature(inheritedKind, "conditionScope")) return undefined;
   const arguments_ = frame.args.filter(arg =>
     (arg.role === AdviceArgumentRole.Free || arg.role === AdviceArgumentRole.Condition) && arg.text.trim());
   if (!arguments_.length) return undefined;
-  // Occurrence coverage uses current argument/edge facts before any locale
-  // fragment is rendered. A custom joiner cannot decide condition ownership.
-  if (arguments_.length === 1 && actionIndex !== undefined && relations?.some(relation =>
-      relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex && relation.kind === kind &&
-      conditionRelationBody(relation.text ?? "", kind) === arguments_[0].text.trim())) return undefined;
-  const body = getAdviceLocaleAdapter(sourceLocale).joinArguments(arguments_.map(arg => arg.text.trim()));
-  if (!body) return undefined;
-  const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
-  const relation: CanonicalInstructionRelation = { kind, toActionIndex: actionIndex ?? 0,
-    text: getInstructionActionLocaleAdapter(sourceLocale).joinConditionLead(lead, body),
-    ...(arguments_.length === 1 && arguments_[0].span ? { span: arguments_[0].span } : {}) };
-  const selectedBodies = arguments_.map(arg => localizedValue(arg.i18n, targetLocale));
-  if (selectedBodies.every((value): value is string => Boolean(value))) {
-    const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies)!;
-    relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
-      localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
-    sourceLocale = targetLocale;
+  const conditions: InstructionGraphPrimaryCondition[] = [];
+  for (let start = 0; start < arguments_.length;) {
+    const kind = arguments_[start].relation ?? inheritedKind;
+    let end = start + 1;
+    while (end < arguments_.length && (arguments_[end].relation ?? inheritedKind) === kind) end++;
+    const group = start === 0 && end === arguments_.length ? arguments_ : arguments_.slice(start, end);
+    start = end;
+    if (!relationHasGrammarFeature(kind, "conditionScope")) continue;
+    // Occurrence coverage precedes locale callbacks. Distinct typed relations
+    // retain their own source order; only equally governed arguments can join.
+    if (group.length === 1 && actionIndex !== undefined && relations?.some(relation =>
+        relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex && relation.kind === kind &&
+        conditionRelationBody(relation.text ?? "", kind) === group[0].text.trim())) continue;
+    const body = getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
+    if (!body) continue;
+    const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
+    const relation: CanonicalInstructionRelation = { kind, toActionIndex: actionIndex ?? 0,
+      text: getInstructionActionLocaleAdapter(sourceLocale).joinConditionLead(lead, body),
+      ...(group.length === 1 && group[0].span ? { span: group[0].span } : {}) };
+    const selectedBodies = group.map(arg => localizedValue(arg.i18n, targetLocale));
+    let wordingLocale = sourceLocale;
+    if (selectedBodies.every((value): value is string => Boolean(value))) {
+      const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies)!;
+      relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+        localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
+      wordingLocale = targetLocale;
+    }
+    const condition = instructionGraphCondition(relation, frame, wordingLocale, targetLocale);
+    if (condition) conditions.push(condition);
   }
-  return instructionGraphCondition(relation, frame, sourceLocale, targetLocale);
+  return conditions.length ? conditions : undefined;
 }
 
 /** Resolve the same typed external relation for complete graph or scoped
@@ -3936,8 +3971,8 @@ function realizeInstructionGraphInternal(
     }
     let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
-      const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
-      if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, [inline], actionLocale);
+      const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
+      if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, inline, actionLocale);
     }
     const text = direct ? direct.trim().replace(/[.!?]+$/u, "") : graphText;
     if (text) {

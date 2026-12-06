@@ -2239,9 +2239,9 @@ export type CanonicalInstructionCondition =
       measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
   | { operator: "all" | "any"; operands: CanonicalInstructionCondition[];
       /** Complete source selected by the compound predicate mother. */
-      text?: string; span?: TextRange }
+      text?: string; span?: TextRange; sourceExtensions?: FhirExtension[] }
   | { operator: "not"; operands: [CanonicalInstructionCondition];
-      text?: string; span?: TextRange };
+      text?: string; span?: TextRange; sourceExtensions?: FhirExtension[] };
 
 export interface CanonicalInstructionRelation {
   /** Retained wire annotations are source data, never relationship semantics. */

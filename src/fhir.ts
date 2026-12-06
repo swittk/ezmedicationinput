@@ -46,6 +46,7 @@ import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn
 import { defaultSymptomTextTranslations } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
+  routeTextForDisplay,
   ROUTE_SNOMED,
   ROUTE_TEXT,
   findPrnReasonDefinitionByCoding,
@@ -2269,8 +2270,8 @@ export function deserializeCanonicalContext(
   const clause = createEmptyCanonicalClause(rawText);
   clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
-  const routeText = dosage.route?.text ?? (!routeCode
-    ? dosage.route?.coding?.find(coding => coding.display)?.display : undefined);
+  const routeText = routeTextForDisplay(dosage.route, routeCode,
+    options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
   if (routeCode || routeText) {
     clause.route = {
       code: routeCode,

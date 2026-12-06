@@ -963,6 +963,7 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
       add(fields, valueInteger("spanEnd", condition.span.end));
     }
     for (const operand of condition.operands) fields.push(buildConditionExtension(operand));
+    addFieldSources(fields, condition.sourceExtensions);
     return {url: "condition", extension: fields};
   }
   const leaf = buildArgumentExtension(condition);
@@ -995,8 +996,13 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   if (operator === "all" || operator === "any" || operator === "not") {
     const operands: CanonicalInstructionCondition[] = [];
     let text: string | undefined, start: number | undefined, end: number | undefined;
+    let sourceExtensions: FhirExtension[] | undefined;
     for (const field of extension.extension ?? []) {
-      if (field.url === "text") { text ??= field.valueString; continue; }
+      if (field.url === "text") {
+        text ??= field.valueString;
+        if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
       if (field.url === "spanStart") { start ??= field.valueInteger; continue; }
       if (field.url === "spanEnd") { end ??= field.valueInteger; continue; }
       if (field.url !== "condition") continue;
@@ -1005,7 +1011,8 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
       operands.push(child);
     }
     const source = { ...(text !== undefined ? {text} : {}),
-      ...(start !== undefined && end !== undefined ? {span: {start, end}} : {}) };
+      ...(start !== undefined && end !== undefined ? {span: {start, end}} : {}),
+      ...(sourceExtensions ? {sourceExtensions} : {}) };
     if (operator === "not") return operands.length === 1 ? {...source, operator, operands: [operands[0]]} : undefined;
     return operands.length > 1 ? {...source, operator, operands} : undefined;
   }
