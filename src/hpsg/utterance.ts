@@ -1038,6 +1038,28 @@ function extend(
   return { ...value, members, ...(adjuncts ? { adjuncts } : {}) };
 }
 
+/** The selected terminal delimiter closes the last authored constituent's source. */
+function closeTerminalSource(
+  members: readonly HpsgUtteranceMember[], terminal: HpsgSign
+): readonly HpsgUtteranceMember[] | undefined {
+  let index = members.length - 1;
+  while (index >= 0 && members[index].authored === false) index--;
+  if (index < 0) return members;
+  const prior = members[index];
+  const selected = clauseMother(memberSigns.get(prior)!, terminal, prior.synsem,
+    "hpsg.cx.utterance.terminal-delimiter");
+  if (!selected) return undefined;
+  const daughters = prior.daughters && closeTerminalSource(prior.daughters, terminal);
+  if (prior.daughters && !daughters) return undefined;
+  const member: HpsgUtteranceMember = { ...prior,
+    sourceRange: { start: prior.sourceRange.start, end: sourceRange(terminal).end },
+    ...(daughters ? { daughters } : {}) };
+  memberSigns.set(member, selected);
+  const result = members.slice();
+  result[index] = member;
+  return result;
+}
+
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
@@ -1046,8 +1068,10 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (adjunct) return adjunct;
     if (left.synsem.cont.utterance && right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
-          right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)))
-      return makeMother(left, right, left.synsem.cont.utterance, context, this.id, acceptMother);
+          right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
+      const value = left.synsem.cont.utterance, members = closeTerminalSource(value.members, right);
+      return members && makeMother(left, right, { ...value, members }, context, this.id, acceptMother);
+    }
     const connective = marker(left);
     // Punctuation is the actual delimiter of the following conditional linker.
     // It does not create a separate regimen phase before that linker closes.
