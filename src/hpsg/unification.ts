@@ -6,9 +6,9 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
+import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -47,6 +47,7 @@ export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
   isCompatibleRouteRefinement(current: RouteCode | undefined, next: RouteCode): boolean;
   sourceText?(start: number, end: number): string;
+  sourceLocale?: string;
 }
 
 function sameOptionalScalar<T>(left: T | undefined, right: T | undefined): boolean {
@@ -518,6 +519,82 @@ function mergeInstructions(
     }
   }
   return result.length ? result : undefined;
+}
+
+/** A reference bond is established by the two selected daughters. It may
+ * compose their registered instruction witness, retaining every action origin;
+ * a later graph consumer only annotates that already selected group. */
+function composeMaterialReferenceInstructions(
+  left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
+  instructions: HpsgInstructionFeature[] | undefined, locale?: string
+): { actions: AdviceFrame[]; instructions: HpsgInstructionFeature[] | undefined } | undefined {
+  const leftActions = left.valence.instructionActions, rightActions = right.valence.instructionActions;
+  if (!actions?.length || !leftActions?.length || !rightActions?.length) return undefined;
+  let bindings: { original: AdviceFrame; selected: AdviceFrame; opposite: readonly AdviceFrame[] }[] | undefined;
+  let selected = actions;
+  for (let index = 0; index < actions.length; index++) {
+    const frame = actions[index];
+    if (!frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
+        !argument.conceptId && !argument.coding && !argument.quantity)) continue;
+    const origin = selectedActionOrigin(frame);
+    const inLeft = leftActions.some(value => selectedActionOrigin(value) === origin);
+    const inRight = rightActions.some(value => selectedActionOrigin(value) === origin);
+    if (inLeft === inRight) continue;
+    const opposite = inLeft ? rightActions : leftActions;
+    const arguments_ = boundAdviceMaterialReferenceArguments(frame, actions, locale, opposite);
+    if (!arguments_) continue;
+    let bound = frame;
+    for (let position = 0; position < arguments_.length; position++)
+      if (arguments_[position] !== frame.args[position]) bound = selectActionArgument(bound, arguments_[position]);
+    if (bound !== frame) {
+      if (selected === actions) selected = actions.slice();
+      selected[index] = bound;
+    }
+    (bindings ??= []).push({ original: frame, selected: bound, opposite });
+  }
+  if (!bindings?.length) return undefined;
+  let rows = instructions?.map(row => {
+    let changed = false;
+    const frames = row.frames?.map(frame => {
+      const binding = bindings.find(value => selectedActionOrigin(value.original) === selectedActionOrigin(frame));
+      if (!binding) return frame;
+      let result = frame;
+      for (const argument of binding.selected.args) {
+        if (!argument.medicationReferenceI18n || !argument.span) continue;
+        const prior = result.args.find(value => value.role === argument.role && value.span &&
+          value.span.start === argument.span!.start && value.span.end === argument.span!.end);
+        if (!prior || prior === argument) continue;
+        result = selectActionArgument(result, { ...prior,
+          i18n: { ...argument.i18n, ...prior.i18n }, medicationReferenceI18n: argument.medicationReferenceI18n });
+      }
+      if (result !== frame) changed = true;
+      return result;
+    });
+    return changed ? { ...row, frames } : row;
+  });
+  // The witness is licensed before provider labels are installed. Neither
+  // requested locale nor its translations can change its ownership or polarity.
+  for (const definition of matchComposedAdviceCodings(actions)) {
+    if (!definition.coding) continue;
+    const witness = composedCodedAdviceActions(actions, definition.coding);
+    if (!bindings.some(binding => witness.indexOf(binding.original) >= 0 && witness.some(frame =>
+        binding.opposite.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
+    const frames = witness.map(frame => selected[actions.indexOf(frame)]);
+    const candidate: HpsgInstructionFeature = { text: definition.text, frames };
+    const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
+      instructionRefines(candidate, row));
+    if (!covered || covered.length < 2 || !frames.every(frame => covered.some(row =>
+        row.frames?.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
+    candidate.attachment = covered.some(row => row.attachment === "independent") ? "independent" : "administration";
+    for (const row of covered) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
+    let emitted = false;
+    rows = rows!.reduce<HpsgInstructionFeature[]>((result, row) => {
+      if (covered.indexOf(row) < 0) result.push(row);
+      else if (!emitted) { result.push(candidate); emitted = true; }
+      return result;
+    }, []);
+  }
+  return { actions: selected, instructions: rows };
 }
 
 function mergeTemporalValence(
@@ -1872,8 +1949,12 @@ export function unifySynsem(
     ? left.valence.temporal.durations.concat(right.valence.temporal?.durations ?? [])
     : right.valence.temporal?.durations;
   if (!selectedActionEventsCompatible(instructionActions, eventSelections, dose, method, durationDaughters)) return undefined;
+  const mergedInstructions = mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed);
+  const materialReferences = composeMaterialReferenceInstructions(
+    left, right, instructionActions, mergedInstructions, context.sourceLocale);
+  if (materialReferences) instructionActions = materialReferences.actions;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
-    mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed), context.sourceText);
+    materialReferences?.instructions ?? mergedInstructions, context.sourceText);
   instructionActions = bound.actions;
   eventSelections = bound.events ?? eventSelections;
   const leftRouteSite = scopeSelectedSite(left.valence.site, instructionActions, dose, method);

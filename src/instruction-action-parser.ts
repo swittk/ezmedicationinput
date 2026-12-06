@@ -2386,7 +2386,22 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           ? argumentFromParts(parts, materialIndex + 1, segmentEnd, input, AdviceArgumentRole.Material, options)
           : undefined;
         const complete = selected?.conceptId ? selected : undefined;
-        const materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
+        let materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
+        let alternativeMembers: Array<{ start: number; end: number; connector: string }> | undefined;
+        let memberStart = materialIndex + 1, connector = "";
+        // Repeated identical governors can belong to one nominal choice.
+        // Complete registered nominals above still own their whole extent.
+        while (!complete && materialEnd < segmentEnd &&
+            coordinationConnectorKind(key(parts[materialEnd - 1])) === "disjunction" &&
+            actionArgumentRelation(key(parts[materialEnd])) === materialRelation) {
+          if (!alternativeMembers) alternativeMembers = [];
+          alternativeMembers.push({ start: memberStart, end: materialEnd - 1, connector });
+          connector = key(parts[materialEnd - 1]);
+          memberStart = materialEnd + 1;
+          const following = relationIndex(parts, memberStart, segmentEnd, options);
+          materialEnd = following >= 0 ? following : segmentEnd;
+        }
+        if (alternativeMembers) alternativeMembers.push({ start: memberStart, end: materialEnd, connector });
         const materialTimes = !complete && relationHasGrammarFeature(materialRelation, "timeComplement")
           ? timeArgumentsFromParts(parts, materialIndex + 1, materialEnd, input, offset,
               materialRelation, materialEnd, options, false, true) : undefined;
@@ -2397,7 +2412,10 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           const materialStart = !complete && amountIndex === materialIndex + 1 &&
               amountEnd !== undefined && amountEnd <= materialEnd ? amountEnd : materialIndex + 1;
           if (materialStart < materialEnd) {
-            const material = complete ?? argumentFromParts(parts, materialStart, materialEnd,
+            const coordinated = alternativeMembers
+              ? coordinatedTypedArgumentFromParts(parts, materialStart, materialEnd, input, options, alternativeMembers)
+              : undefined;
+            const material = complete ?? coordinated ?? argumentFromParts(parts, materialStart, materialEnd,
               input, AdviceArgumentRole.Material, options);
             if (!material) break;
             const bounds = semanticArgumentBounds(parts, materialStart, materialEnd);

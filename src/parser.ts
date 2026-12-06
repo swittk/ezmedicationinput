@@ -392,6 +392,7 @@ function clauseProjectionDependencies(
     markToken,
     normalizeSiteText: normalizeBodySiteKey,
     sourceText: (start, end) => state.input.slice(start, end),
+    sourceLocale: options?.locale,
     recordEvidence,
     refreshMethodSurface: (target) => refreshMethodSurface(target, options),
     setRoute

@@ -89,7 +89,7 @@ export function selectedMethodScope(
       return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
     // An uncoded registered reference is bound only by the actual selected
     // earlier medication Amount, with no intervening distinct material.
-    const reference = !method.doseReference && action.args.find(registeredMedicationMaterialReference);
+    const reference = !method.doseReference && action.args.find(argument => registeredMedicationMaterialReference(argument));
     const binding = bindings[0], owner = binding && (binding.administration ?? binding.frame);
     if (reference && owner && (!binding.preparation || binding.administration) &&
         owner.polarity !== AdvicePolarity.Negate && owner.force !== AdviceForce.Warning &&

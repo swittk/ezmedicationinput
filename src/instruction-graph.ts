@@ -742,13 +742,13 @@ function lowerSelectedAdviceCodings(
         const scopedFrames = relations?.length
           ? scopeAdviceCodingFrames(selected.frames, conditionRelationsFromHpsgScopes(clause, input, selected.frames))
           : selected.frames;
-        const definitions = matchComposedAdviceCodings(scopedFrames);
+        const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale);
         if (!definitions.length) { reconciled.push(selected); continue; }
         const coded: CanonicalAdditionalInstructionExpr[] = [];
         const covered = new Set<AdviceFrame>();
         for (const definition of definitions) {
           if (!definition.coding?.code) continue;
-          const supporting = composedCodedAdviceActions(scopedFrames, definition.coding);
+          const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
           const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
           if (!frames.length) continue;
           coded.push({
@@ -2376,7 +2376,7 @@ export function attachInstructionGraphPrimaryConditions(
 
 /** Associate selected advice with current typed action occurrences; no display coverage is inferred. */
 export function instructionGraphAdviceAssociation(
-  graph: { actions: readonly AdviceFrame[]; relations?: CanonicalInstructionGraph["relations"] },
+  graph: { actions: readonly AdviceFrame[]; relations?: CanonicalInstructionGraph["relations"]; sourceLocale?: string },
   instruction: CanonicalAdditionalInstructionExpr,
   includeRepresentation = false
 ): { actionIndices: number[]; representedActionIndices: number[]; codingProved: boolean } {
@@ -2395,7 +2395,7 @@ export function instructionGraphAdviceAssociation(
       instruction.coding.code, firstFrame.sourceText, firstFrame.span) : undefined;
   const onlyCodedTemplate = templateFrames && equalStructuredValues(instruction.frames, templateFrames);
   if (!actionIndices.length && (!instruction.frames?.length || onlyCodedTemplate) && instruction.coding?.code) {
-    let supporting = composedCodedAdviceActions(graph.actions, instruction.coding);
+    let supporting = composedCodedAdviceActions(graph.actions, instruction.coding, graph.sourceLocale);
     if (!supporting.length && !graph.relations?.length &&
         !composedAdviceCodingDefinition(instruction.coding.system ?? SNOMED_SYSTEM, instruction.coding.code)) {
       // Exact lexical advice also has a complete registered template. Only a
@@ -2446,7 +2446,7 @@ function collectGraphInstructionOwnership(
   source: string,
   locale: string
 ): InstructionAdviceBinding[] {
-  let codingGraph: { actions: readonly AdviceFrame[] } | undefined;
+  let codingGraph: { actions: readonly AdviceFrame[]; sourceLocale?: string } | undefined;
   return instructions.map((instruction, rowIndex) => {
     const coding = instruction.coding;
     const definition = coding?.code
@@ -2460,11 +2460,11 @@ function collectGraphInstructionOwnership(
     // Localized realization uses the selected indexed qualifiers in the existing matcher.
     // Parser promotion and imported-row association retain their original ownership.
     if (definition && stockWording && !codingGraph) codingGraph = { actions: scopeAdviceCodingFrames(graph.actions,
-      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)) };
+      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)), sourceLocale: graph.sourceLocale };
     let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
     if (!codingProved && stockWording && coding?.code && actionIndices.length) {
       const selected = actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]);
-      codingProved = composedCodedAdviceActions(selected, coding).length > 0;
+      codingProved = composedCodedAdviceActions(selected, coding, graph.sourceLocale).length > 0;
     }
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
     const stockFrames = instruction.coding?.code && actionIndices.length

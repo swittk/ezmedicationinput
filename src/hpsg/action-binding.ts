@@ -182,7 +182,7 @@ export function selectActionArguments(frame: AdviceFrame, discharged: readonly A
 /** A selected complement reading belongs to its exact role/source occurrence.
  * Retaining that daughter allows other readings of the same authored head to
  * compose without restoring a provisional lexical relation. */
-function selectActionArgument(frame: AdviceFrame, selected: AdviceArgument): AdviceFrame {
+export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgument): AdviceFrame {
   if (!selected.span) return frame;
   const matches = (argument: AdviceArgument) => argument.role === selected.role && argument.span &&
     argument.span.start === selected.span!.start && argument.span.end === selected.span!.end;
