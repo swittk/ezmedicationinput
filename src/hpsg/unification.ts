@@ -2317,14 +2317,18 @@ function locatedSiteSynsem(
   const site = headSign.synsem.valence.site;
   const location = locationSign.synsem.valence.site;
   const governorStart = locationSign.tokens[0]?.sourceStart;
-  if (!site?.treatmentLocus || site.spatialRelation || !site.range ||
-      !location?.locativeGovernor || !location.range || governorStart === undefined ||
+  if (!site?.range || site.spatialRelation || !location?.range ||
+      !(location.locativeGovernor || location.spatialRelation) || governorStart === undefined ||
       site.range.end > governorStart) return undefined;
+  // A selected anatomical nominal can be located by another actual known Site.
+  // Declared treatment loci retain their existing source-backed open locations.
+  if (!site.treatmentLocus && !(site.coding &&
+      (location.coding || location.spatialRelation?.targetCoding))) return undefined;
   const locationRange = { start: governorStart, end: location.range.end };
   const spatialRelation = location.spatialRelation
     ? { ...location.spatialRelation, sourceText: context.sourceText?.(locationRange.start, locationRange.end)
         ?? location.spatialRelation.sourceText }
-    : { relationText: location.locativeGovernor, targetText: location.text,
+    : { relationText: location.locativeGovernor!, targetText: location.text,
         targetCoding: location.coding?.code ? { ...location.coding, code: location.coding.code } : undefined,
         sourceText: context.sourceText?.(locationRange.start, locationRange.end) };
   const base = unifySynsem(headSign.synsem, {

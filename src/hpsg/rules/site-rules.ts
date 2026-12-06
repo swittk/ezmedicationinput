@@ -369,6 +369,9 @@ function anchorTargetsTypedNonSiteConcept(
 ): boolean {
   const current = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   if (!current || !resolveActionRelationSurface(normalizeTokenLower(current))) return false;
+  // A closed anatomical daughter owns this complement. A later Action cannot
+  // reclassify that Site through the non-site lexical lookahead below.
+  if (bareSiteHasSign(context, start + 1)) return false;
   for (let cursor = start + 1; cursor < Math.min(context.limit, start + 4); cursor += 1) {
     const candidate = context.tokens[cursor];
     if (!candidate || context.state.consumed.has(candidate.index)) break;

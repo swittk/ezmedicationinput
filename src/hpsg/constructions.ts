@@ -64,7 +64,6 @@ const SIGN_TRAIT_BITS = {
   "site-relative-marker": 1 << 18,
   "site-predicate": 1 << 19,
   "site-relative": 1 << 20,
-  "treatment-site": 1 << 21,
   "site-location": 1 << 22
 } as const;
 type SignTrait = keyof typeof SIGN_TRAIT_BITS;
@@ -114,9 +113,8 @@ function signTraits(sign: HpsgSign): number {
   if (sign.synsem.valence.site) traits |= SIGN_TRAIT_BITS["site"];
   if (sign.type === "site-sign" || sign.type === "restricted-site-phrase") {
     traits |= SIGN_TRAIT_BITS["site-head"];
-    if (sign.synsem.valence.site?.treatmentLocus && !sign.synsem.valence.site.spatialRelation)
-      traits |= SIGN_TRAIT_BITS["treatment-site"];
-    if (sign.type === "site-sign" && sign.synsem.valence.site?.locativeGovernor &&
+    if (sign.type === "site-sign" &&
+        (sign.synsem.valence.site?.locativeGovernor || sign.synsem.valence.site?.spatialRelation) &&
         (sign.synsem.valence.site.coding?.code || sign.synsem.valence.site.spatialRelation?.targetCoding?.code))
       traits |= SIGN_TRAIT_BITS["site-location"];
   }
@@ -170,7 +168,7 @@ const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
   {
     motherType: "restricted-site-phrase",
     kind: "head-adjunct",
-    left: ["treatment-site"],
+    left: ["site-head"],
     right: ["site-location"],
     headFrom: "left",
     operation: "locate-site"
