@@ -120,6 +120,11 @@ describe("coordinated lateral-site ellipsis", () => {
       const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
       expect(due.map(item => item.time)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00"]);
       expect(due.map(item => item.administration.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005"]);
+      expect(due.map(item => ({ time: item.time, eye: item.administration.target?.coding?.[0].code,
+        quantity: item.administration.amounts?.[0].quantity }))).toMatchObject([
+        { time: "2026-01-05T08:00:00+00:00", eye: "1290031003", quantity: { value: 1, unit: "drop" } },
+        { time: "2026-01-05T08:00:00+00:00", eye: "1290032005", quantity: { value: 2, unit: "drop" } }
+      ]);
       expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 6, unit: "drop" });
       for (const style of ["short", "long"] as const) {

@@ -2859,9 +2859,8 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (CLOCK_LEAD_TOKENS.has(lower)) {
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
-    const following = context.tokens[index + 2];
     return Boolean(
-      parseClockToken(next, following) ||
+      parseClockAt(context.tokens, index + 1, context.limit, context.state.consumed) ||
       EVENT_TIMING_TOKENS[nextLower] !== undefined
     );
   }

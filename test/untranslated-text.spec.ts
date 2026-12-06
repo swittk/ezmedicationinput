@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
+  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
   resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
   projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
@@ -1256,5 +1256,75 @@ describe("review621209 selected unit and route wording obligations", () => {
       }
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("FULL621260 selected route and normalized unit owners", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  const row = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: {
+    value: 5, unit: "mg", system: "http://unitsofmeasure.org", code: "mg"
+  } }], timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const forms = (input: FhirDosage) => {
+    const course = importCanonicalCourse(fresh(input));
+    return [course, fresh([input]), fresh(projectCanonicalCourse(course).fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput) => {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg", code: "mg" });
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 10, unit: "mg" });
+    return member;
+  };
+  it.each([false, true])("keeps coded normalized unit identity beside selected translation: %s", translated => {
+    const input = row(), quantity = input.doseAndRate![0].doseQuantity!;
+    if (translated) quantity._unit = withPrimitiveTranslation(
+      withPrimitiveTranslation({ id: "unit-note" }, "en", "milligrams (mg)"), "th", "มิลลิกรัม (mg)");
+    const saved = fresh(input);
+    for (const value of forms(input)) {
+      const before = fresh(value); clinical(value);
+      const projected = projectCanonicalCourse(importCanonicalCourse(value)).fhir[0];
+      expect(projected.doseAndRate![0].doseQuantity).toEqual(quantity);
+      for (const locale of ["en", "th"]) {
+        const parsed = fromFhirDosage(fresh(projected), { locale, realizationMode: "normalized" });
+        expect(parsed.meta.normalized).toMatchObject({
+          unit: "mg", unitKind: "metric", unitSemantics: { unit: "mg", kind: "metric" }
+        });
+        if (translated) for (const style of ["short", "long"] as const) {
+          expect(formatSig(value, style, { locale, realizationMode: "normalized" }))
+            .toContain(locale === "en" ? "milligrams (mg)" : "มิลลิกรัม (mg)");
+        }
+        expect(parsed.fhir).toEqual(projected);
+      }
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
+  });
+
+  it.each(["concept-untranslated", "concept-translated", "display-only", "canonical"] as const)(
+    "audits the selected complete route wording: %s", mode => {
+    const input = row(), text = mode === "canonical" ? "Intravenous route" : "intravenously through the central line";
+    input.route = { ...(mode === "display-only" ? {} : { text }), coding: [{
+      system: SNOMED, code: "47625008", display: text,
+      _display: withPrimitiveTranslation(undefined, "th", "เข้าหลอดเลือดดำผ่านสายส่วนกลาง")
+    }] };
+    if (mode === "concept-translated") input.route._text =
+      withPrimitiveTranslation(undefined, "th", "เข้าหลอดเลือดดำผ่านสายส่วนกลาง");
+    const saved = fresh(input);
+    for (const value of forms(input)) {
+      const before = fresh(value), member = clinical(value);
+      expect(member.route).toEqual(input.route);
+      expect(hasUntranslatedText(value, "th")).toBe(mode === "concept-untranslated");
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(value, style, { locale: "th", realizationMode: "normalized" });
+        if (mode === "concept-untranslated") expect(th).toContain(text);
+        else if (mode !== "canonical") expect(th).toContain("เข้าหลอดเลือดดำผ่านสายส่วนกลาง");
+        else expect(th).not.toContain("central line");
+      }
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
   });
 });

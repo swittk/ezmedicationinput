@@ -4,7 +4,10 @@ import {
   importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 import type { ParseOptions } from "../src";
-import { cadenceNominalEnd, countFrequencyNominalAt } from "../src/hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, isScheduleLead, timeOfDayRule } from "../src/hpsg/rules/timing-rules";
+import { ParserState } from "../src/parser-state";
+import { tokenize } from "../src/parser";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import { lexInput } from "../src/lexer/lex";
 
 const query = {
@@ -702,4 +705,74 @@ describe("review621209 complete selected temporal constituents", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it.each(["exercise ends", "exercise"])("retains the complete measured activity %s", event => {
+    const source = "Inhale 2 puffs 30 minutes before " + event, parsed = parseSig(source);
+    for (const input of forms(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 2, unit: "puff" });
+      const timings = members[0].schedule?.recurrence?.activityTiming;
+      if (event === "exercise") {
+        expect(timings).toHaveLength(1);
+        expect(timings![0]).toMatchObject({ relation: "before",
+          activity: { text: event, coding: { code: "256235009" } }, offset: 30 });
+      } else {
+        // The existing phase-aware owner retains the complete authored offset;
+        // it must not invent an executable start-of-exercise anchor.
+        expect(timings).toBeUndefined();
+        expect(members[0].additionalInstructions).toEqual(expect.arrayContaining([
+          expect.objectContaining({ text: "30 minutes before exercise ends" })
+        ]));
+      }
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        if (event === "exercise" || style === "long") {
+          expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
+          expect(text).toContain("30");
+          if (event === "exercise ends" && style === "long")
+            expect(text).toContain("30 minutes before exercise ends");
+        } else expect(text).not.toContain("before exercise");
+        expect(text).not.toMatch(/\. Ends|\. ends/u);
+      }
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toThrow(event === "exercise" ? /activity.*resolved administration times/iu : /no executable frequency/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+});
+
+
+describe("FULL621260 suffix-aware schedule lookahead", () => {
+  it.each(["8 นาฬิกา", "8 am", "8"] as const)("uses the complete registered clock at %s", clock => {
+    const source = "Take 1 tablet at " + clock, tokens = tokenize(source);
+    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
+      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
+    const start = tokens.findIndex(token => token.original === "at");
+    expect(isScheduleLead(context, start)).toBe(clock !== "8");
+    const signs = timeOfDayRule().match(context, start);
+    if (clock === "8") { expect(signs).toEqual([]); return; }
+    expect(signs).toContainEqual(expect.objectContaining({ synsem: expect.objectContaining({
+      head: { schedule: { timeOfDay: ["08:00:00"] } }
+    }) }));
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00 am");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("08:00");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
 });
