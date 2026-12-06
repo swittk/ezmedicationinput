@@ -1934,6 +1934,15 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (lower === AdviceRelation.In && eventTimingPhraseRule().match(context, start)
       .some(sign => Boolean(sign.synsem.head.schedule?.when?.length))) return [];
     const lexicalRelation = resolveActionRelationSurface(lower);
+    // A registered Activity closes BEFORE/AFTER through the actual Event
+    // governor. A free relation marker would also execute its nominal as an
+    // independent command, outside that selected temporal dependency.
+    if ((lexicalRelation === AdviceRelation.Before || lexicalRelation === AdviceRelation.After) &&
+        eventTimingPhraseRule().match(context, start).some(sign =>
+          sign.synsem.cont.eventSelections?.some(selection => selection.daughters.length &&
+            selection.daughters.every(daughter => daughter.relation === lexicalRelation &&
+              daughter.nominal.kind === "activity" && daughter.nominal.temporalActivity &&
+              daughter.nominal.argument?.role === AdviceArgumentRole.Activity)))) return [];
     // A complete coded Site owns its locative governor. Keep the ordinary
     // connector fallback when the Site grammar has no such actual daughter.
     if (CONNECTORS.has(lower) && lexicalRelation && relationHasSemanticClass(lexicalRelation, "locative") &&

@@ -159,6 +159,28 @@ it("retains the authored destination governor in every complete anatomical Site 
   } finally { chart.mockRestore(); }
 });
 
+it("keeps a registered Activity under its actual Event governor in every complete reading", () => {
+  const source = "Shake bottle before use";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    const nominals = complete.flatMap(sign => sign.synsem.cont.eventSelections ?? [])
+      .flatMap(selection => selection.daughters.map(daughter => daughter.nominal));
+    expect(nominals.some(nominal => nominal.temporalActivity)).toBe(true);
+    expect(nominals.some(nominal => nominal.actionSynsem)).toBe(true);
+    for (const sign of complete) {
+      expect(sign.synsem.valence.instructionActions?.map(action => action.predicate.lemma)).toEqual(["shake"]);
+      expect(sign.synsem.cont.eventSelections).toMatchObject([{ source: { start: 13, end: 23 },
+        owner: { predicate: { lemma: "shake" } }, daughters: [{ relation: "before",
+          nominal: { kind: "activity", argument: { role: "activity", conceptId: "use" } } }] }]);
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("retains governed morning and evening Time in every complete administration reading", () => {
   const source = "use in the morning in the evening";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");
