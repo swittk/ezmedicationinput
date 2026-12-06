@@ -47,6 +47,7 @@ import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn
 import { defaultSymptomTextTranslations } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
+  routeTextForDisplay,
   ROUTE_SNOMED,
   ROUTE_TEXT,
   findPrnReasonDefinitionByCoding,
@@ -2267,8 +2268,8 @@ export function deserializeCanonicalContext(
   // physical route; the complete supplied concept remains on the administration.
   const routeText = clause.administrationTechnique
     ? routeCode && ROUTE_TEXT[routeCode]
-    : dosage.route?.text ?? (!routeCode
-      ? dosage.route?.coding?.find(coding => coding.display)?.display : undefined);
+    : routeTextForDisplay(dosage.route, routeCode,
+      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
   if (routeCode || routeText) {
     clause.route = {
       code: routeCode,

@@ -31,6 +31,8 @@ import {
 } from "./symptom-terminology";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { normalizeLoosePhraseKey } from "./utils/text";
+import { getPrimitiveTranslation } from "./fhir-translations";
+import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 type RouteSnomedEntry = [
   RouteCode,
@@ -75,6 +77,22 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
     fallback ??= route;
   }
   return fallback;
+}
+
+
+/** Resolve the selected whole route text before an otherwise displayed Coding. */
+export function routeTextForDisplay(
+  route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
+    coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
+  code: RouteCode | undefined, locale: string
+): string | undefined {
+  if (!route) return undefined;
+  const translated = route._text && getPrimitiveTranslation(route._text, locale);
+  if (translated !== undefined) return translated;
+  if (code) return route.text;
+  const coding = route.coding?.find(item => item.display);
+  if (route.text !== undefined && route.text !== coding?.display) return route.text;
+  return getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
 }
 
 export interface RouteSynonym {

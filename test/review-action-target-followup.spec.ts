@@ -515,3 +515,40 @@ describe("FULL6210084242 selected wording and configured particles", () => {
     expect(JSON.stringify(options)).toBe(savedOptions);
   });
 });
+
+describe("FULL621052 measured clock-label ownership", () => {
+  it.each([
+    [AdviceRelation.Before, false], [AdviceRelation.After, false],
+    [AdviceRelation.Before, true], [AdviceRelation.After, true]
+  ] as const)("retains measured %s with complete wording=%s", (relation, complete) => {
+    const en = complete ? "15 minutes " + relation + " 8 a.m." : "8 a.m.";
+    const th = complete ? "15 นาที" + (relation === AdviceRelation.Before ? "ก่อน" : "หลัง") + "08:00" : "08:00";
+    const time = { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00",
+      relation, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.amounts).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Time))
+        .toMatchObject(time);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain("15 minutes " + relation + " 8 a.m.");
+      expect(thai).toContain("15 นาที" + (relation === AdviceRelation.Before ? "ก่อน" : "หลัง") + "08:00");
+      expect(english.match(/15 minutes/g)).toHaveLength(1);
+      expect(english.match(/8 a\.m\./g)).toHaveLength(1);
+      expect(thai.match(/15 นาที/g)).toHaveLength(1);
+      expect(thai.match(/08:00/g)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

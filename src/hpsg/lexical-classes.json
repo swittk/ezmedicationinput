@@ -1661,14 +1661,18 @@
     "wash"
   ],
   "anteMeridiemTokens": [
-    "am"
+    "am",
+    "a.m"
   ],
   "postMeridiemTokens": [
-    "pm"
+    "pm",
+    "p.m"
   ],
   "meridiemTokens": [
     "am",
-    "pm"
+    "pm",
+    "a.m",
+    "p.m"
   ],
   "listSeparators": [
     ",",

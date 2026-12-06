@@ -1,6 +1,6 @@
 import lexicalSource from "./hpsg/lexical-classes.json";
 import { getMedicationLexerLocalePack } from "./lexer/locale";
-import { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
+import type { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
 import { inferMedicationLocale } from "./locale-detection";
 import {
   CanonicalCalendarEventExpr,
@@ -71,10 +71,10 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     endInclusiveExtra: configured.endInclusiveExtra ?? defaults.endInclusiveExtra
   };
   const relations = {
-    startInclusive: configured.relations?.startInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startInclusive,
-    startExclusive: configured.relations?.startExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startExclusive,
-    endInclusive: configured.relations?.endInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endInclusive,
-    endExclusive: configured.relations?.endExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endExclusive
+    startInclusive: configured.relations?.startInclusive ?? lexicalSource.temporalDateRelations.startInclusive,
+    startExclusive: configured.relations?.startExclusive ?? lexicalSource.temporalDateRelations.startExclusive,
+    endInclusive: configured.relations?.endInclusive ?? lexicalSource.temporalDateRelations.endInclusive,
+    endExclusive: configured.relations?.endExclusive ?? lexicalSource.temporalDateRelations.endExclusive
   };
   const NAMED_MONTHS = new Map<string, number>();
   for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);

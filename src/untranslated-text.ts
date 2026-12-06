@@ -23,6 +23,7 @@ import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } 
 import { getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
+import { instructionConditionRetainsAuthoredQualifier } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition
@@ -52,7 +53,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
   const text = value.text?.trim();
-  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, sourceLocale)) return false;
+  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
     value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
@@ -358,6 +359,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale)) return true;
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
+      if (!compatibleLocale(sourceLocale, locale) &&
+          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en")) return true;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;

@@ -19,7 +19,7 @@ import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/paral
 import { resolveBodySiteTargetText, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
-  routeCodeFromCodings, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,
+  routeCodeFromCodings, routeTextForDisplay, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
@@ -788,8 +788,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   result.administrationTechnique = codedTechnique ?? base?.administrationTechnique;
   const routeText = codedTechnique
     ? routeCode && ROUTE_TEXT[routeCode]
-    : a.route?.text ?? (!routeCode
-      ? a.route?.coding?.find(coding => coding.display)?.display : undefined);
+    : routeTextForDisplay(a.route, routeCode,
+      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
   if(routeCode || routeText){
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
     result.route=same&&base?.route?Object.assign({},base.route):{};
@@ -799,6 +799,10 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
   const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
+  const siteReferenceText = siteReference
+    ? getPrimitiveTranslation(siteReference._display,
+      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en") ?? siteReference.display
+    : undefined;
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||
       (base?.site?.coding?.system??SNOMED_SYSTEM)!==(targetCode?.system??SNOMED_SYSTEM);
@@ -809,15 +813,15 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       a.target.text === undefined
       ? resolveBodySiteTargetText(a.target) : a.target.text;
     const text = resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
-      getPrimitiveTranslation(siteReference?._display, options?.locale) ?? siteReference?.display;
+      siteReferenceText;
     // A decoded restriction belongs to the live site, independently of
     // whether its optional text was supplied or derived from that code.
     result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
     result.site.text=text;
     result.site.administrationTargetCount=a.targetCount;
     if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
-  }else if(siteReference?.display)result.site={
-    text:getPrimitiveTranslation(siteReference._display, options?.locale) ?? siteReference.display,
+  }else if(siteReferenceText)result.site={
+    text:siteReferenceText,
     administrationTargetCount:a.targetCount
   };
   else result.site=undefined;
