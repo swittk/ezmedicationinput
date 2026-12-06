@@ -303,7 +303,7 @@ export function quantityAnnotationExtensions(
     }
     const range = quantityRangeForWire(item.valueRange, target);
     const ratioRange = quantityRatioRangeForWire(item.valueRatioRange, target);
-    const timing = quantityTimingForWire(item.valueTiming, target);
+    const timing = item.valueTiming && quantityTimingForWire(item.valueTiming, target);
     const period = quantityPeriodForWire(item.valuePeriod, target);
     const coding = quantityCodingForWire(item.valueCoding, target);
     const concept = quantityConceptForWire(item.valueCodeableConcept, target);
