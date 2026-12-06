@@ -5197,6 +5197,17 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
+      // A complete Time closes before a separate typed maximum adjunct.
+      // Whole registered nominals and negative directives retain their scope.
+      if (prefix?.polarity !== AdvicePolarity.Negate &&
+          definitionCanRepresentPrimaryAdministration(definition) &&
+          MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) &&
+          (maximumOccurrenceAt({ tokens: parts, options, limit: end }, index) ||
+           maximumDosePerPeriodAt({ tokens: parts, options, limit: end }, index)) &&
+          argumentFromParts(parts, argumentStart, index, sourceText, undefined, options)?.role === AdviceArgumentRole.Time) {
+        end = index;
+        break;
+      }
       const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
       if (cadenceEnd === undefined) continue;
       if (prefix?.polarity !== AdvicePolarity.Negate &&
