@@ -1441,6 +1441,7 @@ function daypartEventAdjunctSynsem(
         sawBridge = true;
         const lower = token.canonical;
         if (coordinationConnectorKind(lower ?? token.lower) !== "unknown" ||
+            !token.eventAdjunctParticle &&
             (!lower || !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower)) &&
             !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))
           return undefined;

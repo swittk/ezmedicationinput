@@ -20,7 +20,8 @@ for (const phrase of getRelationLocalePhrases("en")) {
 }
 
 /** Match registered phrases and English grammar particles at the provider
- * cursor. Selected canonical members keep precedence and source spans. */
+ * cursor. Particles keep their literal spelling, including authored labels;
+ * selected canonical members retain precedence and source spans. */
 export function englishRelationPhraseAt(
   tokens: readonly LexToken[], cursor: number, input: string
 ): { token: LexToken; length: number } | undefined {
@@ -32,7 +33,7 @@ export function englishRelationPhraseAt(
     }));
   if (!phrase) {
     if (token.canonical || !EVENT_PREPOSITIONS.has(token.lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(token.lower)) return undefined;
-    return { token: { ...token, canonical: token.lower }, length: 1 };
+    return { token: { ...token, eventAdjunctParticle: true }, length: 1 };
   }
   return {
     token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),

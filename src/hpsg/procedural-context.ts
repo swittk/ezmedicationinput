@@ -450,7 +450,8 @@ const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[] |
  * on this measured action. Numeric guards and unknown clauses keep their
  * conditional production. Reuse the admitted PRN nominal at chart selection. */
 function elapsedProcedureConditionOwner(
-  context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram
+  context: HpsgClauseContext, frame: AdviceFrame, index: number, program: InstructionActionProgram,
+  relation: AdviceRelation | undefined
 ): AdviceFrame | "procedure-prn" | undefined {
   const cadence = program.interleavedCadences?.get(frame);
   if (!cadence || frame.polarity === AdvicePolarity.Negate || !frameHasQuantifiedAmount(frame)) return undefined;
@@ -464,13 +465,14 @@ function elapsedProcedureConditionOwner(
   // from the measured procedure.
   if (next && (next.polarity === AdvicePolarity.Negate ||
       hasConditionalAdviceBoundary(context, reasonEnd, next.span.start))) return "procedure-prn";
-  // An overt licensed directive can use this known symptom as its own
-  // antecedent; punctuation alone does not select that conditional owner.
+  // An explicit conditional antecedent or overt licensed directive can own
+  // this symptom; punctuation alone does not select that conditional owner.
   // An expel step completes the measured oral procedure.
   return !next || frame.predicate.semanticClass === "cleanse" &&
     next.predicate.semanticClass === "expel" && next.polarity !== AdvicePolarity.Negate ||
     !instructionActionsAreSequenced(context, reasonEnd, next.span.start) ||
-    !actionFrameHasExplicitDirective(context.tokens, next, context.options) ? "procedure-prn" : next;
+    !relationHasSemanticClass(relation, "conditional") && !relationHasSemanticClass(relation, "concessive") &&
+      !actionFrameHasExplicitDirective(context.tokens, next, context.options) ? "procedure-prn" : next;
 }
 
 /** One source ownership map shared by PRN, timing and conditional-advice
@@ -513,7 +515,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // likewise licenses a complete, adjacent indication for its own dose.
     let elapsedOwner: AdviceFrame | "procedure-prn" | undefined;
     if (selectedProgram.interleavedCadences?.size) for (const previous of frames) {
-      elapsedOwner = elapsedProcedureConditionOwner(context, previous, index, selectedProgram);
+      elapsedOwner = elapsedProcedureConditionOwner(context, previous, index, selectedProgram, relation);
       if (elapsedOwner) break;
     }
     if (elapsedOwner === "procedure-prn") {
