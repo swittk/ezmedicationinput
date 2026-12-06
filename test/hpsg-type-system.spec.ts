@@ -1024,3 +1024,62 @@ it("preserves utterance admission with an unused configured route", () => {
     spy.mockRestore();
   }
 });
+
+it("keeps an authored successor cadence free of an earlier daily source", () => {
+  const source = "1 drop OS at 12:00 daily for 7 days then 2 drops OS at 12:00 daily";
+  const targetStart = source.indexOf("2 drops");
+  const daily = { start: source.lastIndexOf("daily"), end: source.length };
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit)
+        .flatMap(sign => {
+          const value = sign.synsem.cont.utterance;
+          return value && !value.pending && value.members.length === 2 ? [value] : [];
+        }) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    for (const value of complete) {
+      const target = value.members[1].synsem;
+      expect(target.valence.temporal?.recurrenceRanges).toContainEqual(daily);
+      expect(target.head.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d",
+        timeOfDay: ["12:00:00"] });
+      expect(target.head.schedule?.sourceRanges).toContainEqual(daily);
+      expect(target.head.schedule?.sourceRanges?.filter(range => range.start < targetStart)).toEqual([]);
+    }
+  } finally { chart.mockRestore(); }
+});
+
+it("keeps NEXT onset and local OD readings free of preceding cadence sources", () => {
+  const source = "2 drops OD at 20:00 daily for 3 days then 3 drops OD at 06:00 the next morning";
+  const targetStart = source.indexOf("3 drops"), odStart = source.indexOf("OD", targetStart);
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const targets = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit)
+        .flatMap(sign => {
+          const value = sign.synsem.cont.utterance;
+          return value && !value.pending && value.members.length === 2 ? [value.members[1].synsem] : [];
+        }) : []);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.some(target => target.head.route?.code === "54485002")).toBe(true);
+    expect(targets.some(target => target.valence.temporal?.recurrenceRanges?.some(range =>
+      range.start === odStart && range.end === odStart + 2))).toBe(true);
+    for (const target of targets) {
+      expect(target.valence.temporal?.singleDayOnset).toBe(true);
+      expect(target.head.schedule?.sourceRanges?.filter(range => range.start < targetStart)).toEqual([]);
+      if (target.head.route?.code === "54485002") {
+        expect(target.head.schedule?.count).toBe(1);
+        expect(target.head.schedule?.frequency).toBeUndefined();
+        expect(target.head.schedule?.period).toBeUndefined();
+        expect(target.head.schedule?.timingCode).toBeUndefined();
+      } else {
+        expect(target.head.schedule).toMatchObject({ timingCode: "QD", frequency: 1, period: 1, periodUnit: "d" });
+        expect(target.head.schedule?.count).toBeUndefined();
+      }
+    }
+  } finally { chart.mockRestore(); }
+});

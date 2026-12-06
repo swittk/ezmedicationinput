@@ -408,6 +408,29 @@ function shareSchedule(
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
 }
+/** A sequence's Cadence closes after its local daughters. The actual link
+ * retains the antecedent while later authored recurrence or single-day onset
+ * can still select the successor's own temporal valence. */
+function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.kind === "sequence")) return value;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
+  for (const link of value.links) {
+    if (link.kind !== "sequence") continue;
+    const donor = members[link.from], phase = members[link.to].phase;
+    for (let index = link.to; index < members.length; index++) {
+      const target = members[index];
+      if (target.phase !== phase) continue;
+      let selected = shareSchedule(target, donor, CADENCE, context);
+      if (unboundedPoint(selected) && selected.synsem.valence.relativeInterval)
+        selected = selectSinglePoint(selected, link, context);
+      if (selected === target) continue;
+      if (!changed) { changed = members.slice(); members = changed; }
+      changed[index] = selected;
+    }
+  }
+  return changed ? { ...value, members } : value;
+}
 /** A completed alternative shares its bound antecedent's agreed Cadence.
  * Close this scope after all authored branch adjuncts have composed, so a
  * later local cadence remains authoritative in either coordination bracketing. */
@@ -1462,7 +1485,7 @@ function composeUtteranceDaughters(
   if (completeSource) {
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
-    value = selected;
+    value = closeSequenceCadence(selected, context);
   }
   if (value.pending || value.members.length < 2) return value;
   const members: HpsgUtteranceMember[] = [], mapping: number[] = [];
@@ -1877,7 +1900,7 @@ function join(
   if (connective.kind === "sequence" || connective.kind === "independent") {
     const selected = closeCoordinationCadence(leftValue, context);
     if (!selected) return undefined;
-    leftValue = selected;
+    leftValue = closeSequenceCadence(selected, context);
   }
   const a = connective.condition ? conditionalDaughters(leftValue) : leftValue;
   const continued = (connective.kind === "coordination" || connective.kind === "alternative") &&
@@ -1934,11 +1957,6 @@ function join(
     rightMembers[index] = inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
-    if (sequential && rightMembers[index].phase === phaseOffset) {
-      rightMembers[index] = shareSchedule(rightMembers[index], predecessor, CADENCE, context);
-      if (unboundedPoint(rightMembers[index]) && rightMembers[index].synsem.valence.relativeInterval)
-        rightMembers[index] = selectSinglePoint(rightMembers[index], connective, context);
-    }
   }
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
