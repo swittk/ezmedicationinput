@@ -1,4 +1,5 @@
 import { composeAdministrationTechnique } from "./administration-technique";
+import { selectCalendarRestriction } from "./calendar-restriction";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
@@ -1962,6 +1963,7 @@ export function unifySynsem(
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;
   }
+  schedule = selectCalendarRestriction(schedule, clinicalAdjunct, constraints);
   const selectedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
   if (selectedWithholding?.length) {
     instructionActions = instructionActions?.map(action => selectedWithholding.find(frame =>

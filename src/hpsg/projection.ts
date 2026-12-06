@@ -1,6 +1,5 @@
 import { selectedInstructionActions } from "./instruction-relations";
 import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin } from "./action-binding";
-import { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
@@ -26,12 +25,6 @@ import {
   HpsgScheduleFeature,
   HpsgSign
 } from "./signature";
-
-const ALL_DAYS = [
-  FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
-  FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday,
-  FhirDayOfWeek.Sunday
-] as const;
 
 export interface HpsgProjectionDeps {
   addDayOfWeekList: (state: ParserState, days: FhirDayOfWeek[]) => void;
@@ -308,91 +301,30 @@ function appendRange(target: TextRange[], value: TextRange): void {
 
 function applyClinicalAdjunct(
   state: ParserState,
-  adjunct: HpsgClinicalAdjunctFeature,
-  selectedCalendarTarget = false
+  adjunct: HpsgClinicalAdjunctFeature
 ): TextRange[] {
   const clause = state.primaryClause;
   const clinical = clause.clinicalAdjuncts ?? {};
-  const acceptedKinds = new Set<HpsgClinicalAdjunctFeature['evidence'][number]['kind']>();
-  // An elliptical regimen phase can contain only a cadence at this stage.
-  // The typed sequence will inherit its dose/site from the predecessor, so a
-  // local guard attached to that cadence is still a clinical adjunct.
-  const hasAdministration = Boolean(
-    clause.dose || clause.method || clause.route || clause.site ||
-    hasRecurringSchedule(clause.schedule)
-  );
-  // A closed withholding target is an operation on an existing administration.
-  // Retaining its selected proof does not introduce an administration of its own.
-  const hasSelectedTarget = Boolean(adjunct.conditionTarget &&
-    (adjunct.withholding?.frames.length || selectedCalendarTarget));
-  if ((hasAdministration || hasSelectedTarget) && adjunct.conditionTarget) {
-    clinical.conditionTarget = adjunct.conditionTarget;
-    if (adjunct.conditionTarget.excludedWeekdays?.length || adjunct.conditionTarget.excludedDates?.length ||
-        adjunct.conditionTarget.members?.some(target =>
-          target.excludedWeekdays?.length || target.excludedDates?.length))
-      acceptedKinds.add("calendar-exclusion");
-  }
-  if (hasAdministration && (adjunct.courseStart || adjunct.courseEnd)) {
-    if (adjunct.courseStart) clinical.courseStart = adjunct.courseStart;
-    if (adjunct.courseEnd) clinical.courseEnd = adjunct.courseEnd;
-    acceptedKinds.add("course-boundary");
-  }
-  if (adjunct.treatmentPause && hasAdministration) {
+  // The selected constituent already owns these facts and their scope.
+  // Projection preserves that decision even when its administration is elliptical.
+  if (adjunct.conditionTarget) clinical.conditionTarget = adjunct.conditionTarget;
+  if (adjunct.courseStart) clinical.courseStart = adjunct.courseStart;
+  if (adjunct.courseEnd) clinical.courseEnd = adjunct.courseEnd;
+  if (adjunct.treatmentPause)
     clinical.treatmentPause = { ...adjunct.treatmentPause, range: { ...adjunct.treatmentPause.range } };
-    acceptedKinds.add("treatment-pause");
-  }
-  if (adjunct.condition && (hasAdministration || hasSelectedTarget)) {
-    clinical.condition = adjunct.condition;
-    if (adjunct.calendarDayCondition) clinical.calendarDayCondition = adjunct.calendarDayCondition;
-    acceptedKinds.add("condition");
-  }
+  if (adjunct.condition) clinical.condition = adjunct.condition;
+  if (adjunct.calendarDayCondition) clinical.calendarDayCondition = adjunct.calendarDayCondition;
 
-  const schedule = clause.schedule;
-  const hasCadence = Boolean(schedule && (
-    schedule.occurrenceCap !== undefined ||
-    schedule.frequency !== undefined ||
-    schedule.period !== undefined ||
-    hasEventScheduleAnchor(schedule) ||
-    schedule.dayOfWeek?.length ||
-    schedule.dayOfMonth?.length ||
-    schedule.calendarEvents?.length
-  ));
-  if (schedule && hasCadence &&
-      (adjunct.excludedWeekdays?.length || adjunct.excludedDates?.length)) {
-    if (adjunct.excludedWeekdays?.length) {
-      const excluded = new Set(adjunct.excludedWeekdays);
-      const allowed = (schedule.dayOfWeek?.length
-        ? schedule.dayOfWeek : [...ALL_DAYS]).filter((day) => !excluded.has(day));
-      // The exclusion is clinical meaning even if NO weekday is eligible.
-      // An empty allowed set is a contradictory/non-executable course, not
-      // permission to drop the exclusion and schedule the medication daily.
-      // Retain the full FHIR exclusion extension for review and editing.
-      clinical.excludedWeekdays = [...adjunct.excludedWeekdays];
-      // Target-owned exclusions remain on their nominal until binding;
-      // these unscoped exclusions already belong to the administration.
-      if (allowed.length) schedule.dayOfWeek = allowed;
-    }
-    if (adjunct.excludedDates?.length) {
-      clinical.excludedDates = [...adjunct.excludedDates];
-      schedule.calendarEvents = schedule.calendarEvents?.filter((event) =>
-        adjunct.excludedDates!.indexOf(event.isoDate) < 0
-      );
-      if (!schedule.calendarEvents?.length) delete schedule.calendarEvents;
-    }
-    acceptedKinds.add("calendar-exclusion");
-  }
-  if (adjunct.unresolved && hasAdministration) {
-    acceptedKinds.add("unresolved");
-  }
+  if (adjunct.excludedWeekdays?.length)
+    clinical.excludedWeekdays = [...adjunct.excludedWeekdays];
+  if (adjunct.excludedDates?.length)
+    clinical.excludedDates = [...adjunct.excludedDates];
 
   const localRanges = clinical.localRanges ?? [];
+  for (const range of adjunct.localRanges) appendRange(localRanges, range);
   const evidence = clinical.evidence ?? [];
-  const rejectedRanges: TextRange[] = [];
+  const unresolvedRanges: TextRange[] = [];
   for (const item of adjunct.evidence) {
-    if (!acceptedKinds.has(item.kind)) {
-      for (const range of item.ranges) appendRange(rejectedRanges, range);
-      continue;
-    }
     const spans = item.ranges.map((range) => ({
       ...range,
       text: state.input.slice(range.start, range.end)
@@ -403,16 +335,14 @@ function applyClinicalAdjunct(
     )) evidence.push({ rule: item.rule, clinicalKind: item.kind, spans });
     for (const range of item.ranges) appendRange(localRanges, range);
     if (item.kind === "unresolved") {
-      // Provenance is accepted, but unresolved words remain editable/lintable.
-      for (const range of item.ranges) appendRange(rejectedRanges, range);
+      // Retain selected provenance while leaving unresolved words editable.
+      for (const range of item.ranges) appendRange(unresolvedRanges, range);
     }
   }
-  if (acceptedKinds.size) {
-    clinical.localRanges = localRanges;
-    clinical.evidence = evidence;
-    clause.clinicalAdjuncts = clinical;
-  }
-  return rejectedRanges;
+  clinical.localRanges = localRanges;
+  clinical.evidence = evidence;
+  clause.clinicalAdjuncts = clinical;
+  return unresolvedRanges;
 }
 
 export function projectHpsgSignToState(
@@ -670,12 +600,8 @@ export function projectHpsgSignToState(
     applySchedule(state, schedule, deps);
   }
 
-  const rejectedClinicalRanges = sign.synsem.cont.clinicalAdjunct
-    ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct,
-      Boolean(sign.synsem.valence.instructionWithholding?.some(member =>
-        sign.synsem.valence.temporal?.constraints?.some(constraint => constraint.owner &&
-          constraint.value.dayOfWeek?.length && constraint.selectedScope === "procedure" &&
-          selectedActionOrigin(constraint.owner) === selectedActionOrigin(member.frame)))))
+  const unresolvedClinicalRanges = sign.synsem.cont.clinicalAdjunct
+    ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct)
     : [];
 
   if (sign.warnings?.length) {
@@ -694,10 +620,10 @@ export function projectHpsgSignToState(
 
   for (const tokenIndex of sign.consumedTokenIndices) {
     const token = findTokenByIndex(tokens, tokenIndex);
-    const rejectedClinicalToken = token && rejectedClinicalRanges.some((range) =>
+    const unresolvedClinicalToken = token && unresolvedClinicalRanges.some((range) =>
       token.sourceStart < range.end && range.start < token.sourceEnd
     );
-    if (token && !rejectedClinicalToken) {
+    if (token && !unresolvedClinicalToken) {
       deps.markToken(state, token);
     }
   }
