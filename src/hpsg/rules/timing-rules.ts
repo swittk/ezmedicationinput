@@ -1588,17 +1588,12 @@ function completeQualifiedEventAdvice(
     ...(registeredInstruction ? { registeredInstruction } : {}) };
 }
 
-/** A selected MealState owns its complete nominal before a contained generic
- * event. Reuse the selected argument's provider and occurrence proof; unheaded
- * stock compounds keep their existing lexical fallback. */
-export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number): QualifiedEventAdvice | undefined {
+/** Select a complete forward constituent without revisiting earlier alternatives. */
+function qualifiedEventAdviceForwardAt(
+  context: HpsgClauseContext, index: number, relation: ReturnType<typeof mealRelationFromToken>,
+  member: QualifiedEventAdviceMember | undefined
+): QualifiedEventAdvice | undefined {
   const last = context.tokens[index];
-  if (!last || context.state.consumed.has(last.index)) return undefined;
-  const lower = normalizeTokenLower(last);
-  const relation = mealRelationFromToken(lower);
-  const eventOrGovernor = EVENT_TIMING_TOKENS[lower] || relation ||
-    resolveAdviceRelationSurface(lower) === AdviceRelation.Without;
-  if (!eventOrGovernor && !EVENT_PREPOSITIONS.has(lower)) return undefined;
   // A registered relation alternative can share its single event nominal.
   // Its exact lexical owner precedes the executable right-hand event; all
   // other relation/event combinations retain the existing typed productions.
@@ -1664,7 +1659,6 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   }
   // Either side may supply the qualified nominal; an ordinary executable
   // event list keeps its existing regimen choice construction.
-  const member = qualifiedEventAdviceMemberAt(context, index);
   // Every daughter of a shared relation selects its complete nominal. A
   // qualified meal anywhere in the conjunctive list keeps that whole list
   // authored, including when an ordinary first meal precedes it.
@@ -1690,26 +1684,13 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       if (choice.alternative) return choice;
     }
   }
-  if (!eventOrGovernor) return undefined;
-  // A known right alternative cannot escape the complete qualified choice.
-  // The existing event-expression bound covers its optional article/governor.
-  for (let memberStart = index; memberStart >= Math.max(2, index - MAX_EVENT_TIMING_EXPRESSION_PARTS - 1); memberStart--) {
-    const connector = context.tokens[memberStart - 1];
-    if (coordinationConnectorKind(normalizeTokenLower(connector)) !== "disjunction") continue;
-    const leftEnd = memberStart - 1;
-    const bound = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS,
-      medicationInstructionConceptSpanLimit(normalizeTokenLower(context.tokens[leftEnd - 1]), context.options, "end"));
-    // Reuse the complete left daughter, including its governor. A relation
-    // alone may share the right nominal; its exact forward owner still has
-    // to recognize the complete alternative before either event is admitted.
-    for (let ownerStart = Math.max(0, leftEnd - bound - 1); ownerStart < leftEnd; ownerStart++) {
-      const sharedNominalGovernor = ownerStart === leftEnd - 1 &&
-        mealRelationFromToken(normalizeTokenLower(context.tokens[ownerStart]));
-      if (!sharedNominalGovernor && qualifiedEventAdviceMemberAt(context, ownerStart)?.end !== leftEnd) continue;
-      const owner = qualifiedEventAdviceAt(context, ownerStart);
-      if (owner?.alternative && owner.end > index) return owner;
-    }
-  }
+  return undefined;
+}
+
+function qualifiedEventAdviceWithinFrameAt(
+  context: HpsgClauseContext, index: number, member: QualifiedEventAdviceMember | undefined
+): QualifiedEventAdvice | undefined {
+  const last = context.tokens[index], lower = normalizeTokenLower(last);
   for (const frame of getProceduralFrames(context)) {
     if (last.sourceStart < frame.span.start || last.sourceEnd > frame.span.end) continue;
     for (const argument of frame.args) {
@@ -1762,6 +1743,53 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     return completeQualifiedEventAdvice(context, start, index + 1, undefined, qualifiedEventAdviceMemberAt(context, start));
   }
   return undefined;
+}
+
+/** A selected MealState owns its complete nominal before a contained generic
+ * event. Earlier OR seams use the same complete forward owner once per start. */
+export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number): QualifiedEventAdvice | undefined {
+  const last = context.tokens[index];
+  if (!last || context.state.consumed.has(last.index)) return undefined;
+  const lower = normalizeTokenLower(last), relation = mealRelationFromToken(lower);
+  const eventOrGovernor = EVENT_TIMING_TOKENS[lower] || relation ||
+    resolveAdviceRelationSurface(lower) === AdviceRelation.Without;
+  if (!eventOrGovernor && !EVENT_PREPOSITIONS.has(lower)) return undefined;
+  const member = qualifiedEventAdviceMemberAt(context, index);
+  const forward = qualifiedEventAdviceForwardAt(context, index, relation, member);
+  if (forward) return forward;
+  if (!eventOrGovernor) return undefined;
+  let earlier: QualifiedEventAdvice | undefined;
+  for (let memberStart = index; memberStart >= 2; memberStart--) {
+    if (coordinationConnectorKind(normalizeTokenLower(context.tokens[memberStart - 1])) !== "disjunction") continue;
+    const leftEnd = memberStart - 1;
+    const bound = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS,
+      medicationInstructionConceptSpanLimit(normalizeTokenLower(context.tokens[leftEnd - 1]), context.options, "end"));
+    for (let ownerStart = Math.max(0, leftEnd - bound - 1); ownerStart < leftEnd; ownerStart++) {
+      const token = context.tokens[ownerStart];
+      if (context.state.consumed.has(token.index)) continue;
+      const ownerLower = normalizeTokenLower(token), ownerRelation = mealRelationFromToken(ownerLower);
+      const sharedNominalGovernor = ownerStart === leftEnd - 1 && ownerRelation;
+      const ownerMember = qualifiedEventAdviceMemberAt(context, ownerStart);
+      if (!sharedNominalGovernor && ownerMember?.end !== leftEnd) continue;
+      const ownerEvent = EVENT_TIMING_TOKENS[ownerLower] || ownerRelation ||
+        resolveAdviceRelationSurface(ownerLower) === AdviceRelation.Without;
+      if (!ownerEvent && !EVENT_PREPOSITIONS.has(ownerLower)) continue;
+      const direct = qualifiedEventAdviceForwardAt(context, ownerStart, ownerRelation, ownerMember);
+      if (direct) {
+        if (direct.alternative && direct.end > index) return direct;
+        continue;
+      }
+      if (!ownerEvent) continue;
+      const contained = qualifiedEventAdviceWithinFrameAt(context, ownerStart, ownerMember);
+      if (contained?.alternative && contained.end > index) {
+        // The recursive owner previously tried its earlier seams before this
+        // containing-frame fallback. Keep that precedence without re-entering it.
+        earlier = contained;
+        break;
+      }
+    }
+  }
+  return earlier ?? qualifiedEventAdviceWithinFrameAt(context, index, member);
 }
 
 const BASE_MEAL_EVENTS = new Set<EventTiming>([
@@ -3793,9 +3821,8 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (CLOCK_LEAD_TOKENS.has(lower)) {
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
-    const following = context.tokens[index + 2];
     return Boolean(
-      parseClockToken(next, following) ||
+      parseClockAt(context.tokens, index + 1, context.limit, context.state.consumed) ||
       EVENT_TIMING_TOKENS[nextLower] !== undefined
     );
   }

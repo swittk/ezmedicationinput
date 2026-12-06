@@ -1794,11 +1794,12 @@ function buildNormalizedMetaFromClause(
   const parseContext = options && "context" in options
     ? (options as ParseOptions).context
     : undefined;
-  const unitSemantics = getDoseUnitSemantics(clause.dose?.unit, parseContext);
+  const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
+  const unitSemantics = getDoseUnitSemantics(unit, parseContext);
 
   return {
     route: clause.route?.code,
-    unit: clause.dose?.unit,
+    unit,
     unitKind: unitSemantics?.kind,
     unitSemantics,
     site:

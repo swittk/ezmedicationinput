@@ -2559,10 +2559,10 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     }
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {
     const comparator = getQuantityComparator(doseAndRate.doseQuantity);
-    const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null
-      ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
     const translatedUnit = getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
       options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+    const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null || translatedUnit?.trim()
+      ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
     clause.dose = {
       value: doseAndRate.doseQuantity.value,
       unit: translatedUnit?.trim() ? translatedUnit : doseAndRate.doseQuantity.unit ?? unitIdentity,

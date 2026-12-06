@@ -1013,7 +1013,14 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
         if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
         continue;
       }
-      if (field.url !== "condition") continue;
+      if (field.url === "operator") {
+        if (hasFieldMetadata(field, "valueCode")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url !== "condition") {
+        (sourceExtensions ??= []).push(field);
+        continue;
+      }
       const child = parseConditionExtension(field);
       if (!child) return undefined;
       operands.push(child);

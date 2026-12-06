@@ -4,7 +4,7 @@ import {
   importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 import type { ParseOptions } from "../src";
-import { cadenceNominalEnd, countFrequencyNominalAt, eventTimingPhraseRule } from "../src/hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, eventTimingPhraseRule, isScheduleLead, timeOfDayRule } from "../src/hpsg/rules/timing-rules";
 import { lexInput } from "../src/lexer/lex";
 import { ParserState } from "../src/parser-state";
 import { tokenize } from "../src/parser";
@@ -743,6 +743,8 @@ describe("review621209 complete selected temporal constituents", () => {
         if (event === "exercise" || style === "long") {
           expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
           expect(text).toContain("30");
+          if (event === "exercise ends" && style === "long")
+            expect(text).toContain("30 minutes before exercise ends");
         } else expect(text).not.toContain("before exercise");
         expect(text).not.toMatch(/\. Ends|\. ends/u);
       }
@@ -811,5 +813,36 @@ describe("review621209 complete selected temporal constituents", () => {
       expect(() => nextDueDoses(input, options)).toThrow(/Choose one branch/u);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("FULL621260 suffix-aware schedule lookahead", () => {
+  it.each(["8 นาฬิกา", "8 am", "8"] as const)("uses the complete registered clock at %s", clock => {
+    const source = "Take 1 tablet at " + clock, tokens = tokenize(source);
+    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
+      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
+    const start = tokens.findIndex(token => token.original === "at");
+    expect(isScheduleLead(context, start)).toBe(clock !== "8");
+    const signs = timeOfDayRule().match(context, start);
+    if (clock === "8") { expect(signs).toEqual([]); return; }
+    expect(signs).toContainEqual(expect.objectContaining({ synsem: expect.objectContaining({
+      head: { schedule: { timeOfDay: ["08:00:00"] } }
+    }) }));
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00 am");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("08:00");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

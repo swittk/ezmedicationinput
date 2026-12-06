@@ -6419,3 +6419,60 @@ describe("review89 declared R6 opaque extension choice", () => {
     expect(source).toEqual(before);
   });
 });
+
+
+describe("FULL621260 supplied compound operator annotations", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each(["all", "any", "not"] as const)("retains the complete %s operator and unknown children in fresh FHIR", operator => {
+    const operatorField: FhirExtension = { url: "operator", valueCode: operator, _valueCode: {
+      id: "operator-value", extension: [{ url: "urn:clinic:operator-note", valueString: "Keep this operator note" }]
+    } };
+    const unknown: FhirExtension = { url: "urn:clinic:condition-note",
+      extension: [{ url: "note", valueString: "Keep this condition note" }] };
+    const leaf = (text: string): FhirExtension => ({ url: "condition", extension: [
+      { url: "role", valueCode: "condition" }, { url: "text", valueString: text }
+    ] });
+    const marker: FhirExtension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+      { url: "sourceText", valueString: operator === "all" ? "Call if dizzy and nauseated" :
+        operator === "any" ? "Call if dizzy or nauseated" : "Call if not dizzy" }, { url: "sourceLocale", valueCode: "en" },
+      { url: "action", extension: [
+        { url: "force", valueCode: AdviceForce.Instruction }, { url: "predicateLemma", valueString: "call" },
+        { url: "predicateDisplay", valueString: "Call" }, { url: "sourceText", valueString: "Call" },
+        { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 4 }
+      ] },
+      { url: "graphRelation", extension: [
+        { url: "kind", valueCode: "if" }, { url: "toActionIndex", valueInteger: 0 },
+        { url: "condition", extension: [operatorField, leaf("dizzy"),
+          ...(operator === "not" ? [] : [leaf("nauseated")]), unknown] }
+      ] }
+    ] };
+    const input: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mg" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      extension: [marker] };
+    const saved = fresh(input), native = importCanonicalCourse(fresh(input));
+    for (const value of [native, fresh([input]), fresh(projectCanonicalCourse(native).fhirNext)]) {
+      const before = fresh(value), course = importCanonicalCourse(value), member = course.stages[0].administrations[0];
+      const graph = member.syntax!.instructionGraph!, condition = graph.relations![0].condition!;
+      expect(condition).toMatchObject({ operator });
+      if ("operator" in condition) {
+        expect(condition.operands).toHaveLength(operator === "not" ? 1 : 2);
+        expect(condition.sourceExtensions).toContainEqual(operatorField);
+        expect(condition.sourceExtensions).toContainEqual(unknown);
+      }
+      const written = buildInstructionGraphExtension(graph)!;
+      const fields = written.extension!.find(child => child.url === "graphRelation")!.extension!
+        .find(child => child.url === "condition")!.extension!;
+      expect(fields.find(child => child.url === "operator")).toEqual(operatorField);
+      expect(fields.filter(child => child.url === unknown.url)).toEqual([unknown]);
+      expect(member.amounts![0].quantity).toMatchObject({ value: 5, unit: "mg" });
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 10, unit: "mg" });
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const)
+        expect(formatSig(value, style, { locale, realizationMode: "normalized" })).toContain("5");
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
+  });
+});

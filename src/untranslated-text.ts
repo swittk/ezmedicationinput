@@ -12,7 +12,7 @@ import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -103,7 +103,9 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       suppliedTranslation(locale, coding?._display, coding?.i18n))) return false;
   // A display translation belongs to the complete display, never to an added qualifier.
   if ((!text || text === coding?.display) &&
-      suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
+      suppliedTranslation(locale, coding?._display, coding?.i18n) &&
+      (kind !== "route" || !text ||
+        routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale) !== text)) return false;
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
 }
 
