@@ -592,15 +592,22 @@ export function projectHpsgSignToState(
 
   for (const scoped of sign.synsem.cont.scopedAdministrations ?? []) {
     const condition = scoped.condition;
+    const consequent = sign.synsem.valence.instructionConditionAntecedents?.find(daughter =>
+      daughter.consequentMarker && daughter.sourceStart === condition.sourceStart &&
+      daughter.sourceEnd === condition.sourceEnd && daughter.targetStart === condition.targetStart &&
+      daughter.targetEnd === condition.targetEnd)?.consequentMarker;
+    // The complete authored scope retains its selected consequent delimiter;
+    // the clinical predicate and its own extent remain unchanged.
+    const sourceEnd = consequent?.sourceRange.end ?? condition.sourceEnd;
     const scopes = state.primaryClause.instructionScopes ?? (state.primaryClause.instructionScopes = []);
     const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
     for (const target of targets) {
       if (!scopes.some(scope => scope.kind === condition.relation &&
-          scope.span.start === condition.sourceStart && scope.span.end === condition.sourceEnd &&
+          scope.span.start === condition.sourceStart && scope.span.end === sourceEnd &&
           scope.target.start === target.start && scope.target.end === target.end)) {
         scopes.push({
           kind: condition.relation,
-          span: { start: condition.sourceStart, end: condition.sourceEnd },
+          span: { start: condition.sourceStart, end: sourceEnd },
           target,
           ...(condition.predicate ? { condition: condition.predicate } : {}),
           ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})

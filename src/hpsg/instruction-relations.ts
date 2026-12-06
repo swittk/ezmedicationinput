@@ -1,3 +1,4 @@
+import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdviceRelation, type TextRange } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin } from "./action-binding";
@@ -139,8 +140,23 @@ export function composeInstructionRelations(
       if (marker.sourceRange.end <= event.sourceRange.start &&
           (!to || event.sourceRange.start < to.sourceRange.start)) to = event;
     if (!from || !to || sameEndpoint(from, to)) { remaining.push(marker); continue; }
+    let sourceRange = marker.sourceRange;
+    const prn = synsem.valence.prn?.sourceRange, binding = synsem.head.dose?.actionBinding;
+    if (!marker.implicit && marker.kind === AdviceRelation.Then && from.action && prn && binding &&
+        selectedActionOrigin(from.action) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+        from.sourceRange.end <= prn.start && prn.end <= marker.sourceRange.start) {
+      // The selected indication completes the left event. Its consequent
+      // connector owns the source gap, including selected punctuation.
+      const selectedGap = (daughter: HpsgSign) => daughter.tokens.every(token =>
+        token.sourceEnd <= prn.end || token.sourceStart >= to!.sourceRange.start ||
+        daughter.consumedTokenIndices.indexOf(token.index) >= 0 &&
+          (marker.sourceRange.start <= token.sourceStart && token.sourceEnd <= marker.sourceRange.end ||
+            token.kind === LexKind.Punctuation || token.kind === LexKind.Separator));
+      if (selectedGap(left) && selectedGap(right))
+        sourceRange = { start: prn.end, end: to.sourceRange.start };
+    }
     appendRelation(relations, { kind: marker.kind, from, to,
-      sourceRange: marker.sourceRange, ...(marker.implicit ? { implicit: true } : {}) });
+      sourceRange, ...(marker.implicit ? { implicit: true } : {}) });
   }
   for (const event of nestedEvents ?? []) for (const daughter of event.daughters) {
     const action = daughter.nominal.action;

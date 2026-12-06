@@ -1121,8 +1121,13 @@ export function buildInstructionGraph(
     sourceText: input,
     sourceLocale
   };
-  const selectedRelations = conditionRelationsFromHpsgScopes(clause, input, actions)
-    .concat(projectInstructionRelations(input, actions, selection.relations));
+  const conditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
+  const actionRelations = projectInstructionRelations(input, actions, selection.relations);
+  const selectedRelations = conditionRelations.concat(actionRelations);
+  // Both projection owners retain source ranges; their combined graph uses
+  // that same source order without changing any selected edge.
+  if (conditionRelations.length && actionRelations.length)
+    selectedRelations.sort((left, right) => left.span!.start - right.span!.start || left.span!.end - right.span!.end);
   graph.relations = selectedRelations.length ? selectedRelations : undefined;
   refreshInstructionGraphDerivedState(graph);
   // Source-selected rows may include structural daughters between their frames.

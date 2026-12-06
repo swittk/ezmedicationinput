@@ -386,7 +386,10 @@ export interface HpsgInstructionConditionDaughter {
 }
 
 export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
-  Pick<HpsgConditionFeature, "targetStart" | "targetEnd" | "frames">;
+  Pick<HpsgConditionFeature, "targetStart" | "targetEnd" | "frames"> & {
+    /** The selected consequent linker remains available to later mother constraints. */
+    consequentMarker?: HpsgInstructionRelationMarker;
+  };
 
 /** A complete selected withholding head owns this exact medication-target nominal. */
 export interface HpsgInstructionWithholdingDaughter {

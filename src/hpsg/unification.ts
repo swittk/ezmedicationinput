@@ -1,6 +1,6 @@
 import { LexKind } from "../lexer/token-types";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible } from "./action-scope";
+import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -1213,9 +1213,12 @@ function mergeConditionAntecedents(
   if (!left?.length) return right;
   if (!right?.length) return left;
   const result = left.slice();
-  for (const value of right) if (!result.some(prior => prior.sourceStart === value.sourceStart &&
-      prior.sourceEnd === value.sourceEnd && prior.targetStart === value.targetStart && prior.targetEnd === value.targetEnd))
-    result.push(value);
+  for (const value of right) {
+    const index = result.findIndex(prior => prior.sourceStart === value.sourceStart &&
+      prior.sourceEnd === value.sourceEnd && prior.targetStart === value.targetStart && prior.targetEnd === value.targetEnd);
+    if (index < 0) result.push(value);
+    else if (value.consequentMarker && !result[index].consequentMarker) result[index] = value;
+  }
   return result;
 }
 
@@ -1254,9 +1257,18 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     else (remainingRequirements ??= []).push(requirement);
   }
   if (!closedScope) return undefined;
+  const consequentMarker = predicateDaughter && condition.sourceEnd <= condition.targetStart
+    ? conditionSign.synsem.cont.instructionRelationMarkers?.find(marker => !marker.implicit &&
+        marker.kind === AdviceRelation.Then && predicateDaughter.sourceEnd <= marker.sourceRange.start &&
+        condition!.frames.every(frame => marker.sourceRange.end <= frame.span.start)) ??
+      target.cont.instructionRelationMarkers?.find(marker => !marker.implicit &&
+        marker.kind === AdviceRelation.Then && predicateDaughter.sourceEnd <= marker.sourceRange.start &&
+        condition!.frames.every(frame => marker.sourceRange.end <= frame.span.start))
+    : undefined;
   const closedDaughter: HpsgClosedInstructionCondition | undefined = predicateDaughter && {
     ...predicateDaughter, text: condition.text, sourceEnd: condition.sourceEnd,
-    targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames
+    targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames,
+    ...(consequentMarker ? { consequentMarker } : {})
   };
   const conditionAntecedents = mergeConditionAntecedents(
     mergeConditionAntecedents(conditionSign.synsem.valence.instructionConditionAntecedents,
@@ -2736,6 +2748,8 @@ export function combineSigns(
       }
     }
   }
+  if (synsem.valence.instructionConditionAntecedents?.length &&
+      !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,

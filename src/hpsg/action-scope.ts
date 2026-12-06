@@ -771,6 +771,48 @@ export function selectedInstructionCondition(
     ...(daughter.predicateTiming ? { predicateTiming: daughter.predicateTiming } : {}) };
 }
 
+/** The actual measured procedure and its disposal sequel retain their explicit
+ * sequence; an intervening indication does not select the disposal alone. */
+export function selectedProcedurePrnDaughtersCompatible(
+  mother: HpsgSynsem, left: HpsgSign, right: HpsgSign,
+  sourceText?: (start: number, end: number) => string
+): boolean {
+  for (const antecedent of mother.valence.instructionConditionAntecedents ?? []) {
+    const marker = antecedent.consequentMarker;
+    if (!marker || antecedent.clinicalGuard || antecedent.sourceEnd > antecedent.targetStart ||
+        !antecedent.frames.some(frame => frame.predicate.semanticClass === "expel" &&
+          frame.polarity !== AdvicePolarity.Negate)) continue;
+    for (const frame of mother.valence.instructionActions ?? []) {
+      if (frame.predicate.semanticClass !== "cleanse" || frame.polarity === AdvicePolarity.Negate ||
+          frame.span.end > antecedent.sourceStart) continue;
+      const head = intrinsicActionDirective(frame)?.head;
+      const amount = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+      const duration = frame.args.find(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity);
+      if (!head || !amount?.span || !duration?.span) continue;
+      const selected = (range: TextRange) => {
+        let starts = false, ends = false;
+        for (const daughter of [left, right]) for (const token of daughter.tokens) {
+          if (range.start <= token.sourceStart && token.sourceEnd <= range.end) {
+            if (daughter.consumedTokenIndices.indexOf(token.index) < 0) return false;
+            starts ||= token.sourceStart === range.start;
+            ends ||= token.sourceEnd === range.end;
+          }
+        }
+        return starts && ends;
+      };
+      if (!selected(head) || !selected(amount.span) || !selected(duration.span)) continue;
+      let end = frame.span.end;
+      for (const event of mother.cont.eventSelections ?? []) {
+        if (event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(frame) &&
+            end <= event.source.start && event.source.end <= antecedent.sourceStart &&
+            sourceText?.(end, event.source.start).trim() === "") end = event.source.end;
+      }
+      if (sourceText?.(end, antecedent.sourceStart).trim() === "") return false;
+    }
+  }
+  return true;
+}
+
 /** A conditional PRN nominal cannot escape a selected neighboring instruction
  * and turn an unrelated standing administration into an as-needed dose. */
 export function selectedPrnTargetCompatible(
