@@ -17,6 +17,7 @@ import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierH
 import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { resolveSymptomDefinition } from "../../symptom-terminology";
 import {
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   relationHasGrammarFeature,
@@ -838,9 +839,11 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     // A bare modifier is not an anatomical nominal. If an unknown governed
     // phrase stops before its head, retain it as authored source instead of
     // exporting the modifier alone as the medication's application site.
+    // A complete registered symptom can still name an uncoded treatment site.
     if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
         !resolved?.spatialRelation?.targetCoding &&
-        displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part)))) return signs;
+        displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part))) &&
+        !resolveSymptomDefinition(sourceText, context.options?.symptomMap, context.options?.prnReasonMap)) return signs;
     const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
       !resolved?.spatialRelation && displayTokens.length === 1
       ? inheritedLateralSite(context, displayTokens[0]) : undefined;

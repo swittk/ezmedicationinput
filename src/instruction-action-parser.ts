@@ -2268,6 +2268,20 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   pushArgument(args, amount);
   return { args };
 };
+/** Continue after the complete selected Time, including any repeated governor.
+ * A separate later relation still owns its own Material complement. */
+function relationAfterSelectedTime(
+  parts: Lexeme[], times: AdviceArgument[], boundary: number, endExclusive: number,
+  offset: number, options?: ParseOptions
+): number {
+  const span = times[times.length - 1]?.span;
+  if (!span || boundary >= endExclusive || span.end <= offset + parts[boundary].sourceStart) return boundary;
+  const nextPart = partIndexAfterAbsoluteSourceEnd(parts, span.end, offset, boundary);
+  if (nextPart === undefined) return boundary;
+  const next = relationIndex(parts, nextPart, endExclusive, options);
+  return next >= 0 ? next : endExclusive;
+}
+
 const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, relation, amount } = c;
   const args = parsedArgs(amount);
@@ -2307,12 +2321,12 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (tailStart < segmentEnd) {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
-      ? timeArgumentsFromParts(parts, tailStart, targetEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
+      ? timeArgumentsFromParts(parts, tailStart, segmentEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
     if (times) {
       for (const time of times) pushArgument(args, time);
-      // A complete Time daughter ends at its own relation boundary. A later
-      // vehicle still fills this preparation's Material valence.
-      let materialIndex = targetEnd;
+      // The selected coordination can extend beyond the first governor.
+      // A later vehicle still fills this preparation's Material valence.
+      let materialIndex = relationAfterSelectedTime(parts, times, targetEnd, segmentEnd, offset, options);
       while (materialIndex < segmentEnd) {
         const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
         if (!relationHasSemanticClass(materialRelation, "locative") &&
@@ -2324,12 +2338,14 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           ? argumentFromParts(parts, materialIndex + 1, segmentEnd, input, AdviceArgumentRole.Material, options)
           : undefined;
         const complete = selected?.conceptId ? selected : undefined;
-        const materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
+        let materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
         const materialTimes = !complete && relationHasGrammarFeature(materialRelation, "timeComplement")
-          ? timeArgumentsFromParts(parts, materialIndex + 1, materialEnd, input, offset,
+          ? timeArgumentsFromParts(parts, materialIndex + 1, segmentEnd, input, offset,
               materialRelation, materialEnd, options, false, true) : undefined;
-        if (materialTimes) for (const time of materialTimes) pushArgument(args, time);
-        else {
+        if (materialTimes) {
+          for (const time of materialTimes) pushArgument(args, time);
+          materialEnd = relationAfterSelectedTime(parts, materialTimes, materialEnd, segmentEnd, offset, options);
+        } else {
           const material = complete ?? argumentFromParts(parts, materialIndex + 1, materialEnd,
             input, AdviceArgumentRole.Material, options);
           if (!material) break;

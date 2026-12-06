@@ -6009,6 +6009,39 @@ describe("registered guard boundaries and fractional endpoints", () => {
       expect(evaluateMedicationCondition(member.predicate!, { sbp: 161 })).toBe(true);
     }
   });
+  it.each(["call your doctor", "give 5 mL"])("separates a procedural consequent from an administration: %s", consequent => {
+    const source = "If SBP > 160 do " + consequent;
+    const guard = parseMedicationGuard(source)!;
+    expect(guard?.condition).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+    const isAdministration = consequent.startsWith("give");
+    expect(guard.administrationStart).toBe(isAdministration ? source.indexOf("give") : undefined);
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      if (isAdministration) {
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      } else {
+        expect(member.amounts ?? []).toHaveLength(0);
+        expect(member.predicate).toBeUndefined();
+        expect(member.asNeeded).toBeFalsy();
+        expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "call" })
+        }));
+        expect(nextDueDoses(input, {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+        })).toEqual([]);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
   it.each(["if needed", "if pain"])("keeps %s independent of the later measurement guard", prn => {
     const parsed = parseBatch(`Take 1 tablet daily ${prn} only if BP is at least 100 mmHg`);
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

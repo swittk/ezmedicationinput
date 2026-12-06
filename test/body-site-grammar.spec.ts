@@ -1287,6 +1287,40 @@ describe("body-site code label lookup", () => {
 });
 
 describe("complete unresolved anatomical nominal ownership", () => {
+  it.each([false, true])("retains a complete known symptom as a governed Site with provider=%s", provider => {
+    const source = "Apply 1 g to eczema twice daily";
+    const requests: string[] = [];
+    const coding = { system: "urn:clinic:site", code: "ECZEMA", display: "Clinic eczema site" };
+    const parsed = parseNativeSig(source, provider ? {
+      siteCodeResolvers: request => {
+        requests.push(request.canonical);
+        return request.canonical === "eczema" ? { text: "clinic eczema site", coding } : undefined;
+      }
+    } : undefined), original = JSON.stringify(parsed);
+    if (provider) expect(requests).toContain("eczema");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      if (provider) expect(rows[0].site?.coding).toContainEqual(coding);
+      else {
+        expect(rows[0].site?.text).toBe("eczema");
+        expect(rows[0].site?.coding ?? []).toHaveLength(0);
+      }
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain("eczema");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it("does not select a lone modifier from a governed unknown anatomical phrase", () => {
     const source = "Apply a thin ribbon of ointment to the lower conjunctival sac of the left eye at bedtime";
     const phrase = "lower conjunctival sac of the left eye";

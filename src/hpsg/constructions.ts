@@ -1597,7 +1597,7 @@ function parseMedicationGuardAt(
       if ((delimitedConsequent || doseEnd === undefined && !timedConsequent) && !licensedObservation) continue;
       end = consequentStart;
       scopedGuard = guard;
-      administrationStart = token.sourceStart;
+      administrationStart = administration ? token.sourceStart : undefined;
       consequentWithholdsAdministration = match.definition.argumentParserConfig?.medicationConditionEffect ? true : undefined;
       break;
     }

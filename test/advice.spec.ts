@@ -3497,6 +3497,36 @@ describe("FULL f2 complete adjunct ownership", () => {
     expect(JSON.stringify(rows)).toBe(original);
   });
 
+  it.each(["", " in applesauce"])("retains an alternative preparation Time before its independent vehicle%s", vehicle => {
+    const source = "Sprinkle the granules with breakfast or with dinner" + vehicle;
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("sprinkle");
+      const times = actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ text: "breakfast or with dinner", relation: AdviceRelation.With });
+      expect(source.slice(times[0].span!.start, times[0].span!.end)).toBe("breakfast or with dinner");
+      const materials = actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Material);
+      expect(materials).toHaveLength(vehicle ? 1 : 0);
+      if (vehicle) expect(materials[0]).toMatchObject({ text: "applesauce", relation: AdviceRelation.In });
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence?.anchors ?? []).toHaveLength(0);
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("breakfast or with dinner");
+        if (vehicle) expect(text).toContain("applesauce");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("keeps a preparation vehicle after a complete Time complement", () => {
     const source = "Sprinkle the granules with breakfast, in applesauce";
     for (const input of sourceViews(source)) {
