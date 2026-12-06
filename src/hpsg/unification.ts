@@ -585,8 +585,15 @@ function mergeDose(
   right: HpsgDoseFeature | undefined,
   primaryHead?: HpsgMethodFeature["sourceRange"]
 ): HpsgDoseFeature | undefined {
-  if (!left) return right;
-  if (!right) return left;
+  if (!left || !right) {
+    const dose = left ?? right;
+    const owner = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
+    // A sole measured procedural daughter cannot fill an unrelated selected
+    // administration's missing Amount. Its actual action keeps the quantity.
+    return dose && dose.attachmentClass !== "procedure" && owner && primaryHead &&
+      !(owner.span.start <= primaryHead.start && primaryHead.end <= owner.span.end)
+      ? { ...dose, attachmentClass: "procedure" } : dose;
+  }
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
@@ -1676,7 +1683,8 @@ export function unifySynsem(
   const method = referenced?.method ? { ...referenced.method, headClass: "administration" as const }
     : mergeMethod(leftMethod, rightMethod);
   if (method === undefined && left.head.method && right.head.method) return undefined;
-  let dose = referenced?.dose ?? mergeDose(left.head.dose, right.head.dose, method?.sourceRange);
+  const primaryHead = method?.headClass === "procedure" ? undefined : method?.sourceRange;
+  let dose = referenced?.dose ?? mergeDose(left.head.dose, right.head.dose, primaryHead);
   if (dose === undefined && left.head.dose && right.head.dose) return undefined;
   left = selectEventDaughters(left, instructionActions, dose, method, undefined, right);
   right = selectEventDaughters(right, instructionActions, dose, method, undefined, left);
@@ -1702,12 +1710,12 @@ export function unifySynsem(
     return undefined;
   }
   for (const selected of bound.doses ?? []) {
-    const merged = mergeDose(dose, selected, method?.sourceRange);
+    const merged = mergeDose(dose, selected, primaryHead);
     if (!merged) return undefined;
     dose = merged;
   }
   dose = bindReferencedActionDose(dose, method, instructionActions);
-  if (method?.headClass !== "procedure" && !doseBindingAcceptsMethod(dose, method)) return undefined;
+  if (dose?.attachmentClass !== "procedure" && !doseBindingAcceptsMethod(dose, method)) return undefined;
   const unboundDoseRanges = dose && !dose.actionBinding && method?.doseReference
     ? dose === left.head.dose ? left.valence.temporal?.doseRanges
       : dose === right.head.dose ? right.valence.temporal?.doseRanges : undefined

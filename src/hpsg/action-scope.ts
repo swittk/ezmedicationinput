@@ -63,6 +63,10 @@ export function selectedMethodScope(
   const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
   if (bindings.some(binding => selectedActionOwnsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+  // An actual affirmative administration keeps its method even when a
+  // different selected procedure owns the only measured Amount.
+  if (method.headClass === "administration" && action.polarity !== AdvicePolarity.Negate &&
+      action.predicate.semanticClass === "administration") return method;
   const repeatedAdministration = action.predicate.semanticClass === "administration" &&
     bindings.some(binding => binding.frame.predicate.lemma === action.predicate.lemma &&
       binding.frame.predicate.semanticClass === action.predicate.semanticClass);

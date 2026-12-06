@@ -211,12 +211,17 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(member.target?.text).toContain("gum");
       const graph = member.syntax!.instructionGraph!;
       expect(graph.sourceText).toBe(source);
+      expect(graph.actions.find(action => action.predicate.lemma === "apply")?.args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Material, conceptId: "gel",
+          coding: expect.objectContaining({ code: "385100002" }) }));
       expect(graph.actions.find(action => action.predicate.lemma === "rinse")?.args)
         .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" } }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).not.toMatch(/^Apply 10 mL/u);
+      expect(en).toContain("gel");
       expect(en).toContain("rinse 10 mL");
+      expect(th).toContain("เจล");
       expect(th).not.toContain("ทาครั้งละ 10");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toThrow();

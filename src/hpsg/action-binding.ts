@@ -580,7 +580,7 @@ export function selectedDurationAcceptsDose(
 export function hasOpenActionDose(synsem: HpsgSynsem): boolean {
   const binding = synsem.head.dose?.actionBinding;
   if (!binding) return false;
-  if (synsem.head.method?.headClass !== "procedure" &&
+  if (synsem.head.dose?.attachmentClass !== "procedure" &&
       !doseBindingAcceptsMethod(synsem.head.dose, synsem.head.method)) return true;
   const owner = selectedActionOrigin(binding.administration ?? binding.frame);
   return !synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === owner);

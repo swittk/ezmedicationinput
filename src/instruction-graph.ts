@@ -281,7 +281,9 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   // A selected adjunct row may already own a nominal complement of this
   // authored head. Keep extra head meaning only when no selected row carries
   // that same occurrence and argument; dose/site/schedule projection stays separate.
-  if (frame.args.some(argument => argument.relation &&
+  // A direct Material also remains selected meaning: method and route do not
+  // represent its authored product nominal.
+  if (frame.args.some(argument => (argument.relation || argument.role === AdviceArgumentRole.Material) &&
       (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.MealState ||
        argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Destination ||
        argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Result) &&
