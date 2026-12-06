@@ -1099,14 +1099,21 @@ describe("procedural instruction graph", () => {
       }]
     });
     expect(realizeInstructionGraph(clause!.instructionGraph!, "en")).toBe(
-      "Do not apply to open wounds"
+      "Apply cream thinly on the rash. Do not apply to open wounds"
     );
-    expect(realizeInstructionGraph(clause!.instructionGraph!, "th")).toBe("ห้ามทาบริเวณแผลเปิด");
+    expect(realizeInstructionGraph(clause!.instructionGraph!, "th")).toBe("ทาครีมบางๆบนผื่น. ห้ามทาบริเวณแผลเปิด");
+    expect(clause!.instructionGraph!.actions).toHaveLength(2);
+    expect(clause!.instructionGraph!.actions[0]).toMatchObject({
+      predicate: { lemma: "apply" }, args: expect.arrayContaining([
+        expect.objectContaining({ role: "material", conceptId: "cream", coding: { system: "http://snomed.info/sct", code: "385099005", display: "Cream" } }),
+        expect.objectContaining({ role: "manner", conceptId: "thin-application-manner" })
+      ])
+    });
     expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("Do not apply to open wounds");
     expect(parsed.fhir.text).toContain("ห้ามทาบริเวณแผลเปิด");
 
     const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
-    expect(restored?.actions[0]?.args[0]).toMatchObject({
+    expect(restored?.actions.find(action => action.predicate.lemma === "apply" && action.polarity === "negate")?.args[0]).toMatchObject({
       role: "site",
       text: "บริเวณแผลเปิด",
       conceptId: "open-wound",
@@ -2364,16 +2371,20 @@ describe("selected optional action meaning", () => {
     const clause = parsed.meta.canonical.clauses[0];
     const graph = clause.instructionGraph!;
     expect(clause.prn?.enabled).not.toBe(true);
-    expect(graph.actions).toHaveLength(1);
-    expect(graph.actions[0]).toMatchObject({
+    expect(graph.actions).toHaveLength(2);
+    expect(graph.actions[0]).toMatchObject({ predicate: { lemma: "apply" }, args: [
+      expect.objectContaining({ role: AdviceArgumentRole.Material, conceptId: "ointment",
+        coding: { system: "http://snomed.info/sct", code: "385101003", display: "Ointment" } })
+    ] });
+    expect(graph.actions[1]).toMatchObject({
       modality: "may", predicate: { lemma: "cover", realizer: "object-amount-material" },
       span: { start: 16, end: 49 }, sourceText: "may cover with occlusive dressing"
     });
-    expect(graph.actions[0].args[0]).toMatchObject({
+    expect(graph.actions[1].args[0]).toMatchObject({
       role: AdviceArgumentRole.Material, conceptId: "occlusive_dressing",
       components: [{ coding: { code: "333453004" } }, { text: "occlusive" }]
     });
-    expect(clause.additionalInstructions?.[0].frames?.[0].args).toEqual(graph.actions[0].args);
+    expect(clause.additionalInstructions?.[0].frames?.[0].args).toEqual(graph.actions[1].args);
     // Native graph lowering receives the grammar-selected reading. Competing
     // lexical candidates remain a chart concern, before this boundary.
     const selected = clause.additionalInstructions![0].frames![0];
@@ -2385,8 +2396,8 @@ describe("selected optional action meaning", () => {
     expect(composed.actions[0].args).toEqual(selected.args);
     const native = parsed.meta.canonical.course!;
     expect(formatSig(native, "long", { locale: "en" })).toBe(
-      "Apply the medication topically. May cover with an occlusive dressing.");
-    expect(formatSig(native, "long", { locale: "th" })).toBe("ทา. อาจปิดคลุมด้วยแผ่นปิดแบบทึบ.");
+      "Apply ointment topically. May cover with an occlusive dressing.");
+    expect(formatSig(native, "long", { locale: "th" })).toBe("ทาขี้ผึ้ง. อาจปิดคลุมด้วยแผ่นปิดแบบทึบ.");
     for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const snapshot = JSON.stringify(input);
       const imported = importCanonicalCourse(input);
@@ -2395,9 +2406,9 @@ describe("selected optional action meaning", () => {
           predicate: { lemma: "cover", realizer: "object-amount-material" } });
       expect(imported.instruction).toBe(source);
       expect(formatSig(input, "long", { locale: "en", instructionTextMode: "normalized" }))
-        .toBe("Apply the medication topically. May cover with an occlusive dressing.");
+        .toBe("Apply ointment topically. May cover with an occlusive dressing.");
       expect(formatSig(input, "long", { locale: "th", instructionTextMode: "normalized" }))
-        .toBe("ทา. อาจปิดคลุมด้วยแผ่นปิดแบบทึบ.");
+        .toBe("ทาขี้ผึ้ง. อาจปิดคลุมด้วยแผ่นปิดแบบทึบ.");
       const projected = projectCanonicalCourse(imported);
       for (const row of [projected.fhir[0], toFhirR5Dosages(projected.fhirNext)[0]]) {
         expect(row.additionalInstruction).toHaveLength(1);
@@ -2408,10 +2419,14 @@ describe("selected optional action meaning", () => {
         expect(row.method?.coding?.map(coding => coding.code)).toEqual(["738991002"]);
         expect(row.asNeeded).not.toBe(true);
         const actions = fromFhirDosage(row).meta.normalized.instructionGraph?.actions;
-        expect(actions).toHaveLength(1);
-        expect(actions?.[0]).toMatchObject({ modality: "may", predicate: { lemma: "cover" },
+        expect(actions).toHaveLength(2);
+        expect(actions?.[0]).toMatchObject({ predicate: { lemma: "apply" }, args: [
+          expect.objectContaining({ role: AdviceArgumentRole.Material, conceptId: "ointment",
+            coding: { system: "http://snomed.info/sct", code: "385101003", display: "Ointment" } })
+        ] });
+        expect(actions?.[1]).toMatchObject({ modality: "may", predicate: { lemma: "cover" },
           sourceText: "may cover with occlusive dressing" });
-        expect(actions?.[0].args[0].codings).toContainEqual(expect.objectContaining({
+        expect(actions?.[1].args[0].codings).toContainEqual(expect.objectContaining({
           system: "https://www.nlm.nih.gov/mesh", code: "D009779"
         }));
       }
@@ -2665,7 +2680,7 @@ describe("selected optional action meaning", () => {
         expect(carrier?.extension?.find(field => field.url === "attachment")?.valueCode).toBe("independent");
         expect(row.additionalInstruction?.[1]).toEqual(coded);
         expect(formatSig(row, "long", { locale: "en", instructionTextMode: "normalized" }))
-          .toBe("Apply the medication topically. May cover with an occlusive dressing. Do not shake.");
+          .toBe("Apply ointment topically. May cover with an occlusive dressing. Do not shake.");
       }
       expect(JSON.stringify(input)).toBe(snapshot);
     }

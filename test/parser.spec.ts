@@ -3083,7 +3083,7 @@ describe("parseSig core scenarios", () => {
   it("formats unresolved locative site phrases as natural English noun phrases", () => {
     const cases = [
       ["apply to behind left ear bid", "Apply the medication twice daily behind the left ear."],
-      ["apply cream to top of head bid", "Apply the medication twice daily to the top of the head."],
+      ["apply cream to top of head bid", "Apply cream twice daily to the top of the head."],
       ["apply below ear bid", "Apply the medication twice daily below the ear."],
       ["apply under ear bid", "Apply the medication twice daily under the ear."],
       ["apply above ear bid", "Apply the medication twice daily above the ear."],

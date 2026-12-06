@@ -64,7 +64,7 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     });
 
     expect(parsed.longText)
-      .toBe("Apply the medication once daily through 30 Sep 2026 to the wound.");
+      .toBe("Apply cream to the wound once daily through 30 Sep 2026.");
     expect(parsed.fhir.timing).toEqual({
       repeat: {
         boundsPeriod: { end: "2026-09-30" },
@@ -73,6 +73,10 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
         periodUnit: "d"
       }
     });
+    expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "material", conceptId: "cream",
+        coding: { system: "http://snomed.info/sct", code: "385099005", display: "Cream" } })
+    ]));
     expect(parsed.meta.canonical.clauses[0]?.schedule?.boundsEnd).toBe("2026-09-30");
     expect(parsed.meta.canonical.clauses[0]?.schedule?.evidence).toContainEqual(
       expect.objectContaining({
