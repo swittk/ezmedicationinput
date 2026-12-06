@@ -1296,10 +1296,11 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const defaultDef = coding?.code && system !== undefined
     ? findPrnReasonDefinitionByCoding(system, coding.code)
     : undefined;
-  const authoredDefinition = concept.text ? resolveSymptomDefinition(concept.text) : undefined;
+  const authoredText = concept.text?.trim() || coding?.display?.trim();
+  const authoredDefinition = authoredText ? resolveSymptomDefinition(authoredText) : undefined;
   // A focus label is only a fallback for the same complete registered text.
   // Supplied translations retain precedence over this optional stock fallback.
-  const fallback = !concept.text?.trim() ? defaultDef?.i18n
+  const fallback = !authoredText ? defaultDef?.i18n
     : authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
       authoredDefinition?.coding?.system === defaultDef?.coding?.system ? authoredDefinition?.i18n : undefined;
   const i18n = codeableConceptTranslationI18n(concept, coding, fallback);

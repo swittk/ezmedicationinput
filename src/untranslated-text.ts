@@ -18,7 +18,7 @@ import { findSymptomDefinitionByCoding } from "./symptom-terminology";
 import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
+import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
@@ -65,7 +65,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     definition = wording?.symptom ?? (coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : undefined);
     complete = Boolean(wording && (!wording.site ||
       registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
-      Boolean(!text && definition);
+      Boolean(!text && !coding?.display?.trim() && definition);
   } else if (kind === "method") {
     definition = resolveMedicationInstructionActionForMethod({ text, coding });
     complete = Boolean(definition);
@@ -76,7 +76,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     complete = Boolean(route && (!text || key === normalizeLoosePhraseKey(ROUTE_TEXT[route]) ||
       key === normalizeLoosePhraseKey(ROUTE_SNOMED[route].display) ||
       registered?.code === route && registered.text === ROUTE_TEXT[route]));
-    if (complete && resolveSigLocalization(locale)) return false;
+    if (complete && route && hasNativeRouteWording(locale, route)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
@@ -98,7 +98,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   // A display translation belongs to the complete display, never to an added qualifier.
   if ((!text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
-  return Boolean(text || coding?.display?.trim());
+  return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
 }
 
 function untranslatedUnit(unit: string | undefined, locale: string,
@@ -200,8 +200,15 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     }
     case "state": {
       const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
-      return definition ? !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n) :
-        untranslatedWording({ text: condition.name }, locale);
+      if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
+      // An uncoded observation name is emitted unchanged. Available translations
+      // of a recognized symptom do not translate that independent label.
+      const wording = resolveWholePrnSymptom(condition.name);
+      if (!wording) return Boolean(condition.name.trim());
+      const name = normalizeLoosePhraseKey(condition.name);
+      return name !== normalizeLoosePhraseKey(localizedValue(wording.conditionI18n, locale) ?? "") &&
+        name !== normalizeLoosePhraseKey(localizedValue(wording.i18n, locale) ?? "") &&
+        !(baseLanguageTag(locale) === "en" && name === normalizeLoosePhraseKey(wording.text ?? ""));
     }
     case "text": return Boolean(condition.text.trim());
   }

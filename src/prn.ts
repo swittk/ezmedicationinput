@@ -299,12 +299,13 @@ export function resolveLocatedPrnWording(
 export function resolveCompletePrnWording(
   reason: CanonicalPrnReasonExpr
 ): { symptom: SymptomDefinition; site?: ResolvedBodySitePhrase } | undefined {
-  const registered = resolveWholePrnSymptom(reason.text);
   const coding = reason.coding;
+  const text = reason.text?.trim() || coding?.display?.trim();
+  const registered = resolveWholePrnSymptom(text);
   if (registered && (!coding?.code || registered.coding?.code === coding.code &&
       codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)))
     return { symptom: registered };
-  const located = resolveLocatedPrnWording(reason, reason.text);
+  const located = resolveLocatedPrnWording(reason, text);
   if (!located?.symptom || !located.coversSpatialRelation || located.spatialRelation || reason.spatialRelation)
     return undefined;
   const finding = codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
