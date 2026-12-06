@@ -2332,6 +2332,14 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const targetEnd = c.relationTargetEnd;
     const times = relationHasGrammarFeature(relation, "timeComplement")
       ? timeArgumentsFromParts(parts, tailStart, segmentEnd, input, offset, relation, targetEnd, options, false, true) : undefined;
+    // A selected initial Amount can be followed by a complete registered
+    // nominal. Preserve that whole daughter before splitting its relations.
+    const completeTail = !times && amountIndex === relIndex + 1 && tailStart === amountEnd
+      ? argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options) : undefined;
+    if (completeTail?.conceptId) {
+      pushArgument(args, completeTail);
+      return { args };
+    }
     if (times || relationHasSemanticClass(relation, "locative") || relationHasSemanticClass(relation, "accompaniment")) {
       if (times) for (const time of times) pushArgument(args, time);
       // The same bounded complement walk owns Material-first and Time-first
@@ -2357,12 +2365,18 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           for (const time of materialTimes) pushArgument(args, time);
           materialEnd = relationAfterSelectedTime(parts, materialTimes, materialEnd, segmentEnd, offset, options);
         } else {
-          const material = complete ?? argumentFromParts(parts, materialIndex + 1, materialEnd,
-            input, AdviceArgumentRole.Material, options);
-          if (!material) break;
-          const bounds = semanticArgumentBounds(parts, materialIndex + 1, materialEnd);
-          pushArgument(args, { ...material, relation: materialRelation,
-            span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+          // The selected initial Amount already owns this source extent.
+          // Only its residual nominal can also fill this bounded Material.
+          const materialStart = !complete && amountIndex === materialIndex + 1 &&
+              amountEnd !== undefined && amountEnd <= materialEnd ? amountEnd : materialIndex + 1;
+          if (materialStart < materialEnd) {
+            const material = complete ?? argumentFromParts(parts, materialStart, materialEnd,
+              input, AdviceArgumentRole.Material, options);
+            if (!material) break;
+            const bounds = semanticArgumentBounds(parts, materialStart, materialEnd);
+            pushArgument(args, { ...material, relation: materialRelation,
+              span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+          }
         }
         materialIndex = materialEnd;
       }
