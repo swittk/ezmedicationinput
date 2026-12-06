@@ -31,6 +31,7 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
+import { normalizeUnit } from "./unit-lexicon";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getBodySiteRelationRealization,
@@ -218,7 +219,7 @@ interface NativeClauseRendering {
   dose: NonNullable<SigLocalization["formatDose"]>;
   /** An amount without administration or per-target wording, for scoped limits. */
   quantity: NonNullable<SigLocalization["formatDose"]>;
-  hasRouteWording: (route: RouteCode) => boolean;
+  hasRouteWording: (route: RouteCode | undefined, display?: string) => boolean;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
@@ -226,7 +227,10 @@ const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
   long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
   quantity: formatDoseEnglish,
-  hasRouteWording: route => Boolean(ROUTE_TEXT[route])
+  hasRouteWording: (route, display) => {
+    const selected = route ?? matchRouteDisplay(display, route, true)?.code;
+    return Boolean(selected && ROUTE_TEXT[selected]);
+  }
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
@@ -296,8 +300,8 @@ function registeredNativeClauseRendering(localization?: SigLocalization): Native
 }
 
 /** Route coverage comes from the same native data that realizes its wording. */
-export function hasNativeRouteWording(locale: string, route: RouteCode): boolean {
-  return registeredNativeClauseRendering(resolveSigLocalization(locale))?.hasRouteWording(route) ?? false;
+export function hasNativeRouteWording(locale: string, route: RouteCode | undefined, display?: string): boolean {
+  return registeredNativeClauseRendering(resolveSigLocalization(locale))?.hasRouteWording(route, display) ?? false;
 }
 
 export function resolveNativeClauseRendering(localization?: SigLocalization): NativeClauseRendering {
@@ -485,7 +489,10 @@ const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
   quantity: (dose, style) => typeof dose === "string" ? dose
     : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiQuantity(dose),
-  hasRouteWording: route => Boolean(THAI_ROUTE_GRAMMAR[route])
+  hasRouteWording: (route, display) => {
+    const selected = route ?? matchRouteDisplay(display, route, false)?.code;
+    return Boolean(selected && THAI_ROUTE_GRAMMAR[selected]);
+  }
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;
@@ -1274,7 +1281,8 @@ function perTargetSiteThai(clause: CanonicalSigClause): string | undefined {
 function formatUnitThai(unit: string, _value: number, style: "short" | "long"): string {
   const lower = unit.toLowerCase();
 
-  const entry = THAI_DOSE_UNIT_LABELS[lower];
+  const entry = THAI_DOSE_UNIT_LABELS[lower] ??
+    THAI_DOSE_UNIT_LABELS[normalizeUnit(unit)?.toLowerCase() ?? lower];
   return entry ? entry[style] : unit;
 }
 
