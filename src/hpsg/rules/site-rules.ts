@@ -14,7 +14,7 @@ import {
 import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
+import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition } from "../../types";
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -84,7 +84,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, getProceduralFrames } from "../procedural-context";
+import { actionArgumentSpan, getProceduralFrames, selectedActionValenceAt } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -1027,6 +1027,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         maxSpan = Math.max(maxSpan, end - start + 1);
       }
     }
+    let declaredSite: AdviceArgument | null | undefined;
+    let declaredSiteHead: ResolvedBodySitePhrase | undefined;
     for (let span = maxSpan; span >= 1; span -= 1) {
       const tokens = tokensAvailable(context, start, span);
       if (!tokens) {
@@ -1049,20 +1051,40 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           ? context.state.input.slice(trimmedRange.start, trimmedRange.end)
           : originalText
       ).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
-      const resolved = modifierNominal?.start === start && modifierNominal.end === start + span
+      let resolved = modifierNominal?.start === start && modifierNominal.end === start + span
         ? modifierNominal.site
         : resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext,
             allowTerminalModifierInheritance: selectedSiteEnd !== undefined
           });
+      let completeNominal: AdviceArgument | undefined;
       if (!resolved?.coding && !resolved?.definition) {
-        continue;
+        // The intrinsic Site valence may already contain a registered determiner
+        // and anatomical head. Declare that complete nominal without assigning
+        // its candidate action any scope; the selected mother still binds it.
+        if (declaredSite === undefined) {
+          const action = selectedActionValenceAt(context, first.sourceStart);
+          declaredSite = action?.complements.find(value =>
+            value.argument.role === AdviceArgumentRole.Site &&
+            value.span?.start === first.sourceStart)?.argument ?? null;
+          declaredSiteHead = declaredSite?.normalized
+            ? resolveBodySiteLexeme(declaredSite.normalized, context.options?.siteCodeMap, {
+                bodySiteContext: context.options?.context?.bodySiteContext,
+                allowTerminalModifierInheritance: true
+              }) : undefined;
+        }
+        if (declaredSite && declaredSite.span?.end === rawRange?.end && declaredSite.coding?.code &&
+            declaredSiteHead?.coding?.code === declaredSite.coding.code &&
+            declaredSiteHead.coding.system === declaredSite.coding.system) {
+          resolved = declaredSiteHead;
+          completeNominal = declaredSite;
+        } else continue;
       }
       // A grammatical article belongs to the containing phrase, not the bare
       // anatomical span. Exact configured article-bearing phrases still own it.
       if (EVENT_ARTICLE_TOKENS.has(firstLower) &&
           resolved.lookupCanonical !== resolved.resolutionCanonical) continue;
-      const displayText = resolved.displayText ?? sourceText;
+      const displayText = completeNominal?.text ?? resolved.displayText ?? sourceText;
       const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
       signs.push(
@@ -1079,11 +1101,11 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             valence: {
               site: {
                 text: displayText,
-                i18n: !resolved.coding && resolved.definition?.text === "affected area"
+                i18n: completeNominal?.i18n ?? (!resolved.coding && resolved.definition?.text === "affected area"
                   ? withMedicationSourceI18n(sourceText, resolved.definition?.i18n)
-                  : resolved.siteI18n ?? resolved.definition?.i18n,
+                  : resolved.siteI18n ?? resolved.definition?.i18n),
                 source: "text",
-                coding: resolved.coding,
+                coding: completeNominal?.coding ?? resolved.coding,
                 routeHint,
                 treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
                 spatialRelation: resolved.spatialRelation,
@@ -1099,8 +1121,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                   range: trimmedRange ?? rawRange,
                   spatialRelation: resolved.spatialRelation
                 },
-                administrationTargetCount: resolved.definition?.administrationTargetCount ??
-                  getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code
+                administrationTargetCount: completeNominal?.administrationTargetCount ??
+                  resolved.definition?.administrationTargetCount ?? getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code
                     ? { ...resolved.coding, code: resolved.coding.code } : undefined }),
                 range: trimmedRange ?? rawRange
               }
