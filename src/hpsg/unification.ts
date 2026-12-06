@@ -554,6 +554,35 @@ function mergePatientInstruction(
   return { text: `${left.text}; ${right.text}` };
 }
 
+/** A conjunction of actual Event and Clock daughters closes this marker.
+ * Source order and selected ownership keep an outer connective unresolved. */
+function closesMixedTemporalCoordination(
+  left: HpsgSynsem, right: HpsgSynsem,
+  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
+  events: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]
+): boolean {
+  const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
+  if (!range || marker.coordination !== "conjunction" ||
+      left.cont.coordinationMarker && right.cont.coordinationMarker ||
+      !(a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
+    return false;
+  const before = [...(a?.eventAnchors ?? []), ...(a?.clocks ?? [])];
+  const after = [...(b?.eventAnchors ?? []), ...(b?.clocks ?? [])];
+  if (!before.every(value => value.sourceRange.end <= range.start) ||
+      !after.every(value => range.end <= value.sourceRange.start)) return false;
+  // Ownership and scope are the values already selected by the ordinary
+  // Clock/Event valence binder in this same mother.
+  const daughters = [...before, ...after], selected = [...(events ?? []), ...(clocks ?? [])];
+  if (selected.length !== daughters.length || !selected.every(value => daughters.some(daughter =>
+      value.sourceRange.start === daughter.sourceRange.start && value.sourceRange.end === daughter.sourceRange.end)))
+    return false;
+  const owner = selected[0].owner, scope = selected[0].selectedScope;
+  return selected.every(value => value.selectedScope === scope &&
+    (value.owner ? selectedActionOrigin(value.owner) : undefined) ===
+      (owner ? selectedActionOrigin(owner) : undefined));
+}
+
 function mergeCoordinationMarker(
   left: HpsgSynsem["cont"]["coordinationMarker"],
   right: HpsgSynsem["cont"]["coordinationMarker"]
@@ -2053,6 +2082,8 @@ export function unifySynsem(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
+  if (coordinationMarker && closesMixedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
+    coordinationMarker = undefined;
   const calendarJoin = coordinationMarker?.sourceRange;
   const leftDays = left.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
   const rightDays = right.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);

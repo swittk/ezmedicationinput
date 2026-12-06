@@ -34,7 +34,7 @@ function sourceRange(sign: HpsgSign): TextRange {
 }
 function closed(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return !s.nonlocal?.scopeRequirements?.length &&
+  return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then) && !s.valence.opaqueInstruction &&
     !s.valence.instructionCondition && !s.valence.maximumBound && !s.valence.instructionSiteEllipsis &&
     !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
@@ -827,10 +827,10 @@ function join(
       if (leftMembers[index].phase !== predecessor.phase) continue;
       leftMembers[index] = shareSchedule(shareSchedule(leftMembers[index], donor, COURSE, context, courseProof), donor, CADENCE, context, cadenceProof);
     }
-    // A fronted cadence is an adjunct of the coordinated phrase.
-    const schedule = predecessor.synsem.head.schedule;
+    // Only the actual cadence daughter licenses this fronted shared scope.
+    // A course origin before the Amount is not a fronted cadence.
     const headStart = predecessor.synsem.head.method?.sourceRange?.start ?? doseSource(memberSigns.get(predecessor)!)?.start;
-    if (headStart !== undefined && schedule?.sourceRanges?.some(range => range.end <= headStart))
+    if (headStart !== undefined && predecessor.synsem.valence.temporal?.recurrenceRanges?.some(range => range.end <= headStart))
       for (let index = 0; index < rightMembers.length; index++)
         if (rightMembers[index].phase === phaseOffset)
           rightMembers[index] = shareSchedule(rightMembers[index], predecessor, CADENCE, context);
