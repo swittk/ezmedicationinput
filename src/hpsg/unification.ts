@@ -2436,7 +2436,29 @@ function daypartEventAdjunctSynsem(
     }
     if (!sawBridge) return undefined;
   }
-  return { ...daypartSign.synsem, head: { ...daypartSign.synsem.head,
+  // The selected broad event remains a qualifier when a later action mother
+  // binds these same event daughters.
+  let cont = daypartSign.synsem.cont;
+  if (cont.eventSelections?.length) {
+    let changed = false;
+    const eventSelections = cont.eventSelections.map(event => {
+      const timing = event.timing;
+      if (event.representation !== "schedule" || !timing?.schedule.when ||
+          timing.schedule.when.indexOf(broad) < 0) return event;
+      changed = true;
+      const when = timing.schedule.when.filter(value => value !== broad);
+      return { ...event, timing: { ...timing, schedule: {
+        ...timing.schedule, when: when.length ? when : undefined
+      } } };
+    });
+    if (changed) {
+      const syntax = cont.eventSyntax;
+      cont = { ...cont, eventSelections,
+        ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
+          selection: eventSelections.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) };
+    }
+  }
+  return { ...daypartSign.synsem, cont, head: { ...daypartSign.synsem.head,
     schedule: { ...daypart, when: undefined } } };
 }
 
