@@ -27,7 +27,7 @@ import {
   stripTrailingZero,
   frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
-import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
@@ -61,8 +61,6 @@ import {
 import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import {
-  ACTION_COORDINATION_CONNECTORS,
-  ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
 } from "./hpsg/lexical-classes";
@@ -83,7 +81,6 @@ import {
   AdviceArgumentRole,
   type AdviceFrame,
   type FhirCoding,
-  AdviceForce,
   AdvicePolarity,
   AdviceRelation,
   BodySiteSpatialRelation,
@@ -2647,26 +2644,6 @@ function formatLongThai(
   return roundTrip ? makeThaiRoundTripSurface(rendered) : rendered;
 }
 
-function translateCoordinatedActivityWindowThai(text: string): string | undefined {
-  const parts = text.trim().toLowerCase().replace(/[.,;:!?]+$/u, "").split(/\s+/u).filter(Boolean);
-  if (parts.length < 4) return undefined;
-  const relation = resolveActionRelationSurface(parts[0]);
-  if (!relation) return undefined;
-  const connectorIndex = parts.findIndex((part, index) => index > 1 && ACTION_COORDINATION_CONNECTORS.has(part));
-  if (connectorIndex < 0 || connectorIndex >= parts.length - 1) return undefined;
-  const leftSurface = parts.slice(1, connectorIndex).join(" ");
-  const rightSurface = parts.slice(connectorIndex + 1).join(" ");
-  const left = resolveMedicationInstructionConcept(leftSurface);
-  const right = resolveMedicationInstructionConcept(rightSurface);
-  if (left?.role !== AdviceArgumentRole.Activity || right?.role !== AdviceArgumentRole.Activity) return undefined;
-  const leftTh = left.i18n?.th;
-  const rightTh = right.i18n?.th;
-  const relationTh = localizeAdviceRelation(relation, "th");
-  const connectorTh = ACTION_COORDINATION_CONNECTOR_I18N[parts[connectorIndex]]?.th;
-  if (!leftTh || !rightTh || !relationTh || !connectorTh) return undefined;
-  return `${relationTh}${leftTh}${connectorTh}${rightTh}`;
-}
-
 function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable<CanonicalSigClause["additionalInstructions"]>[number]["attachment"]): string | undefined {
   const selected = frames.length === 1 ? frames[0] : undefined;
   if (selected && attachment === "administration")
@@ -2700,20 +2677,6 @@ function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable
   return realizeAdviceFramesText(localizedFrames ?? frames, "th");
 }
 
-function reconstructAdditionalInstructionThai(text: string): string | undefined {
-  const parsed = parseAdditionalInstructions(text, { start: 0, end: text.length }, {
-    defaultPredicate: "take",
-    defaultForce: AdviceForce.Instruction,
-    allowFreeTextFallback: false
-  });
-  for (const instruction of parsed) {
-    if (!instruction.frames?.length) continue;
-    const realized = realizeAdviceFramesThai(instruction.frames);
-    if (realized && /[\u0E00-\u0E7F]/u.test(realized)) return realized;
-  }
-  return undefined;
-}
-
 function formatAdditionalInstructionThai(
   instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string, locale: string
 ): string | undefined {
@@ -2733,8 +2696,6 @@ function formatAdditionalInstructionThai(
   let text = translation ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames, instruction.attachment) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
-    (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
-    (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??
     instruction.text ?? instruction.coding?.display;
   if (!translation && !authoredWording && instruction.coding?.code) {
     const concept = system !== undefined
