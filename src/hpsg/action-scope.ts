@@ -764,7 +764,11 @@ export function selectedInstructionCondition(
   // A PRN nominal reading closes only an administration target. The complete
   // procedural predicate daughter retains an instruction condition's own
   // complements, including a duration after a recognized symptom or aspect.
-  if (!administration && daughter.prnReading && !daughter.clinicalGuard) return undefined;
+  const closedPredicateConcept = daughter.predicate && !("operator" in daughter.predicate) &&
+    daughter.predicate.conceptId;
+  // A complete registered instruction predicate remains a closed daughter
+  // when the same lexical head also offers a medication PRN interpretation.
+  if (!administration && daughter.prnReading && !daughter.clinicalGuard && !closedPredicateConcept) return undefined;
   const delimiter = daughter.sourceEnd <= first.sourceStart
     ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => /^[,:]$/u.test(token.original) &&
       daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
