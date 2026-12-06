@@ -17,6 +17,7 @@ import {
   EventTiming,
   FhirCoding,
   MedicationInstructionActionDefinition,
+  RouteCode,
   TextRange
 } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
@@ -361,7 +362,7 @@ type AdviceMatcherSource =
 interface AdviceCodingRuleSource {
   id: string;
   /** Complete selected event alternatives share this meaning in either order. */
-  eventAlternative?: { first: string; second: string };
+  eventAlternative?: { first: string; second: string; neutralWording?: { text: string; thai: string } };
   definition: AdviceDefinitionSource;
   frames: AdviceFrameTemplateSource[];
   matcher: AdviceMatcherSource;
@@ -370,6 +371,7 @@ interface AdviceCodingRuleSource {
 interface AdviceCodingRule {
   id: string;
   definition: AdditionalInstructionDefinition;
+  eventAlternativeWording?: Pick<AdditionalInstructionDefinition, "text" | "i18n">;
   frames: AdviceFrameTemplate[];
   matcher: AdviceMatcher;
 }
@@ -380,6 +382,7 @@ interface AdviceRulesSource {
 
 export interface ParsedAdditionalInstruction {
   text?: string;
+  i18n?: Record<string, string>;
   coding?: FhirCoding & { i18n?: Record<string, string> };
   frames: AdviceFrame[];
 }
@@ -748,12 +751,17 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
     const normalized = normalizeAdditionalInstructionKey(thaiVerbSuffix);
     if (normalized) matcher = { anyOf: [matcher, { normalizedTexts: [normalized] }] };
   }
-  return {
+  const rule: AdviceCodingRule = {
     id: source.id,
     definition: createDefinitionFromSource(source.definition),
     frames,
     matcher
   };
+  const neutralWording = source.eventAlternative?.neutralWording;
+  if (neutralWording) rule.eventAlternativeWording = {
+    text: neutralWording.text, i18n: { th: neutralWording.thai }
+  };
+  return rule;
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
@@ -2612,11 +2620,19 @@ export function resolveRegisteredAdditionalInstruction(
       eventAlternativeKey(eventAlternative[0], eventAlternative[1])));
   // A complete registered literal needs no synthetic action. A template still
   // requires the selected stock head before it can supply predicate/arguments.
-  return rule && (selectedAction || !rule.frames.length) ? {
-    text: rule.definition.text ?? sourceText,
-    coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+  if (!rule || !selectedAction && rule.frames.length) return undefined;
+  // An event pair proves timing, not an oral administration. Use the selected
+  // action's route capability before adding the registered oral wording.
+  const wording = eventAlternative && rule.eventAlternativeWording &&
+    selectedAction?.verbRouteHint !== RouteCode["Oral route"]
+    ? rule.eventAlternativeWording : rule.definition;
+  const instruction: ParsedAdditionalInstruction = {
+    text: wording.text ?? sourceText,
+    coding: cloneDefinitionCoding(rule.definition.coding, wording.i18n),
     frames: instantiateTemplateFrames(rule.frames, sourceText, span)
-  } : undefined;
+  };
+  if (wording !== rule.definition) instruction.i18n = wording.i18n;
+  return instruction;
 }
 
 export function findAdditionalInstructionDefinitionByCoding(

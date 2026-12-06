@@ -243,7 +243,10 @@
     },
     {
       "id": "with-after-food",
-      "eventAlternative": { "first": "C", "second": "PC" },
+      "eventAlternative": {
+        "first": "C", "second": "PC",
+        "neutralWording": { "text": "With or after food", "thai": "พร้อมหรือหลังอาหาร" }
+      },
       "definition": {
         "code": "311504000",
         "display": "With or after food",

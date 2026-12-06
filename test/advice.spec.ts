@@ -14,8 +14,11 @@ import {
   parseAdditionalInstructions,
   realizeAdviceFramesText,
   resolveCompoundAdviceNominalAt,
-  resolveCompoundAdviceNominalEndingAt
+  resolveCompoundAdviceNominalEndingAt,
+  resolveRegisteredAdditionalInstruction
 } from "../src/advice";
+import { getMedicationInstructionAction } from "../src/instruction-action-terminology";
+import type { EventTiming } from "../src/types";
 import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
 import {
@@ -3880,4 +3883,98 @@ describe("fresh typed withholding finding agreement", () => {
         expect(JSON.stringify(view)).toBe(before);
       }
     });
+});
+
+describe("registered meal alternatives retain selected administration wording", () => {
+  it.each(["after or with meals", "with or after meals"])(
+    "keeps injection timing without an oral instruction: %s", timing => {
+      const source = "Inject 4 units " + timing;
+      const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
+        expect(members[0].method?.coding?.[0]).toMatchObject({ system: SNOMED_SYSTEM, code: "740685003" });
+        expect(members[0].route).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(members[0].additionalInstructions).toHaveLength(1);
+        expect(members[0].additionalInstructions?.[0].coding?.[0]).toMatchObject({
+          system: SNOMED_SYSTEM, code: "311504000", display: "With or after food"
+        });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Inject 4 U. With or after food.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe("ฉีดครั้งละ 4 ยูนิต. พร้อมหรือหลังอาหาร.");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      expect(JSON.stringify(parsed)).toBe(snapshot);
+    }
+  );
+
+  it("keeps a daily injection route, dose and independent recurrence", () => {
+    const source = "Inject 4 units subcutaneously daily after or with meals";
+    const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+      eventClock: { C: "13:15", PC: "17:45" }, limit: 2 };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.route?.coding?.[0].code).toBe(RouteCode["Subcutaneous route"]);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("With or after food.");
+      expect(en).not.toContain("Take");
+      expect(th).toContain("พร้อมหรือหลังอาหาร.");
+      expect(th).not.toContain("รับประทาน");
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "[iU]", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+
+  it("retains registered oral wording for the selected oral administration", () => {
+    const parsed = parsePublicSig("Take 1 tablet after or with meals");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally. Take with or after food.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด. รับประทานพร้อมหรือหลังอาหาร.");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("preserves the separate legacy patient instruction wording", () => {
+    const input = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      patientInstruction: "with food" }];
+    const saved = JSON.stringify(input);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Use 1 tablet. Use with food.");
+    expect(JSON.stringify(input)).toBe(saved);
+  });
+
+  it("does not substitute stock event advice for a caller-selected action", () => {
+    const selected = { ...getMedicationInstructionAction("inject")!, display: "Clinic injection",
+      i18n: { en: "Clinic injection", th: "ฉีดตามคลินิก" } };
+    const saved = JSON.stringify(selected), source = "after or with meals";
+    expect(resolveRegisteredAdditionalInstruction(source, { start: 0, end: source.length },
+      selected, ["PC" as EventTiming, "C" as EventTiming])).toBeUndefined();
+    expect(JSON.stringify(selected)).toBe(saved);
+  });
 });

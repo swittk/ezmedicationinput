@@ -1447,8 +1447,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   // A source-backed contrast already joins the English post-action.
   const postFlowsFromAdministration = instructionPreview.postFlowsFromAdministration &&
     !instructionGraphPostAdministrationDiscourseConnector(clause.instructionGraph!);
+  // Graph and additional-instruction previews already own complete wording.
+  // Only the separate unstructured patient fallback may add an implicit verb.
   const patientInstruction = postFlowsFromAdministration
-    ? undefined : formatPatientInstructionSentence(graphInstruction, !clause.instructionGraph);
+    ? undefined : formatPatientInstructionSentence(graphInstruction, false);
   const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient, !clause.instructionGraph);
   const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
     .filter(Boolean).join(" ").trim() || undefined;
@@ -1462,8 +1464,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return clause.instructionGraph.sourceText.trim();
   }
   if (!hasCanonicalAdministration) {
-    const parts = [formatPatientInstructionSentence(preGraphInstruction, !clause.instructionGraph),
-      formatPatientInstructionSentence(graphInstruction, !clause.instructionGraph), fallbackPatientInstruction]
+    const parts = [formatPatientInstructionSentence(preGraphInstruction, false),
+      formatPatientInstructionSentence(graphInstruction, false), fallbackPatientInstruction]
       .filter((value): value is string => Boolean(value));
     if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
       const primary = composeNativePrimaryDirections(
@@ -1475,7 +1477,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const leadingInstructionText = preFlowsIntoAdministration
     ? undefined
     : preGraphInstruction
-      ? formatPatientInstructionSentence(preGraphInstruction, !clause.instructionGraph)
+      ? formatPatientInstructionSentence(preGraphInstruction, false)
       : undefined;
   const graphCanStandAlone = instructionGraphCanStandAlone(
     clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
