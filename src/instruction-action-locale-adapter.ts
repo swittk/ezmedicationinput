@@ -464,7 +464,8 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       getQuantityDurationUnit(selected.quantity)) {
-    const anchor = localizedTimeArgument(selected.normalized, c.locale);
+    const anchor = localizedTimeArgument(selected.normalized, c.locale) ??
+      (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const supplied = localizedValue(selected.i18n, c.locale);
       const rendered = supplied ?? getInstructionActionLocaleAdapter(c.locale)
@@ -703,7 +704,8 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const anchor = localizedTimeArgument(selected.normalized, locale);
+    const anchor = localizedTimeArgument(selected.normalized, locale) ??
+      (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
   }
   if (selected?.conceptId === "usual-regimen-time") return "at the usual time";
@@ -908,7 +910,8 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const anchor = localizedTimeArgument(selected.normalized, locale);
+    const anchor = localizedTimeArgument(selected.normalized, locale) ??
+      (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
   }
   if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";

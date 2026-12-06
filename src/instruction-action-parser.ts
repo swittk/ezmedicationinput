@@ -285,10 +285,13 @@ export function isInstructionConditionActivity(
 }
 
 function separableActionMatchAt(
-  parts: Lexeme[], index: number, options?: ParseOptions, endExclusive = parts.length
+  parts: Lexeme[], index: number, options?: ParseOptions, endExclusive = parts.length,
+  selectedDefinition?: ActionDefinition
 ): ActionMatch | undefined {
   const lead = parts[index]?.original ?? "";
+  if (selectedDefinition && !selectedDefinition.separableAliases?.length) return undefined;
   if (!hasMedicationInstructionSeparableActionLead(lead, options)) return undefined;
+  const selectedLead = selectedDefinition && normalizeActionSurface(lead);
   for (let particleIndex = index + 1; particleIndex < Math.min(endExclusive, index + 9); particleIndex += 1) {
     const particle = parts[particleIndex];
     if (!particle || /^[;.!?]$/u.test(particle.original) || ACTION_SEQUENCE_MARKERS.has(key(particle))) break;
@@ -296,7 +299,13 @@ function separableActionMatchAt(
     // ordinary head without recursively searching for another separable tail.
     if (ACTION_COORDINATION_CONNECTORS.has(key(particle)) &&
         actionMatchAt(parts, particleIndex + 1, options, false, undefined, false, false, endExclusive)) break;
-    const definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
+    let definition = selectedDefinition;
+    if (definition) {
+      // An overridden lead can select only its own declared particle.
+      if (!definition.separableAliases?.some(alias =>
+        normalizeActionSurface(alias.lead) === selectedLead &&
+        normalizeActionSurface(alias.particle) === normalizeActionSurface(key(particle)))) continue;
+    } else definition = resolveMedicationInstructionSeparableAction(lead, key(particle), options);
     if (definition) return { definition, length: 1, separableParticleIndex: particleIndex };
   }
   return undefined;
@@ -430,9 +439,10 @@ export function actionMatchAt(
         }
         // A selected particle completes a separable action before its bare head
         // can select a different action (open the patch versus take it off).
-        const separable = includeSeparable && headLength === 1 && (!options?.instructionActionMap ||
-          getMedicationInstructionAction(definition.code) === definition)
-          ? separableActionMatchAt(parts, index, options, endExclusive) : undefined;
+        const configured = options?.instructionActionMap &&
+          getMedicationInstructionAction(definition.code) !== definition ? definition : undefined;
+        const separable = includeSeparable && headLength === 1
+          ? separableActionMatchAt(parts, index, options, endExclusive, configured) : undefined;
         return separable ?? { definition, length: headLength };
       }
     }
@@ -2725,7 +2735,8 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const timeRelation = time && c.relIndex >= c.argumentStart && c.relIndex < time.start &&
     relationHasGrammarFeature(c.relation, "timeComplement") &&
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
-  const objectEnd = timeRelation ? c.relIndex : time?.start ?? c.segmentEnd;
+  const objectEnd = Math.min(c.separableParticleIndex ?? c.segmentEnd,
+    timeRelation ? c.relIndex : time?.start ?? c.segmentEnd);
   const object = objectEnd > c.argumentStart
     ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
     : undefined;

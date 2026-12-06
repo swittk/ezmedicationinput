@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
+  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
-  nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages
+  nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
+  type AdviceFrame, type FhirDosage, type ParseOptions
 } from "../src/index";
+
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -486,5 +489,99 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("FULL6210084242 selected wording and configured particles", () => {
+  function wireViews(frame: AdviceFrame) {
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    return [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))];
+  }
+
+  it("preserves each independently supplied Material through the public renderer", () => {
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "sprinkle", display: "Sprinkle", semanticClass: "prepare" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Material, text: "applesauce", normalized: "applesauce",
+          i18n: { en: "applesauce", th: "ซอสแอปเปิล" } },
+        { role: AdviceArgumentRole.Material, text: "water", normalized: "water",
+          i18n: { en: "water", th: "น้ำ" }, relation: AdviceRelation.With }
+      ] };
+    for (const input of wireViews(frame)) {
+      const before = JSON.stringify(input);
+      const action = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+      expect(action.args.map(argument => ({ role: argument.role, text: argument.text }))).toEqual([
+        { role: AdviceArgumentRole.Material, text: "applesauce" },
+        { role: AdviceArgumentRole.Material, text: "water" }
+      ]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/applesauce/g)).toHaveLength(1);
+      expect(en.match(/water/g)).toHaveLength(1);
+      expect(th.match(/ซอสแอปเปิล/g)).toHaveLength(1);
+      expect(th.match(/น้ำ/g)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([AdviceRelation.Before, AdviceRelation.After])(
+    "retains the normalized clock beside its measured %s Time", relation => {
+      const frame: AdviceFrame = { force: AdviceForce.Sequence,
+        predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+        span: { start: 0, end: 0 }, sourceText: "", args: [
+          { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+            i18n: { en: "the clinic", th: "คลินิก" } },
+          { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00", relation,
+            quantity: { value: 15, unit: "min" } }
+        ] };
+      for (const input of wireViews(frame)) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0];
+        expect(member.schedule).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        const time = member.syntax!.instructionGraph!.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Time);
+        expect(time).toMatchObject({ normalized: "08:00", relation, quantity: { value: 15, unit: "min" } });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("15 minutes " + relation + " 08:00");
+        expect(th).toContain("15 นาที" + (relation === AdviceRelation.Before ? "ก่อน" : "หลัง") + "08:00");
+        expect(en.match(/08:00/g)).toHaveLength(1);
+        expect(th.match(/08:00/g)).toHaveLength(1);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it.each([true, false])("consumes only the selected configured particle declaration: %s", declaresParticle => {
+    const source = "เอาแผ่นแปะออกก่อนนอน";
+    const options: ParseOptions = { instructionActionMap: { "เอา": {
+      code: "clinic-remove", display: "Remove", semanticClass: "procedure", procedural: true,
+      argumentParser: "object-time", realizer: "object-time", i18n: { en: "Remove", th: "เอาออก" },
+      coding: { system: "urn:clinic:actions", code: "remove-patch" },
+      ...(declaresParticle ? { separableAliases: [{ lead: "เอา", particle: "ออก" }] } : {})
+    } } };
+    const savedOptions = JSON.stringify(options), parsed = parseSig(source, options), saved = JSON.stringify(parsed);
+    const selected = parseInstructionActions(source, 0, options);
+    expect(selected).toHaveLength(1);
+    expect(selected[0].predicate.lemma).toBe("clinic-remove");
+    expect(selected[0].args[0].text).toBe(declaresParticle ? "แผ่นแปะ" : "แผ่นแปะออก");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const action = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+      expect(action.predicate).toMatchObject({ lemma: "clinic-remove",
+        codings: [{ system: "urn:clinic:actions", code: "remove-patch" }] });
+      expect(action.args[0].text).toBe(declaresParticle ? "แผ่นแปะ" : "แผ่นแปะออก");
+      expect(action.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, conceptId: "bedtime", relation: AdviceRelation.Before
+      }));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).match(/ออก/g))
+        .toHaveLength(declaresParticle ? 1 : 2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+    expect(JSON.stringify(options)).toBe(savedOptions);
   });
 });
