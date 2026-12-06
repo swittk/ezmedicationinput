@@ -14,6 +14,7 @@ import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translatio
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
+import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
@@ -78,11 +79,12 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const label = text ?? coding?.display?.trim();
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
-    const route = routeCodeFromCodings(value.coding) ?? registered?.code;
+    const codedRoute = routeCodeFromCodings(value.coding);
+    const route = codedRoute ?? registered?.code;
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
-    if (complete && route && hasNativeRouteWording(locale, route)) return false;
+    if (complete && route && hasNativeRouteWording(locale, codedRoute, label)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
@@ -337,6 +339,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
+      syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||

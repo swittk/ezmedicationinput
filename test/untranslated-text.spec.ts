@@ -1390,3 +1390,139 @@ describe("additional instruction whole-row graph ownership", () => {
     }
   });
 });
+
+
+describe("FULL621331 selected wording owners", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const row = (unit = "mg"): FhirDosage => ({ doseAndRate: [{ doseQuantity: {
+    value: 2, unit, id: "authored-quantity"
+  } }], timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const forms = (wire: FhirDosage | FhirR6DosageInstruction): MultilingualDosageInput[] => {
+    const course = importCanonicalCourse(fresh(wire)), projection = projectCanonicalCourse(course);
+    return [fresh(wire), course, fresh(projection.fhir), fresh(projection.fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput, unit = "mg", supplyUnit = unit) => {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit, id: "authored-quantity" });
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 4, unit: supplyUnit });
+    return member;
+  };
+  const translated = (text: string) => withPrimitiveTranslation({ id: "supplied-translation" }, "th", text);
+  const routeLabel = "ให้ยาทางเฉพาะตามคำสั่งคลินิก";
+
+  it.each(["local", "no-code", "known", "distinct-text", "concept-translated"] as const)(
+    "preserves the selected route primitive wording for %s", mode => {
+      const source = row();
+      source.route = { coding: [{ system: mode === "known" ? SNOMED : "urn:clinic:route",
+        ...(mode === "no-code" ? {} : { code: mode === "known" ? "26643006" : "local-route" }),
+        _display: translated(routeLabel), id: "route-coding" }] };
+      if (mode === "distinct-text" || mode === "concept-translated") source.route.text = "via the blue clinic connector";
+      if (mode === "concept-translated") source.route._text = translated("ผ่านข้อต่อสีฟ้าของคลินิก");
+      const saved = fresh(source), expected = mode === "distinct-text" ? "via the blue clinic connector"
+        : mode === "concept-translated" ? "ผ่านข้อต่อสีฟ้าของคลินิก" : routeLabel;
+      for (const input of forms(source)) {
+        const before = JSON.stringify(input), member = clinical(input);
+        expect(member.route).toEqual(source.route);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route).toEqual(source.route);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(expected);
+        expect(hasUntranslatedText(input, "th")).toBe(mode === "distinct-text");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(source).toEqual(saved);
+    });
+
+  it.each([
+    ["coded-oral", { coding: [{ system: SNOMED, code: "26643006" }] }, false, "รับประทาน"],
+    ["text-otic", { text: "otic" }, true, "otic"],
+    ["coded-otic", { coding: [{ system: SNOMED, code: "10547007" }] }, false, "ที่หู"],
+    ["text-oral", { text: "oral" }, false, "รับประทาน"],
+    ["unknown-route", { text: "via the blue clinic connector" }, true, "via the blue clinic connector"]
+  ] as const)("audits the route actually selected for Thai rendering: %s", (_name, route, untranslated, wording) => {
+    const source = { ...row(), route: fresh(route) } as FhirDosage, saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.route).toEqual(source.route);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(wording);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(hasUntranslatedText(input, "en")).toBe(_name === "unknown-route");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it.each([
+    ["tablets", "เม็ด", "เม็ด", "tab", false],
+    ["milligram", "มก.", "มิลลิกรัม", "mg", false],
+    ["units", "ยูนิต", "ยูนิต", "[iU]", false],
+    ["tablet", "เม็ด", "เม็ด", "tab", false],
+    ["blue measuring scoop", "blue measuring scoop", "blue measuring scoop", "blue measuring scoop", true]
+  ] as const)("shares the registered unit alias wording without changing %s", (unit, short, long, supplyUnit, untranslated) => {
+    const source = { ...row(unit), route: { coding: [{ system: SNOMED, code: "26643006" }] } }, saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input); clinical(input, unit, supplyUnit);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity)
+        .toEqual(source.doseAndRate![0].doseQuantity);
+      expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain("2 " + short);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("2 " + long);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it("keeps a supplied unit translation ahead of its alias label", () => {
+    const source = { ...row("tablets"), route: { coding: [{ system: SNOMED, code: "26643006" }] } };
+    source.doseAndRate![0].doseQuantity!._unit = translated("เม็ดยาตามฉลากคลินิก");
+    const saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input); clinical(input, "tablets", "tab");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity)
+        .toEqual(source.doseAndRate![0].doseQuantity);
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain("2 เม็ดยาตามฉลากคลินิก");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it.each(["raw", "known", "provider", "none"] as const)("audits the actual site restriction realizer: %s", mode => {
+    const component = { ...row("g"), route: { coding: [{ system: SNOMED, code: "6064005" }] } };
+    const text = mode === "known" ? "itchy" : "the brace rubs the skin";
+    const restriction = { url: "urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction", extension: [
+      { url: "relation", valueCode: "where" }, { url: "sourceText", valueString: "where " + text },
+      { url: "predicateText", valueString: text }, { url: "predicateForm", valueCode: mode === "known" ? "state" : "raw" },
+      ...(mode === "known" ? [{ url: "predicateLemma", valueString: "itching" }] : [])
+    ] };
+    const concept = { text: "left knee", coding: [{ system: SNOMED, code: "82169009", display: "Left knee" }],
+      ...(mode === "none" ? {} : { extension: [restriction] }) };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...component, site: { concept } }] }] };
+    const saved = fresh(source), provider = getInstructionActionLocaleAdapter("th");
+    if (mode === "provider") registerInstructionActionLocaleAdapter({ ...provider,
+      bodySiteRestriction: () => "ที่เครื่องพยุงเสียดสีผิวหนัง" });
+    try {
+      for (const input of forms(source)) {
+        const before = JSON.stringify(input), member = clinical(input, "g");
+        expect(member.target?.coding?.[0].code).toBe("82169009");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site?.extension).toEqual(concept.extension);
+        if (mode !== "none") expect(member.syntax?.site?.restrictions).toMatchObject([
+          { relation: "where", sourceText: "where " + text, predicate: { text, form: mode === "known" ? "state" : "raw" } }
+        ]);
+        for (const style of ["short", "long"] as const) {
+          const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+          expect(th).toContain("เข่าซ้าย");
+          if (mode !== "none") expect(th).toContain(mode === "raw" ? "where the brace rubs the skin"
+            : mode === "known" ? "ที่คัน" : "ที่เครื่องพยุงเสียดสีผิวหนัง");
+        }
+        expect(hasUntranslatedText(input, "th")).toBe(mode === "raw");
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { if (mode === "provider") registerInstructionActionLocaleAdapter(provider); }
+    expect(source).toEqual(saved);
+  });
+});

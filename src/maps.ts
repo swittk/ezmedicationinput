@@ -89,11 +89,10 @@ export function routeDisplayForFormat(
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
-  const coding = route.coding?.find(item => item.display);
+  const coding = route.coding?.find(item => item.display) ?? route.coding?.find(item => item._display);
   if (code) {
     if (route.text !== undefined) return route.text;
-    const codingDisplay = getPrimitiveTranslation(
-      (coding ?? route.coding?.find(item => item._display))?._display, locale);
+    const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
     return codingDisplay !== undefined ? { codingDisplay } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
