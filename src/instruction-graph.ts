@@ -3616,12 +3616,13 @@ function realizeInstructionGraphInternal(
     }
   }
   const coveredRanges: TextRange[] | undefined = patientRanges ? [] : undefined;
-  const coveredActions = preview ? new Set<number>() : undefined;
+  // Actions and advice rows already have stable local list positions.
+  const coveredActions: boolean[] | undefined = preview ? [] : undefined;
   // Only composite summaries consume the per-action representation proof.
   let representedActions: Set<number> | undefined;
-  const renderedRows = preview ? new Set<number>() : undefined;
+  const renderedRows: boolean[] | undefined = preview ? [] : undefined;
   let independentWithholdingRows: Set<number> | undefined;
-  let rowByAction: Map<number, InstructionAdviceBinding[]> | undefined;
+  let rowByAction: Array<InstructionAdviceBinding[] | undefined> | undefined;
   let coveredConditions: Set<CanonicalInstructionRelation> | undefined;
   for (const binding of preview?.bindings ?? []) {
     // A generated composite is a coverage summary, not another wording owner
@@ -3632,9 +3633,9 @@ function realizeInstructionGraphInternal(
       continue;
     }
     for (const index of binding.actionIndices) {
-      if (!rowByAction) rowByAction = new Map();
-      const rows = rowByAction.get(index);
-      if (rows) rows.push(binding); else rowByAction.set(index, [binding]);
+      if (!rowByAction) rowByAction = [];
+      const rows = rowByAction[index];
+      if (rows) rows.push(binding); else rowByAction[index] = [binding];
     }
   }
   const doseOwner = preview?.amountOwner !== undefined ? preview.amountOwner
@@ -3676,18 +3677,18 @@ function realizeInstructionGraphInternal(
     return start >= primary.start;
   };
   const frames: number[] = [];
-  const conditionTargets = new Map<number | undefined, AdviceFrame>();
+  const conditionTargets: Array<AdviceFrame | undefined> = [];
   let coveredPrimaryAction: number | undefined;
   let displayedAmountOwner = amountOwner;
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex += 1) {
     const sourceFrame = graph.actions[actionIndex];
     if (sourceFrame === options?.omitRenderedAction) {
       coveredRanges?.push(sourceFrame.span);
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       // This selected primary was already realized with its complete arguments.
       representedActions?.add(actionIndex);
       if (!options?.onlyWarnings) {
-        conditionTargets.set(actionIndex, sourceFrame);
+        conditionTargets[actionIndex] = sourceFrame;
         coveredPrimaryAction = actionIndex;
       }
       continue;
@@ -3708,7 +3709,7 @@ function realizeInstructionGraphInternal(
       // The guard represents the selected withholding decision, not extra
       // clinician wording supplied on an independently authored row.
       let withholdingRanges: TextRange[] | undefined;
-      for (const binding of rowByAction?.get(actionIndex) ?? []) {
+      for (const binding of rowByAction?.[actionIndex] ?? []) {
         if (binding.stockWording) continue;
         if (!withholdingRanges) {
           withholdingRanges = [sourceFrame.span];
@@ -3726,7 +3727,7 @@ function realizeInstructionGraphInternal(
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
       }
       coveredRanges?.push(sourceFrame.span);
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       representedActions?.add(actionIndex);
       for (const relation of withholding) {
         if (relation.span) coveredRanges?.push(relation.span);
@@ -3753,12 +3754,12 @@ function realizeInstructionGraphInternal(
           : primary ? !hasAmount && primaryAction >= 0 ? graph.actions[primaryAction] : amountOwner : undefined,
         sourceFrame)) {
       coveredRanges?.push(sourceFrame.span);
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       // The administration sentence covers this action, not its graph-only
       // conditional relation. Keep the target without emitting the action twice.
       if (!options?.onlyWarnings &&
           !(options?.includeWarnings === false && isInstructionGraphDisplayWarning(frame))) {
-        conditionTargets.set(actionIndex, frame);
+        conditionTargets[actionIndex] = frame;
         if (ownsPrimary) coveredPrimaryAction = actionIndex;
       }
       continue;
@@ -3780,14 +3781,14 @@ function realizeInstructionGraphInternal(
     const warning = isInstructionGraphDisplayWarning(frame);
     if (options?.onlyWarnings ? !warning : options?.includeWarnings === false && warning) continue;
     frames.push(actionIndex);
-    conditionTargets.set(actionIndex, frame);
+    conditionTargets[actionIndex] = frame;
   }
   const localizedOwnerByAction = coveredConditions
     ? selectLocalizedInstructionAdviceOwners(graph, preview!.bindings, frames, locale) : undefined;
   const registeredAdviceWording = hasRegisteredAdviceWording(locale);
   let directRanges: TextRange[] | undefined;
   const directRowCoversRelation = preview ? (binding: InstructionAdviceBinding, relation: CanonicalInstructionRelation): boolean =>
-    Boolean(relation.span && binding.range && renderedRows?.has(binding.rowIndex) &&
+    Boolean(relation.span && binding.range && renderedRows?.[binding.rowIndex] &&
       directRanges && directRanges.indexOf(binding.range) >= 0 &&
       binding.range.start <= relation.span.start && relation.span.end <= binding.range.end) : undefined;
   const nodes: Array<{
@@ -3807,20 +3808,20 @@ function realizeInstructionGraphInternal(
     rowIndex?: number;
   }> = [];
   for (const actionIndex of frames) {
-    const sourceFrame = conditionTargets.get(actionIndex)!;
+    const sourceFrame = conditionTargets[actionIndex]!;
     const localizedOwner = localizedOwnerByAction?.get(actionIndex);
     if (localizedOwner) {
-      if (!renderedRows!.has(localizedOwner.rowIndex)) {
+      if (!renderedRows![localizedOwner.rowIndex]) {
         const text = preview!.render(localizedOwner.instruction);
         if (text) {
-          renderedRows!.add(localizedOwner.rowIndex);
+          renderedRows![localizedOwner.rowIndex] = true;
           for (const index of localizedOwner.actionIndices) {
-            coveredActions!.add(index);
+            coveredActions![index] = true;
             representedActions!.add(index);
             coveredRanges?.push(graph.actions[index].span);
           }
           for (const row of preview!.bindings) if (!row.stockComposite && row.actionIndices.length &&
-              row.actionIndices.every(index => localizedOwner.actionIndices.indexOf(index) >= 0)) renderedRows!.add(row.rowIndex);
+              row.actionIndices.every(index => localizedOwner.actionIndices.indexOf(index) >= 0)) renderedRows![row.rowIndex] = true;
           let start = sourceFrame.span.start, end = sourceFrame.span.end;
           for (const relation of graph.relations ?? []) if (relation.fromActionIndex === undefined &&
               localizedOwner.actionIndices.indexOf(relation.toActionIndex) >= 0) {
@@ -3834,7 +3835,7 @@ function realizeInstructionGraphInternal(
             actionIndex, rowIndex: localizedOwner.rowIndex, warning: true, completeAction: true });
         }
       }
-      if (renderedRows!.has(localizedOwner.rowIndex)) continue;
+      if (renderedRows![localizedOwner.rowIndex]) continue;
     }
     const currentDose = options?.omitCanonicalAdministration?.dose;
     const editedPrimary = Boolean(displayedAmountOwner === sourceFrame &&
@@ -3852,7 +3853,7 @@ function realizeInstructionGraphInternal(
           options.omitCanonicalAdministration, sourceFrame, sourceFrame)) {
       // A removed stale Amount can leave only the administration already
       // rendered from current facts. Its index still owns graph conditions.
-      conditionTargets.set(actionIndex, frame);
+      conditionTargets[actionIndex] = frame;
       coveredPrimaryAction = actionIndex;
       continue;
     }
@@ -3885,7 +3886,7 @@ function realizeInstructionGraphInternal(
       (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame)
       ? trimSemanticText(frame.sourceText)
       : undefined;
-    const bindings = rowByAction?.get(actionIndex);
+    const bindings = rowByAction?.[actionIndex];
     const binding = bindings?.[0];
     if (bindings && bindings.length > 1 && bindings.every((row, index) => row.range &&
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
@@ -3898,26 +3899,26 @@ function realizeInstructionGraphInternal(
         const row = bindings[index];
         const text = localizedValue(row.instruction.i18n, locale) ?? row.instruction.text;
         if (!text || row.alreadyRendered) continue;
-        renderedRows!.add(row.rowIndex);
+        renderedRows![row.rowIndex] = true;
         coveredRanges?.push(row.range!);
         (directRanges ??= []).push(row.range!);
         nodes.push({ start: row.range!.start, end: row.range!.end, text: text.trim().replace(/[.!?]+$/u, ""),
           understood: index === 0, actionIndex: index === 0 ? actionIndex : undefined,
           rowIndex: row.rowIndex, warning: isInstructionGraphDisplayWarning(frame) });
       }
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       continue;
     }
     if (binding?.alreadyRendered) {
-      renderedRows!.add(binding.rowIndex);
+      renderedRows![binding.rowIndex] = true;
       coveredRanges?.push(frame.span);
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       continue;
     }
     // One authored row can cover several selected actions. Its actual emitted
     // range owns those actions once; their typed relations remain in the graph.
     const rowAlreadyEmitted = Boolean(binding && binding.actionIndices.length > 1 &&
-      renderedRows!.has(binding.rowIndex));
+      renderedRows![binding.rowIndex]);
     // A spanless authored row needs complete selected-frame or coding-template
     // proof for each member; association alone does not cover independent facts.
     const spanlessMemberRepresented = Boolean(binding && !binding.range && (
@@ -3931,7 +3932,7 @@ function realizeInstructionGraphInternal(
         binding.range.start <= frame.span.start && frame.span.end <= binding.range.end ||
       spanlessMemberRepresented));
     if (rowCoversAction && !uncoveredExternalRelation) {
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       continue;
     }
     // A structural composite may include the already-rendered administration
@@ -3964,7 +3965,7 @@ function realizeInstructionGraphInternal(
         (!spanlessMemberRepresented || uncoveredExternalRelation)) {
       // The authored row remains intact. A qualifier not represented by that
       // row belongs to this member's own typed node, including the first member.
-      renderedRows!.add(binding.rowIndex);
+      renderedRows![binding.rowIndex] = true;
       nodes.push({ start: frame.span.start, end: frame.span.end,
         text: direct.trim().replace(/[.!?]+$/u, ""), understood: false, rowIndex: binding.rowIndex });
       direct = undefined;
@@ -3976,10 +3977,10 @@ function realizeInstructionGraphInternal(
     }
     const text = direct ? direct.trim().replace(/[.!?]+$/u, "") : graphText;
     if (text) {
-      if (binding) renderedRows!.add(binding.rowIndex);
+      if (binding) renderedRows![binding.rowIndex] = true;
       coveredRanges?.push(direct && binding?.range ? binding.range : frame.span);
       if (direct && binding?.range) (directRanges ??= []).push(binding.range);
-      coveredActions?.add(actionIndex);
+      if (coveredActions) coveredActions[actionIndex] = true;
       // Complete localized argument wording represents this typed member.
       // Retained opaque source nouns do not prove that a stock translation was
       // expressed. The existing locale provider owns that wording decision.
@@ -4023,10 +4024,10 @@ function realizeInstructionGraphInternal(
   for (const relation of graph.relations ?? []) {
     if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
         temporalOrder?.primaryRelations?.has(relation) || coveredConditions?.has(relation)) continue;
-    const target = conditionTargets.get(relation.toActionIndex);
+    const target = conditionTargets[relation.toActionIndex];
     if (!target || (!relation.text && !relation.condition) || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
-    if (rowByAction?.get(relation.toActionIndex)?.some(binding => directRowCoversRelation!(binding, relation))) {
+    if (rowByAction?.[relation.toActionIndex]?.some(binding => directRowCoversRelation!(binding, relation))) {
       coveredRanges?.push(relation.span!);
       coveredConditions?.add(relation);
       continue;
@@ -4088,11 +4089,11 @@ function realizeInstructionGraphInternal(
       if (binding.stockComposite && binding.actionIndices.every(index => representedActions!.has(index)) &&
           (graph.relations ?? []).every(relation => relation.fromActionIndex !== undefined ||
             binding.actionIndices.indexOf(relation.toActionIndex) < 0 || coveredConditions!.has(relation))) continue;
-      if (binding.alreadyRendered || renderedRows!.has(binding.rowIndex) ||
+      if (binding.alreadyRendered || renderedRows![binding.rowIndex] ||
           !independentWithholdingRows?.has(binding.rowIndex) &&
           !binding.stockComposite && (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
             coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0) &&
-          binding.actionIndices.every(index => coveredActions!.has(index))) continue;
+          binding.actionIndices.every(index => coveredActions![index])) continue;
       const independentWording = independentWithholdingRows?.has(binding.rowIndex)
         ? localizedValue(binding.instruction.i18n, locale) ?? binding.instruction.text : undefined;
       const text = independentWording ?? preview.render(binding.instruction);
@@ -4136,8 +4137,8 @@ function realizeInstructionGraphInternal(
       // A selected relation is covered only with its actual endpoints. External
       // conditions were recorded at their own emission/primary attachment above.
       for (const relation of graph.relations ?? []) {
-        if (relation.span && coveredActions!.has(relation.toActionIndex) &&
-            (relation.fromActionIndex !== undefined ? coveredActions!.has(relation.fromActionIndex)
+        if (relation.span && coveredActions![relation.toActionIndex] &&
+            (relation.fromActionIndex !== undefined ? coveredActions![relation.fromActionIndex]
               : temporalOrder?.primaryRelations?.has(relation))) coveredRanges!.push(relation.span);
       }
       const connectors = selectedConnectorRanges(graph.sourceText, preview.clause.evidence, graph.connectorSpans);
@@ -4291,7 +4292,7 @@ function realizeInstructionGraphInternal(
         !graph.sourceText.slice(previous.end, node.start).trim();
       if (conditional) {
         node.emittedGuard = previous.conditionRelation;
-        const target = conditionTargets.get(node.actionIndex);
+        const target = node.actionIndex === undefined ? undefined : conditionTargets[node.actionIndex];
         const adapter = node.actionIndex !== undefined && sourceScopedActions?.has(node.actionIndex)
           ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
         output += adapter.conditionalContinuation(node.text,
