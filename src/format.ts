@@ -13,7 +13,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionActionForMe
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
-import { primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
+import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
@@ -844,8 +844,16 @@ export function formatNativeCanonicalClause(
       authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note, displayedWarnings);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
-  const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
-    ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
+  // With invalid source projection, preparation and use must share the
+  // generated view of the current Amount and selected sequence. Mixing a
+  // source preparation with a generated administration loses that relation.
+  const generatedPreparation = style === "long" && options?.realizationMode === "roundtrip" &&
+    (clause.sourceProjectionVerified === false || clause.instructionGraph?.sourceProjectionVerified === false) &&
+    instructionGraphPreparationOwnsDose(clause, options);
+  const longOptions = generatedPreparation
+    ? { ...options, realizationMode: "normalized" as const }
+    : options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
+      ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const rendered = style === "short"
     ? native.short(clause, words, resolvedMethod, localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);

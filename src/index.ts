@@ -144,7 +144,7 @@ import {
   assertCurrentR6DosageInstruction,
   withDosageEditProvenance,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
-  getDosageSourceTextAgreement,
+  getDosageSourceTextAgreement, isRenderedInstructionMarker,
   getDosageSourceOwnership,
   getDosageSourceTextFingerprint, dosageTextFingerprint,
   DOSAGE_DETAILS_R5_URL, DOSAGE_CONDITION_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, R5_EXPRESSION_SLOT_SOURCE_URL,
@@ -1415,9 +1415,17 @@ export function formatSigBatch(
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
     // Structured instruction occurrences can be shared even by same-sequence
     // members. The native course owns that display, not independent row joins.
-    if(!hasCourse && style==="long" && dosages.length>1)
-      for(const e of dosage.extension??[])
-        if(e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){hasCourse=true;break;}
+    if(!hasCourse && (options?.realizationMode==="roundtrip" || style==="long" && dosages.length>1))
+      for(const e of dosage.extension??[]) {
+        // Whole-instruction agreement selects the native group. Agreement
+        // inside a row alone does not authorize course-wide source replay;
+        // the importer still verifies every persisted projection below.
+        if(style==="long" && dosages.length>1 && e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL ||
+            options?.realizationMode==="roundtrip" && isRenderedInstructionMarker(e) &&
+            e.extension?.some(field => field.url==="sourceAgreement" && field.valueBoolean===true)){
+          hasCourse=true;break;
+        }
+      }
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
   if(hasCourse||hasChoice) {
