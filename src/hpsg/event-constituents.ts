@@ -1024,7 +1024,11 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         : complete?.role === AdviceArgumentRole.MealState ? "qualified-meal" : undefined;
       const nominal: HpsgEventNominal = kind && complete
         ? { start: left.span.start, end: right.span.end, lead: normalizeTokenLower(left.tokens[0]),
-          kind, argument: complete, specificity: nominalSpecificity(context, left.span.start, right.span.end, 2) }
+          // A registered Substance has the same lexical interpretation when
+          // reached as a whole alias or through its modifier and noun daughters.
+          // Keep that lexical specificity so exact packing shares the derivations.
+          kind, argument: complete, specificity: nominalSpecificity(context, left.span.start, right.span.end,
+            kind === "substance" ? 1 : 2) }
         : l.article
         ? { ...r.nominal, start: left.span.start,
           ...(r.nominal.argument ? { argument: { ...r.nominal.argument, text: source(context, left.span.start, right.span.end) } } : {}),

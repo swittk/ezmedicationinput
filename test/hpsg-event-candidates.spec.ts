@@ -40,6 +40,23 @@ describe("main-chart event candidate selection", () => {
     expect(selectEventDaughters(selected, selected.valence.instructionActions, selected.head.dose, selected.head.method)).toBe(selected);
   });
 
+  it("packs a registered Substance reached through lexical and modifier daughters", () => {
+    const source = "with clean water";
+    const chart = eventChart(lexInput(source), undefined, undefined, source);
+    const complete = chart.signs.filter(sign => sign.span.start === 0 &&
+      sign.span.end === 3 && sign.type === "event-complement-phrase");
+    expect(complete).toHaveLength(1);
+    const selection = complete[0].synsem.cont.eventSelections![0];
+    expect(selection.source).toEqual({ start: 0, end: source.length });
+    expect(selection.arguments).toMatchObject([{ role: AdviceArgumentRole.Substance,
+      conceptId: "clean_water", text: "clean water", relation: "with",
+      span: { start: 5, end: source.length }, components: [
+        { role: "head", text: "water", coding: { code: "11713004" } },
+        { role: "qualifier", text: "clean" }
+      ] }]);
+    expect(validateFeatureStructure(complete[0].fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
   it("retains competing provider and exact-event signs before selecting the complete nominal", () => {
     const source = "before breakfast";
     const options: ParseOptions = { instructionConceptMap: {
