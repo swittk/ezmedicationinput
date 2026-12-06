@@ -1,3 +1,4 @@
+import type { HpsgUtterance } from "./utterance-model";
 import { intrinsicActionDirective } from "./action-binding";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
@@ -54,6 +55,9 @@ export type HpsgType =
   | "event-complement-phrase"
   | "event-coordination-phrase"
   | "event-coordination-tail"
+  | "utterance-adjunct-phrase"
+  | "utterance-phrase"
+  | "utterance-coordination-tail"
   | "phrase-sign"
   | "headed-phrase"
   | "head-complement-phrase"
@@ -106,6 +110,7 @@ export interface HpsgEvidence {
 }
 
 export type HpsgConstructionKind =
+  | "utterance"
   | "head-complement"
   | "head-adjunct"
   | "head-marker"
@@ -116,6 +121,7 @@ export type HpsgConstructionKind =
   | "generic";
 
 export type HpsgConstructionOperation =
+  | "compose-utterance"
   | "unify"
   | "scope"
   | "form-site-relative"
@@ -731,6 +737,8 @@ export interface HpsgSynsem {
     patientInstruction?: HpsgPatientInstructionFeature;
   };
   cont: {
+    /** Complete selected clause daughters and their typed connective scope. */
+    utterance?: HpsgUtterance;
     /** Event valence remains open until the main chart selects a complete phrase. */
     eventSyntax?: HpsgEventSyntax;
     /** Complete lexical daughters and their selected relation survive clause composition. */
@@ -1117,78 +1125,4 @@ export interface BoundaryRelation {
   /** The selected antecedent is invariant within its calendar day. */
   complementDayConstant?: boolean;
   range: Range;
-}
-
-/** Typed facts consumed by cross-clause HPSG coordination constructions. */
-export interface CoordinationScopeFacts {
-  relation: BoundaryRelation;
-  adjacent: boolean;
-  leftComplete: boolean;
-  rightComplete: boolean;
-  leftExplicitDose: boolean;
-  rightExplicitDose: boolean;
-  leftExplicitHead: boolean;
-  /** An available typed method, whether explicit or inherited from an earlier daughter. */
-  leftHasMethod: boolean;
-  leftAdministrationContext: boolean;
-  rightExplicitHead: boolean;
-  leftHasSite: boolean;
-  rightHasSite: boolean;
-  targetsDistinct: boolean;
-  leftHasSchedule: boolean;
-  rightHasSchedule: boolean;
-  leftHasCadence: boolean;
-  rightHasCadence: boolean;
-  /** An independently scoped administration modifier without an invented cadence. */
-  rightHasAdministrationAdjunct?: boolean;
-  leftHasCourseDuration: boolean;
-  rightHasCourseDuration: boolean;
-  leftHasPrn: boolean;
-  rightHasPrn: boolean;
-  leftHasFrontedSchedule: boolean;
-  leftHasFrontedPrn: boolean;
-  rightHasTrailingSchedule: boolean;
-  rightHasTrailingCourseDuration: boolean;
-  rightHasTrailingPrn: boolean;
-  /** A typed, exact trailing clinical predicate/exclusion whose mother scope is unresolved. */
-  rightHasTrailingSafetyGuard: boolean;
-}
-
-/** Typed facts for a terminal negative instruction scoped over one regimen. */
-export interface TrailingInstructionScopeFacts {
-  /** HPSG parsed a local negative action after the terminal semicolon. */
-  localNegativeAction: boolean;
-  /** The terminal action is separated from the administration by grammar evidence. */
-  semicolonDelimited: boolean;
-  /** Segment relations connect this recipient to the terminal donor. */
-  related: boolean;
-  /** Route identity is shared with the terminal administration. */
-  sameRoute: boolean;
-  /** Missing methods are compatible; two explicit methods must agree. */
-  compatibleMethod: boolean;
-  relationPath: readonly BoundaryRelation[];
-}
-
-export type RegimenSemanticOperation =
-  | 'share-trailing-cadence'
-  | 'share-trailing-adjuncts'
-  | 'share-trailing-course-duration'
-  | 'share-trailing-instruction'
-  | 'share-leading-adjuncts'
-  | 'preserve-disjunctive-dosages'
-  | 'inherit-event-timing-administration'
-  | 'inherit-event-timing-and-share-trailing-course-duration'
-  | 'inherit-administration-head'
-  | 'inherit-administration-head-and-share-trailing-course-duration'
-  | 'preserve-ambiguous-shared-guard';
-
-export interface RegimenSemanticConstruction {
-  id: string;
-  priority: number;
-  operation: RegimenSemanticOperation;
-}
-
-export interface RegimenSemanticSelection {
-  construction: RegimenSemanticConstruction;
-  evidence: Evidence[];
 }

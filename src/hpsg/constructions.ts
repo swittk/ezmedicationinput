@@ -32,46 +32,11 @@ import type {
   HpsgSign,
   HpsgType
 } from "./signature";
-import { grammaticalCoordinationScopes } from "../regimen/grammar";
 import { equalStructuredValues } from "../stable-structure";
-import type {
-  BoundaryRelation,
-  CoordinationScopeFacts,
-  RegimenSemanticSelection
-} from "./signature";
 
 export interface HpsgConstructionSelection {
   motherType: HpsgType;
   construction: HpsgConstruction;
-}
-
-export interface HpsgCoordinationScopeSelection extends HpsgConstructionSelection {
-  semantic: RegimenSemanticSelection;
-}
-
-/** Typed daughter facts for one administration with coordinated timing anchors. */
-export interface HpsgTimingAnchorCoordinationFacts {
-  relation?: BoundaryRelation;
-  sameSourceExpansion: boolean;
-  adjacent: boolean;
-  leftComplete: boolean;
-  rightComplete: boolean;
-  sameAdministration: boolean;
-  compatibleMethod: boolean;
-  leftHasMethod: boolean;
-  rightHasMethod: boolean;
-  leftAnchorOnly: boolean;
-  rightAnchorOnly: boolean;
-  sameScheduleContext: boolean;
-  addsAnchor: boolean;
-  /** The left event is already the first equal-dose occurrence of the right interval. */
-  originOfRightInterval?: boolean;
-}
-
-export interface HpsgTimingAnchorCoordinationSelection
-  extends HpsgConstructionSelection {
-  id: "hpsg.cx.regimen.coordinated-timing-anchors" | "hpsg.cx.regimen.interval-origin";
-  scheduleComposition: "union-anchors" | "right-interval";
 }
 
 /** Intrinsic grammar facts fit in one compact mask; no source or scope is cached. */
@@ -560,106 +525,6 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
     };
   }
   return undefined;
-}
-
-/**
- * Select a construction over two already chart-parsed administration clauses.
- * This is the cross-clause counterpart of `selectHpsgConstruction`: the chart
- * daughters retain their own dose/site values while the licensed adjunct
- * daughter scopes over the coordinated phrase. An alternative has no head:
- * neither daughter is privileged as the executable administration.
- */
-export function selectHpsgCoordinationScopeConstruction(
-  facts: CoordinationScopeFacts
-): HpsgCoordinationScopeSelection | undefined {
-  const semantic = grammaticalCoordinationScopes(facts)[0];
-  if (!semantic) return undefined;
-  const operation = semantic.construction.operation;
-  return {
-    motherType: "coordination-phrase",
-    construction: {
-      kind: "coordination",
-      operation: "scope",
-      headSide: operation === "preserve-disjunctive-dosages"
-        ? undefined
-        : operation === "share-leading-adjuncts" || operation === "inherit-event-timing-administration" ||
-          operation === "inherit-event-timing-and-share-trailing-course-duration" ||
-          operation === "inherit-administration-head" ||
-          operation === "inherit-administration-head-and-share-trailing-course-duration"
-          ? "left" : "right",
-      leftType: "administration-clause",
-      rightType: "administration-clause"
-    },
-    semantic
-  };
-}
-
-/**
- * License two complete administration daughters as one dosage with coordinated
- * timing anchors. Sequence and alternative relations remain separate phases;
- * a meal-dash expansion is already one source construction and needs no
- * surface connector relation.
- */
-export function selectHpsgTimingAnchorCoordinationConstruction(
-  facts: HpsgTimingAnchorCoordinationFacts
-): HpsgTimingAnchorCoordinationSelection | undefined {
-  const relationLicensed = facts.sameSourceExpansion || Boolean(
-    facts.relation?.kind === "coordination"
-  );
-  const intervalOrigin = facts.relation?.semanticLicense === "interval-origin" &&
-    facts.originOfRightInterval === true;
-  if (!relationLicensed || !facts.adjacent ||
-      !facts.leftComplete || !facts.rightComplete ||
-      !facts.sameAdministration || !facts.compatibleMethod ||
-      !facts.leftAnchorOnly || !facts.sameScheduleContext ||
-      (!intervalOrigin && (!facts.rightAnchorOnly || !facts.addsAnchor))) {
-    return undefined;
-  }
-
-  return {
-    id: intervalOrigin ? "hpsg.cx.regimen.interval-origin" : "hpsg.cx.regimen.coordinated-timing-anchors",
-    scheduleComposition: intervalOrigin ? "right-interval" : "union-anchors",
-    motherType: "coordination-phrase",
-    construction: {
-      kind: "coordination",
-      operation: "unify",
-      headSide: facts.leftHasMethod || !facts.rightHasMethod ? "left" : "right",
-      leftType: "administration-clause",
-      rightType: "administration-clause"
-    }
-  };
-}
-
-
-/** Source-typed calendar alternatives can omit a shared clock and head. */
-export interface HpsgCalendarClockEllipsisFacts {
-  relation: BoundaryRelation;
-  adjacent: boolean;
-  calendarAlternatives: boolean;
-  compatibleAdministration: boolean;
-  omittedHead: boolean;
-  omittedClock: boolean;
-  /** Every antecedent contributes its clock; absence or disagreement blocks binding. */
-  donorClocks: readonly (string | undefined)[];
-}
-
-export function selectHpsgCalendarClockEllipsisConstruction(
-  facts: HpsgCalendarClockEllipsisFacts
-): (HpsgConstructionSelection & { id: string; timeOfDay: string[] }) | undefined {
-  const clock = facts.donorClocks[0];
-  if ((facts.relation.kind !== "coordination" && facts.relation.kind !== "independent") ||
-      !facts.adjacent || !facts.calendarAlternatives || !facts.compatibleAdministration ||
-      !facts.omittedHead || !facts.omittedClock || clock === undefined ||
-      !facts.donorClocks.every(value => value === clock)) return undefined;
-  return {
-    id: "hpsg.cx.coordination.calendar-clock-ellipsis",
-    timeOfDay: [clock],
-    motherType: "coordination-phrase",
-    construction: {
-      kind: "coordination", operation: "scope", headSide: "left",
-      leftType: "administration-clause", rightType: "administration-clause"
-    }
-  };
 }
 
 /**

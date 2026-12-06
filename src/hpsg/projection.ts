@@ -83,6 +83,9 @@ function applySchedule(
   if (schedule.treatmentStartOffsetDays !== undefined) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.treatmentStartOffsetDays = schedule.treatmentStartOffsetDays;
+  }
+  if (schedule.phaseStartReference !== undefined) {
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.phaseStartReference = schedule.phaseStartReference;
   }
   if (schedule.timingReference !== undefined) {

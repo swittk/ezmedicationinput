@@ -444,13 +444,22 @@ export function parseInstructionActions(input: string, baseOffset = 0, options?:
 
 /** Lower one actual selected clause daughter using the original token coordinates. */
 export function projectSelectedClauseSign(
-  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions
+  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[]
 ): ParserState {
   const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
   state.selectedHpsgSign = sign;
   projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
+  // Evidence uses the original token coordinates; only authored local tokens
+  // participate in this daughter's leftover view.
+  if (sourceTokens) state.tokens = sourceTokens;
+  else if (sourceRange) state.tokens = tokens.filter(token =>
+    sourceRange.start <= token.sourceStart && token.sourceEnd <= sourceRange.end);
   const schedule = sign.synsem.head.schedule;
   finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined);
+  if (sourceRange) {
+    state.primaryClause.span = sourceRange;
+    state.primaryClause.raw = sourceSpan(input, sourceRange);
+  }
   return state;
 }
 

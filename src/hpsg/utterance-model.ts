@@ -1,0 +1,55 @@
+import type { CanonicalChoice } from "../canonical/course";
+import type { TextRange } from "../types";
+import type { HpsgSign, HpsgSynsem } from "./signature";
+
+/** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
+export interface HpsgUtteranceMember {
+  synsem: HpsgSynsem;
+  sourceRange: TextRange;
+  phase: number;
+  /** A retained antecedent is executable but does not add another authored clause. */
+  authored?: false;
+  /** Authored clause daughters of one selected timing coordination. */
+  daughters?: readonly HpsgUtteranceMember[];
+  choice?: CanonicalChoice;
+}
+export interface HpsgUtteranceLink {
+  from: number;
+  to: number;
+  kind: "coordination" | "alternative" | "sequence" | "independent";
+  sourceRange: TextRange;
+  implicit?: true;
+  phaseBoundary?: true;
+}
+/** One actual adjunct whose selected discourse domain remains compositional. */
+export interface HpsgUtteranceAdjunct {
+  synsem: HpsgSynsem;
+  sourceRange: TextRange;
+  from: number;
+  to: number;
+}
+export const utteranceAdjunctSigns = new WeakMap<HpsgUtteranceAdjunct, HpsgSign>();
+export interface HpsgUtterance {
+  kind?: HpsgUtteranceLink["kind"];
+  members: readonly HpsgUtteranceMember[];
+  links: readonly HpsgUtteranceLink[];
+  adjuncts?: readonly HpsgUtteranceAdjunct[];
+  /** A marked clause still needs its actual left conjunct. */
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary">;
+}
+
+export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();
+/** Mechanical access to the actual selected daughter, including its shared valence. */
+export function selectedUtteranceClauseSigns(sign: HpsgSign | undefined): readonly HpsgSign[] | undefined {
+  const value = sign?.synsem.cont.utterance;
+  return value && !value.pending ? value.members.map(item => memberSigns.get(item)!) : undefined;
+}
+
+
+export function selectedUtteranceSourceMembers(sign: HpsgSign | undefined): readonly HpsgUtteranceMember[] | undefined {
+  const value = sign?.synsem.cont.utterance;
+  if (!value || value.pending) return undefined;
+  const result: HpsgUtteranceMember[] = [];
+  for (const member of value.members) if (member.authored !== false) result.push(...(member.daughters ?? [member]));
+  return result;
+}

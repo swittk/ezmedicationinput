@@ -34,61 +34,66 @@ function tokenSpanLength(sign: HpsgSign): number {
 }
 
 function ownedClinicalSourceLength(sign: HpsgSign): number {
-  const scheduleRanges = sign.synsem.head.schedule?.sourceRanges;
-  const events = sign.synsem.cont.eventSelections;
-  const clinical = sign.synsem.cont.clinicalAdjunct;
-  const scoped = sign.synsem.cont.scopedAdministrations;
-  const ranges = scheduleRanges ? [...scheduleRanges] : [];
-  const { head, valence } = sign.synsem;
-  // Compare the source owned by actual clinical daughters across categories.
-  // A temporal reading of an ambiguous word is not intrinsically more specific
-  // than its selected anatomical, method, route or quantity reading.
-  if (head.method?.sourceRanges) ranges.push(...head.method.sourceRanges);
-  else if (head.method?.sourceRange) ranges.push(head.method.sourceRange);
-  if (head.route?.sourceRanges) ranges.push(...head.route.sourceRanges);
-  else if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
-  const siteRange = valence.site?.range;
-  if (siteRange) ranges.push(siteRange);
-  // A selected instruction retains its own head and Sites when another
-  // administration supplies the primary slots. Lexical Site tokens alone do
-  // not prove that their meaning survived in this selected constituent.
-  for (const action of valence.instructionActions ?? []) {
-    const headRange = intrinsicActionDirective(action)?.head;
-    if (headRange) ranges.push(headRange);
-    for (const argument of action.args) {
-      if (argument.role === AdviceArgumentRole.Site && argument.span)
-        ranges.push(argument.span);
+  const ranges: Array<{ start: number; end: number }> = [];
+  const collect = (synsem: HpsgSynsem) => {
+    const scheduleRanges = synsem.head.schedule?.sourceRanges;
+    const events = synsem.cont.eventSelections;
+    const clinical = synsem.cont.clinicalAdjunct;
+    const scoped = synsem.cont.scopedAdministrations;
+    if (scheduleRanges) ranges.push(...scheduleRanges);
+    const { head, valence } = synsem;
+    // Compare the source owned by actual clinical daughters across categories.
+    // A temporal reading of an ambiguous word is not intrinsically more specific
+    // than its selected anatomical, method, route or quantity reading.
+    if (head.method?.sourceRanges) ranges.push(...head.method.sourceRanges);
+    else if (head.method?.sourceRange) ranges.push(head.method.sourceRange);
+    if (head.route?.sourceRanges) ranges.push(...head.route.sourceRanges);
+    else if (head.route?.sourceRange) ranges.push(head.route.sourceRange);
+    const siteRange = valence.site?.range;
+    if (siteRange) ranges.push(siteRange);
+    // A selected instruction retains its own head and Sites when another
+    // administration supplies the primary slots. Lexical Site tokens alone do
+    // not prove that their meaning survived in this selected constituent.
+    for (const action of valence.instructionActions ?? []) {
+      const headRange = intrinsicActionDirective(action)?.head;
+      if (headRange) ranges.push(headRange);
+      for (const argument of action.args) {
+        if (argument.role === AdviceArgumentRole.Site && argument.span)
+          ranges.push(argument.span);
+      }
     }
-  }
-  if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
-  for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
-  if (head.dose) {
-    ranges.push(...(valence.temporal?.doseRanges ?? []));
-    if (head.dose.actionBinding?.argument.span) ranges.push(head.dose.actionBinding.argument.span);
-    if (head.dose.actionBinding?.nominal?.span) ranges.push(head.dose.actionBinding.nominal.span);
-  }
-  // A completed temporal daughter owns its whole selected extent, including
-  // non-recurring events, course bounds, pauses and calendar exclusions.
-  for (const event of events ?? []) ranges.push(event.source);
-  const addClinical = (adjunct: HpsgSign["synsem"]["cont"]["clinicalAdjunct"]) => {
-    if (!adjunct) return;
-    for (const evidence of adjunct.evidence) {
-      const selected = evidence.kind === "condition" && (adjunct.condition || adjunct.conditionTarget) ||
-        evidence.kind === "course-boundary" && (adjunct.courseStart || adjunct.courseEnd) ||
-        evidence.kind === "treatment-pause" && adjunct.treatmentPause ||
-        evidence.kind === "calendar-exclusion" &&
-          (adjunct.excludedDates?.length || adjunct.excludedWeekdays?.length || adjunct.conditionTarget);
-      // The first range is the actual clinical daughter; later ranges retain
-      // ancillary source and do not supply another semantic extent.
-      if (selected && evidence.ranges[0]) ranges.push(evidence.ranges[0]);
+    if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
+    for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
+    if (head.dose) {
+      ranges.push(...(valence.temporal?.doseRanges ?? []));
+      if (head.dose.actionBinding?.argument.span) ranges.push(head.dose.actionBinding.argument.span);
+      if (head.dose.actionBinding?.nominal?.span) ranges.push(head.dose.actionBinding.nominal.span);
+    }
+    // A completed temporal daughter owns its whole selected extent, including
+    // non-recurring events, course bounds, pauses and calendar exclusions.
+    for (const event of events ?? []) ranges.push(event.source);
+    const addClinical = (adjunct: HpsgSign["synsem"]["cont"]["clinicalAdjunct"]) => {
+      if (!adjunct) return;
+      for (const evidence of adjunct.evidence) {
+        const selected = evidence.kind === "condition" && (adjunct.condition || adjunct.conditionTarget) ||
+          evidence.kind === "course-boundary" && (adjunct.courseStart || adjunct.courseEnd) ||
+          evidence.kind === "treatment-pause" && adjunct.treatmentPause ||
+          evidence.kind === "calendar-exclusion" &&
+            (adjunct.excludedDates?.length || adjunct.excludedWeekdays?.length || adjunct.conditionTarget);
+        // The first range is the actual clinical daughter; later ranges retain
+        // ancillary source and do not supply another semantic extent.
+        if (selected && evidence.ranges[0]) ranges.push(evidence.ranges[0]);
+      }
+    };
+    addClinical(clinical);
+    for (const member of scoped ?? []) {
+      addClinical(member.clinicalAdjunct);
+      const predicate = member.condition.predicateDaughter ?? member.condition;
+      ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
     }
   };
-  addClinical(clinical);
-  for (const member of scoped ?? []) {
-    addClinical(member.clinicalAdjunct);
-    const predicate = member.condition.predicateDaughter ?? member.condition;
-    ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
-  }
+  if (sign.synsem.cont.utterance) for (const member of sign.synsem.cont.utterance.members) collect(member.synsem);
+  else collect(sign.synsem);
   if (!ranges.length) return 0;
   // Compare owned lexical source, excluding spaces between daughter tokens.
   // A compound alias cannot gain meaning merely by spanning their whitespace.
@@ -113,7 +118,9 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   return length;
 }
 
-function countSynsemFeatures(sign: HpsgSign): number {
+function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">): number {
+  if (sign.synsem.cont.utterance) return sign.synsem.cont.utterance.members.reduce((count, member) =>
+    count + (member.daughters ?? [member]).reduce((sum, daughter) => sum + countSynsemFeatures(daughter), 0), 0);
   let count = 0;
   const { head, valence, cont } = sign.synsem;
   if (head.method) count += 1;
@@ -129,6 +136,7 @@ function countSynsemFeatures(sign: HpsgSign): number {
   if (valence.instructionActions?.length) count += valence.instructionActions.length;
   if (valence.patientInstruction) count += 1;
   if (cont.clinicalAdjunct) count += 1;
+  if (cont.guard || cont.scopedAdministrations?.length) count += 1;
   if (cont.clauseKind) count += 1;
   return count;
 }
@@ -196,9 +204,9 @@ function isBetterSign(
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
+  const candidateOpenEvent = candidate.synsem.cont.utterance?.pending || hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
+  const bestOpenEvent = best.synsem.cont.utterance?.pending || hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);

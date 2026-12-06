@@ -349,6 +349,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "medication-guard-phrase", parents: ["head-marker-phrase"] },
   { name: "coordination-phrase", parents: ["phrase-sign"] },
   { name: "site-coordination-phrase", parents: ["coordination-phrase"] },
+  { name: "utterance-adjunct-phrase", parents: ["head-marker-phrase"] },
+  { name: "utterance-phrase", parents: ["phrase-sign"] },
+  { name: "utterance-coordination-tail", parents: ["phrase-sign"] },
   { name: "clause-sign", parents: ["phrase-sign"] },
   { name: "administration-clause", parents: ["clause-sign", "headed-phrase"] },
   ...SIGN_TYPES.map((name) => ({ name, parents: ["word-sign"] })),
@@ -395,6 +398,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     name: "content",
     parents: ["top"],
     features: {
+      UTTERANCE: { valueType: "utterance-feature" },
       EVENT_SYNTAX: { valueType: "event-syntax-feature" },
       EVENTS: { valueType: "event-selection-list" },
       INSTRUCTION_RELATIONS: { valueType: "instruction-relation-list" },
@@ -413,6 +417,51 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       SITE_RESTRICTION: { valueType: "site-restriction-feature" }
     }
   },
+  { name: "utterance-feature", parents: ["top"], features: {
+    KIND: { valueType: "string" },
+    MEMBERS: { valueType: "utterance-member-list", required: true },
+    LINKS: { valueType: "utterance-link-list", required: true },
+    ADJUNCTS: { valueType: "utterance-adjunct-list" },
+    PENDING: { valueType: "utterance-link-feature" }
+  } },
+  { name: "utterance-adjunct-list", parents: ["top"] },
+  { name: "utterance-adjunct-list-end", parents: ["utterance-adjunct-list"] },
+  { name: "utterance-adjunct-list-cell", parents: ["utterance-adjunct-list"], features: {
+    FIRST: { valueType: "utterance-adjunct-feature", required: true },
+    REST: { valueType: "utterance-adjunct-list", required: true }
+  } },
+  { name: "utterance-adjunct-feature", parents: ["top"], features: {
+    SYNSEM: { valueType: "synsem", required: true }, FROM: { valueType: "number", required: true },
+    TO: { valueType: "number", required: true }, SOURCE_START: { valueType: "number", required: true },
+    SOURCE_END: { valueType: "number", required: true }
+  } },
+  { name: "utterance-member-list", parents: ["top"] },
+  { name: "utterance-member-list-end", parents: ["utterance-member-list"] },
+  { name: "utterance-member-list-cell", parents: ["utterance-member-list"], features: {
+    FIRST: { valueType: "utterance-member-feature", required: true },
+    REST: { valueType: "utterance-member-list", required: true }
+  } },
+  { name: "utterance-member-feature", parents: ["top"], features: {
+    SYNSEM: { valueType: "synsem", required: true }, PHASE: { valueType: "number", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    CHOICE: { valueType: "utterance-choice-feature" }, AUTHORED: { valueType: "boolean" },
+    DAUGHTERS: { valueType: "utterance-member-list" }
+  } },
+  { name: "utterance-choice-feature", parents: ["top"], features: {
+    GROUP: { valueType: "string", required: true }, BRANCH: { valueType: "string", required: true },
+    NESTED: { valueType: "utterance-choice-feature" }
+  } },
+  { name: "utterance-link-list", parents: ["top"] },
+  { name: "utterance-link-list-end", parents: ["utterance-link-list"] },
+  { name: "utterance-link-list-cell", parents: ["utterance-link-list"], features: {
+    FIRST: { valueType: "utterance-link-feature", required: true },
+    REST: { valueType: "utterance-link-list", required: true }
+  } },
+  { name: "utterance-link-feature", parents: ["top"], features: {
+    KIND: { valueType: "string", required: true }, FROM: { valueType: "number" }, TO: { valueType: "number" },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" }
+  } },
   { name: "method-feature", parents: ["top"], features: {
     PROCEDURE_HEAD: { valueType: "boolean" },
     HEAD_CLASS: { valueType: "string" }

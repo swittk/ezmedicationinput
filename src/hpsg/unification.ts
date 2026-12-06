@@ -1662,6 +1662,7 @@ export function unifySynsem(
   right: HpsgSynsem,
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
+  if (left.cont.utterance || right.cont.utterance) return undefined;
   const leftDay = selectedWithholdingActivityDay(right, left);
   const rightDay = selectedWithholdingActivityDay(left, right);
   left = leftDay ?? left;
@@ -2777,6 +2778,19 @@ export function combineSigns(
   rule: string,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
+  // Whole-clause daughters close only through their typed utterance constructions.
+  if (left.synsem.cont.utterance || right.synsem.cont.utterance) return undefined;
+  if (left.type === "utterance-adjunct-phrase" || right.type === "utterance-adjunct-phrase") return undefined;
+  // An independent clause boundary selects an utterance daughter. It cannot be
+  // discharged as an ordinary modifier of an administration or safety command.
+  for (const [marker, daughter] of [[left, right], [right, left]] as const) {
+    if (marker.type !== "connector-sign" ||
+        !marker.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then && link.implicit)) continue;
+    const synsem = daughter.synsem;
+    if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
+        synsem.head.method?.headClass === "administration" ||
+        synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate)) return undefined;
+  }
   // An open maximum can only be closed by its quantity-duration construction.
   if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);

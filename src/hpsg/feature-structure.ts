@@ -449,6 +449,55 @@ function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]
   return result;
 }
 
+function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): HpsgFeatureNode {
+  const choiceFeature = (choice: NonNullable<typeof value.members[number]["choice"]>): HpsgFeatureNode =>
+    featureNode("utterance-choice-feature", { GROUP: featureAtom(choice.groupId, "string"),
+      BRANCH: featureAtom(choice.branchId, "string"),
+      ...(choice.nested ? { NESTED: choiceFeature(choice.nested) } : {}) });
+  const memberList = (items: typeof value.members): HpsgFeatureNode => {
+    let members = featureNode("utterance-member-list-end");
+  for (let index = items.length - 1; index >= 0; index--) {
+    const member = items[index];
+    members = featureNode("utterance-member-list-cell", {
+      FIRST: featureNode("utterance-member-feature", {
+        SYNSEM: synsemFeatureStructure(member.synsem), PHASE: featureAtom(member.phase, "number"),
+        SOURCE_START: featureAtom(member.sourceRange.start, "number"),
+        SOURCE_END: featureAtom(member.sourceRange.end, "number"),
+        ...(member.authored === false ? { AUTHORED: featureAtom(false, "boolean") } : {}),
+        ...(member.choice ? { CHOICE: choiceFeature(member.choice) } : {}),
+        ...(member.daughters ? { DAUGHTERS: memberList(member.daughters) } : {})
+      }), REST: members
+    });
+  }
+    return members;
+  };
+  const members = memberList(value.members);
+  const linkFeature = (link: NonNullable<typeof value.pending> | typeof value.links[number]) =>
+    featureNode("utterance-link-feature", {
+      KIND: featureAtom(link.kind, "string"), SOURCE_START: featureAtom(link.sourceRange.start, "number"),
+      SOURCE_END: featureAtom(link.sourceRange.end, "number"),
+      ...("from" in link ? { FROM: featureAtom(link.from, "number"), TO: featureAtom(link.to, "number") } : {}),
+      ...("phaseBoundary" in link && link.phaseBoundary ? { PHASE_BOUNDARY: featureAtom(true, "boolean") } : {}),
+      ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {})
+    });
+  let links = featureNode("utterance-link-list-end");
+  for (let index = value.links.length - 1; index >= 0; index--)
+    links = featureNode("utterance-link-list-cell", { FIRST: linkFeature(value.links[index]), REST: links });
+  let adjuncts = featureNode("utterance-adjunct-list-end");
+  for (let index = (value.adjuncts?.length ?? 0) - 1; index >= 0; index--) {
+    const scope = value.adjuncts![index];
+    adjuncts = featureNode("utterance-adjunct-list-cell", { FIRST: featureNode("utterance-adjunct-feature", {
+      SYNSEM: synsemFeatureStructure(scope.synsem), FROM: featureAtom(scope.from, "number"),
+      TO: featureAtom(scope.to, "number"), SOURCE_START: featureAtom(scope.sourceRange.start, "number"),
+      SOURCE_END: featureAtom(scope.sourceRange.end, "number")
+    }), REST: adjuncts });
+  }
+  return featureNode("utterance-feature", { MEMBERS: members, LINKS: links,
+    ...(value.adjuncts?.length ? { ADJUNCTS: adjuncts } : {}),
+    ...(value.kind ? { KIND: featureAtom(value.kind, "string") } : {}),
+    ...(value.pending ? { PENDING: linkFeature(value.pending) } : {}) });
+}
+
 /** Expand the existing selected AVM only when its feature values are read. */
 function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"] {
   const predicateDaughters: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[] = [];
@@ -463,7 +512,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
      instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
     temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
     site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
-    cont: { ...synsem.cont, condition: undefined, scopedAdministrations: undefined,
+    cont: { ...synsem.cont, utterance: undefined, condition: undefined, scopedAdministrations: undefined,
       eventSyntax: undefined, eventSelections: undefined,
       instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
   const valence = base.features.VALENCE as HpsgFeatureNode;
@@ -507,6 +556,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       }) } : {})
     }) : valence,
     CONT: featureNode("content", { ...content.features,
+      ...(synsem.cont.utterance ? { UTTERANCE: utteranceFeature(synsem.cont.utterance) } : {}),
       ...(synsem.cont.administrationTechnique ? { ADMINISTRATION_TECHNIQUE: featureNode("administration-technique-feature", {
         KIND: featureAtom(synsem.cont.administrationTechnique.kind, "string"),
         HEAD: selectedActionFeature(synsem.cont.administrationTechnique.head),
@@ -535,7 +585,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
       synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
@@ -626,7 +676,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 }
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
@@ -659,7 +709,7 @@ export function combineSignFeatureStructures(
   const valueBearingOverride = Boolean(synsemOverride && (synsemOverride.head.method?.procedureHead || synsemOverride.head.dose?.allocation || synsemOverride.head.dose?.actionBinding || synsemOverride.valence.instructionAmounts?.length || synsemOverride.valence.nominalArgument || synsemOverride.valence.instructionActions?.length ||
     hasTemporalDaughters(synsemOverride) || hasInstructionComplements(synsemOverride) ||
     synsemOverride.valence.instructionSiteEllipsis || synsemOverride.valence.site?.actionOwner ||
-    synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length ||
+    synsemOverride.cont.utterance || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length ||
     synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length || synsemOverride.cont.administrationTechnique));
   // Source-specific mothers are deliberately uncached. Do not retain empty
   // per-daughter maps or compute a finite-shape key for those candidates.

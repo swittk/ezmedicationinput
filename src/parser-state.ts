@@ -40,6 +40,8 @@ type LocalizedCoding = FhirCoding & { i18n?: Record<string, string> };
 export class ParserState {
   /** The actual selected chart mother, retained only for native composition. */
   selectedHpsgSign?: import("./hpsg/signature").HpsgSign;
+  /** Source clause diagnostics retained by a selected timing coordination. */
+  selectedSourceClauses?: CanonicalSigClause[];
   /** Only action constituents present in the selected chart may compile into commands. */
   selectedInstructionActions?: import("./types").AdviceFrame[];
   selectedInstructionRelations?: readonly import("./hpsg/signature").HpsgInstructionRelation[];

@@ -77,6 +77,7 @@ import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule } from "./rules/action-nominal-rules";
+import { utterancePhraseRule, selectUtteranceDefaults } from "./utterance";
 
 function withLexicalArguments(
   rule: HpsgLexicalRule<HpsgClauseContext>
@@ -324,6 +325,7 @@ function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
   }
   const { head, valence } = sign.synsem;
   return Boolean(
+    sign.synsem.cont.utterance ||
     head.method ||
     head.route ||
     head.dose ||
@@ -342,7 +344,7 @@ function hasClinicalAdjunctAnalysis(sign: HpsgSign): boolean {
 
 
 function hasOpenConstituentValence(sign: HpsgSign): boolean {
-  return hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.maximumBound || sign.synsem.valence.instructionSiteEllipsis ||
+  return Boolean(sign.synsem.cont.utterance?.pending) || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || Boolean(sign.synsem.valence.instructionCondition) || Boolean(sign.synsem.valence.opaqueInstruction || sign.synsem.valence.maximumBound || sign.synsem.valence.instructionSiteEllipsis ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 
@@ -592,7 +594,7 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), {
   id: "hpsg.phrase.unify-adjacent",
   combine: (context, left, right, acceptMother) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
@@ -613,14 +615,15 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   const selected = best && !best.synsem.nonlocal?.scopeRequirements?.length &&
     (hasUsefulAnalysis(best) || hasClinicalAdjunctAnalysis(best))
     ? selectClauseDurationValence(best) : undefined;
-  const defaults = selectHpsgClauseDefaults(selected, context.options);
+  const defaults = selected?.synsem.cont.utterance ? selectUtteranceDefaults(selected, context.options)
+    : selectHpsgClauseDefaults(selected, context.options);
   if (!defaults) return undefined;
   const synsem = defaults.synsem;
   const cover = synsem === defaults.synsem ? defaults : { ...defaults, synsem, fs: {
     ...defaults.fs, features: { ...defaults.fs.features, SYNSEM: synsemFeatureStructure(synsem) }
   } };
   if (!hasUsefulAnalysis(cover)) return undefined;
-  if (context.project) {
+  if (context.project && !cover.synsem.cont.utterance) {
     projectHpsgSignToState(cover, context.state, context.tokens, context.deps);
   }
   return cover;

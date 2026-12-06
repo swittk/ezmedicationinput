@@ -1,3 +1,4 @@
+import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { bindAuthoredInstructionOccurrences } from "./instruction-occurrence";
 import type { FhirR6PrimitiveElement } from "./types";
@@ -156,17 +157,14 @@ import {
   buildCanonicalParallelRegimen
 } from "./regimen/parallel-course";
 import {
-  applyCoordinatedCadenceScopes, composeCoordinatedTimingAnchors,
-  materializeTypedContinueCourseDuration, eventAlternativeScheduleProjections,
-  scopeTrailingSharedDuration,
-  scopeTrailingSharedNegativeInstructions, scopeMedicationConditionTargets
+  eventAlternativeScheduleProjections
 } from "./regimen/coordination-scope";
 import { getQuantityComparator } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
   buildRegimenGraph, regimenMemberSequences,
-  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
+  type RegimenGraph
 } from "./regimen/regimen";
 import {
   administrationTargetProjections, selectedAdministrationTargetIndex,
@@ -186,6 +184,7 @@ import {
   applySiteCodingAsync,
   findUnparsedTokenGroups,
   parseClauseState,
+  projectSelectedClauseSign,
   tokenize
 } from "./parser";
 import type { HpsgSigSegment } from "./hpsg/segmenter";
@@ -448,129 +447,17 @@ export {
   KNOWN_DOSAGE_FORMS_TO_DOSE
 } from './maps';
 
-interface SegmentCarry {
-  routeCode?: ParserState["routeCode"];
-  routeText?: ParserState["routeText"];
-  unit?: string;
-  dose?: number;
-  doseRange?: ParserState["doseRange"];
-  comparator?: NonNullable<CanonicalSigClause["dose"]>["comparator"];
-  siteText?: ParserState["siteText"];
-  siteI18n?: ParserState["siteI18n"];
-  siteSource?: ParserState["siteSource"];
-  siteCoding?: ParserState["siteCoding"];
-  siteSpatialRelation?: ParserState["siteSpatialRelation"];
-  siteAdministrationTargetCount?: ParserState["siteAdministrationTargetCount"];
-  administrationTargetGroup?: ParserState["administrationTargetGroup"];
-}
-
-type MealDashRelation = "meal" | "ac" | "pc";
-
-function parseMealDashValues(token: string): number[] | undefined {
-  if (!/^[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?){2,3}$/.test(token)) {
-    return undefined;
-  }
-  const values = token.split("-").map((part) => Number(part));
-  if (values.length !== 3 && values.length !== 4) {
-    return undefined;
-  }
-  if (!values.every((value) => Number.isFinite(value) && value >= 0)) {
-    return undefined;
-  }
-  return values;
-}
-
-function mealDashEvents(length: number, relation: MealDashRelation): string[] {
-  const base =
-    relation === "ac"
-      ? ["ACM", "ACD", "ACV"]
-      : relation === "pc"
-        ? ["PCM", "PCD", "PCV"]
-        : ["CM", "CD", "CV"];
-  if (length === 4) {
-    return [...base, "HS"];
-  }
-  return base;
-}
-
-function formatMealDashAmount(value: number): string {
-  if (Number.isInteger(value)) {
-    return String(value);
-  }
-  return String(value).replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
-}
-
-function expandMealDashSegment(
-  segment: HpsgSigSegment
-): HpsgSigSegment[] {
-  const tokens = tokenize(segment.text);
-  if (tokens.length === 0) {
-    return [segment];
-  }
-
-  const firstToken = tokens[0];
-  const values = parseMealDashValues(firstToken.lower);
-  if (!values) {
-    return [segment];
-  }
-
-  let relation: MealDashRelation = "meal";
-  let relationIndex = -1;
-  for (let i = 1; i < tokens.length; i += 1) {
-    const lower = tokens[i].lower.replace(/[.,;:]/g, "");
-    if (lower === "ac") {
-      relation = "ac";
-      relationIndex = i;
-      break;
-    }
-    if (lower === "pc") {
-      relation = "pc";
-      relationIndex = i;
-      break;
-    }
-  }
-
-  const suffixTokens = tokens
-    .filter((token, index) => index !== 0 && index !== relationIndex)
-    .map((token) => token.original);
-  const events = mealDashEvents(values.length, relation);
-
-  const expanded = values
-    .map((value, index) => ({ value, event: events[index] }))
-    .filter(({ value }) => value > 0)
-    .map(({ value, event }) => {
-      const text = [formatMealDashAmount(value), ...suffixTokens, event]
-        .filter((part) => part && part.trim().length > 0)
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      return {
-        text,
-        start: segment.start,
-        end: segment.end
-      };
-    })
-    .filter((item) => item.text.length > 0);
-
-  if (expanded.length === 0) {
-    return [segment];
-  }
-  return expanded;
-}
-
-function expandMealDashSegments(
-  segments: HpsgSigSegment[],
-  options?: ParseOptions
-): HpsgSigSegment[] {
-  if (!options?.enableMealDashSyntax) {
-    // Current members can split; source-plan relation indices stay unchanged.
-    return [...segments];
-  }
-  const expanded: HpsgSigSegment[] = [];
-  for (const segment of segments) {
-    expanded.push(...expandMealDashSegment(segment));
-  }
-  return expanded;
+/** Raw segment and link views are projections of the selected whole-input mother. */
+function selectedSourceSegments(plan: BoundaryPlan, input: string): HpsgSigSegment[] {
+  const utterance = plan.selectedHpsgSign?.synsem.cont.utterance;
+  if (!utterance || utterance.pending) return plan.segments;
+  plan.segments = utterance.members.map(member => ({ ...member.sourceRange,
+    text: input.slice(member.sourceRange.start, member.sourceRange.end) }));
+  plan.relations = utterance.links.map(link => ({ from: link.from, to: link.to,
+    kind: link.kind,
+    connectorKind: link.kind === "alternative" ? "disjunction" : link.kind === "coordination" ? "conjunction" : "unknown",
+    rule: "hpsg.phrase.utterance", range: link.sourceRange }));
+  return plan.segments;
 }
 
 function toSegmentMeta(segments: HpsgSigSegment[]): ParseBatchSegmentMeta[] {
@@ -697,56 +584,40 @@ function buildWholeCourseResult(
   };
 }
 
-/** Yield a parsed clause before advancing carry, so synchronous or asynchronous
- * semantic resolvers can complete before the next clause inherits route/site.
- * Coordination is applied only after all daughters are resolved, and before
- * any clause is lowered to FHIR.
- */
+/** Project selected clause daughters in their original document coordinates. */
 function* iterateCoordinatedSegmentStates(
-  options: ParseOptions | undefined,
-  boundaryPlan: BoundaryPlan,
+  input: string, options: ParseOptions | undefined, boundaryPlan: BoundaryPlan,
   segments: HpsgSigSegment[]
 ): Generator<ParserState> {
-  const independentStarts = boundaryPlan.relations.length ? new Set<number>() : undefined;
-  if (independentStarts) {
-    for (const edge of boundaryPlan.relations) {
-      if (edge.kind !== "independent") continue;
-      const segment = boundaryPlan.segments[edge.to];
-      if (segment) independentStarts.add(segment.start);
-    }
+  const whole = takeBoundaryParsedState(boundaryPlan, 0, input.length, input);
+  if (!whole) return;
+  const selected = selectedUtteranceClauseSigns(boundaryPlan.selectedHpsgSign);
+  if (!selected) { yield whole; return; }
+  const sourceTokens = selected.map(() => [] as ParserState["tokens"]);
+  const members = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!.members;
+  const authored = members.map((member, index) => member.authored === false ? -1 : index).filter(index => index >= 0);
+  const consumed = new Set(boundaryPlan.selectedHpsgSign!.consumedTokenIndices);
+  let owner = 0;
+  for (const token of whole.tokens) {
+    while (owner + 1 < authored.length && segments[authored[owner + 1]].start <= token.sourceStart) owner++;
+    const index = authored[owner];
+    if (token.sourceEnd <= segments[index].end || !consumed.has(token.index)) sourceTokens[index].push(token);
   }
-  let carry: SegmentCarry = {};
-  for (const segment of segments) {
-    if (independentStarts?.has(segment.start)) carry = {};
-    const state = takeBoundaryParsedState(
-      boundaryPlan, segment.start, segment.end, segment.text
-    ) ?? parseClauseState(segment.text, options);
-    applyCarryForward(state, carry);
+  for (let index = 0; index < selected.length; index++) {
+    const segment = segments[index];
+    const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
+      { start: segment.start, end: segment.end }, sourceTokens[index]);
+    const member = members[index];
+    if (member.authored === false) state.selectedSourceClauses = [];
+    else if (member.daughters) {
+      state.selectedSourceClauses = [];
+      for (const daughter of member.daughters) state.selectedSourceClauses.push(...
+        projectSelectedClauseSign(input, whole.tokens, memberSigns.get(daughter)!, options, daughter.sourceRange).clauses);
+    }
     yield state;
-    updateCarryForward(carry, state);
   }
 }
 
-function scopeCoordinatedSegmentStates(
-  states: ParserState[],
-  boundaryPlan: BoundaryPlan,
-  segments: HpsgSigSegment[],
-  input: string
-): ReturnType<typeof applyCoordinatedCadenceScopes> | undefined {
-  if (!boundaryPlan.relations.length) {
-    for (const state of states) materializeTypedContinueCourseDuration(state.primaryClause);
-    return;
-  }
-  return applyCoordinatedCadenceScopes(
-    states.map((state, index) => ({
-      state,
-      start: segments[index].start,
-      end: segments[index].end
-    })),
-    boundaryPlan,
-    input
-  );
-}
 
 function expandRegimenGraphMembers(
   graph: ReturnType<typeof buildRegimenGraph>,
@@ -768,10 +639,6 @@ function expandRegimenGraphMembers(
     }),
     sequences: graph.sequences.map((edge) => ({ ...edge }))
   };
-}
-
-function retainComposedMembers<T>(values: readonly T[], absorbed: ReadonlySet<number>): T[] {
-  return values.filter((_value, index) => !absorbed.has(index));
 }
 
 interface CanonicalMemberProjection {
@@ -887,119 +754,22 @@ function composeParsedStates(
   segments: HpsgSigSegment[], states: ParserState[],
   options?: ParseOptions
 ) {
-  // Establish original occurrences before any construction inherits a frame.
   for (let index = 0; index < states.length; index++)
     for (const clause of states[index].clauses)
-      bindAuthoredInstructionOccurrences(clause, segments[index].start);
-  const coordinationScopes = scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
-  scopeTrailingSharedDuration(states, segments);
-  scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
-  let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
-  // Delayed targets inherit the complete source donor before its anchors split.
-  if (regimenGraph.administrationDependencies)
-    scopeDelayedTargetAdministrations(states, segments, regimenGraph);
-  const memberCount = states.length;
-  scopeMedicationConditionTargets(states, boundaryPlan, segments);
-  if (states.length !== memberCount)
-    regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
-  scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options);
-  const timingComposition = states.length > 1
-    ? composeCoordinatedTimingAnchors(states, boundaryPlan, segments, input)
-    : undefined;
-  const hasComposedTiming = Boolean(timingComposition?.absorbed.size);
-  const outputStates = hasComposedTiming
-    ? retainComposedMembers(states, timingComposition!.absorbed)
-    : states;
-  const outputSegments = hasComposedTiming
-    ? retainComposedMembers(segments, timingComposition!.absorbed)
-    : segments;
-  const outputRegimenGraph = hasComposedTiming
-    ? buildRegimenGraph(boundaryPlan, outputSegments)
-    : regimenGraph;
-  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph);
-  const phaseSequences = regimenMemberSequences(expanded.graph);
-  return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
-    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes };
+      bindAuthoredInstructionOccurrences(clause, 0);
+  const regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
+  return { regimenGraph, outputStates: states, outputSegments: segments,
+    outputRegimenGraph: regimenGraph, phaseSequences: regimenMemberSequences(regimenGraph),
+    coordinationScopes: undefined };
 }
 
 /** Resolve typed alternative edges once, before administration projection.
  * Several targets of the same source branch retain one option. */
 function regimenAlternativeMembership(
-  plan: BoundaryPlan, segments: HpsgSigSegment[],
-  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>
+  plan: BoundaryPlan, _segments: HpsgSigSegment[], _scopes?: undefined
 ): Array<CanonicalAdministration["choice"]> | undefined {
-  const edges = plan.relations.filter(edge => edge.kind === "alternative");
-  if (!edges.length) return undefined;
-  const choices: Array<CanonicalAdministration["choice"]> = [];
-  let frontedOrigins: Map<number, number> | undefined;
-  if (coordinationScopes) for (const application of coordinationScopes) {
-    const ownership = application.frontedCondition;
-    if (ownership) (frontedOrigins ??= new Map()).set(ownership.member, ownership.origin);
-  }
-  // An OTHERWISE complement establishes its consequent. Its conjunctions and
-  // inner choices stay inside that constituent. Ordinary dosage alternatives
-  // retain their independently required concurrent administrations.
-  const branchOwners = new Map<number, number>();
-  for (const relation of plan.relations) {
-    if (relation.complementCondition) {
-      const origin = frontedOrigins?.get(relation.from);
-      if (origin !== undefined && !branchOwners.has(origin)) branchOwners.set(origin, origin);
-    }
-    if (relation.kind === "alternative" &&
-        (relation.complementCondition || relation.to === relation.from + 1 &&
-         relation.connectorKind === "disjunction" && branchOwners.has(relation.from))) {
-      branchOwners.set(relation.to, relation.to);
-    } else if (!relation.complementCondition && relation.to === relation.from + 1 &&
-        relation.kind === "coordination" && relation.connectorKind === "conjunction" &&
-        branchOwners.has(relation.from)) {
-      branchOwners.set(relation.to, branchOwners.get(relation.from)!);
-    }
-  }
-  const branchOwner = (index: number) => {
-    const direct = branchOwners.get(index);
-    if (direct !== undefined) return direct;
-    // Only an actual selected fronted constituent can share the antecedent.
-    // Original plan identities survive later member absorption and expansion.
-    const origin = frontedOrigins?.get(index);
-    return origin === undefined ? index : branchOwners.get(origin) ?? index;
-  };
-  const parent = new Map<number, number>();
-  const root = (index: number): number => {
-    let current = index;
-    while (parent.has(current) && parent.get(current) !== current) current = parent.get(current)!;
-    return current;
-  };
-  for (const edge of edges) {
-    const from = branchOwner(edge.from), to = branchOwner(edge.to);
-    if (!parent.has(from)) parent.set(from, from);
-    if (!parent.has(to)) parent.set(to, to);
-    const left = root(from), right = root(to);
-    parent.set(Math.max(left, right), Math.min(left, right));
-  }
-  const groups = new Map<number, number[]>();
-  for (const member of parent.keys()) {
-    const group = root(member);
-    const members = groups.get(group) ?? [];
-    members.push(member); groups.set(group, members);
-  }
-  const ordered = [...groups.values()].map(members => members.sort((a, b) => a - b))
-    .sort((left, right) => left[0] - right[0]);
-  const sourceChoices = new Map<number, NonNullable<CanonicalAdministration["choice"]>>();
-  for (let group = 0; group < ordered.length; group++) {
-    for (const member of ordered[group])
-      sourceChoices.set(member, { groupId: "choice-" + (group + 1), branchId: "branch-" + (member + 1) });
-  }
-  for (let member = 0; member < plan.segments.length; member++) {
-    const choice = sourceChoices.get(branchOwner(member));
-    if (!choice) continue;
-    const source = plan.segments[member];
-    for (let index = 0; index < segments.length; index++) {
-      const segment = segments[index];
-      if (segment.start >= source.start && segment.start < source.end)
-        choices[index] = choice;
-    }
-  }
-  return choices;
+  const members = plan.selectedHpsgSign?.synsem.cont.utterance?.members;
+  return members?.some(member => member.choice) ? members.map(member => member.choice) : undefined;
 }
 
 /** Lower the common sync/async result after terminology resolution.
@@ -1052,21 +822,24 @@ function finishParsedBatch(
   for (let index = 0; index < projectedBatches.length; index += 1) {
     const shiftedSpans = new WeakSet<object>();
     for (const result of projectedBatches[index]) {
-      rebaseParseResult(result, input, outputSegments[index].start, shiftedSpans);
+      rebaseParseResult(result, input, 0, shiftedSpans);
     }
   }
 
   const results = rawResults;
   const primary = resolvePrimaryParseResult(results, input, options);
-  return buildWholeCourseResult(input, results, primary, segments, regimenGraph, options,
+  const authored = selectedUtteranceSourceMembers(boundaryPlan.selectedHpsgSign);
+  const sourceSegments = authored ? authored.map(member => ({ ...member.sourceRange,
+    text: input.slice(member.sourceRange.start, member.sourceRange.end) })) : segments;
+  return buildWholeCourseResult(input, results, primary, sourceSegments, regimenGraph, options,
     parallel ? { canonical: parallel } : undefined);
 }
 
 export function parseSig(input: string, options?: ParseOptions): ParseBatchResult {
   const boundaryPlan = createBoundaryPlan(input, options);
-  const segments = expandMealDashSegments(boundaryPlan.segments, options);
+  const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
-  for (const state of iterateCoordinatedSegmentStates(options, boundaryPlan, segments)) {
+  for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
     applyPrnReasonCoding(state, options);
     applySiteCoding(state, options);
     applyInstructionSemanticResolvers(state, options);
@@ -1077,9 +850,9 @@ export function parseSig(input: string, options?: ParseOptions): ParseBatchResul
 
 export function lintSig(input: string, options?: ParseOptions): LintBatchResult {
   const boundaryPlan = createBoundaryPlan(input, options);
-  const segments = expandMealDashSegments(boundaryPlan.segments, options);
+  const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
-  for (const state of iterateCoordinatedSegmentStates(options, boundaryPlan, segments)) {
+  for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
     applyPrnReasonCoding(state, options);
     applySiteCoding(state, options);
     states.push(state);
@@ -1096,7 +869,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
     const state = outputStates[index];
     const groups = findUnparsedTokenGroups(state, true);
     const recognizedIssues: LintIssue[] = groups.map((group) => {
-      const shiftedRange = shiftRange(group.range, segment.start);
+      const shiftedRange = group.range;
       const text = shiftedRange
         ? input.slice(shiftedRange.start, shiftedRange.end)
         : group.tokens.map((token) => token.original).join(" ");
@@ -1111,7 +884,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
       memberProjections[index]);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
-      rebaseParseResult(result, input, segment.start, shiftedSpans);
+      rebaseParseResult(result, input, 0, shiftedSpans);
       const issues = [...recognizedIssues];
       issues.push(
         ...buildSemanticLintIssues(result, input, {
@@ -1180,9 +953,9 @@ export async function parseSigAsync(
   options?: ParseOptions
 ): Promise<ParseBatchResult> {
   const boundaryPlan = createBoundaryPlan(input, options);
-  const segments = expandMealDashSegments(boundaryPlan.segments, options);
+  const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
-  for (const state of iterateCoordinatedSegmentStates(options, boundaryPlan, segments)) {
+  for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
     await applyPrnReasonCodingAsync(state, options);
     await applySiteCodingAsync(state, options);
     await applyInstructionSemanticResolversAsync(state, options);
@@ -2049,7 +1822,7 @@ function buildParseResult(
       leftoverText: leftoverParts.length ? leftoverParts.join(" ") : undefined,
       normalized: buildNormalizedMetaFromClause(clause, fhir, options),
       canonical: {
-        clauses: canonicalClauses,
+        clauses: state.selectedSourceClauses ?? canonicalClauses,
         administration
       },
       siteLookups,
@@ -2067,111 +1840,6 @@ function buildParseResults(
 ): ParseResult[] {
   return projections.map(projection =>
     buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
-}
-
-function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
-  const routeChanged = internal.routeCode && carry.routeCode
-    ? internal.routeCode !== carry.routeCode
-    : Boolean(internal.routeText && carry.routeText && internal.routeText !== carry.routeText);
-  if (routeChanged) {
-    // An explicit new route starts a new site-inheritance scope. Only the
-    // donor carry is cleared; a locally authored recipient site stays intact.
-    carry.siteText = undefined;
-    carry.siteI18n = undefined;
-    carry.siteSource = undefined;
-    carry.siteCoding = undefined;
-    carry.siteSpatialRelation = undefined;
-    carry.siteAdministrationTargetCount = undefined;
-    carry.administrationTargetGroup = undefined;
-  }
-  if (!internal.routeCode && !internal.routeText) {
-    if (carry.routeCode) {
-      internal.routeCode = carry.routeCode;
-    }
-    if (!internal.routeText && carry.routeText) {
-      internal.routeText = carry.routeText;
-    }
-  }
-
-  if (!internal.unit && carry.unit) {
-    internal.unit = carry.unit;
-  }
-
-  if (!internal.siteText && !internal.siteCoding && (carry.siteText || carry.siteCoding)) {
-    internal.siteText = carry.siteText;
-    internal.siteI18n = carry.siteI18n;
-    internal.siteSource = carry.siteSource;
-    internal.siteCoding = carry.siteCoding;
-    internal.siteSpatialRelation = carry.siteSpatialRelation;
-    internal.siteAdministrationTargetCount = carry.siteAdministrationTargetCount;
-    const group = carry.administrationTargetGroup;
-    // A site carried from an earlier segment retains its meaning, not the
-    // donor's segment-local provenance. Rebase must never shift those spans
-    // as if they originated in the recipient.
-    internal.administrationTargetGroup = group && {
-      ...group,
-      range: undefined,
-      targets: group.targets.map(target => ({
-        ...target,
-        range: undefined,
-        evidence: undefined,
-        restrictions: target.restrictions?.map(restriction => ({
-          ...restriction,
-          range: undefined,
-          markerRange: undefined,
-          predicate: { ...restriction.predicate, range: undefined }
-        }))
-      }))
-    };
-  }
-
-  if (
-    internal.dose === undefined &&
-    internal.doseRange === undefined &&
-    !internal.primaryClause.clinicalQuantity &&
-    (carry.dose !== undefined || carry.doseRange !== undefined) &&
-    internal.unit &&
-    internal.unit === carry.unit
-  ) {
-    if (carry.doseRange) internal.doseRange = { ...carry.doseRange };
-    else internal.dose = carry.dose;
-    if (carry.comparator && internal.primaryClause.dose)
-      internal.primaryClause.dose.comparator = carry.comparator;
-  }
-}
-
-function updateCarryForward(carry: SegmentCarry, internal: ParserState): void {
-  if (internal.routeCode) {
-    carry.routeCode = internal.routeCode;
-  }
-  if (internal.routeText) {
-    carry.routeText = internal.routeText;
-  }
-  if (internal.unit) {
-    carry.unit = internal.unit;
-  }
-  if (internal.siteText || internal.siteCoding) {
-    carry.siteText = internal.siteText;
-    carry.siteI18n = internal.siteI18n;
-    carry.siteSource = internal.siteSource;
-    carry.siteCoding = internal.siteCoding;
-    carry.siteSpatialRelation = internal.siteSpatialRelation;
-    carry.siteAdministrationTargetCount = internal.siteAdministrationTargetCount;
-    carry.administrationTargetGroup = internal.administrationTargetGroup;
-  }
-  if (internal.dose !== undefined || internal.doseRange !== undefined) {
-    carry.dose = internal.dose;
-    carry.doseRange = internal.doseRange;
-    // A newly authored exact dose explicitly supersedes the previous
-    // comparator. Only an actually inherited amount inherits its qualifier.
-    carry.comparator = internal.primaryClause.dose?.comparator;
-  } else if (internal.primaryClause.clinicalQuantity) {
-    // A rate-only phase supersedes the prior scalar amount. Subsequent
-    // elliptical phases cannot revive the earlier bolus as their dose.
-    carry.dose = undefined;
-    carry.doseRange = undefined;
-    carry.comparator = undefined;
-  }
 }
 
 function rebaseParseResult(
