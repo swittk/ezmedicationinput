@@ -46,6 +46,13 @@ describe("clinical output meaning and wording", () => {
       expect(importCanonicalCourse(input).stages[0].administrations[0].limits)
         .toEqual(expect.arrayContaining([expect.objectContaining({ amount: expect.objectContaining({ value: 8, unit }) })]));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("8 " + label);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].limits)
+        .toEqual(expect.arrayContaining([expect.objectContaining({
+          scope: "period", amount: expect.objectContaining({ value: 8, unit }),
+          period: expect.objectContaining({ value: 1, unit: "d" })
+        })]));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("สูงสุด 8 " + label + "ต่อ 1 วัน");
       expect(JSON.stringify(input)).toBe(saved);
     }
   });

@@ -283,6 +283,7 @@ function canonicalLocaleLexeme(value: string): string | undefined {
 interface LocalePhrase {
   parts: readonly string[];
   canonical: string;
+  unitDenominator?: true;
 }
 
 interface UnitTerminologySource {
@@ -412,10 +413,10 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly" },
   { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily" },
+  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily", unitDenominator: true },
   { parts: ["ต่อ", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ต่อ", "เดือน"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน"], canonical: "daily" },
+  { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
   { parts: ["สวน", "ล้าง"], canonical: "douche" },
   { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
   { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
@@ -742,13 +743,15 @@ function mergePhrase(
   phrase: LocalePhrase,
   input: string
 ): LexToken {
-  return mergeSourceSpan(
+  const token = mergeSourceSpan(
     tokens,
     start,
     start + phrase.parts.length - 1,
     input,
     phrase.canonical
   );
+  if (phrase.unitDenominator) token.unitDenominator = true;
+  return token;
 }
 
 export interface MedicationLocaleLexeme {

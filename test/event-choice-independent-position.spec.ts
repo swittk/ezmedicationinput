@@ -980,6 +980,8 @@ describe("FULL621209 selected target and option contracts", () => {
         expect(text).not.toMatch(/\bor\b/);
         expect(text).toMatch(/mon/i);
         expect(text).toMatch(/\bexcept Mondays?\b/i);
+        expect(text).toContain(index === 0 ? "30 minutes before breakfast" : "1 hour after breakfast");
+        expect(text).not.toContain(index === 0 ? "after breakfast" : "before breakfast");
       }
       expect(item.longText).toContain(index === 0 ? "before breakfast" : "after breakfast");
       expect(item.longText).not.toContain(index === 0 ? "after breakfast" : "before breakfast");
@@ -1040,6 +1042,14 @@ describe("FULL621260 selected bound and option ownership", () => {
           if (member === after) expect(graph.relations).toContainEqual(expect.objectContaining({
             kind: "if", toActionIndex: call, condition: expect.objectContaining({ text: "dizzy" })
           }));
+          if (member === breakfast) {
+            const hold = graph.actions.findIndex(action => action.predicate.semanticClass === "withhold-administration");
+            const dizzyTargets = (graph.relations ?? []).filter(relation =>
+              relation.kind === "if" && relation.condition?.text === "dizzy").map(relation => relation.toActionIndex);
+            const callFollowsHold = hold >= 0 && graph.relations?.some(relation =>
+              relation.kind === "then" && relation.fromActionIndex === hold && relation.toActionIndex === call);
+            expect(dizzyTargets.includes(call) || dizzyTargets.includes(hold) && callFollowsHold).toBe(true);
+          }
         }
       }
       for (const [option, clocks] of [[breakfast, ["07:30", "17:30"]], [after, ["09:00", "19:00"]]] as const) {

@@ -1096,21 +1096,23 @@ export function parseClockToken<T extends LexToken>(
   // Compact meridiem recognition belongs to the registered lexer provider.
   // This reader converts only the provider's canonical clock representation.
   const compactMeridiem = token.canonical
-    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/) : undefined;
+    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(am|pm)$/) : undefined;
   if (compactMeridiem) {
     hour = parseInt(compactMeridiem[1], 10);
     minute = compactMeridiem[2] === undefined ? 0 : parseInt(compactMeridiem[2], 10);
-    if (hour < 1 || hour > 12 || minute > 59) {
+    second = compactMeridiem[3] ?? "00";
+    if (hour < 1 || hour > 12 || minute > 59 ||
+        compactMeridiem[3] !== undefined && Number(second) >= 60) {
       return undefined;
     }
-    if (POST_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour !== 12) {
+    if (POST_MERIDIEM_TOKENS.has(compactMeridiem[4]) && hour !== 12) {
       hour += 12;
     }
-    if (ANTE_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour === 12) {
+    if (ANTE_MERIDIEM_TOKENS.has(compactMeridiem[4]) && hour === 12) {
       hour = 0;
     }
     return {
-      value: `${pad2(hour)}:${pad2(minute)}:00`,
+      value: `${pad2(hour)}:${pad2(minute)}:${second}`,
       tokens: [token]
     };
   }

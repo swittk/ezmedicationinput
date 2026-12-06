@@ -9785,3 +9785,86 @@ describe("provider-owned period denominator meaning", () => {
     }
   });
 });
+
+
+describe("FULL621331 lexical denominator and compact seconds", () => {
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))
+  ];
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 2 };
+
+  it.each(["ไม่เกิน 4 เม็ดต่อวัน", "ไม่เกิน 4 เม็ด ต่อ วัน"])(
+    "retains a day denominator without inventing a dose: %s", source => {
+      const options = { locale: "th" }, parsed = parsePublicSig(source, options), saved = JSON.stringify(parsed);
+      const token = lexInput(source, options).find(token => token.canonical === "daily")!;
+      expect(token.unitDenominator).toBe(true);
+      expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+      for (const input of views(parsed)) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+        expect(members[0].limits).toMatchObject([{ scope: "period",
+          amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toThrow("prescribed quantity per administration is missing");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("maximum: 4 tablets per 1 day");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("สูงสุด 4 เม็ดต่อ 1 วัน");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
+
+  it("retains every-day as cadence rather than a period denominator", () => {
+    const source = "ไม่เกิน 4 เม็ด ทุกวัน", parsed = parsePublicSig(source, { locale: "th" });
+    expect(lexInput(source, { locale: "th" }).find(token => token.canonical === "daily")?.unitDenominator).toBeUndefined();
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 4, unit: "tab", comparator: "<=" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.limits).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "tab", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["8:00:30pm", "8:00:30 pm"])("retains seconds in the selected clock: %s", clock => {
+    const source = "Take 1 tablet at " + clock, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["20:00:30"]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T20:00:30+00:00", "2027-01-02T20:00:30+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("20:00:30");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00:30 pm");
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain("20:00:30");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["8:00:60pm", "8:60:30pm", "13:00:30pm"])("keeps invalid compact clock bounds unselected: %s", clock => {
+    const parsed = parsePublicSig("Take 1 tablet at " + clock);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+    }
+  });
+});

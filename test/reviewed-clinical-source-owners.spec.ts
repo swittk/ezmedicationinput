@@ -44,6 +44,12 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(graph.relations).toContainEqual(expect.objectContaining({
           kind: AdviceRelation.If, condition: expect.objectContaining({ text: "bleeding continues" })
         }));
+        const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+        expect(call).toBeGreaterThanOrEqual(0);
+        expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: call,
+          condition: expect.objectContaining({ text: "bleeding continues" })
+        }));
       }
       expect(nextDueDoses(input, query)).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
