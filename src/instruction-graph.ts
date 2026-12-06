@@ -1644,7 +1644,11 @@ export function buildInstructionGraph(
       .map(fragment => ({ ...fragment, kind: range.kind })));
   }
   for (const range of recoveryRanges) {
-    const parsed = parseInstructionActions(input.slice(range.start, range.end), range.start, options);
+    // The original program has these exact offsets and explicit locale. Its
+    // graph-owned copies can be refined below without rewriting HPSG frames.
+    const parsed = proceduralProgram && options?.locale && range.start === 0 && range.end === input.length
+      ? proceduralProgram.frames.map(frame => ({ ...frame, args: frame.args.slice(), span: { ...frame.span } }))
+      : parseInstructionActions(input.slice(range.start, range.end), range.start, options);
     const accepted: AdviceFrame[] = [];
     for (const recovered of parsed) {
       const frame = selectedSourceAction(recovered);
