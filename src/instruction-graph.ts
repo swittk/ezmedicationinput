@@ -3170,9 +3170,9 @@ function inlineConditionRelationCoversArgument(
 function inlineConditionGroupSource(
   group: readonly AdviceArgument[], frame: AdviceFrame, sourceText?: string
 ): string | undefined {
-  const source = sourceText ?? frame.sourceText;
+  const source = sourceText || frame.sourceText;
   if (!source) return undefined;
-  const offset = sourceText === undefined ? frame.span.start : 0;
+  const offset = sourceText ? 0 : frame.span.start;
   let first = -1, end = -1;
   for (const argument of group) {
     let start: number, finish: number;

@@ -479,11 +479,17 @@ describe("FULL621260 independent condition meaning", () => {
     { id: "selected ANY without spans", connector: "or", operator: "any" as const },
     { id: "selected ALL without spans", connector: "and", operator: "all" as const },
     { id: "partial leaf OR", connector: "or", operator: undefined },
-    { id: "partial leaf OR without spans", connector: "or", operator: undefined }
+    { id: "partial leaf OR without spans", connector: "or", operator: undefined },
+    { id: "untyped OR without graph source", connector: "or", operator: undefined },
+    { id: "untyped OR without graph source without spans", connector: "or", operator: undefined },
+    { id: "selected ANY without graph source", connector: "or", operator: "any" as const },
+    { id: "untyped OR offset frame source", connector: "or", operator: undefined }
   ])("retains the selected or authored inline Boolean meaning: $id", ({ id, connector, operator }) => {
-    const body = "rash " + connector + " swelling", source = "Do not take it if " + body;
+    const prefix = id.includes("offset frame source") ? "Earlier note. " : "";
+    const body = "rash " + connector + " swelling", source = prefix + "Do not take it if " + body;
     const omitSpans = id.endsWith("without spans");
     const partialLeaf = id.startsWith("partial leaf");
+    const omitGraphSource = id.includes("without graph source") || id.includes("offset frame source");
     const rashStart = source.indexOf("rash"), swellingStart = source.indexOf("swelling");
     const operands = [
       { role: AdviceArgumentRole.Condition, text: "rash", relation: AdviceRelation.If,
@@ -496,7 +502,7 @@ describe("FULL621260 independent condition meaning", () => {
       actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
         predicate: { lemma: "take", semanticClass: "administration", display: "Take",
           i18n: { th: "รับประทาน" } },
-        span: { start: 0, end: source.length }, sourceText: source,
+        span: { start: prefix.length, end: source.length }, sourceText: source.slice(prefix.length),
         args: [{ role: AdviceArgumentRole.Object, text: "it", i18n: { th: "ยานี้" } }, ...operands] }],
       ...(operator || partialLeaf ? { relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
         text: "if " + body, span: { start: source.indexOf("if "), end: source.length },
@@ -504,10 +510,20 @@ describe("FULL621260 independent condition meaning", () => {
           : operands[0]
       }] } : {})
     };
-    const input = [doseRow(graph)], original = JSON.stringify(input);
+    const input = [doseRow(graph)];
+    if (omitGraphSource) {
+      const marker = input[0].extension!.find(extension =>
+        extension.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph")!;
+      marker.extension = marker.extension!.filter(field => field.url !== "sourceText");
+    }
+    const original = JSON.stringify(input);
     for (const { value } of independentViews(input)) {
       const saved = JSON.stringify(value), course = importCanonicalCourse(value);
       const selected = course.stages[0].administrations[0].syntax?.instructionGraph;
+      if (omitGraphSource) {
+        expect(selected?.sourceText).toBe("");
+        expect(selected?.actions[0].sourceText).toBe(source.slice(prefix.length));
+      }
       expect(selected?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Condition)
         .map(arg => arg.text)).toEqual(["rash", "swelling"]);
       if (operator) expect(selected?.relations?.[0].condition).toMatchObject({ operator });
