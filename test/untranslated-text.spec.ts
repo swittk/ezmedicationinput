@@ -1406,7 +1406,7 @@ describe("FULL621331 selected wording owners", () => {
     expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit, id: "authored-quantity" });
     expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 4, unit: supplyUnit });
     return member;
   };
