@@ -472,31 +472,37 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
           ...(member.allowance.sameAdministration ? { SAME_ADMINISTRATION: featureAtom(true, "boolean") } : {})
         }) } : {}),
         ...(member.choice ? { CHOICE: choiceFeature(member.choice) } : {}),
-        ...(member.daughters ? { DAUGHTERS: memberList(member.daughters) } : {})
+        ...(member.daughters ? { DAUGHTERS: memberList(member.daughters) } : {}),
+        ...(member.daughterLinks ? { DAUGHTER_LINKS: linkList(member.daughterLinks) } : {})
       }), REST: members
     });
   }
     return members;
   };
-  const members = memberList(value.members);
   const linkFeature = (link: NonNullable<typeof value.pending> | typeof value.links[number]) =>
     featureNode("utterance-link-feature", {
       KIND: featureAtom(link.kind, "string"), SOURCE_START: featureAtom(link.sourceRange.start, "number"),
       SOURCE_END: featureAtom(link.sourceRange.end, "number"),
       ...("from" in link ? { FROM: featureAtom(link.from, "number"), TO: featureAtom(link.to, "number") } : {}),
       ...("phaseBoundary" in link && link.phaseBoundary ? { PHASE_BOUNDARY: featureAtom(true, "boolean") } : {}),
-      ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {})
+      ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
+      ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {})
     });
-  let links = featureNode("utterance-link-list-end");
-  for (let index = value.links.length - 1; index >= 0; index--)
-    links = featureNode("utterance-link-list-cell", { FIRST: linkFeature(value.links[index]), REST: links });
+  const linkList = (values: typeof value.links): HpsgFeatureNode => {
+    let links = featureNode("utterance-link-list-end");
+    for (let index = values.length - 1; index >= 0; index--)
+      links = featureNode("utterance-link-list-cell", { FIRST: linkFeature(values[index]), REST: links });
+    return links;
+  };
+  const members = memberList(value.members), links = linkList(value.links);
   let adjuncts = featureNode("utterance-adjunct-list-end");
   for (let index = (value.adjuncts?.length ?? 0) - 1; index >= 0; index--) {
     const scope = value.adjuncts![index];
     adjuncts = featureNode("utterance-adjunct-list-cell", { FIRST: featureNode("utterance-adjunct-feature", {
       SYNSEM: synsemFeatureStructure(scope.synsem), FROM: featureAtom(scope.from, "number"),
       TO: featureAtom(scope.to, "number"), SOURCE_START: featureAtom(scope.sourceRange.start, "number"),
-      SOURCE_END: featureAtom(scope.sourceRange.end, "number")
+      SOURCE_END: featureAtom(scope.sourceRange.end, "number"),
+      ...(scope.alternativeGroup ? { ALTERNATIVE_GROUP: featureAtom(scope.alternativeGroup, "string") } : {})
     }), REST: adjuncts });
   }
   return featureNode("utterance-feature", { MEMBERS: members, LINKS: links,

@@ -1,3 +1,4 @@
+import { otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
@@ -1331,6 +1332,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         cursor += 1;
       }
     }
+    // A registered conditional linker is its own lexical daughter. Generic
+    // free advice cannot consume that marker or the following administration.
+    if (otherwiseConditionMarkerAt(context, cursor)) return [];
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
     const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
@@ -1529,6 +1533,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
+      if (cursor > bodyStart && otherwiseConditionMarkerAt(context, cursor)) break;
       if (!token || context.state.consumed.has(token.index) ||
           selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;

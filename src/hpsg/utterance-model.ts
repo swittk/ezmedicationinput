@@ -1,6 +1,6 @@
 import type { CanonicalChoice } from "../canonical/course";
 import type { CanonicalScheduleExpr, TextRange } from "../types";
-import type { HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionConditionDaughter, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
 export interface HpsgUtteranceMember {
@@ -14,6 +14,8 @@ export interface HpsgUtteranceMember {
   allowance?: CanonicalScheduleExpr["sharedCount"];
   /** Authored clause daughters of one selected timing coordination. */
   daughters?: readonly HpsgUtteranceMember[];
+  /** Actual links between those retained clause daughters. */
+  daughterLinks?: readonly HpsgUtteranceLink[];
   choice?: CanonicalChoice;
 }
 export interface HpsgUtteranceLink {
@@ -23,6 +25,8 @@ export interface HpsgUtteranceLink {
   sourceRange: TextRange;
   implicit?: true;
   phaseBoundary?: true;
+  /** The actual OTHERWISE marker, with its selected antecedent after closure. */
+  condition?: HpsgInstructionConditionDaughter;
 }
 /** One actual adjunct whose selected discourse domain remains compositional. */
 export interface HpsgUtteranceAdjunct {
@@ -30,6 +34,8 @@ export interface HpsgUtteranceAdjunct {
   sourceRange: TextRange;
   from: number;
   to: number;
+  /** A conditional consequent continues through its own coordination only. */
+  alternativeGroup?: string;
 }
 export const utteranceAdjunctSigns = new WeakMap<HpsgUtteranceAdjunct, HpsgSign>();
 export interface HpsgUtterance {

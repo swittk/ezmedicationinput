@@ -33,6 +33,7 @@ import {
   HpsgInstructionFeature,
   HpsgConditionFeature,
   HpsgClosedInstructionCondition,
+  HpsgInstructionConditionDaughter,
   HpsgInstructionWithholdingDaughter,
   HpsgClinicalAdjunctFeature,
   HpsgScopedAdministrationFeature,
@@ -1330,7 +1331,26 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       selectedActionOrigin(frame) === selectedActionOrigin(support.frame)));
   if (adjunct && (administrationTarget || supportOwnsCondition)) {
     if (predicateDaughter!.alternative && conditionSign.synsem.head.dose && target.head.dose) return undefined;
-    let clinicalAdjunct = mergeClinicalAdjunct(target.cont.clinicalAdjunct, adjunct);
+    const previous = target.cont.clinicalAdjunct;
+    let selectedPrevious = previous, selectedIncoming = adjunct;
+    // One actual alternate consequent may also have its own local eligibility
+    // predicate. This scope mother conjoins those selected guards; ordinary
+    // unrelated clinical adjuncts retain the unifier's strict compatibility.
+    if (previous?.condition && adjunct.condition && !previous.conditionTarget && !previous.withholding &&
+        !equalStructuredValues(previous.condition, adjunct.condition) &&
+        (predicateDaughter!.alternative || target.valence.instructionConditionAntecedents?.some(value => value.alternative))) {
+      const priorStart = (target.valence.instructionConditionAntecedents ?? []).reduce((start, value) =>
+        value.clinicalGuard ? Math.min(start, value.sourceStart) : start, Infinity);
+      const ordered = predicateDaughter!.sourceStart < priorStart
+        ? [adjunct.condition, previous.condition] : [previous.condition, adjunct.condition];
+      const conditions: NonNullable<HpsgClinicalAdjunctFeature["condition"]>[] = [];
+      for (const value of ordered) for (const part of value.kind === "all" ? value.conditions : [value])
+        if (!conditions.some(selected => equalStructuredValues(selected, part))) conditions.push(part);
+      const condition = { kind: "all" as const, conditions };
+      selectedPrevious = { ...previous, condition };
+      selectedIncoming = { ...adjunct, condition };
+    }
+    let clinicalAdjunct = mergeClinicalAdjunct(selectedPrevious, selectedIncoming);
     if (!clinicalAdjunct) return undefined;
     const outside = predicateDaughter!.alternative ? conditionSign.synsem : undefined;
     const prior = outside?.cont.clinicalAdjunct;
@@ -1667,6 +1687,27 @@ function selectedWithholdingActivityDay(
   } } };
 }
 
+/** OTHERWISE binds one completed predicate from its actual opposite daughter. */
+export function selectAlternativeCondition(
+  marker: HpsgInstructionConditionDaughter,
+  candidates: readonly HpsgClosedInstructionCondition[] | undefined
+): HpsgInstructionConditionDaughter | undefined {
+  if (!marker.alternative || marker.predicate) return undefined;
+  let antecedent: HpsgClosedInstructionCondition | undefined;
+  for (const candidate of candidates ?? []) {
+    const end = Math.max(candidate.sourceEnd, candidate.targetEnd);
+    if (candidate.predicate && candidate.clinicalCondition && end <= marker.sourceStart &&
+        (!antecedent || Math.max(antecedent.sourceEnd, antecedent.targetEnd) < end)) antecedent = candidate;
+  }
+  if (!antecedent?.clinicalCondition) return undefined;
+  const value = antecedent.clinicalCondition;
+  const inverse = value.kind === "not" ? value.condition : { kind: "not" as const, condition: value };
+  return { ...marker, antecedent,
+    relation: antecedent.relation === AdviceRelation.Unless ? AdviceRelation.If : AdviceRelation.Unless,
+    predicate: antecedent.predicate, clinicalCondition: inverse, clinicalGuard: true,
+    ...(antecedent.calendarDayCondition ? { calendarDayCondition: inverse } : {}) };
+}
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -1695,20 +1736,10 @@ export function unifySynsem(
     left.valence.instructionConditionAntecedents, right.valence.instructionConditionAntecedents);
   if (instructionCondition?.alternative && !instructionCondition.predicate) {
     const opposite = left.valence.instructionCondition === instructionCondition ? right : left;
-    let antecedent: HpsgClosedInstructionCondition | undefined;
-    for (const candidate of opposite.valence.instructionConditionAntecedents ?? []) {
-      const end = Math.max(candidate.sourceEnd, candidate.targetEnd);
-      if (candidate.predicate && candidate.clinicalCondition && end <= instructionCondition.sourceStart &&
-          (!antecedent || Math.max(antecedent.sourceEnd, antecedent.targetEnd) < end)) antecedent = candidate;
-    }
-    if (antecedent?.clinicalCondition) {
-      const value = antecedent.clinicalCondition;
-      const inverse = value.kind === "not" ? value.condition : { kind: "not" as const, condition: value };
-      instructionCondition = { ...instructionCondition, antecedent,
-        relation: antecedent.relation === AdviceRelation.Unless ? AdviceRelation.If : AdviceRelation.Unless,
-        predicate: antecedent.predicate, clinicalCondition: inverse, clinicalGuard: true,
-        ...(antecedent.calendarDayCondition ? { calendarDayCondition: inverse } : {}) };
-      instructionConditionAntecedents = instructionConditionAntecedents?.filter(value => value !== antecedent);
+    const selected = selectAlternativeCondition(instructionCondition, opposite.valence.instructionConditionAntecedents);
+    if (selected) {
+      instructionCondition = selected;
+      instructionConditionAntecedents = instructionConditionAntecedents?.filter(value => value !== selected.antecedent);
     } else if (opposite.valence.instructionActions?.length || opposite.head.dose || opposite.head.method) {
       // Otherwise first selects its already completed antecedent. An action
       // cannot be swallowed into that still-open marker and escape its target.

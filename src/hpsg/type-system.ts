@@ -433,7 +433,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "utterance-adjunct-feature", parents: ["top"], features: {
     SYNSEM: { valueType: "synsem", required: true }, FROM: { valueType: "number", required: true },
     TO: { valueType: "number", required: true }, SOURCE_START: { valueType: "number", required: true },
-    SOURCE_END: { valueType: "number", required: true }
+    SOURCE_END: { valueType: "number", required: true }, ALTERNATIVE_GROUP: { valueType: "string" }
   } },
   { name: "utterance-member-list", parents: ["top"] },
   { name: "utterance-member-list-end", parents: ["utterance-member-list"] },
@@ -446,7 +446,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     CHOICE: { valueType: "utterance-choice-feature" }, AUTHORED: { valueType: "boolean" },
     ADMINISTRATION_GROUP: { valueType: "string" }, ALLOWANCE: { valueType: "utterance-allowance-feature" },
-    DAUGHTERS: { valueType: "utterance-member-list" }
+    DAUGHTERS: { valueType: "utterance-member-list" }, DAUGHTER_LINKS: { valueType: "utterance-link-list" }
   } },
   { name: "utterance-allowance-feature", parents: ["top"], features: {
     GROUP: { valueType: "string", required: true }, COUNT: { valueType: "number" },
@@ -465,7 +465,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "utterance-link-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, FROM: { valueType: "number" }, TO: { valueType: "number" },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
-    PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" }
+    PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" },
+    CONDITION: { valueType: "instruction-condition-daughter-feature" }
   } },
   { name: "method-feature", parents: ["top"], features: {
     PROCEDURE_HEAD: { valueType: "boolean" },
