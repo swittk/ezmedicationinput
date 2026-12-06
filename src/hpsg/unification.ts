@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -229,6 +229,7 @@ function mergeSite(
     ),
     range: left.range ?? right.range,
     locativeGovernor: left.locativeGovernor ?? right.locativeGovernor,
+    locationOnly: left.locationOnly ?? right.locationOnly,
     actionOwner: left.actionOwner ?? right.actionOwner,
     administrationOwner: left.administrationOwner ?? right.administrationOwner,
     preparationHeads: left.preparationHeads ?? right.preparationHeads,
@@ -2339,7 +2340,7 @@ function locatedSiteSynsem(
   if (!base?.valence.site) return undefined;
   const range = { start: site.range.start, end: location.range.end };
   return { ...base, valence: { ...base.valence, site: {
-    ...base.valence.site, spatialRelation, range,
+    ...base.valence.site, spatialRelation, range, locationOnly: undefined,
     // The coded nominal remains the selected treatment locus. The anatomical
     // daughter has its own source-backed spatial carrier, not a composite code.
     lookupRequest: base.valence.site.lookupRequest
@@ -2398,6 +2399,29 @@ function siteCoordinationSynsem(
     valence: { ...base.valence, site: scopeSelectedSite(site,
       base.valence.instructionActions, base.head.dose, base.head.method) },
     cont: { ...base.cont, coordinationMarker: undefined }
+  };
+}
+
+/** Fill an actual location daughter from the selected anatomical nominal head.
+ * Its complete source tail supplies the selected Action's open recipient;
+ * the location keeps its own spatial daughter and authored source provenance. */
+function completeReferencedLocationHead(
+  head: HpsgSiteFeature, location: HpsgSiteFeature, action: AdviceFrame
+): HpsgSiteFeature | undefined {
+  if (!location.locationOnly || head.locationOnly || !(head.coding || head.treatmentLocus) ||
+      !head.spatialRelation || !location.spatialRelation ||
+      !sameSpatialRelation(head.spatialRelation, location.spatialRelation)) return undefined;
+  const origin = selectedActionOrigin(action);
+  if (!location.range || location.range.start < origin.span.start || location.range.end !== origin.span.end ||
+      location.actionOwner && selectedActionOrigin(location.actionOwner) !== origin) return undefined;
+  return { ...location, locationOnly: undefined, actionOwner: location.actionOwner ?? action,
+    text: head.text, i18n: head.i18n, coding: head.coding, routeHint: head.routeHint,
+    treatmentLocus: head.treatmentLocus, restrictions: head.restrictions,
+    administrationTargetCount: head.administrationTargetCount,
+    lookupRequest: location.lookupRequest && head.lookupRequest
+      ? { ...location.lookupRequest, text: head.lookupRequest.text, normalized: head.lookupRequest.normalized,
+          canonical: head.lookupRequest.canonical, nominalModifiers: head.lookupRequest.nominalModifiers }
+      : location.lookupRequest
   };
 }
 
@@ -2464,45 +2488,75 @@ function selectedActionEventDaughters(
       // a separator, independent head or unresolved site tail cannot fill this
       // valence. The nested Action remains the full source of the Activity.
       if (!binding && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
-          site.range?.end === innerOrigin.span.end && nextAction && nextSite?.actionOwner &&
-          selectedActionOrigin(nextSite.actionOwner) === selectedActionOrigin(nextAction) &&
-          mergeSite({ ...site, attachmentClass: undefined }, { ...nextSite, attachmentClass: undefined }, context) &&
+          site.range?.end === innerOrigin.span.end && nextAction && nextSite &&
           nextAction.predicate.lemma === innerAction.predicate.lemma &&
           event.source.end <= nextAction.span.start &&
           currentSign.tokens[currentSign.tokens.length - 1]?.sourceEnd === event.source.end &&
           nextSign.tokens[0]?.sourceStart === selectedActionOrigin(nextAction).span.start &&
           other.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(nextAction)) &&
           other.head.method && selectedActionOwnsMethod(nextAction, other.head.method)) {
-        const reference = { ...event, daughters: [{ ...event.daughters[0],
-          nominal: { ...nominal, action: undefined } }] };
-        const currentSite = current.valence.site;
-        const ownsSite = currentSite?.actionOwner && selectedActionOrigin(currentSite.actionOwner) === innerOrigin;
-        const ownsMethod = current.head.method && selectedActionOwnsMethod(innerAction, current.head.method);
-        const route = current.head.route, routeSources = route?.sourceRanges ??
-          (route?.sourceRange ? [route.sourceRange] : []);
-        const ownsRoute = routeSources.length && routeSources.every(range =>
-          innerOrigin.span.start <= range.start && range.end <= innerOrigin.span.end);
-        const syntax = current.cont.eventSyntax;
-        const endpoint = (value: NonNullable<HpsgSynsem["cont"]["instructionRelations"]>[number]["from"]) =>
-          value.action && selectedActionOrigin(value.action) === innerOrigin
-            ? { ...value, action: nextAction, sourceRange: selectedActionOrigin(nextAction).span } : value;
-        const referenced: HpsgSynsem = { ...current,
-          head: { ...current.head, ...(ownsMethod ? { method: undefined } : {}),
-            ...(ownsRoute ? { route: undefined } : {}) },
-          valence: { ...current.valence, ...(ownsSite ? { site: undefined } : {}),
-            instructionActions: current.valence.instructionActions?.filter(action => selectedActionOrigin(action) !== innerOrigin),
-            instructionDirectives: current.valence.instructionDirectives?.filter(directive =>
-              selectedActionOrigin(directive.frame) !== innerOrigin) },
-          cont: { ...current.cont,
-            eventSelections: current.cont.eventSelections?.map(value => value === event ? reference : value),
-            ...(syntax?.kind === "phrase" && syntax.selection === event
-              ? { eventSyntax: { ...syntax, selection: reference } } : {}),
-            instructionRelations: current.cont.instructionRelations?.map(relation =>
-              ({ ...relation, from: endpoint(relation.from), to: endpoint(relation.to) })) }
-        };
-        if (side === "left") selectedLeft = referenced; else selectedRight = referenced;
-        changed = true;
-        continue;
+        const referenceSite = completeReferencedLocationHead(site, nextSite, nextAction) ?? nextSite;
+        if (referenceSite.actionOwner &&
+            selectedActionOrigin(referenceSite.actionOwner) === selectedActionOrigin(nextAction) &&
+            mergeSite({ ...site, attachmentClass: undefined }, { ...referenceSite, attachmentClass: undefined }, context)) {
+          const reference = { ...event, daughters: [{ ...event.daughters[0],
+            nominal: { ...nominal, action: undefined } }] };
+          const currentSite = current.valence.site;
+          const ownsSite = currentSite?.actionOwner && selectedActionOrigin(currentSite.actionOwner) === innerOrigin;
+          const ownsMethod = current.head.method && selectedActionOwnsMethod(innerAction, current.head.method);
+          const route = current.head.route, routeSources = route?.sourceRanges ??
+            (route?.sourceRange ? [route.sourceRange] : []);
+          const ownsRoute = routeSources.length && routeSources.every(range =>
+            innerOrigin.span.start <= range.start && range.end <= innerOrigin.span.end);
+          const syntax = current.cont.eventSyntax;
+          const endpoint = (value: NonNullable<HpsgSynsem["cont"]["instructionRelations"]>[number]["from"]) =>
+            value.action && selectedActionOrigin(value.action) === innerOrigin
+              ? { ...value, action: nextAction, sourceRange: selectedActionOrigin(nextAction).span } : value;
+          const referenced: HpsgSynsem = { ...current,
+            head: { ...current.head, ...(ownsMethod ? { method: undefined } : {}),
+              ...(ownsRoute ? { route: undefined } : {}) },
+            valence: { ...current.valence, ...(ownsSite ? { site: undefined } : {}),
+              instructionActions: current.valence.instructionActions?.filter(action => selectedActionOrigin(action) !== innerOrigin),
+              instructionDirectives: current.valence.instructionDirectives?.filter(directive =>
+                selectedActionOrigin(directive.frame) !== innerOrigin) },
+            cont: { ...current.cont,
+              eventSelections: current.cont.eventSelections?.map(value => value === event ? reference : value),
+              ...(syntax?.kind === "phrase" && syntax.selection === event
+                ? { eventSyntax: { ...syntax, selection: reference } } : {}),
+              instructionRelations: current.cont.instructionRelations?.map(relation =>
+                ({ ...relation, from: endpoint(relation.from), to: endpoint(relation.to) })) }
+          };
+          let referencedOther = other;
+          if (referenceSite !== nextSite) {
+            const owner = other.valence.instructionActions!.find(action =>
+              selectedActionOrigin(action) === selectedActionOrigin(nextAction))!;
+            const ranges = [nextBinding?.argument.span, referenceSite.range]
+              .filter((range): range is TextRange => Boolean(range));
+            // The completed Amount and Site displace only their exact provisional
+            // Object. Every authored token must belong to one of those daughters.
+            const discharged = owner.args.filter(argument => {
+              const span = argument.span;
+              if (!span || argument.role !== AdviceArgumentRole.Object || argument.conceptId ||
+                  argument.coding || argument.codings?.length || argument.quantity ||
+                  argument.components?.length || argument.relation) return false;
+              const tokens = nextSign.tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
+              return tokens.length > 0 && tokens[0].sourceStart === span.start &&
+                tokens[tokens.length - 1].sourceEnd === span.end && tokens.every(token =>
+                  ranges.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
+            });
+            const selectedOwner = selectActionArguments(owner, discharged);
+            referencedOther = { ...other, valence: { ...other.valence,
+              site: { ...referenceSite, actionOwner: selectedOwner },
+              instructionActions: other.valence.instructionActions!.map(action => action === owner ? selectedOwner : action) } };
+          }
+          if (side === "left") {
+            selectedLeft = referenced; selectedRight = referencedOther;
+          } else {
+            selectedRight = referenced; selectedLeft = referencedOther;
+          }
+          changed = true;
+          continue;
+        }
       }
       if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
       // A complete nested administration keeps its local Amount when the

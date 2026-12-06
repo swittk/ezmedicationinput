@@ -854,6 +854,9 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       range = { start, end };
     }
     const routeHint = inherited?.routeHint ?? routeHintForSite(resolved, context.options?.siteCodeMap);
+    const spatialRelation = resolved?.features.kind === "locative" && resolved.spatialRelation && range
+      ? { ...resolved.spatialRelation, sourceText: context.state.input.slice(range.start, range.end) }
+      : resolved?.spatialRelation;
     const governor = resolveActionRelationSurface(lower);
     const featureScore = resolved
       ? BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0
@@ -882,7 +885,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               coding: inherited?.coding ?? resolved?.coding,
               routeHint,
               treatmentLocus: resolved?.definition?.treatmentLocus ? true : undefined,
-              spatialRelation: resolved?.spatialRelation,
+              locationOnly: !inherited && resolved?.features.kind === "locative" ? true : undefined,
+              spatialRelation,
               lookupRequest: {
                 nominalModifiers: resolved?.nominalModifiers,
                 originalText: sourceText,
@@ -893,7 +897,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                 inputText: context.state.input,
                 sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
                 range,
-                spatialRelation: resolved?.spatialRelation
+                spatialRelation
               },
               administrationTargetCount: inherited?.administrationTargetCount ??
                 resolved?.definition?.administrationTargetCount ??
@@ -1102,6 +1106,10 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           resolved.lookupCanonical !== resolved.resolutionCanonical) continue;
       const displayText = completeNominal?.text ?? resolved.displayText ?? sourceText;
       const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
+      const range = trimmedRange ?? rawRange;
+      const spatialRelation = resolved.features.kind === "locative" && resolved.spatialRelation && range
+        ? { ...resolved.spatialRelation, sourceText: context.state.input.slice(range.start, range.end) }
+        : resolved.spatialRelation;
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
       signs.push(
         lexicalSign({
@@ -1124,7 +1132,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                 coding: completeNominal?.coding ?? resolved.coding,
                 routeHint,
                 treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
-                spatialRelation: resolved.spatialRelation,
+                locationOnly: !completeNominal && resolved.features.kind === "locative" ? true : undefined,
+                spatialRelation,
                 lookupRequest: {
                   nominalModifiers: resolved.nominalModifiers,
                   originalText,
@@ -1135,7 +1144,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
                   inputText: context.state.input,
                   sourceText,
                   range: trimmedRange ?? rawRange,
-                  spatialRelation: resolved.spatialRelation
+                  spatialRelation
                 },
                 administrationTargetCount: completeNominal?.administrationTargetCount ??
                   resolved.definition?.administrationTargetCount ?? getBodySiteAdministrationTargetCount({ text: displayText, coding: resolved.coding?.code

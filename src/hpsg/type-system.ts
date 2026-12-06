@@ -494,7 +494,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     OWNER: { valueType: "selected-action-feature" },
     ADMINISTRATION_OWNER: { valueType: "selected-action-feature" },
     PREPARATION_HEADS: { valueType: "action-valence-feature" },
-    TREATMENT_LOCUS: { valueType: "boolean" }
+    TREATMENT_LOCUS: { valueType: "boolean" },
+    LOCATION_ONLY: { valueType: "boolean" }
   } },
   { name: "prn-feature", parents: ["top"] },
   { name: "temporal-valence-feature", parents: ["top"], features: {

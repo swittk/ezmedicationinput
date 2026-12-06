@@ -165,7 +165,7 @@ function selectedActionIndex(actions: readonly AdviceFrame[]): ReadonlyMap<Advic
   return index;
 }
 
-function selectActionArguments(frame: AdviceFrame, discharged: readonly AdviceArgument[]): AdviceFrame {
+export function selectActionArguments(frame: AdviceFrame, discharged: readonly AdviceArgument[]): AdviceFrame {
   if (!discharged.length) return frame;
   const excluded = new Set(discharged);
   const args = frame.args.filter(argument => !excluded.has(argument));

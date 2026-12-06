@@ -354,6 +354,7 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.head.dose ? "D" : "",
     synsem.head.schedule ? "T" : "",
     synsem.valence.site ? "S" : "",
+    synsem.valence.site?.locationOnly ? "L" : "",
     synsem.valence.prn ? "P" : "",
     synsem.valence.temporal ? "E" : "",
     synsem.valence.instructions?.length ? "I" : "",
@@ -635,7 +636,8 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (schedule) headFeatures.SCHEDULE = schedule;
 
   const valenceFeatures: Record<string, HpsgFeatureNode> = {};
-  const site = optionalFeature(Boolean(synsem.valence.site), "site-feature");
+  const site = synsem.valence.site ? featureNode("site-feature", synsem.valence.site.locationOnly
+    ? { LOCATION_ONLY: featureAtom(true, "boolean") } : {}) : undefined;
   const prn = optionalFeature(Boolean(synsem.valence.prn), "prn-feature");
   const instructions = optionalFeature(Boolean(synsem.valence.instructions?.length), "instruction-feature");
   const patientInstruction = optionalFeature(Boolean(synsem.valence.patientInstruction), "patient-instruction-feature");
