@@ -834,3 +834,70 @@ it("keeps explicit Coding primitive translations ahead of reason fallback", () =
   }
   expect(JSON.stringify(definition)).toBe(saved);
 });
+
+
+describe("authored headers and safety wording coverage", () => {
+  it("audits an independently authored course instruction without stages", () => {
+    const course = { kind: "course" as const, instruction: "Use the blue bottle", stages: [] };
+    const before = JSON.stringify(course);
+    expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" })).toContain("Use the blue bottle");
+    expect(hasUntranslatedText(course, "th")).toBe(true);
+    expect(JSON.stringify(course)).toBe(before);
+  });
+
+  it.each([false, true])("audits an independent header beside timing-only components: translated=%s", translated => {
+    const source: FhirR6DosageInstruction = {
+      renderedInstruction: "Use the blue bottle",
+      ...(translated ? { _renderedInstruction: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") } : {}),
+      step: [{ component: [{ timing: { repeat: { timeOfDay: ["08:00:00"] } } }] }]
+    };
+    for (const input of [source, importCanonicalCourse(source), fresh(toFhirR5Dosages(source))]) {
+      const before = JSON.stringify(input);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(translated ? "ใช้ขวดสีฟ้า" : "Use the blue bottle");
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.length ?? 0).toBe(0);
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("does not audit the generated narrative as independent directions", () => {
+    const parsed = parseSig("Take 1 tablet orally twice daily");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("Take");
+    }
+  });
+
+  it.each([
+    { owner: "course", translated: false }, { owner: "course", translated: true },
+    { owner: "step", translated: false }, { owner: "step", translated: true },
+    { owner: "component", translated: false }, { owner: "component", translated: true }
+  ])("uses the supplied safety action wording at $owner scope: translated=$translated", ({ owner, translated }) => {
+    const policy = { ifExceeded: "Contact the clinic",
+      ...(translated ? { _ifExceeded: withPrimitiveTranslation(undefined, "th", "ติดต่อคลินิก") } : {}) };
+    const source: FhirR6DosageInstruction = {
+      ...(owner === "course" ? { safety: policy } : {}),
+      step: [{ ...(owner === "step" ? { safety: policy } : {}),
+        component: [{ ...tablet(), ...(owner === "component" ? { safety: policy } : {}) }] }]
+    };
+    for (const input of [source, importCanonicalCourse(source), fresh(toFhirR5Dosages(source))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(translated ? "ติดต่อคลินิก" : "Contact the clinic");
+      if (translated) expect(th).not.toContain("Contact the clinic");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Contact the clinic");
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const wire = projectCanonicalCourse(course).fhirNext;
+      const policies = [wire.safety, ...(wire.step ?? []).flatMap(step =>
+        [step.safety, ...step.component.map(component => component.safety)])];
+      const retained = policies.find(policy => policy?.ifExceeded === "Contact the clinic");
+      expect(retained?.ifExceeded).toBe("Contact the clinic");
+      if (translated) expect(getPrimitiveTranslation(retained?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
