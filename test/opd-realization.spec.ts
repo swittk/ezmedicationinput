@@ -2641,11 +2641,46 @@ describe("round44 existing temporal ownership", () => {
     expect(JSON.stringify(row)).toBe(before);
   });
 
-  it.each([["Do not eat", "ห้ามรับประทานอาหาร"], ["Do not swallow", "ห้ามกลืน"]])(
-    "localizes the registered advice lemma: %s", (text, predicate) => {
-      const row = { additionalInstruction: [{ text }] }, before = JSON.stringify(row);
-      expect(formatSig(row, "long", { locale: "th", realizationMode: "normalized" })).toBe(predicate + ".");
-      expect(JSON.stringify(row)).toBe(before);
+  it.each([
+    ["Do not eat", "ห้ามรับประทานอาหาร", "eat-food"],
+    ["Do not swallow", "ห้ามกลืน", "swallow"]
+  ])("localizes the registered advice lemma: %s", (text, predicate, lemma) => {
+    const parsed = parsePublicSig(text), saved = JSON.stringify(parsed);
+    const selected = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma } });
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(text);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma } });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(text + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(predicate + ".");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["Do not eat", "Do not swallow"])(
+    "retains text-only advice without inferring frames: %s", text => {
+      const row = { additionalInstruction: [{ text }] }, saved = JSON.stringify(row);
+      for (const input of [importCanonicalCourse(row),
+        JSON.parse(JSON.stringify([row])), JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].syntax?.instructionGraph?.actions ?? []).toEqual([]);
+        expect(members[0].syntax?.additionalInstructions).toHaveLength(1);
+        expect(members[0].syntax?.additionalInstructions?.[0].text).toBe(text);
+        expect(members[0].syntax?.additionalInstructions?.[0].frames ?? []).toEqual([]);
+        for (const locale of ["en", "th"])
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(text + ".");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(row)).toBe(saved);
     }
   );
 });
