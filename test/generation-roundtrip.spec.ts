@@ -6467,7 +6467,7 @@ describe("FULL621260 supplied compound operator annotations", () => {
       expect(fields.filter(child => child.url === unknown.url)).toEqual([unknown]);
       expect(member.amounts![0].quantity).toMatchObject({ value: 5, unit: "mg" });
       expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 10, unit: "mg" });
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const)
         expect(formatSig(value, style, { locale, realizationMode: "normalized" })).toContain("5");
