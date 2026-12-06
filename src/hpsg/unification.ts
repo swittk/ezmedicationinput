@@ -414,8 +414,12 @@ function mergeInstructions(
   left: HpsgInstructionFeature[] | undefined,
   right: HpsgInstructionFeature[] | undefined
 ): HpsgInstructionFeature[] | undefined {
+  const leftLength = left?.length ?? 0;
+  const rightLength = right?.length ?? 0;
+  if (!leftLength && !rightLength) return undefined;
   const result: HpsgInstructionFeature[] = [];
-  for (const instruction of [...(left ?? []), ...(right ?? [])]) {
+  for (let index = 0; index < leftLength + rightLength; index++) {
+    const instruction = index < leftLength ? left![index] : right![index - leftLength];
     if (result.some(candidate => instructionRefines(candidate, instruction))) continue;
     for (let index = result.length - 1; index >= 0; index -= 1) {
       if (instructionRefines(instruction, result[index])) result.splice(index, 1);
