@@ -1,4 +1,5 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
+import { EVENT_TIMING_TOKENS } from "../maps";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
@@ -476,6 +477,48 @@ export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);
+
+/** Pure event spelling lookup shares the lexical inventory; locale realization
+ * must not initialize the semantic event/advice parser to compare an anchor. */
+export interface EventTimingExpression {
+  timing: EventTiming;
+  length: number;
+}
+
+export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
+  1,
+  ...Array.from(FIXED_EVENT_PHRASES.keys()).map((phrase) => phrase.split(/\s+/u).length)
+);
+
+/** Resolve the most specific canonical event expression at `start`. */
+export function resolveEventTimingExpression(
+  parts: readonly string[],
+  start = 0,
+  endExclusive = parts.length
+): EventTimingExpression | undefined {
+  const articleLength = INSTRUCTION_NOMINAL_ARTICLES.has(parts[start] ?? "") ? 1 : 0;
+  const nominalStart = start + articleLength;
+  const available = Math.max(0, Math.min(endExclusive, parts.length) - nominalStart);
+  if (!available) return undefined;
+  const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
+  for (let length = longest; length >= 2; length -= 1) {
+    const timing = FIXED_EVENT_PHRASES.get(parts.slice(nominalStart, nominalStart + length).join(" "));
+    if (timing) return { timing, length: length + articleLength };
+  }
+  const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
+  return direct ? { timing: direct, length: 1 + articleLength } : undefined;
+}
+
+export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
+  const parts: string[] = [];
+  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
+    const token = tokens[start + offset];
+    if (!token || consumed?.has(token.index)) break;
+    parts.push(normalizeTokenLower(token));
+  }
+  return resolveEventTimingExpression(parts);
+}
+
 export const MEAL_RELATION_BY_TOKEN = new Map<string, MealRelation>(
   stringEntries(source.mealRelationTokens).map(([token, relation]) => [token, relation as MealRelation])
 );
