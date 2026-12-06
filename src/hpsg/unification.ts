@@ -2977,8 +2977,18 @@ export function combineSigns(
       ? actionCoordinationSynsem(selectedLeft, selectedRight, context)
     : unifySynsem(selectedLeft, selectedRight, context);
   if (!synsem) return undefined;
+  // Ordinary unification already merged these exact source relations. Reuse
+  // that immutable content when daughter selection left both relation lists
+  // unchanged; specialized constructions still compose from their daughters.
+  const inheritedRelations = selectedConstruction.construction.operation === "unify" &&
+    selectedConstruction.motherType !== "site-coordination-phrase" &&
+    selectedLeft.cont.instructionRelations === left.synsem.cont.instructionRelations &&
+    selectedRight.cont.instructionRelations === right.synsem.cont.instructionRelations &&
+    selectedLeft.cont.instructionRelationMarkers === left.synsem.cont.instructionRelationMarkers &&
+    selectedRight.cont.instructionRelationMarkers === right.synsem.cont.instructionRelationMarkers
+    ? synsem.cont : undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
-  synsem = composeInstructionRelations(left, right, synsem);
+  synsem = composeInstructionRelations(left, right, synsem, inheritedRelations);
   synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
   // A measured follow-up refers to the preceding selected administration.

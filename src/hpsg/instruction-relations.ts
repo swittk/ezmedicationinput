@@ -36,21 +36,35 @@ function sameEndpoint(left: HpsgInstructionRelationEndpoint, right: HpsgInstruct
       left.sourceRange.end === right.sourceRange.end;
 }
 
-function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstructionRelation): void {
-  const index = result.findIndex(item => item.kind === relation.kind &&
-    sameEndpoint(item.from, relation.from) && sameEndpoint(item.to, relation.to));
-  if (index < 0) result.push(relation);
-  else if (result[index].implicit && !relation.implicit) result[index] = relation;
-  else return;
-  // A graph edge set has one source order regardless of binary association.
-  // Every selected edge and endpoint remains part of the typed meaning.
-  result.sort((left, right) => left.sourceRange.start - right.sourceRange.start ||
+function compareRelation(left: HpsgInstructionRelation, right: HpsgInstructionRelation): number {
+  return left.sourceRange.start - right.sourceRange.start ||
     left.sourceRange.end - right.sourceRange.end ||
     left.from.sourceRange.start - right.from.sourceRange.start ||
     left.from.sourceRange.end - right.from.sourceRange.end ||
     left.to.sourceRange.start - right.to.sourceRange.start ||
     left.to.sourceRange.end - right.to.sourceRange.end ||
-    (left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0));
+    (left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0);
+}
+
+function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstructionRelation): void {
+  let index = result.findIndex(item => item.kind === relation.kind &&
+    sameEndpoint(item.from, relation.from) && sameEndpoint(item.to, relation.to));
+  if (index < 0) {
+    index = result.length;
+    result.push(relation);
+  } else if (result[index].implicit && !relation.implicit) result[index] = relation;
+  else return;
+  // Existing edges are already in source order. Move only the inserted or
+  // replaced edge; equal keys retain the same stable order as a full sort.
+  while (index > 0 && compareRelation(result[index - 1], relation) > 0) {
+    result[index] = result[index - 1];
+    index--;
+  }
+  while (index + 1 < result.length && compareRelation(relation, result[index + 1]) > 0) {
+    result[index] = result[index + 1];
+    index++;
+  }
+  result[index] = relation;
 }
 
 function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boolean {
@@ -103,7 +117,8 @@ export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSyn
 
 /** The binary construction closes a connective only with an event from each daughter. */
 export function composeInstructionRelations(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  inheritedContent?: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers">
 ): HpsgSynsem {
   const selections = synsem.cont.eventSelections;
   let nestedEvents: NonNullable<typeof selections>[number][] | undefined;
@@ -115,7 +130,7 @@ export function composeInstructionRelations(
   if (!left.synsem.cont.instructionRelationMarkers?.length && !right.synsem.cont.instructionRelationMarkers?.length &&
       !left.synsem.cont.instructionRelations?.length && !right.synsem.cont.instructionRelations?.length && !nestedEvents)
     return synsem;
-  const inherited = mergeInstructionRelationContent(left.synsem, right.synsem);
+  const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
   const currentActions = synsem.valence.instructionActions;
   const selectedEndpoint = (endpoint: HpsgInstructionRelationEndpoint) => {
     const action = endpoint.action && currentActions?.find(frame =>

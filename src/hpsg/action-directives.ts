@@ -113,10 +113,14 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   // eventual closed coordination, not adjacency alone, licenses a directive.
   if (adjacent && directives?.length) {
     const leftActions = leftSynsem.valence.instructionActions ?? [], rightActions = rightSynsem.valence.instructionActions ?? [];
-    const before = directives.filter(value => leftActions.some(action => selectedActionOrigin(action) === selectedActionOrigin(value.frame)))
-      .sort((a, b) => b.head.start - a.head.start)[0];
-    const after = directives.filter(value => rightActions.some(action => selectedActionOrigin(action) === selectedActionOrigin(value.frame)))
-      .sort((a, b) => a.head.start - b.head.start)[0];
+    let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+    for (const value of directives) {
+      const origin = selectedActionOrigin(value.frame);
+      if ((!before || value.head.start > before.head.start) &&
+          leftActions.some(action => selectedActionOrigin(action) === origin)) before = value;
+      if ((!after || value.head.start < after.head.start) &&
+          rightActions.some(action => selectedActionOrigin(action) === origin)) after = value;
+    }
     const from = before && leftActions.find(action => selectedActionOrigin(action) === selectedActionOrigin(before.frame));
     const commaMarker = from && after && !after.explicit &&
       [...(leftSynsem.cont.instructionRelationMarkers ?? []),
