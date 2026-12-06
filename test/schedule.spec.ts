@@ -1,3 +1,4 @@
+import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import type { MedicationCondition } from "../src/types";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +15,6 @@ import { lexInput } from "../src/lexer/lex";
 import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { buildRegimenGraph } from "../src/regimen/regimen";
-import { scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
 import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
 import { courseFromAdministrations, courseFromParallel } from "../src/canonical/compile";
@@ -2897,10 +2897,7 @@ describe("round23 execution families", () => {
 describe("review 24: phase history, dimensions, and independent supply oracles", () => {
   it("retains mixed-unit parallel duration ranges without a day-one cut", () => {
     const text = "1 drop OD q2h x1d then 1 drop OD QID; 1 drop OS QID x1mo then 1 drop OS BID";
-    const plan = createBoundaryPlan(text);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, text);
+    const { plan, states, graph } = observeSelectedRegimen(text);
     const clauses = states.map(state => state.primaryClause);
     clauses[0].schedule!.durationMax = 1;
     clauses[0].schedule!.durationMaxUnit = "wk";
@@ -2927,10 +2924,7 @@ describe("review 24: phase history, dimensions, and independent supply oracles",
     // This is the typed clause/compiler boundary, not a claim that the public
     // grammar parses an approximate-duration surface or a native editing API.
     const text = "1 drop OS QID x10d then 1 drop OS BID; 1 drop OD BID x7d then 1 drop OD QID";
-    const plan = createBoundaryPlan(text);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, text);
+    const { plan, states, graph } = observeSelectedRegimen(text);
     const clauses = states.map(state => state.primaryClause);
     if (kind === "approximate") clauses[0].schedule!.durationComparator = "~";
     else {
@@ -3290,10 +3284,7 @@ describe("round 25 execution boundary and history oracles", () => {
 
   it("preserves an unlowered fractional terminal duration in all parallel projections", () => {
     const text = "1 drop OD q2h for 7 days then 1 drop OD BID for 1.5 days; 1 drop OS QID for 1 month then 1 drop OS BID";
-    const plan = createBoundaryPlan(text);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, text);
+    const { plan, states, graph } = observeSelectedRegimen(text);
     const clauses = states.map(state => state.primaryClause);
     expect(clauses[1].schedule).toMatchObject({ duration: 1.5, durationUnit: "d", frequency: 2 });
     const parallel = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);

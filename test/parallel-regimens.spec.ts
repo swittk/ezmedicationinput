@@ -1,3 +1,4 @@
+import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { projectCanonicalCourse, evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { describe, expect, it } from "vitest";
 import {
@@ -218,10 +219,7 @@ describe("concurrent independent treatment sequences", () => {
     const input =
       "1 drop OD q2h x1wk then 1 drop OD qid only if BP >160; " +
       "1 drop OS qid x1mo then 1 drop OS bid";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
+    const { plan, states, graph } = observeSelectedRegimen(input);
     const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
 
     expect(regimen.kind).toBe("resolved");
@@ -262,10 +260,7 @@ describe("concurrent independent treatment sequences", () => {
     const input =
       "1 drop OD QID x7d then 1 drop OD BID; " +
       "1 drop OS QID from 2026-10-25 then 1 drop OS BID from 2026-11-01";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
+    const { plan, states, graph } = observeSelectedRegimen(input);
     expect(states[2].primaryClause.schedule?.boundsEnd).toBeUndefined();
 
     const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
@@ -288,10 +283,7 @@ describe("concurrent independent treatment sequences", () => {
       "1 drop OD QID x7d then 1 drop OD BID; " +
       "1 drop OS QID from 2026-10-25 for 7 days until 2026-11-15 " +
       "then 1 drop OS BID from 2026-11-16";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
+    const { plan, states, graph } = observeSelectedRegimen(input);
     const sourceSchedule = states[2].primaryClause.schedule;
     expect(sourceSchedule).toMatchObject({
       boundsStart: "2026-10-25",
@@ -4835,9 +4827,7 @@ describe("round58 execution phase ownership and local clocks", () => {
     // Existing typed compiler input: parse fresh clauses, then construct a new
     // independent elapsed-onset value before its first compiler submission.
     const text = "1 drop OD QID for 28 days then 1 drop OD BID for 7 days; 1 drop OS QID for 28 days";
-    const plan = createBoundaryPlan(text), states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, text);
+    const { plan, states, graph } = observeSelectedRegimen(text);
     const clauses = persist(states.map(state => state.primaryClause));
     clauses[1].schedule!.treatmentStartOffsetDays = onset;
     const parallel = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
@@ -5581,9 +5571,7 @@ it("keeps an earlier clocked opening when a parallel successor also has a later 
   const source = "Instill 1 drop OD daily at 08:00 starting 2026-12-01 through 2026-12-10 " +
     "then instill 2 drops OD daily at 20:00 starting 2026-12-05 and instill 3 drops OD daily starting 2026-12-07; " +
     "instill 1 drop OS daily at 10:00 starting 2026-12-01 through 2026-12-10";
-  const plan = createBoundaryPlan(source), states = plan.segments.map(segment => parseClauseState(segment.text));
-  const graph = buildRegimenGraph(plan, plan.segments);
-  scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+  const { plan, states, graph } = observeSelectedRegimen(source);
   // Submit an independent typed date-only successor to the existing compiler.
   const clauses = JSON.parse(JSON.stringify(states.map(state => state.primaryClause)));
   delete clauses[2].schedule.timeOfDay;
@@ -5949,9 +5937,7 @@ describe("review125 timestamp replacement and shared period allowance", () => {
 
   it("cuts only the predecessor track at a selected exact timestamp", () => {
     const source = "1 drop OD daily at 08:00, then 2 drops OD on 5 December 2026 at 20:00; 3 drops OS BID";
-    const plan = createBoundaryPlan(source), states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const { plan, states, graph } = observeSelectedRegimen(source);
     // Submit the independently typed event to the existing compiler. ISO
     // timestamps in free SIG prose are not a lexical premise of this test.
     const clauses = fresh(states.map(state => state.primaryClause));
@@ -5999,9 +5985,7 @@ describe("review125 timestamp replacement and shared period allowance", () => {
     [-60, "19:00:00", 9, 3], [0, "20:00:00", 9, 5], [60, "21:00:00", 10, 6]
   ] as const)("keeps a signed exact-event replacement's nominal origin (%s minutes)", (delayMinutes, actualClock, total, lateTotal) => {
     const source = "1 drop OD twice daily at 08:00 and 20:00, then 2 drops OD on 5 December 2026 at 20:00; 3 drops OS BID";
-    const plan = createBoundaryPlan(source), states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const { plan, states, graph } = observeSelectedRegimen(source);
     const clauses = fresh(states.map(state => state.primaryClause));
     clauses[1].schedule = { calendarEvents: clauses[1].schedule!.calendarEvents!.map(event => ({
       ...event, fhirDateTime: "2026-12-05T20:00:00Z"
@@ -6790,9 +6774,7 @@ describe("calendar-conditioned already-linked exact event replacement", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each([true, false])("retains the exact event's established same-track boundary when admitted=%s", admitted => {
     const source = "1 drop OD daily at 08:00, then 2 drops OD on 5 December 2026 at 20:00 only if it is a dialysis day; 3 drops OS BID";
-    const plan = createBoundaryPlan(source), states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const { plan, states, graph } = observeSelectedRegimen(source);
     const clauses = fresh(states.map(state => state.primaryClause));
     expect(clauses[1].clinicalAdjuncts?.calendarDayCondition).toBeDefined();
     // Supply the exact event through the established typed event producer;

@@ -1,9 +1,9 @@
+import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { describe, expect, it } from "vitest";
 import { formatParseBatch, formatSig, formatSigBatch, fromFhir, lintSig,
   parseSig as parsePublicSig, toFhirR5Dosages, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
 import { parseClauseState, parseClauseSign } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
-import { composeCoordinatedTimingAnchors } from "../src/regimen/coordination-scope";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { THAI_COURSE } from "../src/locales/course/th";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
@@ -53,21 +53,18 @@ describe("multi-clause parsing", () => {
 
   it("composes method ellipsis and clock anchors on the typed clause before FHIR", () => {
     const input = "take 1 tab po at 08:00 and 1 tab po at 20:00";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-
-    const composition = composeCoordinatedTimingAnchors(states, plan, plan.segments, input);
-
-    expect(composition.absorbed.has(1)).toBe(true);
+    const { states, sign } = observeSelectedRegimen(input);
+    expect(states).toHaveLength(1);
+    expect(sign.synsem.cont.utterance?.members[0].daughters).toHaveLength(2);
     expect(states[0].primaryClause.method?.text).toBe("Take");
     expect(states[0].primaryClause.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
     expect(states[0].primaryClause.rawText).toBe(input);
     expect(states[0].primaryClause.span).toEqual({ start: 0, end: input.length });
     expect(states[0].primaryClause.schedule?.evidence?.flatMap(item => item.spans)
       .some(span => span.text.includes("20:00") && span.start > input.indexOf("and"))).toBe(true);
-    expect(states[0].primaryClause.evidence.some(item =>
-      item.rule === "hpsg.cx.regimen.coordinated-timing-anchors"
-    )).toBe(true);
+    expect(sign.synsem.cont.utterance?.members[0].daughters?.map(daughter =>
+      daughter.synsem.head.schedule?.timeOfDay
+    )).toEqual([["08:00:00"], ["20:00:00"]]);
 
     const batch = parseSig(input);
     expect(batch.count).toBe(1);
@@ -86,29 +83,18 @@ describe("multi-clause parsing", () => {
       .toEqual(["08:00:00", "20:00:00"]);
 
     const rightHeadedInput = "1 tab po at 08:00 and take 1 tab po at 20:00";
-    const rightHeadedPlan = createBoundaryPlan(rightHeadedInput);
-    const rightHeadedStates = rightHeadedPlan.segments.map(segment =>
-      parseClauseState(segment.text)
-    );
-    const rightHeadedComposition = composeCoordinatedTimingAnchors(
-      rightHeadedStates,
-      rightHeadedPlan,
-      rightHeadedPlan.segments,
-      rightHeadedInput
-    );
-    expect(rightHeadedComposition.absorbed.has(1)).toBe(true);
+    const { states: rightHeadedStates, sign: rightHeadedSign } = observeSelectedRegimen(rightHeadedInput);
+    expect(rightHeadedStates).toHaveLength(1);
+    expect(rightHeadedSign.synsem.cont.utterance?.members[0].daughters).toHaveLength(2);
     expect(rightHeadedStates[0].primaryClause.method?.text).toBe("Take");
     expect(parseSig(rightHeadedInput).fhir.method?.text).toBe("Take");
   });
 
   it("composes Thai clock anchors from the same typed schedule mother", async () => {
     const input = "รับประทาน 1 เม็ด เวลา 08:00 และ รับประทาน 1 เม็ด เวลา 20:00";
-    const plan = createBoundaryPlan(input, { locale: "th" });
-    const states = plan.segments.map(segment => parseClauseState(segment.text, { locale: "th" }));
-
-    const composition = composeCoordinatedTimingAnchors(states, plan, plan.segments, input);
-
-    expect(composition.absorbed.has(1)).toBe(true);
+    const { states, sign } = observeSelectedRegimen(input, { locale: "th" });
+    expect(states).toHaveLength(1);
+    expect(sign.synsem.cont.utterance?.members[0].daughters).toHaveLength(2);
     expect(states[0].primaryClause.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
     const batch = parseSig(input, { locale: "th" });
     expect(batch.count).toBe(1);
@@ -3311,10 +3297,7 @@ describe("review family: current quantity and scope own meaning", () => {
 
   it("retains qualified independent taper duration instead of deriving an exact cut", () => {
     const input = "1 drop OD q2h x7d then 1 drop OD QID; 1 drop OS QID x1mo then 1 drop OS BID";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
+    const { plan, states, graph } = observeSelectedRegimen(input);
     const clauses = states.map(state => state.primaryClause);
     const exact = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
     expect(exact.kind).toBe("resolved");
