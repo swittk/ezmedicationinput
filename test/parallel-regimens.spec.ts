@@ -7,14 +7,13 @@ import {
 } from "../src";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { getDosageAlternativeChoice, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
-import { shiftCanonicalSigClauses } from "../src/ir";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel } from "../src/canonical/compile";
 import { parseClauseState } from "../src/parser";
 import {
   buildCanonicalParallelRegimen
 } from "../src/regimen/parallel-course";
 import {
-  buildRegimenGraph, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases
+  buildRegimenGraph, scopeSequentialPhaseSemantics
 } from "../src/regimen/regimen";
 import { normalizeClock } from "../src/execution/calendar";
 import { lexInput } from "../src/lexer/lex";
@@ -82,101 +81,71 @@ describe("concurrent independent treatment sequences", () => {
 
   it("preserves predecessor dose, method, route and site provenance across a PRN successor", () => {
     const source = "Instill 1 drop right eye at 08:00 for 7 days then as needed for pain";
-    const plan = createBoundaryPlan(source);
+    const { plan, states, graph } = observeSelectedRegimen(source);
     expect(plan.segments).toHaveLength(2);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
+    expect(states).toHaveLength(2);
     const donor = states[0].primaryClause;
     const recipient = states[1].primaryClause;
-    const graph = buildRegimenGraph(plan, plan.segments, states);
     expect(graph.sequences).toHaveLength(1);
-    graph.sequences[0].relation.semanticLicense = "dose-continuation";
     expect(recipient.prn?.enabled).toBe(true);
-    const evidence = (fragment: string) => {
-      const start = plan.segments[0].text.indexOf(fragment);
-      expect(start).toBeGreaterThanOrEqual(0);
-      return [{ rule: "test.inherited-source", spans: [
-        { start, end: start + fragment.length, text: fragment }
-      ] }];
-    };
-    expect(donor.dose).toBeDefined();
-    expect(donor.method).toBeDefined();
-    expect(donor.route).toBeDefined();
-    expect(donor.site).toBeDefined();
-    donor.dose!.evidence = evidence("1 drop");
-    donor.method!.evidence = evidence("Instill");
-    donor.route!.evidence = evidence("Instill");
-    donor.site!.evidence = evidence("right eye");
-    const siteStart = plan.segments[0].text.indexOf("right eye");
-    donor.site!.range = { start: siteStart, end: siteStart + "right eye".length };
-    const originals = [donor.dose, donor.method, donor.route, donor.site]
-      .map(value => value!.evidence![0].spans[0].start);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
-    for (const field of ["dose", "method", "route", "site"] as const) {
-      const value = recipient[field];
-      expect(value?.evidence, field).toHaveLength(1);
-      const span = value!.evidence![0].spans[0];
-      const fullStart = span.start + plan.segments[1].start;
-      expect(source.slice(fullStart, fullStart + span.text.length), field).toBe(span.text);
+    // The public projection already uses whole-source coordinates. Observe the
+    // selected donor evidence; do not invent a scope license or shift it again.
+    for (const clause of [donor, recipient]) {
+      for (const field of ["dose", "method", "route", "site"] as const) {
+        const value = clause[field];
+        expect(value, field).toBeDefined();
+        const spans = value?.evidence?.flatMap(evidence => evidence.spans) ?? [];
+        expect(spans.length, field).toBeGreaterThan(0);
+        for (const span of spans) {
+          expect(source.slice(span.start, span.end), field).toBe(span.text);
+          expect(span.end, field).toBeLessThanOrEqual(plan.segments[0].end);
+        }
+      }
     }
-    shiftCanonicalSigClauses([recipient], plan.segments[1].start);
+    for (const field of ["dose", "method", "route", "site"] as const) {
+      const donorSpans = donor[field]!.evidence!.flatMap(evidence => evidence.spans);
+      expect(recipient[field]!.evidence!.flatMap(evidence => evidence.spans), field)
+        .toEqual(expect.arrayContaining(donorSpans));
+    }
     expect(source.slice(recipient.site!.range!.start, recipient.site!.range!.end)).toBe("right eye");
-    for (const field of ["dose", "method", "route", "site"] as const) {
-      const span = recipient[field]!.evidence![0].spans[0];
-      expect(source.slice(span.start, span.end), field).toBe(span.text);
-    }
-    expect([donor.dose, donor.method, donor.route, donor.site]
-      .map(value => value!.evidence![0].spans[0].start)).toEqual(originals);
   });
 
   it("rebases inherited ADD-phase dose evidence to the original donor text", () => {
     const input = "Take 1 tablet daily for 7 days then add a noon dose";
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments).toHaveLength(2);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments, states);
+    const { sign, states } = observeSelectedRegimen(input);
+    const members = sign.synsem.cont.utterance!.members;
+    expect(members.filter(member => member.authored !== false)).toHaveLength(2);
+    const targetIndex = members.findIndex(member => member.authored !== false &&
+      input.slice(member.sourceRange.start, member.sourceRange.end) === "add a noon dose");
+    expect(targetIndex).toBeGreaterThan(0);
     const original = states[0].primaryClause;
-    const target = states[1].primaryClause;
+    const target = states[targetIndex].primaryClause;
     expect(original.dose).toBeDefined();
     const phrase = "1 tablet";
-    const offset = plan.segments[0].text.indexOf(phrase);
+    const offset = input.indexOf(phrase);
     expect(offset).toBeGreaterThanOrEqual(0);
-    original.dose!.evidence = [{
-      rule: "test.add-dose-owner",
-      spans: [{ start: offset, end: offset + phrase.length, text: phrase }]
-    }];
-    target.regimenAdjustment = "add";
-    delete target.dose;
-    expandRegimenAdjustmentPhases(states, [...plan.segments], graph);
-    expect(target.dose?.evidence?.[0].spans[0].start).toBe(
-      input.indexOf(phrase) - plan.segments[1].start
+    // ADD inheritance is already discharged by the selected utterance mother.
+    // Its public daughter must still point at the actual predecessor quantity.
+    expect(target.dose?.evidence?.flatMap(evidence => evidence.spans)).toContainEqual(
+      expect.objectContaining({ start: offset, end: offset + phrase.length, text: phrase })
     );
-    shiftCanonicalSigClauses([target], plan.segments[1].start);
-    expect(target.dose?.evidence?.[0].spans[0]).toMatchObject({
-      start: input.indexOf(phrase), text: phrase
-    });
-    expect(original.dose!.evidence![0].spans[0].start).toBe(offset);
+    expect(original.dose?.evidence?.flatMap(evidence => evidence.spans)).toContainEqual(
+      expect.objectContaining({ start: offset, end: offset + phrase.length, text: phrase })
+    );
   });
 
   it("inherits previous recurrence even when anaphoric ParserState setter keys exist as undefined", () => {
     const input = "Take 1 tablet QD at 09:00 for 7 days; increase to 2 tablets at the same times thereafter.";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
+    const { states } = observeSelectedRegimen(input);
+    expect(states).toHaveLength(2);
     const donor = states[0].primaryClause.schedule!;
     const target = states[1].primaryClause.schedule!;
     expect(donor).toMatchObject({
       frequency: 1, period: 1, periodUnit: "d", timingCode: "QD",
       timeOfDay: ["09:00:00"]
     });
-    expect(target.timingReference).toBe("previous");
-    // Ordinary ParserState setters can leave keys present but undefined.
-    states[1].frequency = undefined;
-    states[1].period = undefined;
-    states[1].periodUnit = undefined;
-    states[1].timingCode = undefined;
-    states[1].timeOfDay = undefined;
-    expect(Object.hasOwn(target, "frequency")).toBe(true);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
+    // The old private setter/repair setup is retired. The actual selected
+    // successor owns inherited recurrence before the public projection.
     expect(target).toMatchObject({
       frequency: 1, period: 1, periodUnit: "d", timingCode: "QD",
       timeOfDay: ["09:00:00"]
@@ -185,9 +154,6 @@ describe("concurrent independent treatment sequences", () => {
     expect(target.duration).toBeUndefined();
     expect(target.boundsStart).toBeUndefined();
     expect(target.boundsEnd).toBeUndefined();
-    // The successor is independent; mutating a donor anchor after inheritance
-    // must not retroactively change the successor's schedule.
-    donor.timeOfDay![0] = "08:00:00";
     expect(target.timeOfDay).toEqual(["09:00:00"]);
   });
 

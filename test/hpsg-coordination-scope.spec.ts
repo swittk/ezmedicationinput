@@ -122,10 +122,22 @@ describe('HPSG coordination cadence scope', () => {
     const input =
       'หยอดตาขวาและตาซ้าย ครั้งละ 1 หยด เวลา 08:00 และ ' +
       'หยอดตาขวาและตาซ้าย ครั้งละ 1 หยด เวลา 20:00';
-    const boundary = createBoundaryPlan(input);
-    expect(boundary.claims.filter(claim => claim.kind === 'target-list')).toHaveLength(2);
-    expect(boundary.segments).toHaveLength(2);
-    expect(boundary.relations.map(relation => relation.kind)).toEqual(['coordination']);
+    const { sign } = observeSelectedRegimen(input, { locale: 'th' });
+    const members = selectedUtteranceSourceMembers(sign)!;
+    expect(members).toHaveLength(2);
+    const siteText = 'ตาขวาและตาซ้าย';
+    expect(members.map(member => member.synsem.valence.site?.coordination?.range)).toEqual(
+      [input.indexOf(siteText), input.lastIndexOf(siteText)]
+        .map(start => ({ start, end: start + siteText.length }))
+    );
+    expect(members.map(member => member.synsem.valence.site?.coordination))
+      .toEqual([
+        expect.objectContaining({ coordination: 'conjunction', sourceText: 'ตาขวาและตาซ้าย' }),
+        expect.objectContaining({ coordination: 'conjunction', sourceText: 'ตาขวาและตาซ้าย' })
+      ]);
+    const utterance = sign.synsem.cont.utterance!;
+    expect([...utterance.links, ...utterance.members.flatMap(member => member.daughterLinks ?? [])]
+      .map(link => link.kind)).toEqual(['coordination']);
 
     const check = (result: ReturnType<typeof parseSig>) => {
       expect(result.items).toHaveLength(2);
@@ -210,30 +222,22 @@ describe('HPSG coordination cadence scope', () => {
       });
     }
 
-    const boundary = createBoundaryPlan(input, options);
-    expect(boundary.claims.filter(claim => claim.kind === 'target-list')).toEqual(
-      expectedRanges.map(range => expect.objectContaining({
-        ...range,
-        producer: 'site-coordination-phrase'
-      }))
-    );
-    expect(boundary.segments.map(segment => segment.text)).toEqual([
+    const { sign } = observeSelectedRegimen(input, options);
+    const members = selectedUtteranceSourceMembers(sign)!;
+    expect(members.map(member => member.synsem.valence.site?.coordination?.range))
+      .toEqual(expectedRanges);
+    expect(members.map(member => input.slice(member.sourceRange.start, member.sourceRange.end))).toEqual([
       `apply to ${groupText} 1 g at 08:00`,
       `apply to ${groupText} 1 g at 20:00`
     ]);
-    expect(boundary.relations).toContainEqual(expect.objectContaining({
-      kind: 'coordination',
-      connectorKind: 'conjunction'
-    }));
-    expect(boundary.metrics.clauseProbes).toBe(2);
-    expect(boundary.metrics.siteCoordinationProbes).toBe(2);
-    expect(boundary.metrics.probeCacheHits).toBeGreaterThanOrEqual(2);
-    for (const segment of boundary.segments) {
-      expect(takeBoundaryParsedState(
-        boundary, segment.start, segment.end, segment.text
-      )?.primaryClause.administrationTargetGroup).toMatchObject({
+    const utterance = sign.synsem.cont.utterance!;
+    expect([...utterance.links, ...utterance.members.flatMap(member => member.daughterLinks ?? [])])
+      .toContainEqual(expect.objectContaining({ kind: 'coordination' }));
+    for (const member of members) {
+      expect(member.synsem.valence.site?.coordination).toMatchObject({
         coordination: 'conjunction',
-        sourceText: groupText
+        sourceText: groupText,
+        targets: [{ coding: { code: leftCode } }, { coding: { code: rightCode } }]
       });
     }
 
@@ -462,11 +466,11 @@ describe('HPSG coordination cadence scope', () => {
   ] as const)('keeps both editable disjunctive dosage suggestions: %s', async (
     input, expectedFrequencies, expectedTimes
   ) => {
-    const plan = createBoundaryPlan(input);
+    const { plan } = observeSelectedRegimen(input);
     expect(plan.relations).toContainEqual(expect.objectContaining({
       kind: 'alternative',
       connectorKind: 'disjunction',
-      rule: 'regimen.disjunctive-dosage-choice'
+      rule: 'hpsg.phrase.utterance'
     }));
     const sync = parseSig(input);
     const asyncParsed = await parseSigAsync(input);
@@ -1295,7 +1299,6 @@ describe('HPSG coordination cadence scope', () => {
   it.each([
     {
       input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน ตาซ้าย 1 หยดวันละ 2 ครั้ง',
-      rule: 'regimen.adjacent-independent-administrations',
       segments: [
         'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
         'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
@@ -1303,50 +1306,50 @@ describe('HPSG coordination cadence scope', () => {
     },
     {
       input: 'OD 1 drop QID x7d OS 1 drop BID',
-      rule: 'regimen.adjacent-independent-administrations',
       segments: ['OD 1 drop QID x7d', 'OS 1 drop BID']
     },
     {
       input: 'OD one drop QID x7d OS one drop BID',
-      rule: 'regimen.adjacent-independent-administrations',
       segments: ['OD one drop QID x7d', 'OS one drop BID']
     },
     {
       input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน. ตาซ้าย 1 หยดวันละ 2 ครั้ง',
-      rule: 'regimen.separate-administration',
       segments: [
         'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
         'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
       ]
     }
-  ])('licenses an independent boundary between complete dosage heads: $input', ({ input, rule, segments }) => {
-    const plan = createBoundaryPlan(input);
+  ])('licenses an independent boundary between complete dosage heads: $input', ({ input, segments }) => {
+    const { plan } = observeSelectedRegimen(input);
     expect(plan.segments.map(segment => segment.text)).toEqual(segments);
     expect(plan.relations).toEqual([
       expect.objectContaining({
         kind: 'independent',
-        rule
+        rule: 'hpsg.phrase.utterance'
       })
     ]);
   });
 
   it('does not treat a coordinated SITE-NP followed by one dose as two dosage heads', () => {
     const input = 'OD and OS 1 drop BID';
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments.map(segment => segment.text)).toEqual([input]);
-    expect(plan.relations).toEqual([]);
-    expect(plan.claims).toContainEqual(expect.objectContaining({ kind: 'target-list' }));
+    const sign = parseClauseSign(input);
+    expect(sign).toBeDefined();
+    expect(input.slice(sign!.tokens[0].sourceStart, sign!.tokens[sign!.tokens.length - 1].sourceEnd)).toBe(input);
+    expect(selectedUtteranceSourceMembers(sign)?.length ?? 1).toBe(1);
+    expect(sign?.synsem.cont.utterance?.links ?? []).toEqual([]);
+    expect(sign?.synsem.valence.site?.coordination?.coordination).toBe('conjunction');
+    expect(sign?.synsem.valence.site?.coordination?.targets).toHaveLength(2);
   });
 
   it('receives a compact sentence period without splitting the decimal dose', () => {
     const input = 'OD 0.5 drop BID.OS 1 drop QID';
-    const plan = createBoundaryPlan(input);
+    const { plan } = observeSelectedRegimen(input);
     expect(plan.segments.map(segment => segment.text)).toEqual([
       'OD 0.5 drop BID',
       'OS 1 drop QID'
     ]);
     expect(plan.relations).toEqual([
-      expect.objectContaining({ kind: 'independent', rule: 'regimen.separate-administration' })
+      expect.objectContaining({ kind: 'independent', rule: 'hpsg.phrase.utterance' })
     ]);
   });
 
