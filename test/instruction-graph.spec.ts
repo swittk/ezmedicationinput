@@ -15730,7 +15730,17 @@ describe("qualified avoidance nominals retain their temporal complements", () =>
       expect(members).toHaveLength(1); expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
       const graph = members[0].syntax!.instructionGraph!;
       expect(graph.actions.some(frame => ["call", "contact"].includes(frame.predicate.lemma))).toBe(false);
-      const retained = [...(graph.opaqueSpans?.map(span => span.text) ?? []), ...graph.actions.map(frame => frame.sourceText ?? "")];
+      // Source may be owned by a selected action and its actual bound relation.
+      const retained = [...(graph.opaqueSpans?.map(span => span.text) ?? []),
+        ...graph.actions.flatMap((frame, index) => [frame.sourceText ?? "",
+          ...(graph.relations ?? []).flatMap(relation => {
+            if (relation.toActionIndex !== index || !relation.span || frame.span.end > relation.span.start) return [];
+            const gap = source.slice(frame.span.end, relation.span.start);
+            if (gap.trim()) return [];
+            expect(source.slice(frame.span.start, frame.span.end)).toBe(frame.sourceText);
+            expect(source.slice(relation.span.start, relation.span.end)).toBe(relation.text);
+            return [(frame.sourceText ?? "") + gap + (relation.text ?? "")];
+          })])];
       expect(retained.some(text => text.toLowerCase() === warning)).toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain(warning);
