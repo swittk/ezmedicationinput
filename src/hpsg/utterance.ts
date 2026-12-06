@@ -1010,7 +1010,11 @@ function join(
       unboundedPoint(predecessor) && hasAnchors(successor.synsem.head.schedule))
     leftMembers[leftMembers.length - 1] = selectSinglePoint(predecessor, connective, context);
   if (!separate && connective.kind !== "independent") {
-    const donor = rightMembers[rightMembers.length - 1];
+    // The connected daughter may contain later phases; its trailing schedule
+    // can share backward only from this conjunction's own phase.
+    let donorIndex = rightMembers.length - 1;
+    while (rightMembers[donorIndex].phase !== phaseOffset) donorIndex--;
+    const donor = rightMembers[donorIndex];
     const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
       token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
     const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
