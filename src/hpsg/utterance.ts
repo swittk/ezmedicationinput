@@ -481,6 +481,11 @@ function inheritHead(
   const source = antecedent.synsem, targetSynsem = target.synsem;
   if (targetSynsem.head.method || !source.head.method && !eventEllipsis ||
       !targetSynsem.head.dose && !eventEllipsis) return target;
+  // A selected Amount with its own Action owner is not an omitted head of
+  // a different administration. Preserve that actual head and its local target.
+  const binding = targetSynsem.head.dose?.actionBinding;
+  if (binding && source.head.method && !selectedActionOwnsMethod(
+      selectedActionOrigin(binding.administration ?? binding.frame), source.head.method)) return target;
   const amount = targetSynsem.head.dose ?? source.head.dose;
   const synsem: HpsgSynsem = { ...targetSynsem,
     head: { ...targetSynsem.head, method: source.head.method,
@@ -995,6 +1000,49 @@ function fuseQualitativePreparationMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** An undosed administration with its selected Material can govern a following
+ * measured procedure. The ordinary mother retains that Amount's local owner. */
+function fuseFollowingProcedureMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, method = a.head.method, binding = b.head.dose?.actionBinding;
+  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule || b.head.schedule ||
+      !method || b.head.method || !binding?.preparation || binding.administration ||
+      !equalStructuredValues(left.choice, right.choice)) return undefined;
+  const primary = a.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
+  const material = primary?.args.find(argument => argument.role === AdviceArgumentRole.Material);
+  const procedure = b.valence.instructionActions?.find(action =>
+    selectedActionOrigin(action) === selectedActionOrigin(binding.frame));
+  if (!primary || !material || !procedure || procedure.args.indexOf(binding.argument) < 0 ||
+      selectedActionAttachment(primary, undefined, method) !== "administration" ||
+      selectedActionAttachment(procedure, b.head.dose, b.head.method) !== "administration" ||
+      [...primary.args, ...procedure.args].some(argument =>
+        argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration)) return undefined;
+  const before = selectedActionOrigin(primary), after = selectedActionOrigin(procedure);
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-following-procedure");
+  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.following-procedure");
+  const selectedDose = selected?.synsem.head.dose, selectedMethod = selected?.synsem.head.method;
+  if (!selected || !closed(selected) || !selectedMethod || !selectedDose?.actionBinding ||
+      selectedDose.attachmentClass !== "procedure" || selectedDose.actionBinding.administration ||
+      selectedDose.actionBinding.argument !== binding.argument ||
+      selectedActionOrigin(selectedDose.actionBinding.frame) !== after ||
+      !selectedActionOwnsMethod(before, selectedMethod) ||
+      !selected.synsem.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === before && action.args.indexOf(material) >= 0) ||
+      !selected.synsem.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === after && action.args.indexOf(binding.argument) >= 0) ||
+      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
+        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
+        relation.sourceRange.end === link.sourceRange.end)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -1101,6 +1149,7 @@ function composeUtteranceDaughters(
       ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
+        fuseFollowingProcedureMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
