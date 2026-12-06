@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildActionExtension } from "../src/instruction-graph-fhir";
 import {
-  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
-  buildInstructionGraphExtension, formatSig, importCanonicalCourse,
+  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
+  buildInstructionGraphExtension, formatSig, importCanonicalCourse, parseSig,
   projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, nextDueDoses,
   calculateTotalUnits, hasUntranslatedText,
   type AdviceFrame, type CanonicalInstructionGraph, type FhirDosage,
@@ -463,6 +463,8 @@ describe("FULL621260 independent condition meaning", () => {
         expect(th).toContain("เวียนศีรษะ");
         expect(th).toContain("คลื่นไส้");
         expect(th).not.toContain("dizziness");
+        expect(th).toMatch(/เวียนศีรษะ\s*หรือ\s*คลื่นไส้/u);
+        expect(th).not.toMatch(/เวียนศีรษะ\s*และ\s*คลื่นไส้/u);
       }
       expect(JSON.stringify(value)).toBe(saved);
     }
@@ -545,5 +547,117 @@ describe("FULL621260 independent condition meaning", () => {
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
+  });
+});
+
+function full621331GraphFixtures() {
+  const A=AdviceArgumentRole,F=AdviceForce;
+  const rows: Array<{ id: string; family: "amount" | "warnings"; kind: string; graph: CanonicalInstructionGraph; input: FhirDosage[] }> = [];
+  for (const kind of ["shared","independent","unmeasured"]) {
+    const source=kind==="independent"?"Apply 1 g from 2 g cream to left knee.":"Apply 1 g cream to left knee.";
+    const amountStart=source.indexOf("1 g"),themeStart=kind==="shared"?amountStart:source.indexOf(kind==="independent"?"2 g":"cream");
+    const themeEnd=source.indexOf("cream")+5,siteStart=source.indexOf("left knee");
+    const graph: CanonicalInstructionGraph={sourceText:source,sourceLocale:"en",actions:[{
+      force:F.Instruction,predicate:{lemma:"apply",display:"Apply",semanticClass:"application",realizer:"site-relation",i18n:{th:"ทา"}},
+      args:[
+        {role:A.Amount,codings:[],text:"1 g",normalized:"1 g",quantity:{value:1,unit:"g"},span:{start:amountStart,end:amountStart+3}},
+        {role:A.Theme,codings:[],text:"cream",normalized:"cream",i18n:{th:"ครีม"},...(kind==="unmeasured"?{}:{quantity:{value:kind==="shared"?1:2,unit:"g"}}),span:{start:themeStart,end:themeEnd}},
+        {role:A.Site,codings:[],text:"left knee",normalized:"left knee",i18n:{th:"เข่าซ้าย"},span:{start:siteStart,end:siteStart+9}}
+      ],span:{start:0,end:source.length-1},sourceText:source.slice(0,-1)
+    }]};
+    rows.push({id:"site-relation-"+kind,family:"amount",kind,graph,input:[{extension:[buildInstructionGraphExtension(graph)!]}]});
+  }
+  for(const kind of ["disjunction","conjunction","sentence"] as const){
+    const first="Call your doctor",second="go to urgent care";
+    const between=kind==="disjunction"?" or ":kind==="conjunction"?" and ":". ";
+    const source=first+between+second+".",start=first.length+between.length;
+    const graph: CanonicalInstructionGraph={sourceText:source,sourceLocale:"en",actions:[
+      {force:F.Warning,predicate:{lemma:"call",display:"Call",semanticClass:"communication",i18n:{th:"โทรหา"}},args:[{role:A.Object,codings:[],text:"your doctor",i18n:{th:"แพทย์ของคุณ"},span:{start:5,end:16}}],span:{start:0,end:first.length},sourceText:first},
+      {force:F.Warning,predicate:{lemma:"go",display:"Go",semanticClass:"movement",i18n:{th:"ไป"}},args:[{role:A.Object,codings:[],text:"to urgent care",i18n:{th:"ห้องฉุกเฉิน"},span:{start:start+3,end:start+17}}],span:{start,end:source.length-1},sourceText:second}
+    ],...(kind==="sentence"?{}:{connectorSpans:[{text:kind==="disjunction"?"or":"and",start:first.length+1,end:start-1,coordination:kind}]})};
+    rows.push({id:"warning-pair-"+kind,family:"warnings",kind,graph,input:[{extension:[buildInstructionGraphExtension(graph)!]}]});
+  }
+  return rows;
+}
+
+describe("FULL621331 shared quantity and warning coordination", () => {
+  it.each(full621331GraphFixtures())("preserves complete selected meaning: $id", fixture => {
+    const original = JSON.stringify(fixture.input);
+    for (const { value } of independentViews(fixture.input)) {
+      const before = JSON.stringify(value), course = importCanonicalCourse(value);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.sourceText).toBe(fixture.graph.sourceText);
+      expect(graph?.actions.map(action => ({ span: action.span, args: action.args })))
+        .toEqual(fixture.graph.actions.map(action => ({ span: action.span, args: action.args })));
+      expect(nextDueDoses(value, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
+      for (const locale of ["en", "th"]) for (const style of ["long"] as const) {
+        const text = formatSig(value, style, { locale, realizationMode: "normalized" });
+        if (fixture.family === "amount") {
+          expect(text.match(/(?<![\d.])1\s*(?:g(?:rams?)?(?![a-z])|กรัม)/giu) ?? []).toHaveLength(1);
+          expect(text.match(/(?<![\d.])2\s*(?:g(?:rams?)?(?![a-z])|กรัม)/giu) ?? [])
+            .toHaveLength(fixture.kind === "independent" ? 1 : 0);
+          expect(text).toContain(locale === "en" ? "cream" : "ครีม");
+          expect(text).toContain(locale === "en" ? "left knee" : "เข่าซ้าย");
+        } else {
+          expect(text).toContain(locale === "en" ? "your doctor" : "แพทย์ของคุณ");
+          expect(text).toContain(locale === "en" ? "urgent care" : "ห้องฉุกเฉิน");
+          if (fixture.kind === "disjunction") expect(text).toMatch(locale === "en"
+            ? /doctor\s+or\s+go\s+to urgent care/iu : /แพทย์ของคุณ\s*หรือ\s*ไป\s*ห้องฉุกเฉิน/u);
+          else {
+            expect(text).not.toMatch(locale === "en" ? /\bor\b/iu : /หรือ/u);
+            expect(text).toMatch(locale === "en" ? /doctor\.\s+Go/iu : /แพทย์ของคุณ\.\s*ไป/u);
+          }
+        }
+      }
+      expect(JSON.stringify(value)).toBe(before);
+    }
+    expect(JSON.stringify(fixture.input)).toBe(original);
+  });
+});
+
+
+function full621331WeeklyViews(row: FhirDosage) {
+  return [importCanonicalCourse(copy([row])), copy([row]), copy(toDosageDetails([copy(row)]))];
+}
+
+describe("FULL621331 weekly positions and daily complement", () => {
+  it.each([undefined, 5] as const)("keeps weekly Monday-Friday positions with frequency %s", frequency => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { ...(frequency === undefined ? {} : { frequency }), period: 1, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday],
+        timeOfDay: ["08:00:00"] } },
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+        extension: [{ url: "day", valueCode: "sat" }, { url: "day", valueCode: "sun" }] }]
+    };
+    for (const input of full621331WeeklyViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "wk", dayOfWeek: ["mon", "tue", "wed", "thu", "fri"] });
+      expect(member.schedule?.recurrence?.frequency).toBe(frequency);
+      expect(member.excludedWeekdays).toEqual(["sat", "sun"]);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
+          : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(en).toContain(day);
+        for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(th).toContain(day);
+        expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps the ordinary daily complement wording", () => {
+    const source = "Take 1 tablet daily except Saturday and Sunday", parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, copy(toFhirR5Dosages(parsed.fhir, parsed.course)), copy(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("daily"); expect(en).toContain("except Saturday and Sunday"); expect(en).not.toContain("Monday");
+      expect(th).toContain("วันละครั้ง"); expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u); expect(th).not.toContain("จันทร์");
+      expect(input).toStrictEqual(before);
+    }
   });
 });
