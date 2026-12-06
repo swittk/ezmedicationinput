@@ -836,7 +836,16 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (l.kind === "modifier" && r.kind === "nominal" &&
         (r.nominal.kind === "qualified-meal" || r.nominal.kind === "substance" || r.nominal.kind === "material" ||
           r.nominal.event && MEAL_TIMING_BY_RELATION.get("with")?.has(r.nominal.event.timing))) {
-      const nominal: HpsgEventNominal = l.article
+      // A complete registered nominal owns its modifiers and locale labels.
+      // Articles retain the selected noun's event; unknown qualifiers stay opaque.
+      const complete = l.article ? undefined : nominalArgument(context, left.span.start, right.span.end);
+      const kind = complete?.role === AdviceArgumentRole.Substance ? "substance"
+        : complete?.role === AdviceArgumentRole.Material ? "material"
+        : complete?.role === AdviceArgumentRole.MealState ? "qualified-meal" : undefined;
+      const nominal: HpsgEventNominal = kind && complete
+        ? { start: left.span.start, end: right.span.end, lead: normalizeTokenLower(left.tokens[0]),
+          kind, argument: complete, specificity: nominalSpecificity(context, left.span.start, right.span.end, 2) }
+        : l.article
         ? { ...r.nominal, start: left.span.start,
           ...(r.nominal.argument ? { argument: { ...r.nominal.argument, text: source(context, left.span.start, right.span.end) } } : {}),
           ...(r.nominal.event ? { event: { ...r.nominal.event, length: right.span.end - left.span.start } } : {}) }

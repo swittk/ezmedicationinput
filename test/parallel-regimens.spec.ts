@@ -7145,6 +7145,11 @@ describe("selected inherited Activity final segment", () => {
         if (suffix.includes("water")) {
           expect(english).toContain("plenty of water");
           expect(thai).toContain("น้ำดื่มจำนวนมาก");
+          const water = members[1].syntax?.additionalInstructions?.some(instruction =>
+            instruction.frames?.some(frame => frame.args.some(argument =>
+              argument.role === "substance" && argument.conceptId === "plenty-of-water" &&
+              argument.text === "plenty of water" && argument.i18n?.th === "น้ำดื่มจำนวนมาก")));
+          expect(water).toBe(true);
         }
       }
     }
