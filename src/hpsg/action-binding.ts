@@ -944,7 +944,7 @@ function measuredComplementDose(frame: AdviceFrame, event: HpsgEventSelection): 
  * declared event value or concept label. Preserve that actual action reading
  * when both daughters identify the exact same nominal occurrence. */
 function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): HpsgEventSelection {
-  if (event.representation !== "instruction" || !event.timing ||
+  if (event.representation !== "instruction" ||
       event.arguments?.length !== event.daughters.length) return event;
   let changed = false;
   const args = event.arguments.map((argument, index) => {
@@ -958,7 +958,8 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
     changed = true;
     return { ...argument, normalized: existing.normalized };
   });
-  return changed ? { ...event, arguments: args, timing: { ...event.timing, arguments: args } } : event;
+  return changed ? { ...event, arguments: args,
+    ...(event.timing ? { timing: { ...event.timing, arguments: args } } : {}) } : event;
 }
 
 /** A complete registered relation choice may discharge a provisional Time

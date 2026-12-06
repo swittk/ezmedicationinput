@@ -783,7 +783,11 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
       (head.relation === "before" || head.relation === "after"));
   if (nominal.kind === "substance" || nominal.kind === "material") return head.relation === "with";
   if (nominal.event && head.relation)
-    return Boolean(eventTimingForRelation(nominal.event, nominal.lead, head.relation));
+    // A registered Time remains a complete directional complement even when
+    // that relation has no executable EventTiming alias.
+    return Boolean(eventTimingForRelation(nominal.event, nominal.lead, head.relation)) ||
+      (head.relation === "before" || head.relation === "after") &&
+        nominal.argument?.role === AdviceArgumentRole.Time;
   return true;
 }
 function asComplements(value: HpsgEventSyntax): readonly HpsgEventComplement[] | undefined {
