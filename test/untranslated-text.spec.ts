@@ -1274,7 +1274,7 @@ describe("FULL621260 selected route and normalized unit owners", () => {
     const member = importCanonicalCourse(input).stages[0].administrations[0];
     expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg", code: "mg" });
     expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 10, unit: "mg" });
     return member;
   };
@@ -1380,7 +1380,7 @@ describe("additional instruction whole-row graph ownership", () => {
         span: { start: 11, end: 23 } });
       expect(member.additionalInstructions?.[0].text).toBe(tail);
       expect(nextDueDoses(input, options)).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain(translated ? wording : tail);

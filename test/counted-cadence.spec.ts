@@ -736,7 +736,7 @@ describe("review621209 complete selected temporal constituents", () => {
         expect(text).not.toMatch(/\. Ends|\. ends/u);
       }
       expect(nextDueDoses(input, options)).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toThrow(event === "exercise" ? /activity.*resolved administration times/iu : /no executable frequency/iu);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -756,8 +756,9 @@ describe("FULL621260 suffix-aware schedule lookahead", () => {
     expect(isScheduleLead(context, start)).toBe(clock !== "8");
     const signs = timeOfDayRule().match(context, start);
     if (clock === "8") { expect(signs).toEqual([]); return; }
+    const expectedClockSource = { start: 14, end: clock === "8 นาฬิกา" ? 25 : 21 };
     expect(signs).toContainEqual(expect.objectContaining({ synsem: expect.objectContaining({
-      head: { schedule: { timeOfDay: ["08:00:00"] } }
+      head: { schedule: { timeOfDay: ["08:00:00"], sourceRanges: [expectedClockSource] } }
     }) }));
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of views(parsed)) {
@@ -767,7 +768,7 @@ describe("FULL621260 suffix-aware schedule lookahead", () => {
       expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
         "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
       ]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00 am");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("08:00");
