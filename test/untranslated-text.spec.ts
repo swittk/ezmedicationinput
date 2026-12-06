@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
+  AdviceArgumentRole, AdviceForce, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
   resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
   projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
@@ -9,7 +9,7 @@ import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { setDosageCondition } from "../src/dosage-course";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
-import type { EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
+import type { CanonicalInstructionGraph, EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 const tablet = (): FhirDosage => ({
@@ -1326,5 +1326,67 @@ describe("FULL621260 selected route and normalized unit owners", () => {
       expect(value).toEqual(before);
     }
     expect(input).toEqual(saved);
+  });
+});
+
+describe("additional instruction whole-row graph ownership", () => {
+  it.each([
+    { tail: "before cover wound", translated: false, wording: "ก่อนปิดแผล" },
+    { tail: "after cover wound", translated: false, wording: "หลังปิดแผล" },
+    { tail: "before cover wound", translated: true, wording: "ก่อนปิดแผล" },
+    { tail: "after cover wound", translated: true, wording: "หลังปิดแผล" }
+  ])("audits the retained external tail $tail with complete translation=$translated", ({ tail, translated, wording }) => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "wash hands if irritated, " + tail,
+      sourceLocale: "en",
+      actions: [{
+        force: AdviceForce.Sequence,
+        predicate: { lemma: "wash", semanticClass: "cleanse", display: "Wash", i18n: { th: "ล้าง" },
+          realizer: "site-relation", realizerConfig: { locales: { en: { directSiteObject: true } } },
+          codings: [{ system: SNOMED, code: "422152000", display: "Wash - dosing instruction imperative" },
+            { system: SNOMED, code: "785900008", display: "Rinse or wash" }] },
+        args: [{ role: AdviceArgumentRole.Site, text: "hands", normalized: "hands", conceptId: "hands",
+          coding: { system: SNOMED, code: "85562004", display: "Hand", i18n: { en: "hands", th: "มือ" } },
+          codings: [{ system: SNOMED, code: "85562004", display: "Hand", i18n: { en: "hands", th: "มือ" } }],
+          i18n: { en: "hands", th: "มือ" }, span: { start: 5, end: 10 } }],
+        span: { start: 0, end: 10 }, sourceText: "wash hands", sequenceIndex: 0,
+        authoredOccurrenceId: "0:10:wash"
+      }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if irritated",
+        condition: { role: AdviceArgumentRole.Condition, text: "irritated", normalized: "Irritation",
+          coding: { system: SNOMED, code: "257553007", display: "Irritation" },
+          codings: [{ system: SNOMED, code: "257553007", display: "Irritation" }],
+          i18n: { th: "ระคายเคือง" }, span: { start: 14, end: 23 } },
+        span: { start: 11, end: 23 } }],
+      coverage: { understoodCharacters: 22, opaqueCharacters: 0, ratio: 1, complete: true }
+    };
+    const row: FhirDosage = {
+      extension: [buildInstructionGraphExtension(graph)],
+      patientInstruction: "wash hands if irritated",
+      additionalInstruction: [{ text: tail,
+        ...(translated ? { _text: withPrimitiveTranslation(undefined, "th", wording) } : {}) }]
+    };
+    const course = importCanonicalCourse(fresh(row)), projected = projectCanonicalCourse(course);
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2 };
+    for (const input of [fresh(row), course, fresh(toFhirR5Dosages(projected.fhir)), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(input), imported = importCanonicalCourse(input);
+      const member = imported.stages[0].administrations[0], selected = member.syntax?.instructionGraph;
+      expect(selected?.coverage?.complete).toBe(true);
+      expect(selected?.actions).toHaveLength(1);
+      expect(selected?.actions[0]).toMatchObject({ predicate: { lemma: "wash" }, span: { start: 0, end: 10 } });
+      expect(selected?.relations).toHaveLength(1);
+      expect(selected?.relations?.[0]).toMatchObject({ kind: AdviceRelation.If, toActionIndex: 0,
+        span: { start: 11, end: 23 } });
+      expect(member.additionalInstructions?.[0].text).toBe(tail);
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(translated ? wording : tail);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

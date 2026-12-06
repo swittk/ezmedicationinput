@@ -3414,6 +3414,96 @@ interface InstructionAdviceBinding {
   alreadyRendered: boolean;
 }
 
+type InstructionAdviceWordingBinding = Pick<InstructionAdviceBinding,
+  "instruction" | "actionIndices" | "codingProved" | "range" |
+  "derivedQualifier" | "completeRow" | "graphOwnsWording">;
+
+// Complete the existing call-local binding; do not allocate another formatter row.
+function completeInstructionAdviceWordingBinding(
+  graph: CanonicalInstructionGraph, binding: InstructionAdviceWordingBinding,
+  source: string, locale: string
+): void {
+  const { instruction, codingProved } = binding;
+  let { actionIndices } = binding;
+  const derivedQualifier = codingProved && actionIndices.every(index =>
+    !isInstructionGraphDisplayWarning(graph.actions[index]));
+  const completeFrames = instructionHasCompleteFrameEvidence(instruction);
+  let range = completeFrames && actionIndices.length === 1 ? graph.actions[actionIndices[0]].span
+    : instructionSourceRange(graph, instruction.text, source);
+  if (range && actionIndices.length && !actionIndices.some(index =>
+      range!.start < graph.actions[index].span.end && graph.actions[index].span.start < range!.end)) range = undefined;
+  if (!instruction.frames?.length && !instruction.coding?.code && range) {
+    actionIndices = graph.actions.map((action, index) =>
+      range!.start < action.span.end && action.span.start < range!.end ? index : -1).filter(index => index >= 0);
+  } else if (!instruction.coding?.code && actionIndices.length && range) {
+    // A selected row can name a complete procedure while its frames record
+    // only one daughter. Keep all selected actions wholly owned by its range;
+    // a conflicting supplied frame never enters this source association.
+    for (let index = 0; index < graph.actions.length; index++) {
+      const action = graph.actions[index];
+      if (range.start <= action.span.start && action.span.end <= range.end && actionIndices.indexOf(index) < 0)
+        actionIndices.push(index);
+    }
+  }
+  const externalCondition = actionIndices.some(index => graph.relations?.some(relation =>
+    relation.fromActionIndex === undefined && relation.toActionIndex === index));
+  if (externalCondition && completeFrames && actionIndices.length === 1) {
+    // Action evidence does not include an external qualifier. Retain the
+    // selected row's own range when its wording also owns that relation.
+    const rowRange = instructionSourceRange(graph, instruction.text, source);
+    const action = graph.actions[actionIndices[0]];
+    if (rowRange && rowRange.start < action.span.end && action.span.start < rowRange.end) range = rowRange;
+  }
+  let completeRow = completeFrames;
+  if (!completeRow && range && actionIndices.length) {
+    const selectedRanges = actionIndices.map(index => graph.actions[index].span);
+    for (const relation of graph.relations ?? []) {
+      if (relation.span && actionIndices.indexOf(relation.toActionIndex) >= 0 &&
+          (relation.fromActionIndex === undefined || actionIndices.indexOf(relation.fromActionIndex) >= 0))
+        selectedRanges.push(relation.span);
+    }
+    for (const opaque of graph.opaqueSpans ?? []) selectedRanges.push(opaque);
+    completeRow = uncoveredSourceRanges(range, selectedRanges).every(part =>
+      !trimOpaqueSpan(graph.sourceText, part.start, part.end));
+  }
+  binding.actionIndices = actionIndices;
+  binding.range = range;
+  binding.derivedQualifier = derivedQualifier;
+  binding.completeRow = completeRow;
+  // External qualifiers remain graph nodes even when a row owns the action wording.
+  binding.graphOwnsWording = derivedQualifier || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
+        !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
+          opaque.start <= range!.start && range!.end <= opaque.end)) ||
+        Boolean(actionIndices.length && completeRow &&
+          (externalCondition || actionIndices.length > 1 || !instruction.coding?.code));
+}
+
+/** Use the formatter's selected row proof for the untranslated-text audit. */
+export function instructionGraphOwnsAdviceWording(
+  graph: CanonicalInstructionGraph, instruction: CanonicalAdditionalInstructionExpr, locale: string
+): boolean {
+  const coding = instruction.coding;
+  const definition = coding?.code
+    ? composedAdviceCodingDefinition(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
+  const wordingDefinition = coding?.code
+    ? findAdditionalInstructionDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
+  const translation = wordingDefinition ? localizedValue(instruction.i18n, locale) : undefined;
+  const stockWording = Boolean(wordingDefinition &&
+    isStockAdditionalInstructionWording(instruction.text ?? coding?.display, wordingDefinition) &&
+    (!translation || translation === localizedValue(wordingDefinition.i18n, locale)));
+  const codingGraph = definition && stockWording ? {
+    actions: scopeAdviceCodingFrames(graph.actions,
+      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)),
+    sourceLocale: graph.sourceLocale
+  } : graph;
+  const { actionIndices, codingProved } = instructionGraphAdviceAssociation(codingGraph, instruction);
+  const binding: InstructionAdviceWordingBinding = {
+    instruction, actionIndices, codingProved, derivedQualifier: false, completeRow: false, graphOwnsWording: false
+  };
+  completeInstructionAdviceWordingBinding(graph, binding, graph.sourceText.toLocaleLowerCase("en"), locale);
+  return binding.graphOwnsWording;
+}
+
 /** Select current occurrences once, before either locale chooses their wording. */
 function collectGraphInstructionOwnership(
   graph: CanonicalInstructionGraph,
@@ -3437,63 +3527,18 @@ function collectGraphInstructionOwnership(
     // Parser promotion and imported-row association retain their original ownership.
     if (definition && stockWording && !codingGraph) codingGraph = { actions: scopeAdviceCodingFrames(graph.actions,
       (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)), sourceLocale: graph.sourceLocale };
-    let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
+    const { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
     const stockFrames = instruction.coding?.code && actionIndices.length
       ? actionIndices.map(index => (definition && stockWording ? codingGraph! : graph).actions[index]) : undefined;
     const localizedStock = Boolean(stockWording && stockFrames && localizedValue(wordingDefinition?.i18n, locale));
-    const derivedQualifier = codingProved && actionIndices.every(index =>
-      !isInstructionGraphDisplayWarning(graph.actions[index]));
-    const completeFrames = instructionHasCompleteFrameEvidence(instruction);
-    let range = completeFrames && actionIndices.length === 1 ? graph.actions[actionIndices[0]].span
-      : instructionSourceRange(graph, instruction.text, source);
-    if (range && actionIndices.length && !actionIndices.some(index =>
-        range!.start < graph.actions[index].span.end && graph.actions[index].span.start < range!.end)) range = undefined;
-    if (!instruction.frames?.length && !instruction.coding?.code && range) {
-      actionIndices = graph.actions.map((action, index) =>
-        range!.start < action.span.end && action.span.start < range!.end ? index : -1).filter(index => index >= 0);
-    } else if (!instruction.coding?.code && actionIndices.length && range) {
-      // A selected row can name a complete procedure while its frames record
-      // only one daughter. Keep all selected actions wholly owned by its range;
-      // a conflicting supplied frame never enters this source association.
-      for (let index = 0; index < graph.actions.length; index++) {
-        const action = graph.actions[index];
-        if (range.start <= action.span.start && action.span.end <= range.end && actionIndices.indexOf(index) < 0)
-          actionIndices.push(index);
-      }
-    }
-    const externalCondition = actionIndices.some(index => graph.relations?.some(relation =>
-      relation.fromActionIndex === undefined && relation.toActionIndex === index));
-    if (externalCondition && completeFrames && actionIndices.length === 1) {
-      // Action evidence does not include an external qualifier. Retain the
-      // selected row's own range when its wording also owns that relation.
-      const rowRange = instructionSourceRange(graph, instruction.text, source);
-      const action = graph.actions[actionIndices[0]];
-      if (rowRange && rowRange.start < action.span.end && action.span.start < rowRange.end) range = rowRange;
-    }
-    let completeRow = completeFrames;
-    if (!completeRow && range && actionIndices.length) {
-      const selectedRanges = actionIndices.map(index => graph.actions[index].span);
-      for (const relation of graph.relations ?? []) {
-        if (relation.span && actionIndices.indexOf(relation.toActionIndex) >= 0 &&
-            (relation.fromActionIndex === undefined || actionIndices.indexOf(relation.fromActionIndex) >= 0))
-          selectedRanges.push(relation.span);
-      }
-      for (const opaque of graph.opaqueSpans ?? []) selectedRanges.push(opaque);
-      completeRow = uncoveredSourceRanges(range, selectedRanges).every(part =>
-        !trimOpaqueSpan(graph.sourceText, part.start, part.end));
-    }
-    return {
-      instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow, stockComposite, stockWording, stockFrames, localizedStock,
-      // External qualifiers remain graph nodes; a row's frame evidence does
-      // not license deletion of an IF/UNLESS relation or a temporal edge.
-      graphOwnsWording: derivedQualifier || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
-        !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
-          opaque.start <= range!.start && range!.end <= opaque.end)) ||
-        Boolean(actionIndices.length && completeRow &&
-          (externalCondition || actionIndices.length > 1 || !instruction.coding?.code)),
+    const binding: InstructionAdviceBinding = {
+      instruction, actionIndices, rowIndex, codingProved, stockComposite, stockWording, stockFrames, localizedStock,
+      derivedQualifier: false, completeRow: false, graphOwnsWording: false,
       alreadyRendered: rendered.indexOf(instruction) >= 0
     };
+    completeInstructionAdviceWordingBinding(graph, binding, source, locale);
+    return binding;
   });
 }
 
