@@ -167,6 +167,12 @@ export function defaultActionArguments(frame: AdviceFrame) {
   return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
 
+/** A separately selected Duration measures the Activity only under the same offset relation. */
+export function durationIsActivityOffset(duration: AdviceArgument | undefined, relation: AdviceRelation | undefined): boolean {
+  return Boolean(duration?.quantity && duration.relation === relation &&
+    (relation === AdviceRelation.Before || relation === AdviceRelation.After));
+}
+
 /** An explicitly governed nominal owns its frame relation independently of a Time. */
 export function inheritedFrameTimeRelation(
   frame: AdviceFrame, selected?: ReturnType<typeof defaultActionArguments>
@@ -526,6 +532,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
+  const activityDuration = hasActivities ? frame.args.find(arg => arg.role === AdviceArgumentRole.Duration) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -546,6 +553,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     // Require complete text, relation, coding and selected locale wording;
     // an independent or opaque activity keeps its original graph realization.
     if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
+        !durationIsActivityOffset(activityDuration, arg.relation ?? frame.relation) &&
         schedule?.activityTiming?.some(timing =>
           timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
           timing.relation === (arg.relation ?? frame.relation) &&

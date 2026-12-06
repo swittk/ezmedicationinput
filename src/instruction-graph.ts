@@ -114,6 +114,7 @@ import {
   sameTypedWarning,
   inferPrimaryOwnership,
   defaultActionArguments,
+  durationIsActivityOffset,
   sameArgumentQuantity,
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
@@ -2290,10 +2291,8 @@ const DEFAULT_ACTION_REALIZER = (
     ? localizeAdviceRelation(selectedActivityRelation, c.locale) ?? selectedActivityRelation
     : undefined;
   const durationArgument = c.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
-  const activityOffset = c.activity && c.selectedActivity && c.duration && durationArgument?.quantity &&
-    durationArgument.relation === selectedActivityRelation &&
-    (selectedActivityRelation === AdviceRelation.Before || selectedActivityRelation === AdviceRelation.After)
-      ? c.duration : undefined;
+  const activityOffset = c.activity && c.selectedActivity && c.duration &&
+    durationIsActivityOffset(durationArgument, selectedActivityRelation) ? c.duration : undefined;
   const activityPhrase = c.activity && (activityRelation || !selectedActivityRelation)
     ? joinLocalizedTokens(c.locale, [activityOffset, activityRelation, c.activity])
     : undefined;

@@ -6,7 +6,7 @@ import { isNegatedEventListSeparator } from "../src/event-timing-expression";
 import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
-import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
+import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { courseFromR6 } from "../src/adapters/canonical-course";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionRelation, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
@@ -17398,5 +17398,61 @@ describe("fresh graph measurement wording and primitive presence", () => {
       expect.soft(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("independent structured activity offset coverage", () => {
+  it.each([
+    { id: "measured offset", durationRelation: AdviceRelation.After, retainsActivity: true },
+    { id: "unmeasured match", durationRelation: undefined, retainsActivity: false },
+    { id: "independent elapsed duration", durationRelation: AdviceRelation.For, retainsActivity: false }
+  ])("retains the complete selected activity phrase: $id", fixture => {
+    const activity = { role: AdviceArgumentRole.Activity, relation: AdviceRelation.After,
+      text: "cleaning", conceptId: "cleaning", i18n: { th: "การทำความสะอาด" },
+      coding: { system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, code: "cleaning", display: "cleaning" } };
+    const action = getMedicationInstructionAction("apply")!;
+    const frame: AdviceFrame = {
+      force: AdviceForce.Instruction, relation: AdviceRelation.After,
+      span: { start: 0, end: 9 }, sourceText: "Apply 1 g", sequenceIndex: 0,
+      predicate: { lemma: action.code, display: action.display, i18n: action.i18n,
+        semanticClass: action.semanticClass, realizer: action.realizer },
+      args: [{ role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } },
+        ...(fixture.durationRelation ? [{ role: AdviceArgumentRole.Duration, text: "10 minutes",
+          relation: fixture.durationRelation, quantity: { value: 10, unit: "min" } }] : []), activity]
+    };
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        extension: [{ url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+          { url: "relation", valueCode: "after" },
+          { url: "activity", valueCodeableConcept: { text: "cleaning", coding: [activity.coding] } }
+        ] }] } },
+      extension: [buildInstructionGraphExtension({ actions: [frame],
+        primaryAdministrationSpan: { start: 0, end: 9 },
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } }
+      })!]
+    };
+    const original = JSON.stringify(row), native = importCanonicalCourse([row]);
+    const projection = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projection.fhir)), JSON.parse(JSON.stringify(projection.fhirNext))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d",
+        activityTiming: [{ relation: "after", activity: { text: "cleaning" } }] });
+      expect.soft(member.syntax?.instructionGraph?.actions[0].args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.After }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.retainsActivity) {
+        expect.soft(en).toMatch(/10 (?:min|minutes) after cleaning/iu);
+        expect.soft(th).toMatch(/10\s*นาที\s*หลังการทำความสะอาด/u);
+      } else {
+        expect.soft(en.match(/cleaning/giu)).toHaveLength(1);
+        if (fixture.durationRelation) expect.soft(en).toMatch(/10 (?:min|minutes)/iu);
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(original);
   });
 });
