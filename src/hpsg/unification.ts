@@ -5,7 +5,7 @@ import { isFirstAdministrationReference } from "../instruction-concept-terminolo
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
@@ -2000,6 +2000,8 @@ export function unifySynsem(
       : source.head.schedule;
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
+  if (!instructionCondition) instructionActions = bindSelectedRelativeClockDaughters(
+    temporalContext?.clocks, instructionActions, method, context.sourceText);
   const constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
   const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
   let eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,

@@ -287,6 +287,37 @@ export function scopeScheduleConstraints(
     selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
 }
 
+/** A relative Clock discharges the unique selected head's Time valence.
+ * Its actual argument remains the same across different binary associations. */
+export function bindSelectedRelativeClockDaughters(
+  clocks: HpsgClockDaughter[] | undefined, actions: AdviceFrame[] | undefined,
+  method: HpsgMethodFeature | undefined, sourceText?: (start: number, end: number) => string
+): AdviceFrame[] | undefined {
+  if (!clocks?.some(clock => clock.relation === "before" || clock.relation === "after") ||
+      !method?.sourceRange || actions?.length !== 1) return actions;
+  const owner = actions[0];
+  if (!selectedActionOwnsMethod(owner, method)) return actions;
+  let args = owner.args, end = owner.span.end;
+  for (const clock of clocks) {
+    if (clock.owner || clock.sourceRange.start < method.sourceRange.end ||
+        clock.relation !== "before" && clock.relation !== "after") continue;
+    for (const argument of clock.arguments ?? []) {
+      const span = argument.span;
+      if (argument.role !== AdviceArgumentRole.Time || argument.relation !== clock.relation ||
+          !span || span.start < clock.sourceRange.start || span.end > clock.sourceRange.end ||
+          args.some(value => value.span && value.span.start < span.end && span.start < value.span.end)) continue;
+      if (args === owner.args) args = args.slice();
+      args.push(argument);
+      end = Math.max(end, clock.sourceRange.end);
+    }
+  }
+  if (args === owner.args) return actions;
+  const span = { start: owner.span.start, end };
+  return [preserveSelectedActionOrigin(owner, {
+    ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText
+  })];
+}
+
 /** Scope is selected from actual daughters, never from other lexical candidates. */
 export function selectClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
