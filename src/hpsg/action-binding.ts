@@ -628,7 +628,7 @@ export function bindSelectedDoseArgument(
 }
 
 /** Actual coordinated complements disambiguate provisional argument spans.
- * Only these selected Clock/Amount/link daughters can discharge their tokens. */
+ * Only these selected Clock/Event/Amount/link daughters can discharge their tokens. */
 export function selectCoordinatedAdministrationComplements(
   left: HpsgSign, right: HpsgSign, connective: HpsgSign,
   sourceText?: (start: number, end: number) => string
@@ -636,26 +636,35 @@ export function selectCoordinatedAdministrationComplements(
   const first = left.synsem, second = right.synsem, method = first.head.method;
   const binding = first.head.dose?.actionBinding, actions = first.valence.instructionActions;
   if (!binding || !method?.sourceRange || method.headClass === "procedure" || !actions?.length ||
-      !connective.synsem.cont.coordinationMarker || !first.valence.temporal?.clocks?.length) return undefined;
+      !connective.synsem.cont.coordinationMarker) return undefined;
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
   const index = actions.findIndex(action => selectedActionOrigin(action) === origin);
   if (index < 0 || actions[index].polarity === AdvicePolarity.Negate) return undefined;
   const owner = actions[index], link = connective.synsem.cont.coordinationMarker.sourceRange;
   if (!link || !selectedActionOwnsMethod(owner, method)) return undefined;
-  const clocks = first.valence.temporal.clocks.filter(clock => clock.sourceRange.end <= link.start &&
-    clock.selectedScope === "administration" && (!clock.owner || selectedActionOrigin(clock.owner) === origin));
+  const clocks = first.valence.temporal?.clocks?.filter(clock => clock.sourceRange.end <= link.start &&
+    clock.selectedScope === "administration" && (!clock.owner || selectedActionOrigin(clock.owner) === origin)) ?? [];
+  const events = first.cont.eventSelections?.filter(event => event.timing && event.source.end <= link.start &&
+    event.representation === "schedule" && event.owner && selectedActionOrigin(event.owner) === origin) ?? [];
   const actualTime = clocks.reduce((arguments_, clock) => arguments_.concat(clock.arguments ?? []), [] as AdviceArgument[]);
+  for (const event of events) actualTime.push(...event.timing!.arguments);
   if (!actualTime.length) return undefined;
   const rightTime = second.valence.temporal?.clocks?.reduce((arguments_, clock) =>
     arguments_.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
+  // The right Activity may still await this OR mother's inherited head.
+  // Its complete timing daughter supplies source coverage; join closes ownership.
+  const rightEvents = second.cont.eventSelections?.filter(event => event.timing &&
+    (event.representation === "schedule" || !event.owner)) ?? [];
+  for (const event of rightEvents) rightTime.push(...event.timing!.arguments);
   const rightAmount = second.head.dose?.actionBinding?.argument.span;
   const rightRanges: TextRange[] = [
     ...(rightAmount ? [rightAmount] : second.valence.temporal?.doseRanges ?? []),
     ...(second.valence.temporal?.clocks?.map(clock => clock.sourceRange) ?? []),
+    ...rightEvents.map(event => event.source),
     ...rightTime.map(argument => argument.span).filter((range): range is TextRange => Boolean(range))
   ];
   if (!rightRanges.length || rightRanges.some(range => range.start < link.end)) return undefined;
-  const ranges = [...clocks.map(clock => clock.sourceRange), link, ...rightRanges];
+  const ranges = [...clocks.map(clock => clock.sourceRange), ...events.map(event => event.source), link, ...rightRanges];
   const tokens = [...left.tokens, ...connective.tokens, ...right.tokens];
   const discharged = owner.args.filter(argument => {
     const span = argument.span;
@@ -664,26 +673,33 @@ export function selectCoordinatedAdministrationComplements(
       span && span.start < link.start && link.end < span.end;
     if (!span || (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme && !disjunctiveTime) ||
         argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
-        argument.quantity || !actualTime.some(time => time.span && overlaps(time.span, span) &&
+        argument.quantity || argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
+        argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
+        argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length ||
+        !actualTime.some(time => time.span && overlaps(time.span, span) &&
           (!argument.relation || time.relation === argument.relation))) return false;
     const source = tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
     return source.length > 0 && source[0].sourceStart === span.start && source[source.length - 1].sourceEnd === span.end &&
       source.every(token => ranges.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
   });
   if (!discharged.length) return undefined;
-  const args = owner.args.filter(argument => discharged.indexOf(argument) < 0 &&
-    !(argument.span && rightRanges.some(range => range.start === argument.span!.start && range.end === argument.span!.end)));
+  const refined = selectActionArguments(owner, owner.args.filter(argument => discharged.indexOf(argument) >= 0 ||
+    argument.span && rightRanges.some(range => range.start === argument.span!.start && range.end === argument.span!.end)));
+  const args = refined.args.slice();
   for (const argument of actualTime) if (!args.some(value => value.role === argument.role &&
       value.span?.start === argument.span?.start && value.span?.end === argument.span?.end)) args.push(argument);
   const end = args.reduce((end, argument) => Math.max(end, argument.span?.end ?? end), method.sourceRange.end);
   const span = { start: owner.span.start, end };
-  const frame = preserveSelectedActionOrigin(owner, { ...owner, args, span,
+  const frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
     ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
   const selected = actions.slice();
   selected[index] = frame;
-  return { ...first, valence: { ...first.valence, instructionActions: selected,
-    temporal: { ...first.valence.temporal, clocks: first.valence.temporal.clocks.map(clock =>
-      clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock) } } };
+  return { ...first, cont: events.length ? { ...first.cont,
+    eventSelections: first.cont.eventSelections!.map(event => events.indexOf(event) >= 0 ? { ...event, owner: frame } : event)
+  } : first.cont, valence: { ...first.valence, instructionActions: selected,
+    ...(first.valence.temporal?.clocks ? { temporal: { ...first.valence.temporal,
+      clocks: first.valence.temporal.clocks.map(clock =>
+        clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock) } } : {}) } };
 }
 
 /** An actual closed event completes the exact opaque instruction constituent
