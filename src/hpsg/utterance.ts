@@ -1235,7 +1235,8 @@ function negativeAdjunct(sign: HpsgSign): boolean {
 }
 function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
   return Boolean(schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.activityTiming?.length ||
-    schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.calendarEvents?.length);
+    schedule?.eventAlternatives?.length || schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length ||
+    schedule?.calendarEvents?.length);
 }
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
   const s = sign.synsem;
