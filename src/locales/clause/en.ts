@@ -1287,61 +1287,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   if (roundTrip && clause.route?.code && !retainedRoute) {
     routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
   }
-  const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
-  const alternateEventCadence = options?.realizationMode !== "roundtrip"
-    ? describeAlternateEventCadenceEnglish(schedule)
-    : undefined;
-  const frequencyPart =
-    alternateEventCadence ??
-    describeFrequency(schedule, words) ??
-    standaloneOccurrenceCount ??
-    describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-  const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
-  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
-  const timingText = schedule.timingTextIsLiteral ? schedule.timingText
-    : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-  if (timingText) eventParts.push(timingText);
-  const eventWindowPart = describeEventWindowEnglish(schedule, words);
-  let clockPart: string | undefined;
-  if (schedule.timeOfDay?.length) {
-    const timeStrings: string[] = [];
-    for (const time of schedule.timeOfDay) {
-      const parts = time.split(":");
-      const hours = Number(parts[0]);
-      const minutes = Number(parts[1]);
-      if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-        continue;
-      }
-      const isAm = hours < 12;
-      const displayHours = hours % 12 || 12;
-      const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-      const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
-      timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
-    }
-    if (timeStrings.length) {
-      clockPart = `at ${timeStrings.join(", ")}`;
-      eventParts.push(clockPart);
-    }
-  }
-  const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
-  const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
-  const monthDayPart = describeDayOfMonth(schedule);
-  const calendarEventPart = describeCalendarEventsEnglish(schedule);
-  const calendarBoundsPart = describeCalendarBoundsEnglish(schedule);
-  const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
-    ? schedule.count === undefined
-      ? `for up to ${stripTrailingZero(schedule.countMax)} doses`
-      : schedule.count === schedule.countMax
-        ? schedule.count === 1 ? "once only" : `for ${stripTrailingZero(schedule.count)} doses`
-        : `for ${stripTrailingZero(schedule.count)} to ${stripTrailingZero(schedule.countMax)} doses`
-    : schedule.count !== undefined && !standaloneOccurrenceCount
-      ? schedule.count === 1
-        ? "once only"
-        : `for ${stripTrailingZero(schedule.count)} doses`
-      : undefined;
-  const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
-  const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
-  const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
     baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
   const primaryGraphAction = roundTrip
@@ -1366,61 +1311,121 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
-  const hasOnset = clause.prn?.reasons?.length
-    ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
-    : clause.prn?.reason?.triggerPhase === "onset";
-  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
-    (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-        item, text, locale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
-  const asNeededPart = clause.prn?.enabled
-    ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
-    : undefined;
+  let body = "";
+  let timingText: string | undefined;
+  let richGraphAdministrationSentence: string | undefined;
+  if (hasCanonicalAdministration) {
+    const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
+    const alternateEventCadence = options?.realizationMode !== "roundtrip"
+      ? describeAlternateEventCadenceEnglish(schedule)
+      : undefined;
+    const frequencyPart =
+      alternateEventCadence ??
+      describeFrequency(schedule, words) ??
+      standaloneOccurrenceCount ??
+      describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
+    const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
+    if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
+    timingText = schedule.timingTextIsLiteral ? schedule.timingText
+      : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
+    if (timingText) eventParts.push(timingText);
+    const eventWindowPart = describeEventWindowEnglish(schedule, words);
+    let clockPart: string | undefined;
+    if (schedule.timeOfDay?.length) {
+      const timeStrings: string[] = [];
+      for (const time of schedule.timeOfDay) {
+        const parts = time.split(":");
+        const hours = Number(parts[0]);
+        const minutes = Number(parts[1]);
+        if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+          continue;
+        }
+        const isAm = hours < 12;
+        const displayHours = hours % 12 || 12;
+        const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
+        const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
+        timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
+      }
+      if (timeStrings.length) {
+        clockPart = `at ${timeStrings.join(", ")}`;
+        eventParts.push(clockPart);
+      }
+    }
+    const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
+    const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
+    const monthDayPart = describeDayOfMonth(schedule);
+    const calendarEventPart = describeCalendarEventsEnglish(schedule);
+    const calendarBoundsPart = describeCalendarBoundsEnglish(schedule);
+    const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
+      ? schedule.count === undefined
+        ? `for up to ${stripTrailingZero(schedule.countMax)} doses`
+        : schedule.count === schedule.countMax
+          ? schedule.count === 1 ? "once only" : `for ${stripTrailingZero(schedule.count)} doses`
+          : `for ${stripTrailingZero(schedule.count)} to ${stripTrailingZero(schedule.countMax)} doses`
+      : schedule.count !== undefined && !standaloneOccurrenceCount
+        ? schedule.count === 1
+          ? "once only"
+          : `for ${stripTrailingZero(schedule.count)} doses`
+        : undefined;
+    const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
+    const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
+    const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
+    const hasOnset = clause.prn?.reasons?.length
+      ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
+      : clause.prn?.reason?.triggerPhase === "onset";
+    const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
+      (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
+          item, text, locale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
+    const asNeededPart = clause.prn?.enabled
+      ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
+      : undefined;
 
-  const timingParts: LongAdministrationTimingParts = {
-    frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
-    clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-    activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
-    dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
-    count: countPart, administrationDuration: administrationDurationPart,
-    duration: durationPart, occurrenceCap: occurrenceCapPart,
-    administrationNote: administrationTimingNote
-  };
+    const timingParts: LongAdministrationTimingParts = {
+      frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
+      clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
+      activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
+      dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
+      count: countPart, administrationDuration: administrationDurationPart,
+      duration: durationPart, occurrenceCap: occurrenceCapPart,
+      administrationNote: administrationTimingNote
+    };
 
-  const segments: string[] = [];
-  if (dosePart) {
-    segments.push(dosePart);
+    const segments: string[] = [];
+    if (dosePart) {
+      segments.push(dosePart);
+    }
+    if (directSiteObject && sitePart) {
+      segments.push(sitePart);
+    }
+    if (routePart) {
+      segments.push(routePart);
+    }
+    appendLongAdministrationTiming(segments, timingParts);
+    if (roundTrip && sitePart && asNeededPart) {
+      segments.push(sitePart);
+    }
+    if (asNeededPart) {
+      segments.push(asNeededPart);
+    }
+    if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
+      segments.push(sitePart);
+    }
+    body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
+      ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
+          route: routePart, frequencyWithoutEvent: frequencyPart,
+          independentTiming: temporalQualifiers
+            ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
+          clock: clockPart, asNeeded: asNeededPart, site: sitePart,
+          coversSingleEvent: richPrimaryCoversSingleEvent
+        })
+      : [];
+    richGraphAdministrationSentence = richPrimaryGraphText
+      ? formatPatientInstructionSentence(
+          [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ")
+        )
+      : undefined;
   }
-  if (directSiteObject && sitePart) {
-    segments.push(sitePart);
-  }
-  if (routePart) {
-    segments.push(routePart);
-  }
-  appendLongAdministrationTiming(segments, timingParts);
-  if (roundTrip && sitePart && asNeededPart) {
-    segments.push(sitePart);
-  }
-  if (asNeededPart) {
-    segments.push(asNeededPart);
-  }
-  if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
-    segments.push(sitePart);
-  }
-  const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
-    ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
-        route: routePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: temporalQualifiers
-          ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
-        clock: clockPart, asNeeded: asNeededPart, site: sitePart,
-        coversSingleEvent: richPrimaryCoversSingleEvent
-      })
-    : [];
-  const richGraphAdministrationSentence = richPrimaryGraphText
-    ? formatPatientInstructionSentence(
-        [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ")
-      )
-    : undefined;
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
     clause.instructionGraph?.relations?.length ? [] : undefined;
   const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
