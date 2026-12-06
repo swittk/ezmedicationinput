@@ -390,9 +390,32 @@ export function bindReferencedActionDose(
  * the final carrier beside the Amount that discharged it. */
 export function bindSelectedDoseArgument(
   actions: AdviceFrame[] | undefined, dose: HpsgDoseFeature | undefined,
-  method: HpsgMethodFeature | undefined
+  method: HpsgMethodFeature | undefined, unboundDoseRange?: TextRange
 ): AdviceFrame[] | undefined {
   const binding = dose?.actionBinding, source = binding?.argument.span;
+  const reference = method?.doseReference;
+  // A selected generic medication reference is filled by this same primary
+  // head's following Amount. The nominal stays in authored source, while the
+  // selected argument discharge prevents a second product beside that dose.
+  if (!binding && reference && dose && unboundDoseRange && actions?.length &&
+      method?.sourceRange && method.headClass !== "procedure" &&
+      (dose.value !== undefined || dose.range) && !dose.clinicalQuantity &&
+      !reference.argument.components?.length &&
+      reference.frame.span.end <= unboundDoseRange.start &&
+      (reference.unit === undefined || reference.unit === dose.unit) &&
+      selectedActionOwnsMethod(reference.frame, method)) {
+    const origin = selectedActionOrigin(reference.frame);
+    const ownerIndex = actions.findIndex(frame => selectedActionOrigin(frame) === origin);
+    if (ownerIndex >= 0) {
+      const owner = actions[ownerIndex];
+      const selected = selectActionArguments(owner, [reference.argument]);
+      if (selected !== owner) {
+        const result = actions.slice();
+        result[ownerIndex] = selected;
+        return result;
+      }
+    }
+  }
   if (!actions?.length || !binding || !source || !method?.sourceRange || method.headClass === "procedure")
     return actions;
   const origin = selectedActionOrigin(binding.frame);

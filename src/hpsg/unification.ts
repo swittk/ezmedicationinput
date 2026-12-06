@@ -1675,7 +1675,12 @@ export function unifySynsem(
   }
   dose = bindReferencedActionDose(dose, method, instructionActions);
   if (method?.headClass !== "procedure" && !doseBindingAcceptsMethod(dose, method)) return undefined;
-  instructionActions = bindSelectedDoseArgument(instructionActions, dose, method);
+  const unboundDoseRanges = dose && !dose.actionBinding && method?.doseReference
+    ? dose === left.head.dose ? left.valence.temporal?.doseRanges
+      : dose === right.head.dose ? right.valence.temporal?.doseRanges : undefined
+    : undefined;
+  instructionActions = bindSelectedDoseArgument(instructionActions, dose, method,
+    unboundDoseRanges?.length === 1 ? unboundDoseRanges[0] : undefined);
   const doseRanges: TextRange[] = [];
   for (const selected of bound.doses ?? [])
     if (selected.actionBinding?.argument.span) doseRanges.push(selected.actionBinding.argument.span);
