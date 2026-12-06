@@ -301,7 +301,13 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(parsed.meta.canonical.clauses[0]?.schedule?.activityTiming?.[0]).toMatchObject({
       relation: "after", activity: { text: "intercourse" }
     });
-    expect(parsed.meta.canonical.clauses[0]?.prn).toEqual({ enabled: true });
+    const { evidence, ...clinicalPrn } = parsed.meta.canonical.clauses[0]?.prn ?? {};
+    expect(clinicalPrn).toEqual({ enabled: true });
+    // Selected lexical provenance does not add a clinical indication to bare PRN.
+    expect(evidence).toEqual([{
+      rule: "hpsg.lex.prn", lexicalCategory: "prn",
+      spans: [{ start: 29, end: 32, text: "prn", tokenIndices: undefined }]
+    }]);
     expect(parsed.longText).toContain("after intercourse as needed");
   });
 
