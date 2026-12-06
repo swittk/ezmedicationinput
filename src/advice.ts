@@ -962,7 +962,7 @@ function referentIdentity(argument: AdviceArgument): string {
 
 /** A selected uncoded reference keeps its own source identity. Registered
  * wording is available only after the material-reference proof below. */
-function registeredMedicationMaterialReference(argument: AdviceArgument): Readonly<Record<string, string>> | undefined {
+export function registeredMedicationMaterialReference(argument: AdviceArgument): Readonly<Record<string, string>> | undefined {
   if (argument.role !== AdviceArgumentRole.Object || argument.relation || argument.conceptId ||
       argument.coding || argument.codings?.length || argument.components?.length || argument.quantity) return undefined;
   const text = normalizeLoosePhraseKey(argument.text);

@@ -1,4 +1,5 @@
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { registeredMedicationMaterialReference } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
@@ -74,6 +75,11 @@ export function selectedActionAttachment(
         owner.args.some(value => value.role === AdviceArgumentRole.Duration && value.quantity &&
           value.relation === argument.relation)) return "procedure";
   }
+  // A selected medication reference continues the same measured dose. Its
+  // original administration retains its own authored temporal complements;
+  // a preparation remains local to the separately named consuming head.
+  if (binding?.administration && !binding.preparation &&
+      selectedActionOrigin(binding.frame) === origin) return dose?.attachmentClass ?? "administration";
   if (method && selectedActionOwnsMethod(origin, method)) return method.headClass ?? "administration";
   if (bound === origin) return dose?.attachmentClass ?? "administration";
   return "procedure";
@@ -440,6 +446,24 @@ export function bindSelectedDoseArgument(
     }
   }
   const reference = method?.doseReference;
+  // The actual selected Amount/reference bond also licenses the existing
+  // registered reference wording, without changing its authored text or code.
+  if (reference && binding?.administration && actions?.length &&
+      selectedActionOrigin(binding.administration) === selectedActionOrigin(reference.frame)) {
+    const labels = registeredMedicationMaterialReference(reference.argument);
+    const index = labels ? actions.findIndex(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(reference.frame)) : -1;
+    const argument = index < 0 ? undefined : actions[index].args.find(value =>
+      value.role === reference.argument.role && value.span && reference.argument.span &&
+      value.span.start === reference.argument.span.start && value.span.end === reference.argument.span.end);
+    if (labels && argument && !argument.medicationReferenceI18n) {
+      const selected = actions.slice();
+      selected[index] = selectActionArgument(actions[index], {
+        ...argument, i18n: { ...labels, ...argument.i18n }, medicationReferenceI18n: labels
+      });
+      return selected;
+    }
+  }
   // A selected generic medication reference is filled by this same primary
   // head's following Amount. The nominal stays in authored source, while the
   // selected argument discharge prevents a second product beside that dose.

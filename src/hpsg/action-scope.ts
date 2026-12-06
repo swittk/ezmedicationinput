@@ -2,6 +2,7 @@ import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
+import { registeredMedicationMaterialReference } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
@@ -61,6 +62,33 @@ export function selectedMethodScope(
     return governed ? { ...method, headClass: "procedure" } : method;
   }
   const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
+  if (action.polarity !== AdvicePolarity.Negate && action.force !== AdviceForce.Warning &&
+      action.force !== AdviceForce.Caution && action.predicate.semanticClass === "ingest") {
+    // A registered manner modifies the sole selected ingestion head. An
+    // unbound Amount has no competing authored head from which to take it.
+    if (!bindings.length && doses.some(dose => dose && dose.attachmentClass !== "procedure") &&
+        action.args.length && action.args.every(argument => argument.role === AdviceArgumentRole.Manner &&
+          Boolean(argument.coding?.code || argument.conceptId)) &&
+        actions?.every(frame => selectedActionOrigin(frame) === selectedActionOrigin(action)))
+      return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+    // An uncoded registered reference is bound only by the actual selected
+    // earlier medication Amount, with no intervening distinct material.
+    const reference = !method.doseReference && action.args.find(registeredMedicationMaterialReference);
+    const binding = bindings[0], owner = binding && (binding.administration ?? binding.frame);
+    if (reference && owner && (!binding.preparation || binding.administration) &&
+        owner.polarity !== AdvicePolarity.Negate && owner.force !== AdviceForce.Warning &&
+        owner.force !== AdviceForce.Caution && owner.span.end <= action.span.start &&
+        bindings.every(value => selectedActionOrigin(value.administration ?? value.frame) === selectedActionOrigin(owner)) &&
+        actions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner)) &&
+        action.args.every(argument => argument === reference || argument.role === AdviceArgumentRole.Time ||
+          argument.role === AdviceArgumentRole.Manner) &&
+        !actions.some(frame => frame !== action && selectedActionOrigin(frame) !== selectedActionOrigin(owner) &&
+          owner.span.end <= frame.span.start && frame.span.end <= action.span.start &&
+          frame.args.some(argument => [AdviceArgumentRole.Object, AdviceArgumentRole.Theme,
+            AdviceArgumentRole.Material, AdviceArgumentRole.Substance, AdviceArgumentRole.Site,
+            AdviceArgumentRole.Amount].indexOf(argument.role) >= 0 && !registeredMedicationMaterialReference(argument))))
+      return { ...method, headClass: "administration", doseReference: { frame: action, argument: reference } };
+  }
   if (bindings.some(binding => selectedActionOwnsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   // An actual affirmative administration keeps its method even when a
