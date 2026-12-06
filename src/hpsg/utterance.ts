@@ -52,9 +52,15 @@ function administration(sign: HpsgSign): boolean {
   const { head, valence } = sign.synsem;
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
-  return closed(sign) && head.method?.headClass !== "procedure" && head.dose?.attachmentClass !== "procedure" &&
-    Boolean(head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
-      head.method && (head.schedule || valence.site));
+  if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
+  if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
+      head.method && (head.schedule || valence.site)) return true;
+  const reference = head.method?.doseReference;
+  if (!reference || head.method?.headClass !== "administration") return false;
+  // A complete selected medication reference is an administration without
+  // inventing a numeric Amount. The bare lexical head is not yet complete.
+  const closure = selectedDirectiveClosure(sign), origin = selectedActionOrigin(reference.frame);
+  return closure.closed && closure.heads.some(directive => selectedActionOrigin(directive.frame) === origin);
 }
 function eventFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
@@ -1373,6 +1379,8 @@ function scheduleAdjunct(sign: HpsgSign): boolean {
 function negativeAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.head.dose && !hasOpenInstructionDirective(s) &&
+    // A complete positive reference command with its own warning is a member.
+    !(s.head.method?.doseReference && administration(sign)) &&
     Boolean(s.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate &&
       // A selected WITHOUT body stays under its actual governing command.
       // Only an independent negative head opens shared utterance scope.
