@@ -901,21 +901,21 @@ function materialReferent(frame: AdviceFrame): AdviceArgument | undefined {
   );
 }
 
-function referentIdentity(argument: AdviceArgument): string {
+function referentIdentity(argument: AdviceArgument, locale?: string): string {
   const text = normalizeLoosePhraseKey(argument.text || argument.normalized || "");
   // Remove only non-contrasting articles. Distinct ordinals and other/another
   // remain part of the identity: a first capsule is not a second tablet.
-  return getAdviceLocaleAdapter(inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
+  return getAdviceLocaleAdapter(locale ?? inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
 }
 
 /** A selected uncoded reference keeps its own source identity. Registered
  * wording is available only after the material-reference proof below. */
-function registeredMedicationMaterialReference(argument: AdviceArgument): Readonly<Record<string, string>> | undefined {
+function registeredMedicationMaterialReference(argument: AdviceArgument, locale?: string): Readonly<Record<string, string>> | undefined {
   if (argument.role !== AdviceArgumentRole.Object || argument.relation || argument.conceptId ||
       argument.coding || argument.codings?.length || argument.components?.length || argument.quantity) return undefined;
   const text = normalizeLoosePhraseKey(argument.text);
   if (argument.normalized !== undefined && normalizeLoosePhraseKey(argument.normalized) !== text) return undefined;
-  const labels = getAdviceLocaleAdapter(inferMedicationLocale(argument.text)).medicationConditions
+  const labels = getAdviceLocaleAdapter(locale ?? inferMedicationLocale(argument.text)).medicationConditions
     ?.medicationTargetReferences?.get(text);
   return labels && preservesAdviceTranslations(argument.i18n, labels) ? labels : undefined;
 }
@@ -934,19 +934,20 @@ function completeMedicationMaterial(argument: AdviceArgument): boolean {
 function framesShareMaterialReferent(
   left: AdviceFrame,
   right: AdviceFrame,
-  allFrames: readonly AdviceFrame[]
+  allFrames: readonly AdviceFrame[],
+  locale?: string
 ): boolean {
   const a = materialReferent(left);
   const b = materialReferent(right);
   // A body-site argument is not an administered medication referent.
   if (a?.role === AdviceArgumentRole.Site || b?.role === AdviceArgumentRole.Site) return false;
   if (!a && !b) return true;
-  const aReference = a && registeredMedicationMaterialReference(a);
-  const bReference = b && registeredMedicationMaterialReference(b);
+  const aReference = a && registeredMedicationMaterialReference(a, locale);
+  const bReference = b && registeredMedicationMaterialReference(b, locale);
   if (a && b && !aReference && !bReference) {
     if (a.conceptId && b.conceptId && a.conceptId !== b.conceptId) return false;
-    const leftKey = referentIdentity(a);
-    const rightKey = referentIdentity(b);
+    const leftKey = referentIdentity(a, locale);
+    const rightKey = referentIdentity(b, locale);
     // Two objects of the same drug class or SNOMED product type are not
     // necessarily the same physical medication; require explicit identity.
     return Boolean(leftKey && leftKey === rightKey);
@@ -958,7 +959,7 @@ function framesShareMaterialReferent(
   // A registered reference needs a complete selected medication; an arbitrary
   // earlier object or two unbound pronouns cannot supply that identity.
   if ((aReference || bReference) && !completeMedicationMaterial(explicitReferent)) return false;
-  const key = referentIdentity(explicitReferent);
+  const key = referentIdentity(explicitReferent, locale);
   // Both omitted-object ellipsis and the registered reference use the same
   // ordered proof, with no intervening distinct explicit material.
   return !allFrames.some((frame) => {
@@ -966,8 +967,8 @@ function framesShareMaterialReferent(
         frame.span.start < explicitFrame.span.end ||
         frame.span.end > impliedFrame.span.start) return false;
     const other = materialReferent(frame);
-    return Boolean(other && !registeredMedicationMaterialReference(other) &&
-      (other.role === AdviceArgumentRole.Site || referentIdentity(other) !== key));
+    return Boolean(other && !registeredMedicationMaterialReference(other, locale) &&
+      (other.role === AdviceArgumentRole.Site || referentIdentity(other, locale) !== key));
   });
 }
 
@@ -975,12 +976,12 @@ function framesShareMaterialReferent(
  * pure: the parser installs the returned arguments on its own frame, and the
  * original reference, provider objects and complete nominal remain untouched. */
 export function boundAdviceMaterialReferenceArguments(
-  frame: AdviceFrame, allFrames: readonly AdviceFrame[]
+  frame: AdviceFrame, allFrames: readonly AdviceFrame[], locale?: string
 ): AdviceArgument[] | undefined {
   const reference = materialReferent(frame);
-  const labels = reference && registeredMedicationMaterialReference(reference);
+  const labels = reference && registeredMedicationMaterialReference(reference, locale);
   if (!reference || !labels || preservesAdviceTranslations(labels, reference.i18n) ||
-      !allFrames.some(candidate => candidate !== frame && framesShareMaterialReferent(candidate, frame, allFrames)))
+      !allFrames.some(candidate => candidate !== frame && framesShareMaterialReferent(candidate, frame, allFrames, locale)))
     return undefined;
   return frame.args.map(argument => argument === reference
     ? { ...argument, i18n: { ...labels, ...argument.i18n } } : argument);
@@ -989,7 +990,8 @@ export function boundAdviceMaterialReferenceArguments(
 /** Select the actual witness for shared-reference constraints. */
 function matchingFramesShareReferent(
   frames: readonly AdviceFrame[],
-  members: readonly AdviceMatcher[]
+  members: readonly AdviceMatcher[],
+  locale?: string
 ): AdviceFrame[] | undefined {
   const frameMatchers = members.filter(
     (item): item is AdviceMatcherFrame => "frame" in item
@@ -1003,7 +1005,7 @@ function matchingFramesShareReferent(
     if (index === options.length) return true;
     for (const candidate of options[index]) {
       if (selected.some((frame) =>
-        frame === candidate || !framesShareMaterialReferent(frame, candidate, frames)
+        frame === candidate || !framesShareMaterialReferent(frame, candidate, frames, locale)
       )) continue;
       selected.push(candidate);
       if (select(index + 1)) return true;
@@ -1018,7 +1020,8 @@ function matchesAdviceMatcher(
   frames: readonly AdviceFrame[],
   normalizedText: string,
   matcher: AdviceMatcher,
-  supporting?: AdviceFrame[]
+  supporting?: AdviceFrame[],
+  locale?: string
 ): boolean {
   if ("allOf" in matcher) {
     const initialLength = supporting?.length ?? 0;
@@ -1026,13 +1029,13 @@ function matchesAdviceMatcher(
       // Direct frame daughters are selected together below, retaining the
       // exact shared-reference witness rather than all independent matches.
       if (matcher.sharedReferent && "frame" in item) continue;
-      if (!matchesAdviceMatcher(frames, normalizedText, item, supporting)) {
+      if (!matchesAdviceMatcher(frames, normalizedText, item, supporting, locale)) {
         if (supporting) supporting.length = initialLength;
         return false;
       }
     }
     if (matcher.sharedReferent) {
-      const selected = matchingFramesShareReferent(frames, matcher.allOf);
+      const selected = matchingFramesShareReferent(frames, matcher.allOf, locale);
       if (!selected) {
         if (supporting) supporting.length = initialLength;
         return false;
@@ -1043,13 +1046,13 @@ function matchesAdviceMatcher(
   }
   if ("anyOf" in matcher) {
     for (const item of matcher.anyOf) {
-      if (matchesAdviceMatcher(frames, normalizedText, item, supporting)) return true;
+      if (matchesAdviceMatcher(frames, normalizedText, item, supporting, locale)) return true;
     }
     return false;
   }
   if ("not" in matcher) {
     // A negative guard licenses the rule but never suppresses an actual action.
-    return !matchesAdviceMatcher(frames, normalizedText, matcher.not);
+    return !matchesAdviceMatcher(frames, normalizedText, matcher.not, undefined, locale);
   }
   if ("frame" in matcher || "argConcept" in matcher) {
     let found = false;
@@ -1082,12 +1085,12 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
  * clinical instructions after FHIR projection.
  */
 export function matchComposedAdviceCodings(
-  frames: readonly AdviceFrame[]
+  frames: readonly AdviceFrame[], locale?: string
 ): AdditionalInstructionDefinition[] {
   if (!frames.length) return [];
   return ADDITIONAL_INSTRUCTION_RULES
     .filter((rule) => adviceMatcherRequiresComposedFrames(rule.matcher) &&
-      matchesAdviceMatcher(frames, "", rule.matcher))
+      matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale))
     .map((rule) => ({
       ...rule.definition,
       coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
@@ -1188,14 +1191,15 @@ function findRuleByCoding(system: string, code: string): AdviceCodingRule | unde
  */
 export function composedCodedAdviceActions(
   frames: readonly AdviceFrame[],
-  coding: Pick<FhirCoding, "system" | "code" | "_system"> | undefined
+  coding: Pick<FhirCoding, "system" | "code" | "_system"> | undefined,
+  locale?: string
 ): AdviceFrame[] {
   const system = codingSystemWithSnomedDefault(coding);
   if (!coding?.code || system === undefined) return [];
   const rule = findRuleByCoding(system, coding.code);
   if (!rule) return [];
   const supporting: AdviceFrame[] = [];
-  if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting)) return [];
+  if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting, locale)) return [];
   return supporting.filter((frame, index) => supporting.indexOf(frame) === index);
 }
 

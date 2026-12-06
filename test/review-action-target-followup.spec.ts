@@ -3,6 +3,7 @@ import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
+  getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
   type AdviceFrame, type FhirDosage, type ParseOptions
 } from "../src/index";
 
@@ -485,6 +486,7 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         expect(text).toContain("5");
         expect(text).toContain("30");
         if (connector === "or") expect(text).toContain("8 am or 8 pm");
+        else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ  เวลา 20:00:00");
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -755,6 +757,115 @@ describe("FULL621116 Time anchors, resolution, and comma lists", () => {
       expect(th.match(/ห้าม/g)).toHaveLength(4);
       expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
       expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621167 selected reference and vehicle ownership", () => {
+  it("uses the selected recognition provider for a bound medication reference", () => {
+    const locale = "qmr", original = getAdviceLocaleAdapter(locale), stock = getAdviceLocaleAdapter("en");
+    const labels = { en: "it", th: "ยาอ้างอิงที่เลือก" };
+    const provider = { ...stock, locale, medicationConditions: { ...stock.medicationConditions!,
+      medicationTargetReferences: new Map([["it", labels]]) } };
+    const savedProvider = JSON.stringify([provider, Array.from(provider.medicationConditions.medicationTargetReferences)]);
+    try {
+      registerAdviceLocaleAdapter(provider);
+      for (const selected of [true, false]) {
+        const source = "Swallow the capsule whole. Do not chew it.";
+        const parsed = parseSig(source, selected ? { locale } : undefined), saved = JSON.stringify(parsed);
+        const inputs = [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+        for (const input of inputs) {
+          const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+          const graph = member.syntax!.instructionGraph!;
+          expect(graph.sourceText).toBe(source);
+          expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swallow", "chew"]);
+          expect(graph.actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "medication-capsule" }));
+          expect(graph.actions[1].polarity).toBe(AdvicePolarity.Negate);
+          const reference = graph.actions[1].args.find(arg => arg.role === AdviceArgumentRole.Object)!;
+          expect(reference).toMatchObject({ text: "it", normalized: "it",
+            i18n: { en: "it", th: selected ? labels.th : "ยานี้" } });
+          expect(reference.coding).toBeUndefined();
+          expect(member.additionalInstructions).toContainEqual(expect.objectContaining({
+            coding: expect.arrayContaining([expect.objectContaining({
+              system: "http://snomed.info/sct", code: "418693002"
+            })])
+          }));
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toBe("Swallow capsule whole. Do not chew it.");
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toBe("กลืนยาแคปซูลทั้งแคปซูล. ห้ามเคี้ยว" + (selected ? labels.th : "ยานี้") + ".");
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(parsed)).toBe(saved);
+      }
+      const unbound = parseInstructionActions("Do not chew it.", 0, { locale })[0].args[0];
+      expect(unbound).toMatchObject({ text: "it", normalized: "it" });
+      expect(unbound.i18n).toBeUndefined();
+      expect(JSON.stringify([provider, Array.from(provider.medicationConditions.medicationTargetReferences)]))
+        .toBe(savedProvider);
+    } finally {
+      registerAdviceLocaleAdapter({ ...original, locale });
+    }
+  });
+
+  it.each([false, true])("retains one complete alternative vehicle with configured milk=%s", configured => {
+    const source = "Sprinkle the granules with milk or with water";
+    const options: ParseOptions | undefined = configured ? { instructionConceptMap: {
+      milk: { code: "milk-local", display: "milk", role: AdviceArgumentRole.Substance,
+        coding: { system: "urn:test:vehicle", code: "milk" }, i18n: { en: "milk", th: "นม" } }
+    } } : undefined;
+    const parsed = parseSig(source, options), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      const graph = member.syntax!.instructionGraph!, action = graph.actions[0];
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["sprinkle"]);
+      expect(action.args).toHaveLength(2);
+      expect(action.args[0]).toMatchObject({ role: AdviceArgumentRole.Object, text: "the granules" });
+      const vehicle = action.args[1];
+      expect(vehicle).toMatchObject({ text: "milk or with water", relation: AdviceRelation.With,
+        span: { start: source.indexOf("milk"), end: source.length } });
+      expect(vehicle.role).toBe(AdviceArgumentRole.Substance);
+      expect(vehicle.i18n).toMatchObject({ en: "milk or water", th: "นมหรือน้ำ" });
+      if (!configured) expect(vehicle.components).toEqual([
+        expect.objectContaining({ role: "head", text: "milk", coding: expect.objectContaining({ code: "70813002" }) }),
+        { role: "qualifier", text: "or" },
+        expect.objectContaining({ role: "head", text: "water", coding: expect.objectContaining({ code: "11713004" }) })
+      ]);
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Sprinkle the granules with milk or water.");
+      // The unknown granules keep the complete authored clause as the Thai fallback.
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source + ".");
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains an opaque alternative vehicle as one whole source argument", () => {
+    const source = "Sprinkle the granules with applesauce or with water";
+    for (const { input, before, member, graph } of views(source)) {
+      const action = graph.actions[0];
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["sprinkle"]);
+      expect(action.args).toHaveLength(2);
+      expect(action.args[1]).toMatchObject({ role: AdviceArgumentRole.Material,
+        text: "applesauce or with water", normalized: "applesauce or with water", relation: AdviceRelation.With,
+        span: { start: source.indexOf("applesauce"), end: source.length } });
+      expect(action.args[1].coding).toBeUndefined();
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
+        expect(formatSig(input, "short", { locale, realizationMode: "normalized" })).toBe("");
+      }
+      const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/prescribed quantity per administration is missing/);
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }

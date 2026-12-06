@@ -191,6 +191,8 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(en).toContain("30 seconds");
       expect(th).toContain("ก่อน08:00");
       expect(th).toContain("30 วินาที");
+      // These are the caller's explicit BID institution defaults (query above),
+      // not clock times inferred from the separate local Before instruction.
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
