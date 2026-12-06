@@ -24,9 +24,13 @@ function selectedConnective(sign: HpsgSign, value: NonNullable<HpsgUtterance["pe
   connectiveSigns.set(value, sign);
   return value;
 }
-function movedLink(link: HpsgUtteranceLink, from: number, to: number): HpsgUtteranceLink {
-  if (from === link.from && to === link.to) return link;
+function movedLink(
+  link: HpsgUtteranceLink, from: number, to: number, cadenceDonor: number | null | undefined = link.cadenceDonor
+): HpsgUtteranceLink {
+  if (from === link.from && to === link.to && cadenceDonor === link.cadenceDonor) return link;
   const result = { ...link, from, to }, daughter = connectiveSigns.get(link);
+  if (cadenceDonor == null) delete result.cadenceDonor;
+  else result.cadenceDonor = cadenceDonor;
   if (daughter) connectiveSigns.set(result, daughter);
   return result;
 }
@@ -282,6 +286,87 @@ function closeAlternativeCadence(value: HpsgUtterance, context: HpsgClauseContex
     }
   }
   return changed ? { ...value, members: changed } : value;
+}
+/** A repeated lexical Method has a new source identity; an inherited head
+ * retains the actual selected Method feature of its antecedent. */
+function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
+  return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
+}
+/** A consumed text-only instruction retains unresolved source in this clause.
+ * Its local cadence is known, but the shared cadence domain is still open. */
+function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
+  return !member.synsem.valence.instructions?.some(instruction =>
+    !instruction.coding?.code && !instruction.frames?.length && !instruction.unresolvedMaximum);
+}
+function cadenceProof(links: readonly HpsgUtteranceLink[], context: HpsgClauseContext) {
+  return { rule: "hpsg.cx.coordination.trailing-shared-cadence",
+    tokenIndices: context.tokens.filter(token => links.some(link =>
+      link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end)).map(token => token.index) };
+}
+/** The intact selected modifier closes its original clause and retained daughters. */
+function composeBoundarySchedule(
+  member: HpsgUtteranceMember, adjunct: HpsgSign, proof: HpsgSign["evidence"][number], context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const original = memberSigns.get(member)!;
+  const selected = composeAdjunct(original, adjunct, context);
+  if (!selected || !closed(selected)) return undefined;
+  const evidence = hasScheduleKeys(member.synsem.head.schedule, CADENCE)
+    ? selected.evidence : [...selected.evidence, proof];
+  const result = changedMember(member, selected.synsem, { ...original, evidence });
+  if (!member.daughters) return result;
+  const daughters: HpsgUtteranceMember[] = [];
+  for (const daughter of member.daughters) {
+    const selected = composeBoundarySchedule(daughter, adjunct, proof, context);
+    if (!selected) return undefined;
+    daughters.push(selected);
+  }
+  const scoped = { ...result, daughters };
+  memberSigns.set(scoped, memberSigns.get(result)!);
+  return scoped;
+}
+/** Only a completed source or an actual following clause boundary closes this
+ * coordination valence. An incomplete tail keeps its donor's local schedule. */
+function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance | undefined {
+  if (value.pending || !value.links.some(link => link.cadenceDonor !== undefined &&
+      cadenceDomainClosed(value.members[link.cadenceDonor])) &&
+      !value.adjuncts?.some(scope => scope.boundaryPending && cadenceDomainClosed(value.members[scope.to]))) return value;
+  const members = value.members.slice();
+  for (const scope of value.adjuncts ?? []) {
+    if (!scope.boundaryPending || !cadenceDomainClosed(members[scope.to])) continue;
+    const source = utteranceAdjunctSigns.get(scope)!;
+    const adjunct = source.synsem === scope.synsem ? source : { ...source, synsem: scope.synsem,
+      fs: { ...source.fs, features: { ...source.fs.features, SYNSEM: synsemFeatureStructure(scope.synsem) } } };
+    const donor = members[scope.to];
+    for (let index = scope.to - 1; index >= scope.from; index--) {
+      if (hasScheduleKeys(members[index].synsem.head.schedule, CADENCE)) continue;
+      const licenses = value.links.filter(link => link.from === index && link.cadenceDonor !== undefined &&
+        scope.from <= link.cadenceDonor && link.cadenceDonor <= scope.to);
+      if (!licenses.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
+      const selected = composeBoundarySchedule(members[index], adjunct, cadenceProof(licenses, context), context);
+      if (!selected) return undefined;
+      members[index] = selected;
+    }
+  }
+  // These actual dependencies point rightward. Closing from later to earlier
+  // lets the selected shared head supply its preceding connected clause.
+  const pending = value.links.filter(link => link.cadenceDonor !== undefined &&
+    cadenceDomainClosed(members[link.cadenceDonor]))
+    .sort((a, b) => b.from - a.from || b.to - a.to);
+  for (const link of pending) {
+    const target = members[link.from], donor = members[link.cadenceDonor!];
+    if (target.phase !== donor.phase || !sharedCadenceHead(target, donor)) continue;
+    members[link.from] = shareSchedule(target, donor, CADENCE, context, cadenceProof([link], context));
+  }
+  const links = value.links.map(link => link.cadenceDonor === undefined ||
+    !cadenceDomainClosed(members[link.cadenceDonor]) ? link : movedLink(link, link.from, link.to, null));
+  const result = { ...value, members, links };
+  if (value.adjuncts?.some(scope => scope.boundaryPending)) {
+    const adjuncts = value.adjuncts.filter(scope =>
+      !scope.boundaryPending || !cadenceDomainClosed(members[scope.to]));
+    if (adjuncts.length) result.adjuncts = adjuncts;
+    else delete result.adjuncts;
+  }
+  return result;
 }
 /** A complete onset/cadence continuation can share its selected phase's Time.
  * Closing this valence at the complete source leaves every authored successor
@@ -545,7 +630,8 @@ function refineEventCalendarMembers(value: HpsgUtterance): HpsgUtterance {
     last.push(members.length - 1);
   }
   if (!changed) return value;
-  for (const link of value.links) links.push(movedLink(link, last[link.from], first[link.to]));
+  for (const link of value.links) links.push(movedLink(link, last[link.from], first[link.to],
+    link.cadenceDonor === undefined ? undefined : last[link.cadenceDonor]));
   const adjuncts = value.adjuncts?.map(scope => movedScope(scope, first[scope.from], last[scope.to]));
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
@@ -621,7 +707,8 @@ function refineAnatomicalMembers(value: HpsgUtterance, adjunct: HpsgSign): HpsgU
     last.push(members.length - 1);
   }
   if (!changed) return value;
-  for (const link of value.links) links.push(movedLink(link, last[link.from], first[link.to]));
+  for (const link of value.links) links.push(movedLink(link, last[link.from], first[link.to],
+    link.cadenceDonor === undefined ? undefined : last[link.cadenceDonor]));
   const adjuncts = value.adjuncts?.map(scope => movedScope(scope, first[scope.from], last[scope.to]));
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
@@ -800,14 +887,22 @@ function fuseTimedMembers(
   const value: HpsgUtteranceMember = { ...left, synsem: selected.synsem,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end },
     daughters: [...aDaughters, ...bDaughters],
-    daughterLinks: [...(left.daughterLinks ?? []), movedLink(link, aDaughters.length - 1, aDaughters.length),
-      ...(right.daughterLinks ?? []).map(edge => movedLink(edge, edge.from + aDaughters.length, edge.to + aDaughters.length))] };
+    daughterLinks: [...(left.daughterLinks ?? []), movedLink(link, aDaughters.length - 1, aDaughters.length, null),
+      ...(right.daughterLinks ?? []).map(edge => movedLink(edge, edge.from + aDaughters.length, edge.to + aDaughters.length,
+        edge.cadenceDonor === undefined ? undefined : edge.cadenceDonor + aDaughters.length))] };
   memberSigns.set(value, sign);
   return value;
 }
 /** Actual adjacent daughters close a reference valence or coordinate one Amount
  * with multiple Time daughters before the whole utterance can be selected. */
-function composeUtteranceDaughters(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+function composeUtteranceDaughters(
+  value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
+): HpsgUtterance | undefined {
+  if (completeSource) {
+    const selected = closeCoordinationCadence(value, context);
+    if (!selected) return undefined;
+    value = selected;
+  }
   if (value.pending || value.members.length < 2) return value;
   const members: HpsgUtteranceMember[] = [], mapping: number[] = [];
   let changed = false;
@@ -825,7 +920,8 @@ function composeUtteranceDaughters(value: HpsgUtterance, context: HpsgClauseCont
   }
   if (!changed) return value;
   const links = value.links.filter(edge => mapping[edge.from] !== mapping[edge.to])
-    .map(edge => movedLink(edge, mapping[edge.from], mapping[edge.to]));
+    .map(edge => movedLink(edge, mapping[edge.from], mapping[edge.to],
+      edge.cadenceDonor === undefined ? undefined : mapping[edge.cadenceDonor]));
   const phases = new Map<number, number>();
   for (let index = 0; index < members.length; index++) {
     const phase = members[index].phase;
@@ -880,6 +976,7 @@ function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
 ): HpsgUtteranceAdjunct | undefined {
+  if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!;
   for (let index = from; index <= to; index++) {
     if (scope.from <= index && index <= scope.to) continue;
@@ -1181,13 +1278,15 @@ function conditionalDaughters(value: HpsgUtterance): HpsgUtterance {
       const offset = members.length;
       for (const daughter of daughters)
         members.push(changedMember(daughter, daughter.synsem, undefined, item.phase, item.choice ?? daughter.choice));
-      for (const link of item.daughterLinks) links.push(movedLink(link, link.from + offset, link.to + offset));
+      for (const link of item.daughterLinks) links.push(movedLink(link, link.from + offset, link.to + offset,
+        link.cadenceDonor === undefined ? undefined : link.cadenceDonor + offset));
       changed = true;
     } else members.push(item);
     ends.push(members.length - 1);
   }
   if (!changed) return value;
-  for (const link of value.links) links.push(movedLink(link, ends[link.from], starts[link.to]));
+  for (const link of value.links) links.push(movedLink(link, ends[link.from], starts[link.to],
+    link.cadenceDonor === undefined ? undefined : ends[link.cadenceDonor]));
   links.sort((a, b) => a.from - b.from || a.to - b.to);
   return { ...value, members, links, adjuncts: value.adjuncts?.map(scope =>
     movedScope(scope, starts[scope.from], ends[scope.to])) };
@@ -1196,7 +1295,13 @@ function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
 ): HpsgUtterance | undefined {
-  const leftValue = utterance(left), rightValue = utterance(right);
+  let leftValue = utterance(left);
+  const rightValue = utterance(right);
+  if (connective.kind === "sequence" || connective.kind === "independent") {
+    const selected = closeCoordinationCadence(leftValue, context);
+    if (!selected) return undefined;
+    leftValue = selected;
+  }
   const a = connective.condition ? conditionalDaughters(leftValue) : leftValue;
   const continued = (connective.kind === "coordination" || connective.kind === "alternative") &&
     a.adjuncts?.some(scope => scope.alternativeGroup && scope.to === a.members.length - 1);
@@ -1258,6 +1363,7 @@ function join(
   if (sequential && separate && predecessor.synsem.head.schedule?.timeOfDay?.length === 1 &&
       unboundedPoint(predecessor) && hasAnchors(successor.synsem.head.schedule))
     leftMembers[leftMembers.length - 1] = selectSinglePoint(predecessor, connective, context);
+  let cadenceDonor: number | undefined;
   if (!separate && connective.kind !== "independent") {
     // The connected daughter may contain later phases; its trailing schedule
     // can share backward only from this conjunction's own phase.
@@ -1267,11 +1373,11 @@ function join(
     const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
       token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
     const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
-    const cadenceProof = { rule: "hpsg.cx.coordination.trailing-shared-cadence", tokenIndices };
     for (let index = 0; index < leftMembers.length; index++) {
       if (leftMembers[index].phase !== predecessor.phase) continue;
-      leftMembers[index] = shareSchedule(shareSchedule(leftMembers[index], donor, COURSE, context, courseProof), donor, CADENCE, context, cadenceProof);
+      leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
     }
+    if (!condition && sharedCadenceHead(predecessor, donor)) cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
     // A course origin before the Amount is not a fronted cadence.
     const headStart = predecessor.synsem.head.method?.sourceRange?.start ?? doseSource(memberSigns.get(predecessor)!)?.start;
@@ -1307,7 +1413,8 @@ function join(
   }
   const offset = leftMembers.length;
   const link: HpsgUtteranceLink = { ...connective, from: predecessorIndex, to: offset,
-    ...(condition ? { condition } : {}), ...(separate ? { phaseBoundary: true } : {}) };
+    ...(condition ? { condition } : {}), ...(separate ? { phaseBoundary: true } : {}),
+    ...(cadenceDonor !== undefined ? { cadenceDonor: offset + cadenceDonor } : {}) };
   if (connector) connectiveSigns.set(link, connector);
   const continuedAlternative = a.adjuncts?.find(scope =>
     scope.alternativeGroup && scope.to === a.members.length - 1);
@@ -1344,12 +1451,13 @@ function join(
     }
   }
   const members = [...leftMembers, ...rightMembers];
-  const links = [...a.links, link, ...b.links.map(edge => movedLink(edge, edge.from + offset, edge.to + offset))];
+  const links = [...a.links, link, ...b.links.map(edge => movedLink(edge, edge.from + offset, edge.to + offset,
+    edge.cadenceDonor === undefined ? undefined : edge.cadenceDonor + offset))];
   const adjuncts: HpsgUtteranceAdjunct[] = [];
   for (const scope of a.adjuncts ?? []) {
-    const continues = scope.alternativeGroup
+    const continues = !scope.boundaryPending && (scope.alternativeGroup
       ? connective.kind === "coordination" || connective.kind === "alternative" && !condition
-      : connective.kind !== "independent";
+      : connective.kind !== "independent");
     const end = continues && scope.to === a.members.length - 1
       ? offset + (scope.alternativeGroup ? alternateDomainEnd(b)
         : b.links.find(edge => edge.kind === "independent")?.from ?? b.members.length - 1) : scope.to;
@@ -1360,9 +1468,10 @@ function join(
   for (const original of b.adjuncts ?? []) {
     const scope = movedScope(original, original.from + offset, original.to + offset);
     let start = scope.from;
-    if (!original.alternativeGroup && connective.kind !== "independent" && original.from === 0) {
-      start = 0;
-      for (const edge of a.links) if (edge.kind === "independent") start = edge.to;
+    if (!original.alternativeGroup && connective.kind !== "independent" &&
+        (!original.boundaryPending || !separate) && original.from === 0) {
+      start = original.boundaryPending ? a.members.findIndex(item => item.phase === predecessor.phase) : 0;
+      for (const edge of a.links) if (edge.kind === "independent") start = Math.max(start, edge.to);
     }
     const selected = extendSelectedScope(members, scope, start, scope.to, context);
     if (!selected) return undefined;
@@ -1416,6 +1525,8 @@ function extend(
   const edge = headSide === "left" ? value.members.length - 1 : 0;
   const phase = value.members[edge].phase;
   const distribute = sharedAdjunct(adjunct, value, phase);
+  const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
+    hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE);
   const entirePhrase = adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   let domainStart = 0, domainEnd = value.members.length - 1;
@@ -1429,7 +1540,7 @@ function extend(
   let changed = false;
   const members = value.members.slice();
   for (let index = 0; index < members.length; index++) {
-    if (index !== edge && (!distribute || !entirePhrase && members[index].phase !== phase ||
+    if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     // A selected local origin closes this member's onset slot. The same
     // shared daughter still reaches the edge and members with an open origin.
@@ -1484,7 +1595,13 @@ function extend(
       if (members[index].administrationGroup === group) members[index] = selectAllowance(members[index], members[edge], allowance);
   }
   let adjuncts = value.adjuncts;
-  if (entirePhrase) {
+  if (deferredSchedule) {
+    const from = value.members.findIndex(member => member.phase === phase);
+    const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),
+      from, to: edge, boundaryPending: true };
+    utteranceAdjunctSigns.set(scope, adjunct);
+    adjuncts = [...(adjuncts ?? []), scope];
+  } else if (entirePhrase) {
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),
       from: domainStart, to: domainEnd };
     utteranceAdjunctSigns.set(scope, adjunct);
@@ -1525,7 +1642,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
       const value = left.synsem.cont.utterance, members = closeTerminalSource(value.members, right);
-      return members && makeMother(left, right, { ...value, members }, context, this.id, acceptMother);
+      const selected = members && composeUtteranceDaughters({ ...value, members }, context, true);
+      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     const connective = marker(left);
     // Punctuation is the actual delimiter of the following conditional linker.
@@ -1546,16 +1664,22 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     const pending = right.synsem.cont.utterance?.pending;
     if (pending && administration(left)) {
       const value = join(left, right, pending, context);
-      return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
+      const selected = value && composeUtteranceDaughters(value, context,
+        left.span.start === 0 && right.span.end === context.limit);
+      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     if (juxtaposed(left, right)) {
       const value = join(left, right, { kind: "coordination", implicit: true,
         sourceRange: { start: sourceRange(left).end, end: sourceRange(right).start } }, context);
-      return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
+      const selected = value && composeUtteranceDaughters(value, context,
+        left.span.start === 0 && right.span.end === context.limit);
+      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase"
       ? extend(left, right, "left", context)
       : right.synsem.cont.utterance ? extend(right, left, "right", context) : undefined;
-    return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
+    const selected = value && composeUtteranceDaughters(value, context,
+      left.span.start === 0 && right.span.end === context.limit);
+    return selected && makeMother(left, right, selected, context, this.id, acceptMother);
   }
 }; }

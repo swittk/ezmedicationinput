@@ -433,7 +433,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "utterance-adjunct-feature", parents: ["top"], features: {
     SYNSEM: { valueType: "synsem", required: true }, FROM: { valueType: "number", required: true },
     TO: { valueType: "number", required: true }, SOURCE_START: { valueType: "number", required: true },
-    SOURCE_END: { valueType: "number", required: true }, ALTERNATIVE_GROUP: { valueType: "string" }
+    SOURCE_END: { valueType: "number", required: true }, ALTERNATIVE_GROUP: { valueType: "string" },
+    BOUNDARY_PENDING: { valueType: "boolean" }
   } },
   { name: "utterance-member-list", parents: ["top"] },
   { name: "utterance-member-list-end", parents: ["utterance-member-list"] },
@@ -466,7 +467,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true }, FROM: { valueType: "number" }, TO: { valueType: "number" },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" },
-    CONDITION: { valueType: "instruction-condition-daughter-feature" }
+    CONDITION: { valueType: "instruction-condition-daughter-feature" }, CADENCE_DONOR: { valueType: "number" }
   } },
   { name: "method-feature", parents: ["top"], features: {
     PROCEDURE_HEAD: { valueType: "boolean" },

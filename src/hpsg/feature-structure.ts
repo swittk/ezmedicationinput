@@ -496,6 +496,8 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       ...("from" in link ? { FROM: featureAtom(link.from, "number"), TO: featureAtom(link.to, "number") } : {}),
       ...("phaseBoundary" in link && link.phaseBoundary ? { PHASE_BOUNDARY: featureAtom(true, "boolean") } : {}),
       ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
+      ...("cadenceDonor" in link && link.cadenceDonor !== undefined
+        ? { CADENCE_DONOR: featureAtom(link.cadenceDonor, "number") } : {}),
       ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {})
     });
   const linkList = (values: typeof value.links): HpsgFeatureNode => {
@@ -512,7 +514,8 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       SYNSEM: synsemFeatureStructure(scope.synsem), FROM: featureAtom(scope.from, "number"),
       TO: featureAtom(scope.to, "number"), SOURCE_START: featureAtom(scope.sourceRange.start, "number"),
       SOURCE_END: featureAtom(scope.sourceRange.end, "number"),
-      ...(scope.alternativeGroup ? { ALTERNATIVE_GROUP: featureAtom(scope.alternativeGroup, "string") } : {})
+      ...(scope.alternativeGroup ? { ALTERNATIVE_GROUP: featureAtom(scope.alternativeGroup, "string") } : {}),
+      ...(scope.boundaryPending ? { BOUNDARY_PENDING: featureAtom(true, "boolean") } : {})
     }), REST: adjuncts });
   }
   return featureNode("utterance-feature", { MEMBERS: members, LINKS: links,

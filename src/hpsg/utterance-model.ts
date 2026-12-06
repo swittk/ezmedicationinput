@@ -25,6 +25,8 @@ export interface HpsgUtteranceLink {
   sourceRange: TextRange;
   implicit?: true;
   phaseBoundary?: true;
+  /** Actual right-daughter member whose cadence can close this shared head. */
+  cadenceDonor?: number;
   /** The actual OTHERWISE marker, with its selected antecedent after closure. */
   condition?: HpsgInstructionConditionDaughter;
 }
@@ -36,6 +38,8 @@ export interface HpsgUtteranceAdjunct {
   to: number;
   /** A conditional consequent continues through its own coordination only. */
   alternativeGroup?: string;
+  /** A whole postposed schedule daughter awaits its actual clause boundary. */
+  boundaryPending?: true;
 }
 export const utteranceAdjunctSigns = new WeakMap<HpsgUtteranceAdjunct, HpsgSign>();
 export interface HpsgUtterance {
@@ -44,7 +48,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();
