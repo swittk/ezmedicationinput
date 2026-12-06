@@ -2861,7 +2861,8 @@ function canonicalWithholdingOccurrence(
   if ((!frame.args.length || selectedMedicationTarget) &&
       currentCondition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
-    if (!relation.span || !relation.text || !relationHasSemanticClass(relation.kind, "conditional")) return false;
+    if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope") ||
+        relationHasSemanticClass(relation.kind, "concessive")) return false;
     return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
@@ -2891,9 +2892,10 @@ function selectedConditionCoversRelationSource(relation: CanonicalInstructionRel
   if (!timing?.text || !timing.span || !relation.span ||
       selected.span.end > timing.span.start || timing.span.end > relation.span.end) return false;
   const bridge = relation.text!.slice(selected.span.end - relation.span.start,
-    timing.span.start - relation.span.start).trim();
-  if (bridge && resolveActionRelationSurface(bridge) !== timing.relation) return false;
-  return normalized === normalizedInstructionSurface(selected.text + " " + bridge + " " + timing.text);
+    timing.span.start - relation.span.start);
+  const bridgeRelation = bridge.trim();
+  if (bridgeRelation && resolveActionRelationSurface(bridgeRelation) !== timing.relation) return false;
+  return normalized === normalizedInstructionSurface(selected.text + bridge + timing.text);
 }
 
 /** Equal selected trees prove the shared predicate, not coverage of an
