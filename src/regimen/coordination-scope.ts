@@ -1896,7 +1896,7 @@ export function scopeMedicationConditionTargets(
       const connectedTarget = explicitTarget || calendarTarget;
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
-      let opportunities = 0, administrations = 0;
+      let opportunities = 0, administrations = 0, consistentOpportunities = true;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!connectedTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
@@ -1912,7 +1912,22 @@ export function scopeMedicationConditionTargets(
           if (!count) continue;
           opportunities += count;
         } else {
-          opportunities += Math.max(1, (clause.schedule?.timeOfDay?.length ?? 0) + (clause.schedule?.when?.length ?? 0));
+          const schedule = clause.schedule;
+          const independent = (schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0);
+          let count = Math.max(1, independent);
+          if (member.quantifier === 'both' && schedule?.eventAlternatives?.length) {
+            // A bare pair names positions in each selected option. Mutually
+            // exclusive branches do not add concurrent administration slots.
+            const alternatives = schedule.eventAlternatives;
+            count = independent + Math.max(1, alternatives[0].when?.length ?? 0);
+            for (let alternative = 1; alternative < alternatives.length; alternative++) {
+              if (independent + Math.max(1, alternatives[alternative].when?.length ?? 0) !== count) {
+                consistentOpportunities = false;
+                break;
+              }
+            }
+          }
+          opportunities += count;
         }
         administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         selected.push(index);
@@ -1925,7 +1940,7 @@ export function scopeMedicationConditionTargets(
         unresolved = true;
         continue;
       }
-      if (member.quantifier === 'both' && opportunities !== 2 && administrations !== 2) {
+      if (member.quantifier === 'both' && (!consistentOpportunities || opportunities !== 2) && administrations !== 2) {
         unresolved = true;
         // A source-named pair may retain its one unambiguous match while the
         // other named slot is missing. Outer groups and excessive selections

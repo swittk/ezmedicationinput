@@ -43,14 +43,16 @@ describe("independent positions beside a measured event choice", () => {
 
 describe("finite allowances beside an event choice", () => {
   it.each([
-    { source: "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 3 doses", unit: "tab", targets: 1, total: 3 },
-    { source: "Instill 1 drop in the left eye and 2 drops in the right eye 30 minutes before or 60 minutes after breakfast at bedtime for 3 doses", unit: "drop", targets: 2, total: 9 }
-  ])("shares the finite allowance for $source", ({ source, unit, targets, total }) => {
+    { source: "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 3 doses", unit: "tab",
+      doses: [{ site: undefined, value: 1 }], total: 3 },
+    { source: "Instill 1 drop in the left eye and 2 drops in the right eye 30 minutes before or 60 minutes after breakfast at bedtime for 3 doses", unit: "drop",
+      doses: [{ site: "1290031003", value: 1 }, { site: "1290032005", value: 2 }], total: 9 }
+  ])("shares the finite allowance for $source", ({ source, unit, doses, total }) => {
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const saved = JSON.stringify(input);
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(3 * targets);
+      expect(members).toHaveLength(3 * doses.length);
       const alternatives = members.filter(member => member.choice);
       for (const [index, time] of ["07:30", "09:00"].entries()) {
         const choice = alternatives.find(member => member.choice?.branchId === "branch-" + (index + 1))!.choice!;
@@ -60,8 +62,12 @@ describe("finite allowances beside an event choice", () => {
           alternativeChoices: { [choice.groupId]: choice.branchId }
         };
         const expected = ["2027-01-01T" + time + ":00+00:00", "2027-01-01T22:00:00+00:00", "2027-01-02T" + time + ":00+00:00"]
-          .flatMap(value => Array(targets).fill(value));
-        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
+          .flatMap(time => doses.map(dose => ({ time, site: dose.site, amounts: [{ value: dose.value, unit }] })));
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time,
+          site: dose.administration.target?.coding?.find(code => code.system === "http://snomed.info/sct")?.code,
+          amounts: dose.administration.amounts?.map(amount => ({ value: amount.quantity?.value, unit: amount.quantity?.unit }))
+        }))).toEqual(expected);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
           .toMatchObject({ totalUnits: total, unit });
       }
@@ -100,6 +106,7 @@ describe("independent advice around a selected conditional hold", () => {
           .toMatchObject({ totalUnits: allowed ? 1 : 0, unit: "tab" });
         if (allowed) expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
           .toEqual([1, 2].map(day => "2027-01-0" + day + "T" + (index ? "09:00" : "07:30") + ":00+00:00"));
+        else expect(nextDueDosesDetailed(input, options)).toEqual([]);
       }
     }
     expect(members[1].syntax?.instructionGraph?.actions.some(action =>
@@ -289,8 +296,14 @@ describe("withholding actions retain their selected administration owners", () =
         expect(formatSig(single, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/swallow whole/i);
         expect(formatSig(single, "long", { locale: "th", realizationMode: "normalized" })).toContain("กลืนทั้งเม็ด");
       }
-      for (const branchId of ["branch-1", "branch-2"]) {
+      const positions = {
+        "branch-1": [{ anchor: "ACM", time: "07:30" }, { anchor: "ACV", time: "17:30" }],
+        "branch-2": [{ anchor: "PCM", time: "09:00" }, { anchor: "PCV", time: "19:00" }]
+      };
+      for (const [branchId, expectedPositions] of Object.entries(positions)) {
         const choices = members.filter(member => member.choice?.branchId === branchId);
+        expect(choices.flatMap(member => member.schedule?.recurrence?.anchors ?? []).sort())
+          .toEqual(expectedPositions.map(position => position.anchor).sort());
         const choice = choices[0].choice!;
         for (const sbp of [100, 101]) {
           const options = {
@@ -300,16 +313,12 @@ describe("withholding actions retain their selected administration owners", () =
             evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
               evaluateMedicationCondition(condition, { sbp })
           };
-          const allowed = choices.flatMap(member => member.schedule?.recurrence?.anchors ?? [])
-            .filter(anchor => sbp === 100 || !held.includes(anchor));
+          const allowed = expectedPositions.filter(position => sbp === 100 || !held.includes(position.anchor));
           expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
             .toMatchObject({ totalUnits: allowed.length, unit: "tab" });
-          const due = nextDueDosesDetailed(input, options);
-          if (allowed.length) {
-            expect(due).toHaveLength(4);
-            expect(due.every(dose => dose.administration.schedule?.recurrence?.anchors
-              ?.every(anchor => sbp === 100 || !held.includes(anchor)))).toBe(true);
-          } else expect(due).toHaveLength(0);
+          const expectedTimes = [1, 2, 3, 4].flatMap(day => allowed.map(position =>
+            "2027-01-0" + day + "T" + position.time + ":00+00:00")).slice(0, 4);
+          expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expectedTimes);
         }
       }
       expect(JSON.stringify(input)).toBe(saved);
@@ -586,4 +595,59 @@ describe("FULL6207856110 suffix clock coordination", () => {
       }
       expect(JSON.stringify(parsed)).toBe(original);
     });
+});
+
+
+describe("bare pair targets over mutually exclusive event positions", () => {
+  const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner. Hold both doses if dizzy.";
+  it.each(["native", "r5", "r6"] as const)("withholds both positions of each selected option in %s", view => {
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    const input = view === "native" ? native : view === "r5" ? fresh(projected.fhir) : fresh(projected.fhirNext);
+    const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+    expect(parsed.warnings.some(warning => warning.includes("Unresolved medication-condition target"))).toBe(false);
+    expect(members).toHaveLength(2);
+    expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM", "ACV"], ["PCM", "PCV"]]);
+    for (const member of members) {
+      expect(member.amounts).toHaveLength(1);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.predicate).toMatchObject({
+        kind: "not", condition: { kind: "state", name: "dizzy", expected: true,
+          finding: { system: "http://snomed.info/sct", code: "404640003" } }
+      });
+    }
+    for (const [index, times] of [["07:30", "17:30"], ["09:00", "19:00"]].entries()) {
+      const choice = members[index].choice!;
+      expect(choice.branchId).toBe("branch-" + (index + 1));
+      for (const dizzy of [false, true]) {
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 4,
+          alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy })
+        };
+        const expected = dizzy ? [] : [1, 2].flatMap(day => times.map(time =>
+          "2027-01-0" + day + "T" + time + ":00+00:00"));
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: dizzy ? 0 : 2, unit: "tab" });
+      }
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });
+
+  it("keeps a bare pair unresolved when each option also includes an independent bedtime dose", () => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at bedtime. Hold both doses if dizzy.");
+    expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
+    const native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(3);
+      expect(members.map(member => member.schedule?.recurrence?.anchors))
+        .toEqual([["HS"], ["ACM", "ACV"], ["PCM", "PCV"]]);
+      expect(members.every(member => member.predicate === undefined)).toBe(true);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
 });
