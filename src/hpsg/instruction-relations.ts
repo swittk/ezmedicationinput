@@ -86,8 +86,9 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
 }
 
 function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boolean {
-  if (relation.implicit && [relation.from.action, relation.to.action].some(action =>
-      action?.force === AdviceForce.Warning || action?.force === AdviceForce.Caution)) return false;
+  if (relation.implicit && (relation.from.action?.force === AdviceForce.Warning ||
+      relation.from.action?.force === AdviceForce.Caution || relation.to.action?.force === AdviceForce.Warning ||
+      relation.to.action?.force === AdviceForce.Caution)) return false;
   for (const scoped of synsem.cont.scopedAdministrations ?? []) {
     const condition = scoped.condition;
     const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
@@ -124,12 +125,15 @@ export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSyn
   for (const relation of left.cont.instructionRelations ?? []) appendRelation(relations, relation);
   for (const relation of right.cont.instructionRelations ?? []) appendRelation(relations, relation);
   const markers: HpsgInstructionRelationMarker[] = [];
-  for (const marker of [...(left.cont.instructionRelationMarkers ?? []), ...(right.cont.instructionRelationMarkers ?? [])])
+  for (const marker of left.cont.instructionRelationMarkers ?? [])
+    if (!markers.some(item => item.kind === marker.kind &&
+        item.sourceRange.start === marker.sourceRange.start && item.sourceRange.end === marker.sourceRange.end)) markers.push(marker);
+  for (const marker of right.cont.instructionRelationMarkers ?? [])
     if (!markers.some(item => item.kind === marker.kind &&
         item.sourceRange.start === marker.sourceRange.start && item.sourceRange.end === marker.sourceRange.end)) markers.push(marker);
   return {
-    ...(relations.length ? { instructionRelations: relations } : {}),
-    ...(markers.length ? { instructionRelationMarkers: markers } : {})
+    instructionRelations: relations.length ? relations : undefined,
+    instructionRelationMarkers: markers.length ? markers : undefined
   };
 }
 
@@ -151,8 +155,9 @@ export function composeInstructionRelations(
   const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
   const currentActions = synsem.valence.instructionActions;
   const selectedEndpoint = (endpoint: HpsgInstructionRelationEndpoint) => {
-    const action = endpoint.action && currentActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(endpoint.action!));
+    if (!endpoint.action || !currentActions) return endpoint;
+    const origin = selectedActionOrigin(endpoint.action);
+    const action = currentActions.find(frame => frame === endpoint.action || selectedActionOrigin(frame) === origin);
     return action && action !== endpoint.action ? { ...endpoint, action } : endpoint;
   };
   const relations = inherited.instructionRelations?.map(relation => {
@@ -232,10 +237,10 @@ export function composeInstructionRelations(
       sourceRange: { start: event.source.start, end: action.span.start } });
   }
   const selected = relations.filter(relation => permitted(relation, synsem));
-  return { ...synsem, cont: { ...synsem.cont,
+  return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, {
     instructionRelations: selected.length ? selected : undefined,
     instructionRelationMarkers: remaining.length ? remaining : undefined
-  } };
+  }) });
 }
 
 /** Lower only actions selected by the chart, including event daughters. */
