@@ -1,4 +1,5 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
+import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import { actionMatchAt } from "../../instruction-action-parser";
 import {
@@ -24,7 +25,7 @@ import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstru
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames } from "../procedural-context";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type TextRange } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type InstructionConceptComponent, type TextRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -965,6 +966,15 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     });
     const primaryRequest = reasonAtoms[0]?.request;
     const canonical = normalizeSymptomKey(reasonText);
+    const conditional = relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail");
+    const sourceRange = rangeFromTokens(tokens)!;
+    const components: InstructionConceptComponent[] = [];
+    if (!conditional) for (const atom of reasonAtoms) {
+      const definition = resolveMedicationInstructionConcept(atom.text, context.options);
+      const coding = definition ? medicationInstructionConceptCodings(definition)[0]
+        : resolveSymptomDefinition(atom.text, context.options?.prnReasonMap, context.options?.symptomMap)?.coding;
+      if (coding) components.push({ role: "qualifier", text: atom.text, coding });
+    }
     return [
       lexicalSign({
         type: "prn-sign",
@@ -975,9 +985,13 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           valence: {
             prn: {
               enabled: true,
-              sourceRange: rangeFromTokens(tokens),
-              ...(relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail")
-                ? { conditional: true as const } : {}),
+              sourceRange,
+              ...(conditional ? { conditional: true as const } : {
+                instructionArguments: [{ role: AdviceArgumentRole.Manner,
+                  text: context.state.input.slice(sourceRange.start, sourceRange.end),
+                  authoredPhrase: true as const, span: sourceRange,
+                  ...(components?.length ? { components } : {}) }]
+              }),
               reasonText: reasonText || undefined,
               lookupRequest: reasonAtoms.length === 1
                 ? primaryRequest

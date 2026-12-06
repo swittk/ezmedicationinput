@@ -170,6 +170,8 @@ export interface HpsgClockDaughter {
 /** A selected bound/calendar daughter retains its existing schedule value. */
 export interface HpsgScheduleConstraintDaughter {
   sourceRange: TextRange;
+  /** The complete authored count nominal can attach to a selected local action. */
+  argument?: AdviceArgument;
   value: HpsgScheduleFeature;
   owner?: AdviceFrame;
   selectedScope?: "administration" | "procedure";
@@ -345,6 +347,8 @@ export interface HpsgSitePredicateFeature extends BodySiteRestrictionPredicate {
 
 export interface HpsgPrnFeature {
   enabled: true;
+  /** Explicit PRN manners retain their source and constituent coding for local scope. */
+  instructionArguments?: readonly AdviceArgument[];
   /** Intrinsic authored lead/predicate range, used only by the selected head mother. */
   sourceRange?: TextRange;
   conditional?: true;

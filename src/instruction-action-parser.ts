@@ -24,7 +24,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -5159,6 +5159,8 @@ export function instructionActionLexicalCandidates(
     // of its words also names an action. Its complete provider meaning wins.
     const wholeNominal = argumentStart < end
       ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) : undefined;
+    const primaryAmount = !wholeNominal && definitionCanRepresentPrimaryAdministration(definition)
+      ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
@@ -5176,6 +5178,14 @@ export function instructionActionLexicalCandidates(
       }
       if (relationHasSemanticClass(actionArgumentRelation(key(parts[index])), "temporal"))
         activityRelationStart = index;
+      // The complete measured nominal has closed this head's Object slot.
+      // A registered PRN or marked count remains its own lexical daughter.
+      if (primaryAmount?.unit && primaryAmount.end === index &&
+          (isExplicitPrnClauseLead(parts, index) ||
+           markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
+        end = index;
+        break;
+      }
       const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
       if (cadenceEnd === undefined) continue;
       if (prefix?.polarity !== AdvicePolarity.Negate &&

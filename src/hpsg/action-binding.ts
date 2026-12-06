@@ -85,6 +85,68 @@ export function selectedActionAttachment(
   return "procedure";
 }
 
+/** Actual explicit PRN/count daughters fill the adjacent local action's
+ * manner valence. Their selected owner determines execution before projection. */
+export function selectedActionAdjunctDaughters(
+  left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
+  sourceText?: (start: number, end: number) => string
+): { left: HpsgSynsem; right: HpsgSynsem; consumedTokenIndices: number[] } | undefined {
+  const bind = (targetSign: HpsgSign, adjunctSign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem) => {
+    const prn = adjunct.valence.prn;
+    const constraints = adjunct.valence.temporal?.constraints;
+    if (!prn?.instructionArguments?.length && !constraints?.some(value => value.argument && !value.owner))
+      return undefined;
+    if (!sourceText || targetSign.span.end !== adjunctSign.span.start ||
+        adjunct.head.method || adjunct.head.dose || adjunct.valence.instructionActions?.length ||
+        adjunct.valence.site || adjunct.cont.condition) return undefined;
+    const arguments_ = [
+      ...(constraints?.filter(value => value.argument && !value.owner).map(value => value.argument!) ?? []),
+      ...(prn?.instructionArguments ?? [])
+    ].sort((a, b) => (a.span?.start ?? 0) - (b.span?.start ?? 0));
+    const first = arguments_[0]?.span;
+    if (!first) return undefined;
+    const actions = target.valence.instructionActions;
+    let owner: AdviceFrame | undefined;
+    for (const action of actions ?? []) {
+      if (action.span.end <= first.start && (!owner || owner.span.end < action.span.end)) owner = action;
+    }
+    if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
+      return undefined;
+    let end = owner.span.end;
+    for (const argument of arguments_) {
+      if (!argument.span || argument.span.start < end || sourceText(end, argument.span.start).trim())
+        return undefined;
+      end = argument.span.end;
+    }
+    const span = { start: owner.span.start, end };
+    const frame = preserveSelectedActionOrigin(owner, { ...owner,
+      args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
+    const origin = selectedActionOrigin(owner);
+    const replace = (value: AdviceFrame) => selectedActionOrigin(value) === origin ? frame : value;
+    const consumedTokenIndices = adjunctSign.tokens.filter(token => arguments_.some(argument =>
+      argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end))
+      .map(token => token.index);
+    return {
+      consumedTokenIndices,
+      target: { ...target, valence: { ...target.valence,
+        instructionActions: actions!.map(replace),
+        instructions: target.valence.instructions?.map(value => value.frames
+          ? { ...value, frames: value.frames.map(replace) } : value) } },
+      adjunct: { ...adjunct, valence: { ...adjunct.valence,
+        prn: prn?.instructionArguments?.length ? undefined : prn,
+        ...(constraints?.length ? { temporal: { ...adjunct.valence.temporal,
+          constraints: constraints.map(value => value.argument && !value.owner
+            ? { ...value, owner: frame, selectedScope: "procedure" as const } : value) } } : {}) } }
+    };
+  };
+  const rightAdjunct = bind(left, right, leftSynsem, rightSynsem);
+  if (rightAdjunct) return { left: rightAdjunct.target, right: rightAdjunct.adjunct,
+    consumedTokenIndices: rightAdjunct.consumedTokenIndices };
+  const leftAdjunct = bind(right, left, rightSynsem, leftSynsem);
+  return leftAdjunct ? { left: leftAdjunct.adjunct, right: leftAdjunct.target,
+    consumedTokenIndices: leftAdjunct.consumedTokenIndices } : undefined;
+}
+
 /** Preserve the selected authored head when compiling a detached output shell. */
 export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFrame): AdviceFrame {
   bindings.set(copy, bindings.get(source) ?? { origin: source, events: [] });

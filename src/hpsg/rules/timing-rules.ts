@@ -2349,6 +2349,38 @@ export function durationNominalAt(
   return make(end, value, unit, rule, score, range?.high);
 }
 
+/** The marked occurrence quantity is shared by its sign and lexical valence.
+ * A range remains unresolved; the caller that selects it owns consumption. */
+export function markedCountNominalAt(context: QuantityLexicalContext, start: number): {
+  end: number; headed: boolean; value?: number; unresolvedRange?: true;
+} | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const lower = normalizeTokenLower(context.tokens[start]);
+  const headed = DURATION_LEAD_TOKENS.has(lower);
+  if (!headed && !COUNT_MARKER_TOKENS.has(lower)) return undefined;
+  const article = headed && context.tokens[start + 1] &&
+    EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
+  const valueIndex = start + (article ? 2 : 1);
+  const valueToken = context.tokens[valueIndex];
+  const value = frequencyCardinalValue(valueToken);
+  const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit ?? context.tokens.length, false);
+  const numericEnd = range?.numericIndex ?? valueIndex;
+  const possibleModifier = context.tokens[numericEnd + 1];
+  const hasModifier = headed && possibleModifier &&
+    OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(possibleModifier));
+  const nounIndex = numericEnd + (hasModifier ? 2 : 1);
+  const noun = context.tokens[nounIndex];
+  if (noun && mapIntervalUnit(normalizeTokenLower(noun))) return undefined;
+  const occurrence = noun && quantityTokenAvailable(context, nounIndex) &&
+    (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
+     (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
+  if (range) return occurrence
+    ? { end: numericEnd + (hasModifier ? 3 : 2), headed, unresolvedRange: true } : undefined;
+  if (!valueToken || value === undefined || value <= 0 || !Number.isInteger(value) ||
+      headed && !occurrence) return undefined;
+  return { end: occurrence ? valueIndex + (hasModifier ? 3 : 2) : valueIndex + 1, headed, value };
+}
+
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.limit", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -2573,63 +2605,31 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: occurrence ? 7 : 6
       })];
     }
-    if (COUNT_MARKER_TOKENS.has(lower) || DURATION_LEAD_TOKENS.has(lower)) {
-      const headed = DURATION_LEAD_TOKENS.has(lower);
-      const article = headed && context.tokens[start + 1] &&
-        EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
-      const valueIndex = start + (article ? 2 : 1);
-      const valueToken = context.tokens[valueIndex];
-      const value = frequencyCardinalValue(valueToken);
-      const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit, false);
-      const numericEnd = range?.numericIndex ?? valueIndex;
-      const possibleModifier = context.tokens[numericEnd + 1];
-      const hasModifier = headed && possibleModifier &&
-        OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(possibleModifier));
-      const noun = context.tokens[numericEnd + (hasModifier ? 2 : 1)];
-      if (noun && mapIntervalUnit(normalizeTokenLower(noun))) return signs;
-      const occurrence = noun && !context.state.consumed.has(noun.index) &&
-        (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
-         (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
-      if (range) {
-        // This head licenses an occurrence quantity, not a medication amount.
-        // Ranged counts remain unresolved source; reserve the whole daughter
-        // so neither its range nor a separated high endpoint becomes a dose.
-        const matched = occurrence && tokensAvailable(context, start,
-          numericEnd + (hasModifier ? 3 : 2) - start);
-        if (matched) {
-          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-          for (const member of matched) owned.add(member.index);
-          // The complete nominal closes its governor without asserting an
-          // executable count. Keep its source unresolved while adjacent typed
-          // administration adjuncts retain their own meaning.
-          signs.push(lexicalSign({
-            type: "word-sign", rule: "hpsg.lex.schedule.count.unresolvedRange",
-            tokens: matched, consumedTokenIndices: [],
-            synsem: { head: {}, valence: {}, cont: { clauseKind: "administration" } },
-            score: matched.length
-          }));
-        }
-        return signs;
-      }
-      if (valueToken && !context.state.consumed.has(valueToken.index) &&
-          value !== undefined && value > 0 && Number.isInteger(value) &&
-          (!headed || occurrence)) {
-        const end = occurrence ? valueIndex + (hasModifier ? 3 : 2) : valueIndex + 1;
-        const matched = tokensAvailable(context, start, end - start);
-        if (matched) {
-          // This complete count head owns its occurrence quantity; its numeric
-          // daughter cannot also seed an independent medication amount.
-          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-          for (const member of matched) owned.add(member.index);
-          signs.push(lexicalSign({
-            type: "schedule-sign",
-            rule: headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
-            tokens: matched,
-            synsem: { head: { schedule: { count: value } }, valence: {},
-              cont: { clauseKind: "administration" } },
-            score: headed ? 22 : 8
-          }));
-        }
+    const marked = markedCountNominalAt(context, start);
+    if (marked) {
+      const matched = tokensAvailable(context, start, marked.end - start);
+      if (matched) {
+        // This complete count owns its occurrence quantity; neither a range
+        // nor its separated endpoint can also seed a medication amount.
+        const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+        for (const member of matched) owned.add(member.index);
+        const sourceRange = rangeFromTokens(matched)!;
+        const count = marked.unresolvedRange ? {} : { count: marked.value };
+        signs.push(lexicalSign({
+          type: marked.unresolvedRange ? "word-sign" : "schedule-sign",
+          rule: marked.unresolvedRange ? "hpsg.lex.schedule.count.unresolvedRange"
+            : marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
+          tokens: matched,
+          ...(marked.unresolvedRange ? { consumedTokenIndices: [] } : {}),
+          synsem: {
+            head: marked.unresolvedRange ? {} : { schedule: count },
+            valence: { temporal: { constraints: [{ sourceRange, value: count,
+              argument: { role: AdviceArgumentRole.Time, authoredPhrase: true,
+                text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange } }] } },
+            cont: { clauseKind: "administration" }
+          },
+          score: marked.unresolvedRange ? matched.length : marked.headed ? 22 : 8
+        }));
       }
     }
     return signs;

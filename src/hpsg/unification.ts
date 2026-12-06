@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -327,6 +327,9 @@ function mergePrn(
   }
   return {
     enabled: true,
+    instructionArguments: left.instructionArguments?.length && right.instructionArguments?.length
+      ? [...left.instructionArguments, ...right.instructionArguments]
+      : left.instructionArguments ?? right.instructionArguments,
     sourceRange: left.sourceRange ?? right.sourceRange,
     conditional: left.conditional || right.conditional ? true : undefined,
     reasonText: mergedReasonText,
@@ -2891,8 +2894,12 @@ export function combineSigns(
       recurringProcedure?.left ?? actionEvent?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
       recurringProcedure?.right ?? actionEvent?.right ?? eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right, context)
     : undefined;
-  const selectedLeft = withholdingCalendar?.left ?? recurringProcedure?.left ?? actionEvent?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left;
-  const selectedRight = withholdingCalendar?.right ?? recurringProcedure?.right ?? actionEvent?.right ?? eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right;
+  let selectedLeft = withholdingCalendar?.left ?? recurringProcedure?.left ?? actionEvent?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left;
+  let selectedRight = withholdingCalendar?.right ?? recurringProcedure?.right ?? actionEvent?.right ?? eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right;
+  const actionAdjunct = selectedConstruction.construction.operation === "unify"
+    ? selectedActionAdjunctDaughters(left, right, selectedLeft, selectedRight, context.sourceText) : undefined;
+  selectedLeft = actionAdjunct?.left ?? selectedLeft;
+  selectedRight = actionAdjunct?.right ?? selectedRight;
   let synsem = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
@@ -2984,6 +2991,9 @@ export function combineSigns(
   // exact union rank before packing, and reuse that union after materialization.
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
+  // A selected local count argument retains its unresolved measure as authored
+  // instruction source; it contributes no executable schedule quantity.
+  for (const index of actionAdjunct?.consumedTokenIndices ?? []) consumed.add(index);
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
       consumed.size, score,
