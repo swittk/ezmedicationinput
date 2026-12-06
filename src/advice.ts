@@ -1260,20 +1260,21 @@ function instantiateTemplateFrames(
         )
       );
     }
-    frames.push(
-      createFrame(
-        sourceText,
-        span,
-        template.force,
-        template.predicate.lemma,
-        template.predicate.semanticClass,
-        args,
-        index,
-        template.relation,
-        template.polarity,
-        template.modality
-      )
+    const frame = createFrame(
+      sourceText,
+      span,
+      template.force,
+      template.predicate.lemma,
+      template.predicate.semanticClass,
+      args,
+      index,
+      template.relation,
+      template.polarity,
+      template.modality
     );
+    // Materialize the stock predicate already established by its declaration.
+    Object.assign(frame.predicate, template.predicate);
+    frames.push(frame);
     index += 1;
   }
   return frames;

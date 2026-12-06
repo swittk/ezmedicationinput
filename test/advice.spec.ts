@@ -770,6 +770,10 @@ describe("selected advice evidence and supporting occurrences", () => {
   it.each(["418639000", "418954008", "418914006"])(
     "requires affirmative Cause for standalone and compound warning %s", code => {
       const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, code)!;
+      expect(template.find(frame => frame.predicate.lemma === "cause")?.predicate.codings).toEqual([{
+        system: "urn:ezmedicationinput:CodeSystem:medication-instruction-action",
+        code: "cause", display: "Cause", i18n: { th: "ทำให้เกิด" }
+      }]);
       const affirmativeSource = "May cause drowsiness", negativeSource = "May not cause drowsiness";
       const affirmative = parseAdditionalInstructions(affirmativeSource, { start: 0, end: affirmativeSource.length })[0].frames[0];
       const negativeRow = parseAdditionalInstructions(negativeSource, { start: 0, end: negativeSource.length })[0];

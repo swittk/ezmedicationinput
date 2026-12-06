@@ -16,7 +16,7 @@ import {
   selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
@@ -1688,8 +1688,9 @@ export function serializeCanonicalContext(
       const recovered = instruction.coding?.code && system !== undefined
         ? buildAdditionalInstructionFramesFromCoding(system, instruction.coding.code)
         : undefined;
+      // Omit a carrier only when the recovered stock frame retains every supplied fact.
       if (!recovered || instruction.frames.some(selected =>
-          !recovered.some(template => sameTypedWarning(selected, template)))) frames = instruction.frames;
+          !recovered.some(template => equalStructuredValues(selected, template)))) frames = instruction.frames;
     }
     let coverage: CanonicalInstructionCoverage | undefined;
     if (!instruction.coding?.code && instruction.frames?.length &&
