@@ -3,7 +3,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
-import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective } from "../action-binding";
 import { combineSigns } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -1335,6 +1335,12 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
+    const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
+      frame.span.start === firstBodyToken.sourceStart);
+    const selectedAction = selectedFrame && frameActionDefinition(selectedFrame, context.options);
+    // A complete registered lexical entry supplies its own instruction license.
+    const registeredAdvice = selectedFrame?.args.length
+      ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span, selectedAction) : undefined;
     // A licensed PRN daughter retains indication and phase before the generic
     // prose fallback can turn a repeated head into detached advice.
     if (isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed) &&
@@ -1350,7 +1356,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       frame.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
         argument.relation === bodyRelation && argument.span?.start === firstBodyToken.sourceStart &&
         argument.span.end === context.tokens[boundedTemporalNominal.next - 1]?.sourceEnd));
-    const licensedBody = boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
+    const licensedBody = registeredAdvice || boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
     // If the ordinary fallback would admit the unresolved body, retain its
     // circumstantial governor in the same authored instruction span.
     const unresolvedCircumstance = bodyRelation === AdviceRelation.While &&
@@ -1449,11 +1455,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // a nominal-reference advice frame can still supply its meal counsel.
     const headedTimingComplement = Boolean(firstBodyAction && !firstBodyAction.procedural &&
       isMedicationAdministrationMethod(firstBodyLower, context.options) && isScheduleLead(context, cursor + 1));
-    const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
-      frame.span.start === firstBodyToken.sourceStart);
-    // A complete registered nominal takes precedence over generic Object/Time
-    // splitting. Bare method heads retain their existing administration owner.
-    const selectedAction = selectedFrame && frameActionDefinition(selectedFrame, context.options);
     // An exact affirmative support head already has a method daughter.
     // Turning that same head into a free instruction lets a later procedure
     // replace the administration merely by contributing an extra prose row.
@@ -1461,8 +1462,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         !selectedFrame.modality && selectedFrame.polarity !== AdvicePolarity.Negate &&
         selectedFrame.span.end === firstBodyToken.sourceEnd)
       return [];
-    const registeredAdvice = selectedFrame?.args.length
-      ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span, selectedAction) : undefined;
     const adviceFrame = selectedFrame &&
       (registeredAdvice || selectedAction?.adviceClauseHead ||
         !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(selectedFrame, context.options) &&
@@ -1476,6 +1475,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const instruction = registeredAdvice ?? {
         text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
       };
+      // The exact registered phrase is the actual lexical head of its template.
+      // Retain that constituent's source ownership in the selected sign.
+      if (registeredAdvice) for (const lexicalFrame of registeredAdvice.frames)
+        registerIntrinsicActionDirective(lexicalFrame, { head: lexicalFrame.span });
       instruction.attachment = "independent";
       return [lexicalSign({
         type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
