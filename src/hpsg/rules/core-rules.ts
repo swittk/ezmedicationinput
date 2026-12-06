@@ -747,7 +747,8 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
     const leadingProduct = productRouteHint(normalizeTokenLower(context.tokens[start]));
     for (let span = maxSpan; span >= 1; span -= 1) {
       const tokens = tokensAvailable(context, start, span);
-      if (!tokens) {
+      if (!tokens || isPunctuation(normalizeTokenLower(tokens[0])) ||
+          isPunctuation(normalizeTokenLower(tokens[tokens.length - 1]))) {
         continue;
       }
       const parts: string[] = [];
