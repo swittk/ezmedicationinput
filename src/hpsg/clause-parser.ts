@@ -4,7 +4,6 @@ import { hasOpenInstructionRelation } from "./instruction-relations";
 import { doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { selectedActionValenceAt } from "./procedural-context";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
@@ -115,8 +114,7 @@ function withLexicalArguments(
         // Only these existing lexical daughters can acquire a selected binding.
         // Every other immutable sign already has its complete feature graph.
         if (!original.head.dose && !original.valence.instructionActions?.length &&
-            !original.valence.instructionWithholding?.length &&
-            (!original.valence.site || original.valence.site.actionOwner)) return sign;
+            !original.valence.instructionWithholding?.length) return sign;
         let sourceStart = Infinity, sourceEnd = -Infinity;
         for (const token of sign.tokens) {
           sourceStart = Math.min(sourceStart, token.sourceStart);
@@ -178,16 +176,6 @@ function withLexicalArguments(
             ? { ...value, targetComplete: value.targetSource.every(range => sign.tokens.some(token =>
                 token.sourceStart === range.start && token.sourceEnd === range.end)) ? true as const : undefined }
             : value);
-        }
-        if (valence.site && !valence.site.actionOwner) {
-          const candidate = selectedActionValenceAt(context, sourceStart, sourceEnd);
-          const recipient = candidate?.complements.find(complement =>
-            complement.argument.role === AdviceArgumentRole.Site && complement.span &&
-            complement.span.start < sourceEnd && sourceStart < complement.span.end);
-          if (recipient) {
-            if (valence === original.valence) valence = Object.assign({}, valence);
-            valence.site = { ...valence.site!, actionOwner: candidate!.frame };
-          }
         }
         if (head === original.head && valence === original.valence) return sign;
         const synsem = Object.assign({}, original, { head, valence });

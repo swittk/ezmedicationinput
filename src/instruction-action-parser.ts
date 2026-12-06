@@ -321,7 +321,7 @@ export function actionMatchAt(
   parts: Lexeme[],
   index: number,
   options?: ParseOptions,
-  includeGovernedProcedure = false,
+  includeGovernedActions = false,
   directivePrefixEnd?: number,
   productComplement = false,
   includeSeparable = true,
@@ -392,8 +392,10 @@ export function actionMatchAt(
               nominal?.role === AdviceArgumentRole.Site ||
               resolveSymptomDefinition(phrase, options?.prnReasonMap, options?.symptomMap)) continue;
         }
-        if (governingRelation && !(includeGovernedProcedure && definition.procedural &&
-            relationHasGrammarFeature(governingRelation, "activityFallback"))) {
+        // Intrinsic chart candidates retain every registered head. A selected
+        // relation and completed Action daughter establish event scope; a later
+        // dose or repeated head cannot suppress this lexical candidate.
+        if (governingRelation && !includeGovernedActions) {
           const argument = parts[index + headLength];
           const unit = parts[index + headLength + 1];
           let explicitAdministration = Boolean(!definition.procedural && definition.acceptsAmount &&
@@ -3478,13 +3480,14 @@ function buildActionFrame(
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
   authoredBoundStart?: number,
-  selectedElapsed?: SelectedElapsedArguments
+  selectedElapsed?: SelectedElapsedArguments,
+  intrinsicMatch?: ActionMatch
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
   if (prefixed) actionIndex = prefixed.actionIndex;
-  const selectedMatch = prefixed?.match;
+  const selectedMatch = intrinsicMatch ?? prefixed?.match;
   // A discovered frame boundary also bounds any earlier particle lookahead.
   const actionMatch = selectedMatch && (selectedMatch.separableParticleIndex === undefined ||
       selectedMatch.separableParticleIndex < segmentEnd) ? selectedMatch
@@ -5258,7 +5261,7 @@ export function instructionActionLexicalCandidates(
          resolveActionRelationSurface(key(parts[end - 1])) ||
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
     const frame = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
-      options, prefix, undefined, undefined, elapsed);
+      options, prefix, undefined, undefined, elapsed, match);
     if (!frame) continue;
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;

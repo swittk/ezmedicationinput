@@ -343,7 +343,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     const joined = resolveCompoundMedicationMethod(first, following, context.options);
     // The registered lexical head owns its complete source. A custom multiword
     // method must not be reconstructed from a route prefix and a stock suffix.
-    const actionHead = actionMatchAt(context.tokens, start, context.options, false, undefined, false, false, context.limit);
+    const actionHead = actionMatchAt(context.tokens, start, context.options, true, undefined, false, false, context.limit);
     const completeHead = actionHead?.definition.administrationMethod?.code ? actionHead : undefined;
     // A registered compound action owns its internal verb even when it has no
     // medication-method coding. Its procedural construction remains the head.
@@ -355,7 +355,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     const verb = completeHead && completeHead.length > 1 && !joined
       ? tokens.map(normalizeTokenLower).join(" ") : normalizeTokenLower(token);
     if (!joined && (completeHead?.length ?? 1) === 1 && (looksLikeLocaleMethodAuxiliary(context, start, verb) ||
-        looksLikeCoordinatedNoun(context, start, verb))) {
+        !actionHead && looksLikeCoordinatedNoun(context, start, verb))) {
       return [];
     }
     const methodDefinition = completeHead?.definition ?? joined ?? resolveMedicationAdministrationMethod(verb, context.options);

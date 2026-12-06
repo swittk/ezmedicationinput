@@ -332,6 +332,13 @@ export function scopeSelectedSite(
   route?: HpsgRouteFeature
 ): HpsgSiteFeature | undefined {
   if (!site) return site;
+  // Recipient ownership is established only when the Site and its actual
+  // Action compose. Other intrinsic lexical candidates own no selected Site.
+  if (!site.actionOwner && site.range) {
+    const recipient = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Site);
+    if (recipient.owner && recipient.argument?.span)
+      site = { ...site, actionOwner: recipient.owner };
+  }
   // The selected action already owns this exact nominal as a Material.
   // Its lexical Site daughter contributes no independent recipient.
   if (site.range && actions) for (const action of actions) for (const argument of action.args) {

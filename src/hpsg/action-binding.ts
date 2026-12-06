@@ -1,6 +1,6 @@
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { registeredMedicationMaterialReference } from "../advice";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
@@ -936,7 +936,11 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   // Each selected complement owns its relation. A later event cannot impose
   // its governor on an unrelated Time. Only a registered choice that discharged
   // the sole owner of the provisional governor also clears that summary.
-  const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation;
+  const eventRelation = event.daughters.length === 1 &&
+    event.daughters[0].nominal.argument?.role === AdviceArgumentRole.Activity &&
+    (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
+      ? event.daughters[0].relation as AdviceRelation : undefined;
+  const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation ?? eventRelation;
   const span = actionEvent ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
@@ -1002,6 +1006,27 @@ export function selectedActionEventsCompatible(
   const consumingHead = binding?.preparation && binding.administration
     ? actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(binding.administration!)) : undefined;
   for (const event of events) {
+    const owner = event.owner && selectedActionOrigin(event.owner);
+    const measuredOwner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+    // A selected preparation material closes before a separately governed
+    // anatomical target of its actual measured administration. Direct procedure
+    // recipients and unresolved local locations remain inside their Activity.
+    if (owner && owner === measuredOwner && method?.headClass === "administration" &&
+        !method.procedureHead && selectedActionOwnsMethod(owner, method) &&
+        !owner.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
+        event.daughters.some(daughter => {
+          const inner = daughter.nominal.actionSynsem, site = inner?.valence.site;
+          const action = inner?.valence.instructionActions?.[0];
+          return (daughter.relation === "before" || daughter.relation === "after") &&
+            inner?.head.method?.procedureHead && !inner.head.dose && action && site?.range && site.actionOwner &&
+            (site.coding || site.spatialRelation?.targetCoding) &&
+            (site.locativeGovernor || action.args.some(argument => argument.role === AdviceArgumentRole.Site &&
+              argument.relation && argument.span?.start === site.range!.start && argument.span.end === site.range!.end)) &&
+            selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action) &&
+            action.args.some(argument => argument.span && argument.span.end <= site.range!.start &&
+              (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Material ||
+                argument.role === AdviceArgumentRole.Substance));
+        })) return false;
     // An actual preparation/use mother owns the consumer's local Immediate.
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
     if (consumingHead && event.daughters.some(daughter => daughter.immediateSource &&

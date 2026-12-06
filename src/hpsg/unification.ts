@@ -2357,7 +2357,8 @@ function siteCoordinationSynsem(
  * an explicitly selected administration inside that event supplies its own
  * clinical head, with its measured Amount when one is present. */
 function selectedActionEventDaughters(
-  left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
+  left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext,
+  leftSign: HpsgSign, rightSign: HpsgSign
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   let selectedLeft = left, selectedRight = right, changed = false;
   for (const side of ["left", "right"] as const) {
@@ -2382,7 +2383,7 @@ function selectedActionEventDaughters(
         selectedActionOwnsMethod(event.owner!, daughter.head.method))?.head.method;
       // An unmeasured inner administration replaces only a selected procedure
       // head; it cannot displace another unmeasured medication administration.
-      if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
+
       const localize = (daughter: HpsgSynsem, owner: AdviceFrame = event.owner!): HpsgSynsem => {
         const localOrigin = owner === event.owner ? origin : selectedActionOrigin(owner);
         const dose = daughter.head.dose, actual = dose?.actionBinding;
@@ -2405,6 +2406,56 @@ function selectedActionEventDaughters(
       const currentBinding = current.head.dose?.actionBinding;
       const nextBinding = other.head.dose?.actionBinding;
       const nextAction = nextBinding?.administration ?? nextBinding?.frame;
+      const currentSign = side === "left" ? leftSign : rightSign;
+      const nextSign = side === "left" ? rightSign : leftSign;
+      const innerOrigin = selectedActionOrigin(innerAction), site = inner.valence.site;
+      const nextSite = other.valence.site;
+      // An unmeasured governed Action refers to its actual following measured
+      // same-head daughter. Both complete constituent boundaries are required;
+      // a separator, independent head or unresolved site tail cannot fill this
+      // valence. The nested Action remains the full source of the Activity.
+      if (!binding && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
+          site.range?.end === innerOrigin.span.end && nextAction && nextSite?.actionOwner &&
+          selectedActionOrigin(nextSite.actionOwner) === selectedActionOrigin(nextAction) &&
+          mergeSite({ ...site, attachmentClass: undefined }, { ...nextSite, attachmentClass: undefined }, context) &&
+          nextAction.predicate.lemma === innerAction.predicate.lemma &&
+          event.source.end <= nextAction.span.start &&
+          currentSign.tokens[currentSign.tokens.length - 1]?.sourceEnd === event.source.end &&
+          nextSign.tokens[0]?.sourceStart === selectedActionOrigin(nextAction).span.start &&
+          other.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(nextAction)) &&
+          other.head.method && selectedActionOwnsMethod(nextAction, other.head.method)) {
+        const reference = { ...event, daughters: [{ ...event.daughters[0],
+          nominal: { ...nominal, action: undefined } }] };
+        const currentSite = current.valence.site;
+        const ownsSite = currentSite?.actionOwner && selectedActionOrigin(currentSite.actionOwner) === innerOrigin;
+        const ownsMethod = current.head.method && selectedActionOwnsMethod(innerAction, current.head.method);
+        const route = current.head.route, routeSources = route?.sourceRanges ??
+          (route?.sourceRange ? [route.sourceRange] : []);
+        const ownsRoute = routeSources.length && routeSources.every(range =>
+          innerOrigin.span.start <= range.start && range.end <= innerOrigin.span.end);
+        const syntax = current.cont.eventSyntax;
+        const endpoint = (value: NonNullable<HpsgSynsem["cont"]["instructionRelations"]>[number]["from"]) =>
+          value.action && selectedActionOrigin(value.action) === innerOrigin
+            ? { ...value, action: nextAction, sourceRange: selectedActionOrigin(nextAction).span } : value;
+        const referenced: HpsgSynsem = { ...current,
+          head: { ...current.head, ...(ownsMethod ? { method: undefined } : {}),
+            ...(ownsRoute ? { route: undefined } : {}) },
+          valence: { ...current.valence, ...(ownsSite ? { site: undefined } : {}),
+            instructionActions: current.valence.instructionActions?.filter(action => selectedActionOrigin(action) !== innerOrigin),
+            instructionDirectives: current.valence.instructionDirectives?.filter(directive =>
+              selectedActionOrigin(directive.frame) !== innerOrigin) },
+          cont: { ...current.cont,
+            eventSelections: current.cont.eventSelections?.map(value => value === event ? reference : value),
+            ...(syntax?.kind === "phrase" && syntax.selection === event
+              ? { eventSyntax: { ...syntax, selection: reference } } : {}),
+            instructionRelations: current.cont.instructionRelations?.map(relation =>
+              ({ ...relation, from: endpoint(relation.from), to: endpoint(relation.to) })) }
+        };
+        if (side === "left") selectedLeft = referenced; else selectedRight = referenced;
+        changed = true;
+        continue;
+      }
+      if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
       // A complete nested administration keeps its local Amount when the
       // selected phrase continues with a separately measured administration.
       // Its Activity relation does not make it a second primary head.
@@ -2974,7 +3025,7 @@ export function combineSigns(
   const actionEvent = selectedConstruction.construction.operation === "unify"
     ? selectedActionEventDaughters(
       eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
-      eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right, context) : undefined;
+      eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right, context, left, right) : undefined;
   const recurringProcedure = selectedConstruction.construction.operation === "unify"
     ? recurringProcedureDaughters(left, right,
       actionEvent?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
@@ -3015,7 +3066,9 @@ export function combineSigns(
     selectedRight.cont.instructionRelationMarkers === right.synsem.cont.instructionRelationMarkers
     ? synsem.cont : undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
-  synsem = composeInstructionRelations(left, right, synsem, inheritedRelations);
+  synsem = composeInstructionRelations(
+    actionEvent ? { ...left, synsem: selectedLeft } : left,
+    actionEvent ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
   synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
   // A measured follow-up refers to the preceding selected administration.

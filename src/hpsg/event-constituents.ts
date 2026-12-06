@@ -39,7 +39,7 @@ import {
   type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
-import { preserveSelectedActionOrigin } from "./action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
@@ -61,6 +61,8 @@ export interface HpsgEventNominal {
   /** A complete selected action retains its actual constituent under the event. */
   action?: AdviceFrame;
   actionSynsem?: HpsgSynsem;
+  /** A registered administration head closes its recipient through its actual Action. */
+  siteValence?: "action";
 }
 export interface HpsgEventHead {
   start: number;
@@ -273,6 +275,10 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         (nominalStart !== start ? nominalArgument(context, nominalStart, end) : undefined);
       if (argument?.role === AdviceArgumentRole.Substance)
         result.push({ start, end, kind: "substance", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
+      else if (argument && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          !result.some(nominal => nominal.end === end && nominal.argument?.role === argument.role &&
+            nominal.argument.conceptId === argument.conceptId))
+        result.push({ start, end, kind: "opaque", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
     }
   }
   // A registered procedural verb can be a nominal activity under a temporal
@@ -303,6 +309,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       if (result.some(nominal => nominal.end === end + 1)) continue;
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
     }
+  }
+  if (activity?.definition.administrationMethod && !activity.definition.procedural) {
+    const headEnd = start + activity.length;
+    for (const nominal of result)
+      if (nominal.kind === "activity" && nominal.end === headEnd) nominal.siteValence = "action";
   }
   return result;
 }
@@ -441,7 +452,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
   }
   if (daughters.some(daughter => daughter.unresolved || daughter.cadence && !selectedTiming(daughter) || daughter.quantity ||
       (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
-          daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length) ||
+          daughter.nominal.adjuncts?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
       (daughter.relation === "before" || daughter.relation === "after"))) return [{
     role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
@@ -458,7 +469,15 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       relation: first.relation as AdviceRelation, span: sourceRange(context, first.nominal.start, selection.end) }];
   }
   if (daughters.length === 1) {
-    const daughter = daughters[0];
+    const daughter = daughters[0], nominal = daughter.nominal;
+    const action = nominal.actionSynsem?.valence.instructionActions?.[0];
+    // A completed Activity head keeps its selected Time arguments separate.
+    // They came from this Action daughter, not from the enclosing procedure.
+    if (!nominal.action && nominal.argument?.span && action?.args.length &&
+        action.args.every(argument => argument.role === AdviceArgumentRole.Time) &&
+        nominal.argument.span.end < sourceRange(context, nominal.start, nominal.end).end)
+      return [{ ...nominal.argument, relation: daughter.relation as AdviceRelation | undefined },
+        ...action.args];
     return [{ ...daughter.nominal.argument!, relation: daughter.relation as AdviceRelation | undefined ??
       daughter.nominalRelation ?? daughter.nominal.argument!.relation,
       span: sourceRange(context, daughter.nominal.start, daughter.nominal.end) }];
@@ -739,6 +758,22 @@ function asComplements(value: HpsgEventSyntax): readonly HpsgEventComplement[] |
   return undefined;
 }
 
+/** The actual noun and complement daughters retain one complete Activity.
+ * Their codes describe constituents, never an invented code for the whole. */
+function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEventNominal,
+  end: number, complement: AdviceArgument): HpsgEventNominal {
+  const head = nominal.argument;
+  const components: NonNullable<AdviceArgument["components"]> = head?.components?.slice() ?? [{
+    role: "head", text: head?.text ?? source(context, nominal.start, nominal.end),
+    ...(head?.coding ? { coding: head.coding } : {})
+  }];
+  components.push({ role: "qualifier", text: complement.text,
+    ...(complement.coding ? { coding: complement.coding } : {}) });
+  return { ...nominal, end, temporalActivity: undefined,
+    argument: { role: AdviceArgumentRole.Activity, text: source(context, nominal.start, end),
+      span: sourceRange(context, nominal.start, end), components } };
+}
+
 /** All alternatives live in the main chart. Head/complement, coordinator/tail,
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
@@ -764,13 +799,14 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         (site.range.start === context.tokens[right.span.start].sourceStart ||
           !site.coding && !site.routeHint && !site.treatmentLocus &&
           !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined);
-      if ((site.attachmentClass === "procedure" || localSite) && selectedNominal &&
+      if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
+          selectedNominal.siteValence !== "action" &&
           (selectedNominal.kind === "activity" ||
             selectedNominal.kind === "opaque" && selectedNominal.adjuncts?.length)) {
-        const nominal: HpsgEventNominal = { ...selectedNominal, end: right.span.end, temporalActivity: undefined,
-          locations: [...(selectedNominal.locations ?? []), {
-            site, source: site.range
-          }] };
+        const nominal: HpsgEventNominal = { ...completedActivityNominal(context, selectedNominal, right.span.end, {
+          role: AdviceArgumentRole.Site, text: site.text ?? source(context, right.span.start, right.span.end),
+          coding: site.coding, span: site.range
+        }), locations: [...(selectedNominal.locations ?? []), { site, source: site.range }] };
         if (l.kind === "nominal")
           return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
         if (l.kind === "phrase")
@@ -792,18 +828,61 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const range = sourceRange(context, right.span.start, right.span.end);
       const temporal = right.synsem.valence.temporal;
       const recurrences = temporal?.recurrenceRanges, clocks = temporal?.clocks;
-      // The actual Action mother can already include separate cadence/clock
-      // daughters beyond its lexical frame. Only those selected source ranges
-      // complete the nominal; a trailing coordinator or new head cannot do so.
+      const origin = selectedActionOrigin(action);
+      const binding = right.synsem.head.dose?.actionBinding;
+      const method = right.synsem.head.method, selectedSite = right.synsem.valence.site;
+      // Only the Action's own selected Amount or recipient licenses an
+      // executable administration. Bare Activities close at their actual
+      // arguments; a separately selected recurrence is still open outside.
+      const measured = binding &&
+        selectedActionOrigin(binding.administration ?? binding.frame) === origin;
+      const targeted = method?.headClass === "administration" && !method.procedureHead &&
+        selectedActionOwnsMethod(action, method) && selectedSite?.actionOwner &&
+        selectedActionOrigin(selectedSite.actionOwner) === origin;
+      // An executable Action can already include separate cadence/clock
+      // daughters beyond its lexical frame. Their actual source ranges close
+      // that administration; a trailing coordinator or new head cannot do so.
       const selectedEnd = recurrences?.some(source => source.end === range.end) ||
         clocks?.some(clock => clock.sourceRange.end === range.end);
-      const completeEnd = action.span.end === range.end || selectedEnd &&
+      const completeEnd = action.span.end === range.end || (measured || targeted) && selectedEnd &&
         right.tokens.every(token => token.sourceEnd <= action.span.end ||
           token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
           recurrences?.some(source => source.start <= token.sourceStart && token.sourceEnd <= source.end) ||
           clocks?.some(clock => clock.sourceRange.start <= token.sourceStart &&
             token.sourceEnd <= clock.sourceRange.end));
-      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start && completeEnd) {
+      const actionHead = intrinsicActionDirective(action)?.head ?? right.synsem.head.method?.sourceRange;
+      const selectedSiteTokens = new Set<number>();
+      if (selectedSite?.range) for (const evidence of right.evidence) {
+        const indices = evidence.lexicalCategory === "site" ? evidence.tokenIndices : undefined;
+        if (indices?.length && context.tokens[indices[0]]?.sourceStart <= selectedSite.range.start &&
+            context.tokens[indices[indices.length - 1]]?.sourceEnd === selectedSite.range.end)
+          for (const index of indices) selectedSiteTokens.add(index);
+      }
+      const selectedRanges = [
+        ...action.args.map(argument => argument.span).filter((span): span is TextRange => Boolean(span)),
+        ...(selectedSite?.range ? [selectedSite.range] : []),
+        ...(right.synsem.head.route?.sourceRanges ??
+          (right.synsem.head.route?.sourceRange ? [right.synsem.head.route.sourceRange] : [])),
+        ...(right.synsem.head.schedule?.sourceRanges ?? []),
+        ...(recurrences ?? []), ...(clocks?.map(clock => clock.sourceRange) ?? []),
+        ...(right.synsem.cont.eventSelections?.map(event => event.source) ?? [])
+      ];
+      // A frame envelope is provenance, not proof that an argument owns every
+      // word inside it. The selected lexical head and clinical daughters close
+      // the Action; their adjacent registered governors retain grammar only.
+      const completeSource = actionHead && right.tokens.every((token, index) =>
+        action.span.start <= token.sourceStart && token.sourceEnd <= actionHead.end ||
+        token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
+        selectedSiteTokens.has(token.index) ||
+        selectedRanges.some(source => source.start <= token.sourceStart && token.sourceEnd <= source.end) ||
+        action.args.some(argument => argument.span?.start === right.tokens[index + 1]?.sourceStart &&
+          Boolean(argument.relation ?? action.relation) &&
+          (argument.relation ?? action.relation) === resolveActionRelationSurface(normalizeTokenLower(token))));
+      const ownsAuthoredSite = !action.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
+        !(selectedSite?.coding || selectedSite?.spatialRelation?.targetCoding) ||
+        selectedSite?.actionOwner && selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action);
+      if (action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
+          completeEnd && completeSource && ownsAuthoredSite) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
         const retainTime = (selected: AdviceArgument): void => {
@@ -826,16 +905,36 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           { ...action, args, span: range, sourceText: text });
         const actionSynsem = completed === action ? right.synsem : { ...right.synsem,
           valence: { ...right.synsem.valence, instructionActions: [completed] } };
+        const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
+        const declared = directive?.activityForm
+          ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
+        const concept = lexicalHead && lexicalHead.start === range.start &&
+          args.every(argument => argument.role === AdviceArgumentRole.Time)
+          ? resolveMedicationInstructionConcept(declared ??
+            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined;
+        const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && lexicalHead
+          ? { ...argumentFromConceptDefinition(concept,
+              context.state.input.slice(lexicalHead.start, lexicalHead.end)), span: lexicalHead }
+          : { role: AdviceArgumentRole.Activity, text, span: range };
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
-          argument: { role: AdviceArgumentRole.Activity, text, span: range }, action: completed,
-          actionSynsem, specificity: 1 };
+          argument, ...(measured || targeted ? { action: completed } : {}), actionSynsem, specificity: 1 };
         return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });
       }
     }
     if (!l || !r) return undefined;
+    // A registered Activity noun selects a complete registered product nominal.
+    // The noun daughter owns internal anatomy/route words before the temporal
+    // governor closes the Activity; they are not outer medication complements.
+    if (l.kind === "nominal" && l.nominal.kind === "activity" &&
+        l.nominal.argument?.role === AdviceArgumentRole.Activity &&
+        r.kind === "nominal" && r.nominal.argument &&
+        (r.nominal.argument.role === AdviceArgumentRole.Object || r.nominal.argument.role === AdviceArgumentRole.Theme)) {
+      const nominal = completedActivityNominal(context, l.nominal, right.span.end, r.nominal.argument);
+      return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
+    }
     // A selected activity keeps its own material complement. The temporal
     // governor selects this complete daughter, so its internal WITH cannot
     // become a medication accompaniment or preserve a shorter event schedule.
