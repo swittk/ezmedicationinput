@@ -320,7 +320,8 @@ function applyClinicalAdjunct(
   if (adjunct.excludedDates?.length)
     clinical.excludedDates = [...adjunct.excludedDates];
 
-  const localRanges = clinical.localRanges ?? [];
+  // Inherited evidence retains its origin without becoming a local source span.
+  const localRanges: TextRange[] = [];
   for (const range of adjunct.localRanges) appendRange(localRanges, range);
   const evidence = clinical.evidence ?? [];
   const unresolvedRanges: TextRange[] = [];
@@ -333,7 +334,6 @@ function applyClinicalAdjunct(
       candidate.rule === item.rule &&
       equalStructuredValues(candidate.spans, spans)
     )) evidence.push({ rule: item.rule, clinicalKind: item.kind, spans });
-    for (const range of item.ranges) appendRange(localRanges, range);
     if (item.kind === "unresolved") {
       // Retain selected provenance while leaving unresolved words editable.
       for (const range of item.ranges) appendRange(unresolvedRanges, range);
