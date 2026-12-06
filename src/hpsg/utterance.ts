@@ -2,12 +2,12 @@ import { equalStructuredValues } from "../stable-structure";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
-import { AdviceRelation, AdvicePolarity, EventTiming } from "../types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, selectAlternativeCondition, unifySynsem } from "./unification";
-import { hasOpenActionDose, preserveSelectedActionOrigin, selectCoordinatedAdministrationComplements, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, preserveSelectedActionOrigin, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -623,6 +623,39 @@ function fuseTreatmentMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A measured Application closes the preceding selected procedural Site action.
+ * The ordinary unifier owns Method and Site scope; the actual Then binds both heads. */
+function fusePreparationMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, preparation = a.valence.site?.actionOwner;
+  const priorMethod = a.head.method, method = b.head.method, binding = b.head.dose?.actionBinding;
+  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule ||
+      !priorMethod?.procedureHead || !method?.applicationVerb || !preparation || !binding ||
+      preparation.args.some(argument => argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
+      !equalStructuredValues(left.choice, right.choice)) return undefined;
+  const before = selectedActionOrigin(preparation), after = selectedActionOrigin(binding.administration ?? binding.frame);
+  if (!selectedActionOwnsMethod(before, priorMethod) || !selectedActionOwnsMethod(after, method)) return undefined;
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-preparation-action");
+  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.preparation-application");
+  const dose = selected?.synsem.head.dose, selectedBinding = dose?.actionBinding, selectedMethod = selected?.synsem.head.method;
+  if (!selected || !closed(selected) || !selectedBinding || !selectedMethod ||
+      selectedBinding.argument !== binding.argument ||
+      selectedActionOrigin(selectedBinding.administration ?? selectedBinding.frame) !== after ||
+      !selectedActionOwnsMethod(after, selectedMethod) ||
+      selectedActionAttachment(preparation, dose, selectedMethod) !== "procedure" ||
+      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
+        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
+        relation.sourceRange.end === link.sourceRange.end)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -718,6 +751,7 @@ function composeUtteranceDaughters(value: HpsgUtterance, context: HpsgClauseCont
     const current = value.members[index], link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
     const fused = members.length && link
       ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
+        fusePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
