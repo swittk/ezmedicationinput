@@ -1569,7 +1569,9 @@ function projectionFingerprintValue(
   if (Array.isArray(value)) {
     updateProjectionFingerprint(state, "[");
     const childContext = context === "coding-list" ? "coding-item" : "general";
-    for (const part of value) projectionFingerprintValue(state, part, childContext,mode);
+    for (let index = 0; index < value.length; index++) {
+      projectionFingerprintValue(state, value[index], childContext, mode);
+    }
     updateProjectionFingerprint(state, "]");
     return;
   }
@@ -1586,13 +1588,16 @@ function projectionFingerprintValue(
       if(keys[1]>keys[2]){const second=keys[1];keys[1]=keys[2];keys[2]=second;}
       if(keys[0]>keys[1]){const first=keys[0];keys[0]=keys[1];keys[1]=first;}
     }else if(keys.length>3)keys.sort();
-    for (const key of keys) {
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
       const part = record[key];
       if (part === undefined || Array.isArray(part) && part.length === 0) continue;
       // Validator-added coding versions do not alter an instruction. This is
       // the same tolerated metadata class as the legacy exact comparator.
       if (context === "coding-item" && mode!=="exact" && (key === "version" || mode==="match"&&key==="system")) continue;
-      updateProjectionFingerprint(state, key.length + ":" + key);
+      updateProjectionFingerprint(state, String(key.length));
+      updateProjectionFingerprint(state, ":");
+      updateProjectionFingerprint(state, key);
       projectionFingerprintValue(state, part,
         key === "coding" ? "coding-list" : "general",mode);
     }
@@ -1600,7 +1605,11 @@ function projectionFingerprintValue(
     return;
   }
   const primitive = String(value);
-  updateProjectionFingerprint(state, typeof value + primitive.length + ":" + primitive + ";");
+  updateProjectionFingerprint(state, typeof value);
+  updateProjectionFingerprint(state, String(primitive.length));
+  updateProjectionFingerprint(state, ":");
+  updateProjectionFingerprint(state, primitive);
+  updateProjectionFingerprint(state, ";");
 }
 
 // Exact persisted hashes use eight bytes. Reuse their hexadecimal digits
