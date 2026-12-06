@@ -5488,7 +5488,11 @@ describe("round47 public retained-field preservation", () => {
       ]
     }] };
     const parsed = producer === "lexical" ? parseSig(source, options) : undefined;
-    const graph = parsed?.meta.canonical.clauses[0].instructionGraph ?? supplied;
+    const graph = producer === "lexical"
+      ? parsed!.meta.canonical.clauses[0].instructionGraph
+      : supplied;
+    expect(graph).toBeDefined();
+    if (!graph) throw new Error("Expected the actual selected instruction graph");
     const before = persist(graph);
     expect(persist(graph.actions[0].predicate.realizerConfig!.locales!.en)).toEqual(profile);
     const marker = buildInstructionGraphExtension(graph)!;
