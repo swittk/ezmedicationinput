@@ -677,9 +677,17 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
   return changed ? { ...event, arguments: args, timing: { ...event.timing, arguments: args } } : event;
 }
 
+/** A complete registered relation choice may discharge a provisional Time
+ * without donating another action frame or argument to its selected head. */
+function hasRegisteredEventAdvice(event: HpsgEventSelection): boolean {
+  return event.kind === "relation-coordination" && event.representation === "instruction" &&
+    !!event.instruction?.coding?.code && event.instruction.frames?.length === 0;
+}
+
 function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
-  if (!actionEvent && !event.arguments?.length && event.representation !== "schedule") return frame;
+  const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
+  if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const cached = eventBindings.get(frame)?.get(event);
@@ -691,9 +699,23 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
     ? previous.arguments : undefined;
   const selectedAmount = measuredComplementDose(frame, event)?.actionBinding?.argument;
   let insertion = frame.args.length;
+  let dischargedRelation = false, retainedRelation = false;
   const args: AdviceArgument[] = [];
   for (const argument of frame.args) {
     const provisionalScheduleNominal = argument.role === "object" || argument.role === "theme";
+    if (registeredAdvice) {
+      const source = argument.span;
+      if (argument.role === AdviceArgumentRole.Time && source &&
+          event.source.start <= source.start && source.end <= event.source.end &&
+          !argument.quantity && !argument.conceptId && !argument.coding &&
+          !argument.codings?.length && !argument.i18n && !argument.components?.length) {
+        dischargedRelation ||= !!frame.relation && argument.relation === frame.relation;
+        continue;
+      }
+      retainedRelation ||= !!frame.relation && argument.relation === frame.relation;
+      args.push(argument);
+      continue;
+    }
     // An exact schedule resolves an untyped nominal such as "1 hour". A
     // selected Time/Duration remains a source daughter of its authored action;
     // canonical schedule coverage decides only whether its wording is emitted.
@@ -708,9 +730,9 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   // that action's authored source or turn its temporal text into a local tail.
   if (!selected.length && args.length === frame.args.length) return frame;
   // Each selected complement owns its relation. A later event cannot impose
-  // its governor on an unrelated Time such as Immediate or a first-dose
-  // reference, so retain the authored head's compatibility summary unchanged.
-  const relation = frame.relation;
+  // its governor on an unrelated Time. Only a registered choice that discharged
+  // the sole owner of the provisional governor also clears that summary.
+  const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation;
   const span = actionEvent ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
   const provenance = sourceText ?? prior?.sourceText;
@@ -831,7 +853,7 @@ export function bindSelectedActionEvents(
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
   if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule" ||
-      event.daughters.some(daughter => daughter.nominal.action)))
+      event.daughters.some(daughter => daughter.nominal.action) || hasRegisteredEventAdvice(event)))
     return { actions, instructions, events };
   let selected = actions;
   let rows = instructions;
@@ -839,7 +861,8 @@ export function bindSelectedActionEvents(
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
     const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
-    if (!actionEvent && !event.arguments?.length && event.representation !== "schedule") continue;
+    if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" &&
+        !hasRegisteredEventAdvice(event)) continue;
     let ownerIndex = event.owner ? selected.findIndex(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(event.owner!)) : -1;
     const hasSelectedOwner = ownerIndex >= 0;

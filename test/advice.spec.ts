@@ -3875,6 +3875,50 @@ describe("registered meal alternatives retain selected administration wording", 
     expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 
+  it("discharges a provisional Swallow Time through the complete selected meal choice", () => {
+    const source = "Swallow 1 tablet after or with meals";
+    const parsed = parsePublicSig(source), snapshot = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.method?.coding?.[0]).toMatchObject({ code: "738995006" });
+      expect(member.route?.coding?.[0]).toMatchObject({ code: RouteCode["Oral route"] });
+      expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      if (graph) {
+        expect(graph.sourceText).toBe(source);
+        const swallow = graph.actions.find(action => action.predicate.lemma === "swallow");
+        expect(swallow?.args.some(argument => argument.role === AdviceArgumentRole.Time)).toBe(false);
+        expect(swallow?.args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity)
+          .toMatchObject({ value: 1, unit: "tab" });
+      }
+      expect(member.additionalInstructions?.filter(row =>
+        row.coding?.some(coding => coding.code === "311504000"))).toHaveLength(1);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Swallow 1 tablet");
+      expect(en.split("with or after food")).toHaveLength(2);
+      expect(en).not.toContain("after or with meals");
+      expect(th).toContain("กลืน");
+      expect(th.split("พร้อมหรือหลังอาหาร")).toHaveLength(2);
+      expect(th).not.toContain("or with meals");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query,
+        durationValue: 1, durationUnit: "d" })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+
   it("retains registered oral wording for the selected oral administration", () => {
     const parsed = parsePublicSig("Take 1 tablet after or with meals");
     for (const input of [parsed.meta.canonical.course!,
