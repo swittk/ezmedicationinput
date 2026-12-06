@@ -1608,7 +1608,7 @@ function recordRenderedClock(
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
-  trailingPreparations?: string[], presentation?: "adjunct"
+  trailingPreparations?: string[], presentation?: "adjunct", graph?: CanonicalInstructionGraph
 ): string {
   if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
     return frame.args.map(argument => argument.text).join(" ");
@@ -1677,6 +1677,21 @@ function realizeAction(
           relationHasGrammarFeature(temporalRelation, "timeComplement"))) {
       (temporalAdjuncts ??= []).push(arg.relation || !temporalRelation ? arg : { ...arg, relation: temporalRelation });
     } else firstArguments[arg.role] ??= arg;
+  }
+  // Parallel Times form one rendering group only when the selected graph
+  // retains a conjunction between every pair of actual argument daughters.
+  const headTime = firstArguments[AdviceArgumentRole.Time];
+  const timeRelation = headTime?.relation ?? inheritedTimeRelation;
+  const selectedGraph = graph ?? clause?.instructionGraph;
+  if (realizerKey === "default" && headTime && temporalAdjuncts?.length && selectedGraph &&
+      temporalAdjuncts.every((argument, index) => {
+        const prior = index ? temporalAdjuncts![index - 1] : headTime;
+        return argument.role === AdviceArgumentRole.Time &&
+          (argument.relation ?? inheritedTimeRelation) === timeRelation && prior.span && argument.span &&
+          selectedCoordinationBetween(selectedGraph, prior.span.end, argument.span.start) === "conjunction";
+      })) {
+    temporalAdjuncts.unshift(headTime.relation || !timeRelation ? headTime : { ...headTime, relation: timeRelation });
+    delete firstArguments[AdviceArgumentRole.Time];
   }
   const first = (role: AdviceArgumentRole): string | undefined => {
     const arg = firstArguments[role];
@@ -1886,7 +1901,7 @@ export function realizeSelectedInstructionAction(
       conditions.some(condition => condition.sourceLocale !== undefined))
     return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording, presentation);
   return attachInstructionGraphPrimaryConditions(
-    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording, undefined, presentation), conditions, actionLocale);
+    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording, undefined, presentation, graph), conditions, actionLocale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -3198,7 +3213,7 @@ function realizeInstructionGraphInternal(
         sourceFrame === amountOwner && preview.clause.schedule?.timeOfDay?.length
       ? { singleScheduledEvent: false, scheduledClocks: [] } : undefined;
     let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale,
-      options?.roundtripSafe === true, clockCoverage, clockCoverage ? preview!.clause : undefined);
+      options?.roundtripSafe === true, clockCoverage, clockCoverage ? preview!.clause : undefined, true, undefined, undefined, graph);
     if (sourceFaithful && clockCoverage)
       for (const arg of frame.args) recordRenderedClock(clockCoverage, frame, arg, preview!.clause);
     if (graphText && !sourceFaithful) {

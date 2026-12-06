@@ -141,7 +141,7 @@ import {
   splitByLexicalSeparators,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, type HpsgEvidence, lexicalSign } from "../signature";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -2647,9 +2647,10 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
 function clockListSign(
-  consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined
+  consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
+  clockConnectors?: HpsgEvidence[]
 ): HpsgSign {
-  return lexicalSign({
+  const sign = lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.timeOfDay",
     tokens: consumed,
@@ -2661,6 +2662,8 @@ function clockListSign(
     },
     score: 10 + timeOfDay.length
   });
+  if (clockConnectors?.length) sign.evidence.push(...clockConnectors);
+  return sign;
 }
 
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -2711,6 +2714,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     const timeOfDay: string[] = [];
     let clockArguments: AdviceArgument[] | undefined;
+    let clockConnectors: HpsgEvidence[] | undefined;
     const clockRelation = CLOCK_LEAD_TOKENS.has(leadLower)
       ? resolveActionRelationSurface(leadLower) : undefined;
     let pendingSeparator: Token | undefined;
@@ -2755,11 +2759,18 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A compact coordinator also licenses the complete preceding clock
       // daughter. Its selected mother decides between a list and another dose.
       if (pendingSeparator && COMPACT_LIST_SEPARATORS.has(normalizeTokenLower(pendingSeparator))) {
-        (prefixes ??= []).push(clockListSign(consumed.slice(), timeOfDay.slice(), clockArguments?.slice()));
+        (prefixes ??= []).push(clockListSign(consumed.slice(), timeOfDay.slice(), clockArguments?.slice(), clockConnectors?.slice()));
       }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.
-      if (pendingSeparator) consumed.push(pendingSeparator);
+      if (pendingSeparator) {
+        consumed.push(pendingSeparator);
+        const coordination = coordinationConnectorKind(normalizeTokenLower(pendingSeparator));
+        if (coordination !== "unknown") (clockConnectors ??= []).push({
+          rule: "hpsg.lex.connector", lexicalCategory: "connector", coordination,
+          tokenIndices: [pendingSeparator.index]
+        });
+      }
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
       const argument = clockTimeArgument(parsed.tokens, 0, parsed.tokens.length, context.state.input, parsed.value);
@@ -2783,7 +2794,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!timeOfDay.length) {
       return [];
     }
-    const maximal = clockListSign(consumed, timeOfDay, clockArguments);
+    const maximal = clockListSign(consumed, timeOfDay, clockArguments, clockConnectors);
     return prefixes ? [maximal, ...prefixes] : [maximal];
   });
 }
