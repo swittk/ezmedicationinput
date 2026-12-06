@@ -122,15 +122,19 @@ export function composeInstructionRelations(
       selectedActionOrigin(frame) === selectedActionOrigin(endpoint.action!));
     return action && action !== endpoint.action ? { ...endpoint, action } : endpoint;
   };
-  const relations = inherited.instructionRelations?.map(relation => ({
-    ...relation, from: selectedEndpoint(relation.from), to: selectedEndpoint(relation.to)
-  })) ?? [];
+  const relations = inherited.instructionRelations?.map(relation => {
+    const from = selectedEndpoint(relation.from), to = selectedEndpoint(relation.to);
+    return from === relation.from && to === relation.to ? relation : { ...relation, from, to };
+  }) ?? [];
   const remaining: HpsgInstructionRelationMarker[] = [];
-  const leftEvents = endpoints(left), rightEvents = endpoints(right);
+  let leftEvents: HpsgInstructionRelationEndpoint[] | undefined;
+  let rightEvents: HpsgInstructionRelationEndpoint[] | undefined;
   for (const marker of inherited.instructionRelationMarkers ?? []) {
     // A cover across an unresolved gap cannot manufacture the missing daughter.
     if (left.span.end < right.span.start) continue;
     if (left.span.end !== right.span.start) { remaining.push(marker); continue; }
+    leftEvents ??= endpoints(left);
+    rightEvents ??= endpoints(right);
     let from: HpsgInstructionRelationEndpoint | undefined;
     let to: HpsgInstructionRelationEndpoint | undefined;
     for (const event of leftEvents)
