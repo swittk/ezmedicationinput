@@ -1236,8 +1236,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
-    if (prefix.hasHead || prefix.hasDose) return end;
     const guardLead = !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(rightStart, end);
+    // An open guard may retain an opaque nominal fallback. Only the complete
+    // selected condition below can establish its administration scope.
+    if (prefix.hasDose || prefix.hasHead && !guardLead) return end;
     if (!(prefix.prn || prefix.hasSchedule || guardLead ||
         prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
     // Only a selected relative onset governs a following adjustment. A complete
@@ -1744,10 +1746,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           // independent administration before this comma. The prefix probe is
           // shared with the grammatical proposals above.
           const prefix = evidence.probe(start, site.start);
-          const guardLead = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+          const guardLead = inheritedAdministration && !prefix.hasDose &&
             !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(start, site.start);
-          const inheritedFronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
-            (prefix.hasSchedule || prefix.prn || guardLead);
+          const inheritedFronted = inheritedAdministration && !prefix.hasDose &&
+            (!prefix.hasHead || guardLead) && (prefix.hasSchedule || prefix.prn || guardLead);
           // A fronted Activity can qualify its first explicit dose. Its prefix
           // alone is not an administration; require the whole HPSG constituent.
           const activityCandidate = !prefix.hasDose && !prefix.method && !prefix.hasTargets &&

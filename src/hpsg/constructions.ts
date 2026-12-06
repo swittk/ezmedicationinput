@@ -166,6 +166,7 @@ function signTraits(sign: HpsgSign): number {
     traits |= SIGN_TRAIT_BITS["procedure"];
   }
   if (sign.synsem.valence.instructionActions?.length || sign.synsem.head.dose ||
+      sign.synsem.head.schedule?.sourceRanges?.length ||
       sign.synsem.valence.patientInstruction || sign.synsem.valence.instructions?.length) {
     traits |= SIGN_TRAIT_BITS["scope-target"];
   }

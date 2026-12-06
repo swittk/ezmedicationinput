@@ -696,6 +696,13 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame))
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
       frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
+  // A selected administration schedule can be a conditional daughter before
+  // coordination supplies its omitted medication head and amount. This closes
+  // only its authored timing; no dose or method is inferred here.
+  if (!method && !frames.length && schedule && schedule.attachmentClass !== "procedure" &&
+      schedule.sourceRanges?.length)
+    return Boolean(schedule.frequency !== undefined || schedule.period !== undefined ||
+      schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length);
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
       frames.length && !selectedActionOwnsMethod(selectedActionOrigin(frames[0]), method)) return false;
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
@@ -751,7 +758,13 @@ export function selectedInstructionCondition(
       !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
-  if (!actions.length && !targetSign.synsem.head.dose) return undefined;
+  if (!actions.length && !targetSign.synsem.head.dose) {
+    // A fronted predicate may form a guarded timing daughter for coordination.
+    // A postfix condition still requires its action or Amount; an adjacent
+    // procedure clock alone cannot become a medication target.
+    if (!conditionTargetIsAdministration(targetSign.synsem, actions) ||
+        daughter.sourceEnd > first.sourceStart) return undefined;
+  }
   const nested = targetSign.synsem.cont.scopedAdministrations;
   if (nested?.length) {
     // A closed conditional can be a target daughter again only as that complete
