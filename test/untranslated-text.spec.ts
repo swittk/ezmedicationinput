@@ -1180,3 +1180,81 @@ describe("FULL621116 selected wording and authored translation obligations", () 
   });
 
 });
+
+describe("review621209 selected unit and route wording obligations", () => {
+  const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  const base = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    route: { coding: [{ system: SNOMED, code: "26643006" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const independent = (row: FhirDosage): MultilingualDosageInput[] => {
+    const course = importCanonicalCourse(fresh(row)), projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput, unit = "tab") => {
+    const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit });
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit });
+    return members[0];
+  };
+  it.each(["day", "d", "clinic cycle"])("audits the actual maximum-period wording %s", unit => {
+    const row = base();
+    row.maxDosePerPeriod = [{ numerator: { value: 2, unit: "tab" }, denominator: {
+      value: 1, unit, ...(unit === "clinic cycle" ? {} : { system: "http://unitsofmeasure.org", code: "d" })
+    } }];
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.limits?.[0].period).toMatchObject({ value: 1, unit });
+      expect(hasUntranslatedText(input, "th")).toBe(unit === "clinic cycle");
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : "1 วัน");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["code-only", "canonical", "qualified", "translated"])("audits the complete supplied route Coding %s", kind => {
+    const row = base(), coding = row.route!.coding![0];
+    if (kind !== "code-only") coding.display = kind === "canonical" ? "Oral route" : "Oral route using the supplied syringe";
+    if (kind === "translated") coding._display = withPrimitiveTranslation(undefined, "th", "ให้ยาทางปากด้วยกระบอกที่ให้มา");
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.route?.coding?.[0].code).toBe("26643006");
+      expect(hasUntranslatedText(input, "th")).toBe(kind === "qualified");
+      if (kind === "translated") for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("ให้ยาทางปากด้วยกระบอกที่ให้มา");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["หน่วยปลายนิ้ว", "FTU", "fingertip units"])("audits retained primary unit wording in English: %s", unit => {
+    const row = base(); row.doseAndRate![0].doseQuantity!.unit = unit;
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input); clinical(input, unit);
+      expect(hasUntranslatedText(input, "en")).toBe(unit === "หน่วยปลายนิ้ว");
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(unit);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([false, true])("uses the supplied primary-unit translation when selected: %s", translated => {
+    const row = base(), quantity = row.doseAndRate![0].doseQuantity!;
+    quantity.unit = "measuring scoop";
+    if (translated) quantity._unit = withPrimitiveTranslation(undefined, "th", "ช้อนตวงยา");
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input, "measuring scoop");
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      if (translated) expect(getPrimitiveTranslation(
+        (member.amounts[0].quantity as FhirR6SimpleQuantity)._unit, "th")).toBe("ช้อนตวงยา");
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain(translated ? "ช้อนตวงยา" : "measuring scoop");
+        if (translated) expect(th).not.toContain("measuring scoop");
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain("measuring scoop");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

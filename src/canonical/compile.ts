@@ -687,7 +687,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   if(value?.quantity){
     const unitIdentity = a.target || a.siteReference || value.quantity.unit == null
       ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
-    result.dose={value:value.quantity.value,unit:value.quantity.unit ?? unitIdentity,unitIdentity};
+    const translatedUnit = getPrimitiveTranslation(
+      (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit,
+      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+    result.dose={value:value.quantity.value,
+      unit:translatedUnit?.trim() ? translatedUnit : value.quantity.unit ?? unitIdentity,unitIdentity};
     if (base?.dose?.defaulted) {
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;

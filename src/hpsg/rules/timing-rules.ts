@@ -1032,7 +1032,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
           for (let index = cursor; index < qualifiedEnd; index++) if (!quantityTokenAvailable(context, index)) return undefined;
           return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
         }
-        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event] };
+        const complete = resolveEventTimingExpression(eventExpressionPartsAt(context, cursor).parts);
+        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [complete?.timing ?? event] };
+        cursor += complete?.length ?? 1;
+        break;
       } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
           mapFrequencyAdverb(surface)) {
         cadence = singleUnitCadence(surface);
@@ -2230,14 +2233,19 @@ export function semanticActivityWindowAt(
   includeRegisteredActivity = false
 ) {
   const definition = administrationWindowTemplateAt(context, start, "offset");
+  let nominal: ReturnType<typeof activityEventNominalAt>;
   if (definition?.relation) {
-    const tokens = context.tokens.slice(start, start + definition.parts.length);
-    return { definition, tokens, relation: definition.relation, activity: undefined };
+    nominal = includeRegisteredActivity ? activityEventNominalAt(context, start + 1) : undefined;
+    // The whole event phase owns its source beyond a shorter stock activity.
+    if (!nominal?.hasEventPhase || nominal.end <= start + definition.parts.length) {
+      const tokens = context.tokens.slice(start, start + definition.parts.length);
+      return { definition, tokens, relation: definition.relation, activity: undefined };
+    }
   }
   if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  const nominal = activityEventNominalAt(context, start + 1);
+  nominal ??= activityEventNominalAt(context, start + 1);
   if (!nominal?.activity) return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
@@ -2570,7 +2578,9 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       // measured relation. Both own the same complete event daughter.
       const alternative = qualified.start === start ? qualified.measuredAlternative : undefined;
       const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
-      return alternative && right ? [eventOffsetAlternativeSign(context, start, qualified.end,
+      return alternative && right && sourceRangeAttachmentClass(
+        context, first.sourceStart, context.tokens[qualified.end - 1].sourceEnd
+      ) !== "procedure" ? [eventOffsetAlternativeSign(context, start, qualified.end,
         [{ when: alternative.left }, right])] : [];
     }
     const offsetRelation = mealRelationFromToken(firstLower);

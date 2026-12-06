@@ -32,6 +32,7 @@ import {
   buildTranslationPrimitiveElement,
   cloneExtensions,
   clonePrimitiveElement,
+  getPrimitiveTranslation,
   getPrimitiveTranslations,
   mergeTranslationPrimitiveElement
 } from "./fhir-translations";
@@ -2560,9 +2561,11 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     const comparator = getQuantityComparator(doseAndRate.doseQuantity);
     const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null
       ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
+    const translatedUnit = getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
+      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
     clause.dose = {
       value: doseAndRate.doseQuantity.value,
-      unit: doseAndRate.doseQuantity.unit ?? unitIdentity,
+      unit: translatedUnit?.trim() ? translatedUnit : doseAndRate.doseQuantity.unit ?? unitIdentity,
       unitIdentity
     };
     if (comparator) clause.dose.comparator = comparator;

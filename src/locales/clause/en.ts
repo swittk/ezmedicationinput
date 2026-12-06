@@ -249,6 +249,11 @@ function pluralize(unit: string, value: number): string {
         return unit;
     }
   }
+  return englishDoseUnitPlural(unit) ?? unit;
+}
+
+/** Existing English inflections; undefined keeps unrecognized supplied wording explicit. */
+export function englishDoseUnitPlural(unit: string): string | undefined {
   if (unit.endsWith(" ribbon")) {
     return unit;
   }
@@ -258,63 +263,88 @@ function pluralize(unit: string, value: number): string {
   switch (unit) {
     case "tab":
     case "tablet":
+    case "tablets":
       return "tablets";
     case "cap":
     case "capsule":
+    case "capsules":
       return "capsules";
     case "mL":
     case "mg":
       return unit;
     case "puff":
+    case "puffs":
       return "puffs";
     case "spray":
+    case "sprays":
       return "sprays";
     case "patch":
+    case "patches":
       return "patches";
     case "ring":
+    case "rings":
       return "rings";
     case "drop":
+    case "drops":
       return "drops";
     case "suppository":
+    case "suppositories":
       return "suppositories";
     case "pump":
+    case "pumps":
       return "pumps";
     case "squeeze":
+    case "squeezes":
       return "squeezes";
     case "applicatorful":
+    case "applicatorfuls":
       return "applicatorfuls";
     case "capful":
+    case "capfuls":
       return "capfuls";
     case "scoop":
+    case "scoops":
       return "scoops";
     case "palm":
+    case "palms":
       return "palms";
     case "handprint":
+    case "handprints":
       return "handprints";
     case "shot glass":
+    case "shot glasses":
       return "shot glasses";
     case "click":
+    case "clicks":
       return "clicks";
     case "vial":
+    case "vials":
       return "vials";
     case "ampule":
+    case "ampules":
       return "ampules";
     case "packet":
+    case "packets":
       return "packets";
     case "sachet":
+    case "sachets":
       return "sachets";
     case "stick-pack":
+    case "stick-packs":
       return "stick-packs";
     case "application":
+    case "applications":
       return "applications";
     case "FTU":
       return "FTU";
     case "fingertip unit":
+    case "fingertip units":
       return "fingertip units";
     case "finger length":
+    case "finger lengths":
       return "finger lengths";
     default:
-      return unit;
+      return undefined;
   }
 }
 

@@ -12,7 +12,7 @@ import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, ROUTE_SNOMED, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -21,7 +21,9 @@ import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePr
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
-import { getDoseUnitKind, normalizeUnit } from "./unit-lexicon";
+import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
+import { matchRouteDisplay } from "./locales/course/en";
+import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
 import { instructionConditionRetainsAuthoredQualifier } from "./instruction-graph";
@@ -74,12 +76,12 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       registeredMethodManner({ text, coding });
     complete = Boolean(definition);
   } else if (kind === "route") {
-    const key = text && normalizeLoosePhraseKey(text);
+    const label = text ?? coding?.display?.trim();
+    const key = label && normalizeLoosePhraseKey(label);
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const route = routeCodeFromCodings(value.coding) ?? registered?.code;
-    complete = Boolean(route && (!text || key === normalizeLoosePhraseKey(ROUTE_TEXT[route]) ||
-      key === normalizeLoosePhraseKey(ROUTE_SNOMED[route].display) ||
-      registered?.code === route && registered.text === ROUTE_TEXT[route]));
+    complete = Boolean(route && (!label || !matchRouteDisplay(label, route, true)?.kind ||
+      key === normalizeLoosePhraseKey(ROUTE_SNOMED[route].display)));
     if (complete && route && hasNativeRouteWording(locale, route)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
@@ -127,7 +129,9 @@ function untranslatedUnit(unit: string | undefined, locale: string,
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
   })?.system === "http://unitsofmeasure.org") return false;
-  return !(baseLanguageTag(locale) === "en" && (normalized || getDoseUnitKind(text)));
+  // The multilingual unit registry proves meaning, not the language of a retained alias.
+  return !(baseLanguageTag(locale) === "en" && getDoseUnitKind(normalized ?? text) &&
+    (normalized?.toLowerCase() === text.toLowerCase() || englishDoseUnitPlural(text.toLowerCase()) !== undefined));
 }
 
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
@@ -261,9 +265,12 @@ function untranslatedExpression(expression: CanonicalExpression | undefined, loc
 function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {
   for (const limit of limits ?? []) {
     const metadata = limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined;
+    const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
+      ? getQuantityDurationUnit(limit.period) : undefined;
+    const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
     if (limit.text?.trim() && !suppliedTranslation(locale, metadata?._text) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
-        untranslatedMeasure(limit.period, locale)) return true;
+        !temporalWording && untranslatedMeasure(limit.period, locale)) return true;
   }
   return false;
 }
