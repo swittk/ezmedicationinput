@@ -1,4 +1,5 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
+import { eventOffsetQuantityAt } from "../event-lexicon";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -934,6 +935,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const reasonTokens: Token[] = [];
+    const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
     let selectedReasonEnd = -1;
     for (; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
@@ -941,6 +943,11 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
+      // The actual measured lexical atom also licenses a preceding nominal
+      // extent. Retain the opaque continuation; only the chart can complete
+      // an Event daughter and choose its attachment beside this PRN.
+      if (reasonTokens.length && eventOffsetQuantityAt(context, cursor))
+        prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice() });
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
@@ -954,29 +961,29 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       reasonTokens.push(candidate);
     }
 
-    const rawReasonText = reasonTokens
-      .map((token) => token.original)
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
-    const range = rangeFromTokens(reasonTokens);
-    const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
-      predicative: hasConditionalReasonLead
-    });
-    const primaryRequest = reasonAtoms[0]?.request;
-    const canonical = normalizeSymptomKey(reasonText);
-    const conditional = relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail");
-    const sourceRange = rangeFromTokens(tokens)!;
-    const components: InstructionConceptComponent[] = [];
-    if (!conditional) for (const atom of reasonAtoms) {
-      const definition = resolveMedicationInstructionConcept(atom.text, context.options);
-      const coding = definition ? medicationInstructionConceptCodings(definition)[0]
-        : resolveSymptomDefinition(atom.text, context.options?.prnReasonMap, context.options?.symptomMap)?.coding;
-      if (coding) components.push({ role: "qualifier", text: atom.text, coding });
-    }
-    return [
-      lexicalSign({
+    return [{ tokens, reasonTokens }, ...prefixes].map(({ tokens, reasonTokens }) => {
+      const rawReasonText = reasonTokens
+        .map((token) => token.original)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+      const range = rangeFromTokens(reasonTokens);
+      const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
+        predicative: hasConditionalReasonLead
+      });
+      const primaryRequest = reasonAtoms[0]?.request;
+      const canonical = normalizeSymptomKey(reasonText);
+      const conditional = relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail");
+      const sourceRange = rangeFromTokens(tokens)!;
+      const components: InstructionConceptComponent[] = [];
+      if (!conditional) for (const atom of reasonAtoms) {
+        const definition = resolveMedicationInstructionConcept(atom.text, context.options);
+        const coding = definition ? medicationInstructionConceptCodings(definition)[0]
+          : resolveSymptomDefinition(atom.text, context.options?.prnReasonMap, context.options?.symptomMap)?.coding;
+        if (coding) components.push({ role: "qualifier", text: atom.text, coding });
+      }
+      return lexicalSign({
         type: "prn-sign",
         rule: "hpsg.lex.prn",
         tokens,
@@ -1028,8 +1035,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         // without an indication. Do not rank it below an opaque free-text
         // instruction that happens to consume the same words.
         score: reasonTokens.length ? 10 + reasonTokens.length : 16
-      })
-    ];
+      });
+    });
   });
 }
 
