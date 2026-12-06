@@ -48,6 +48,7 @@ import {
   COMPOUND_DOSE_UNITS,
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
+  INSTRUCTION_NOMINAL_ARTICLES,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
   COUNT_CONNECTOR_WORDS_DATA,
@@ -1900,6 +1901,9 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const lower = normalizeTokenLower(token);
+    // Registered articles retain nominal valence in the Event lexical rule.
+    // An empty connector would let them mark an independent action program.
+    if (INSTRUCTION_NOMINAL_ARTICLES.has(lower)) return [];
     // A complete registered negative prefix owns its head, including when its
     // unknown predicate is retained as opaque advice rather than a typed action.
     if (NEGATIVE_ACTION_DIRECTIVE_LEADS.has(lower) && ACTION_DIRECTIVE_PREFIXES.some(prefix =>

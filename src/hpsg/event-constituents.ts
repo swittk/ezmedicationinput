@@ -344,8 +344,13 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           relation === AdviceRelation.Without || relation === AdviceRelation.With || relation === AdviceRelation.On ||
           resolveCompoundAdviceNominalAt(context.tokens, index)?.argument.relation);
       });
-    if (!enabled || !quantityTokenAvailable(context, start)) return [];
+    if (!quantityTokenAvailable(context, start)) return [];
     const token = context.tokens[start], lower = normalizeTokenLower(token);
+    const article = INSTRUCTION_NOMINAL_ARTICLES.has(lower);
+    // A nominal article also selects an anatomical noun without an Event head.
+    // Keep that lexical valence without enabling other Event candidates.
+    if (!enabled) return article ? [eventLexeme(context, start, start + 1, "event-modifier-sign",
+      { kind: "modifier", text: token.original, article: true })] : [];
     const nominals = eventNominalCandidates(context, start);
     const signs = nominals.map(nominal =>
       eventLexeme(context, start, nominal.end, "event-nominal-sign", { kind: "nominal", nominal },
@@ -359,7 +364,6 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         tokens: context.tokens.slice(start, nominal.end), synsem: selectionSynsem(context, selected),
         score: nominal.specificity + nominal.end - start }));
     }
-    const article = INSTRUCTION_NOMINAL_ARTICLES.has(lower);
     if (article || opaqueNominalWord(context, start))
       signs.push(eventLexeme(context, start, start + 1, "event-modifier-sign",
         { kind: "modifier", text: token.original, article }));
@@ -829,6 +833,26 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         !right.synsem.valence.instructions?.length && !right.synsem.valence.patientInstruction &&
         !right.synsem.valence.instructionActions?.length &&
         !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule) {
+      // The actual article selects this complete anatomical nominal. Its Site
+      // range and meaning remain the noun daughter; the mother owns the article.
+      if (l.kind === "modifier" && l.article &&
+          site.range.start === context.tokens[right.span.start].sourceStart) {
+        const type = "head-marker-phrase";
+        const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", right.synsem);
+        if (!fs) return undefined;
+        const tokens = left.tokens.concat(right.tokens);
+        const consumedTokenIndices = Array.from(new Set([
+          ...left.consumedTokenIndices, ...right.consumedTokenIndices
+        ]));
+        return { ...right, type, fs, tokens,
+          span: { start: left.span.start, end: right.span.end },
+          construction: { kind: "head-marker", operation: "unify", headSide: "right",
+            leftType: left.type, rightType: right.type },
+          consumedTokenIndices,
+          evidence: [...left.evidence, ...right.evidence, {
+            rule: "hpsg.cx.site.nominal-article", tokenIndices: consumedTokenIndices
+          }], score: left.score + right.score + 1 };
+      }
       const selectedNominal = l.kind === "nominal" ? l.nominal
         : l.kind === "phrase" && l.selection.daughters.length === 1
           ? l.selection.daughters[0].nominal : undefined;
