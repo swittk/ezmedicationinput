@@ -282,7 +282,7 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
 export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.directiveMarker", (context, start) => {
     const available = tokensAvailable(context, start, 1);
-    const marker = available?.slice(0, 1).pop();
+    const marker = available?.[0];
     if (!available || !marker || !POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker))) return [];
     const target = context.tokens[start + 1];
     if (!target || context.state.consumed.has(target.index)) return [];

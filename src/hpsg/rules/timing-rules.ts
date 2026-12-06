@@ -877,7 +877,10 @@ export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> 
 
 export function singleOccurrencePhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.singleOccurrencePhrase", (context, start) => {
+    if (!quantityTokenAvailable(context, start)) return [];
+    const firstLower = normalizeTokenLower(context.tokens[start]);
     for (const phrase of SINGLE_OCCURRENCE_PHRASES) {
+      if (firstLower !== phrase[0]) continue;
       const tokens = tokensAvailable(context, start, phrase.length);
       if (!tokens) continue;
       let matches = true;
