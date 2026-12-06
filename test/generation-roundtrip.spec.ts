@@ -687,18 +687,25 @@ describe("round49 endpoint units and normalized conditions", () => {
       : "1 เม็ด PO วันละ 2 ครั้ง เฉพาะเมื่อ BP > 160.";
     const condition = locale === "en" ? "only if BP > 160" : "เฉพาะเมื่อ BP > 160";
     const dose = locale === "en" ? "Take 1 tablet orally twice daily" : "รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง";
+    const otherwise = locale === "en" ? "Otherwise, hold." : "เว้นแต่BP > 160 ให้งดการให้ยา.";
+    const expectedLong = dose + " " + condition + ". " + otherwise;
     for (const dosage of [row, JSON.parse(JSON.stringify(toFhirR5Dosages(toDosageDetails([row]))))[0]]) {
       const options = { locale, realizationMode: "normalized" as const };
+      expect(dosage.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(dosage.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(getDosageCondition(dosage)).toMatchObject({
+        kind: "measurement", name: "bp", operation: "gt", value: 160
+      });
       expect(formatSig(dosage, "short", options)).toBe(short);
       const long = formatSig(dosage, "long", options);
       expect(long).toContain(dose);
       expect(long).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(long).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(long).toBe(expectedLong);
       const imported = fromFhirDosage(dosage, options);
       expect(imported.shortText).toBe(short);
       expect(imported.longText).toContain(dose);
       expect(imported.longText).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(imported.longText).toBe(expectedLong);
       expect(dosage.text).toBe(source);
     }
     // Public parser agreement remains available after ordinary JSON persistence.
