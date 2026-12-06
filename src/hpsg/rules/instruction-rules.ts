@@ -1,3 +1,4 @@
+import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
@@ -405,9 +406,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
             argument.role === AdviceArgumentRole.Substance)) {
         const members = frameTokens(context, frame);
         if (members.length && members.every(token => !context.state.consumed.has(token.index))) {
-          // The complete unmeasured nominal is available to a warning list,
-          // but has no executable administration or inherited polarity here.
-          // Only a selected negative mother can discharge this alternative.
+          // A complete non-medication object belongs to this independent
+          // action. A medication nominal still needs its administration head
+          // or a selected negative mother to discharge the instruction reading.
+          const medicationNominal = frame.args.some(argument =>
+            !argument.relation && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+            (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+              isMedicationDosageFormConcept(argument.conceptId)));
           const candidate = lexicalSign({
             type: "instruction-sign", rule: "hpsg.lex.action.directiveComplement", tokens: members,
             synsem: { head: {}, valence: { instructionActions: [frame],
@@ -417,7 +422,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           });
           const synsem: HpsgSynsem = { ...candidate.synsem, valence: { ...candidate.synsem.valence,
             instructionDirectives: candidate.synsem.valence.instructionDirectives?.map(directive =>
-              ({ ...directive, requiredPolarity: AdvicePolarity.Negate }))
+              medicationNominal ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
           } };
           if (synsem.valence.instructionDirectives?.length) signs.push({ ...candidate, synsem,
             fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
