@@ -524,7 +524,8 @@ export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): bool
 
 /** The canonical course owns only the complete matching duration quantity. */
 function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<CanonicalSigClause["schedule"]>): boolean {
-  const quantity = arg.role === AdviceArgumentRole.Duration ? arg.quantity : undefined;
+  const quantity = arg.role === AdviceArgumentRole.Duration &&
+    arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After ? arg.quantity : undefined;
   return Boolean(quantity?.unit !== undefined &&
     (quantity.range?.low ?? quantity.value) === schedule.duration &&
     quantity.range?.high === schedule.durationMax &&

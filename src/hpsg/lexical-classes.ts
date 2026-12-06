@@ -1092,7 +1092,7 @@ export function parseClockToken<T extends LexToken>(
   }
   const meridiem = meridiemToken ? normalizeTokenLower(meridiemToken) : undefined;
   let hour: number;
-  let minute = 0;
+  let minute = 0, second = "00";
   // Compact meridiem recognition belongs to the registered lexer provider.
   // This reader converts only the provider's canonical clock representation.
   const compactMeridiem = token.canonical
@@ -1114,10 +1114,14 @@ export function parseClockToken<T extends LexToken>(
       tokens: [token]
     };
   }
-  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})$/);
+  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
   if (clock) {
     hour = parseInt(clock[1], 10);
     minute = parseInt(clock[2], 10);
+    if (clock[3] !== undefined) {
+      second = clock[3];
+      if (Number(second) >= 60) return undefined;
+    }
   } else if (/^[0-9]{1,2}$/.test(lower) && meridiem && MERIDIEM_TOKENS.has(meridiem)) {
     hour = parseInt(lower, 10);
   } else {
@@ -1137,7 +1141,7 @@ export function parseClockToken<T extends LexToken>(
       hour = 0;
     }
     return {
-      value: `${pad2(hour)}:${pad2(minute)}:00`,
+      value: `${pad2(hour)}:${pad2(minute)}:${second}`,
       tokens: [token, meridiemToken as T]
     };
   }
@@ -1145,7 +1149,7 @@ export function parseClockToken<T extends LexToken>(
     return undefined;
   }
   return {
-    value: `${pad2(hour)}:${pad2(minute)}:00`,
+    value: `${pad2(hour)}:${pad2(minute)}:${second}`,
     tokens: [token]
   };
 }

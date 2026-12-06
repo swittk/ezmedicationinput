@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
-  nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
+  nextDueDoses, nextDueDosesDetailed, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
   getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
   type AdviceFrame, type FhirDosage, type ParseOptions
 } from "../src/index";
@@ -868,6 +868,157 @@ describe("FULL621167 selected reference and vehicle ownership", () => {
         .toThrow(/prescribed quantity per administration is missing/);
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621209 selected Time and complement preservation", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+
+  it.each([
+    ["08:00", "08:00:00", "08:00:00", false],
+    ["08:00:00", "08:00", "08:00", false],
+    ["08:00:30", "08:00:30", "08:00:30", false],
+    ["08:00", "15 minutes before 8 a.m.", "15 นาทีก่อน08:00", true],
+    ["CM", "Breakfast", "อาหารเช้า", false],
+    ["CM", "breakfast", "อาหารเช้า", false],
+    ["CM", "15 minutes before breakfast", "15 นาทีก่อนอาหารเช้า", true]
+  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete) => {
+    const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + (en.endsWith(".") ? "" : "."));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/prescribed quantity per administration is missing/);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["course-first", "offset-first"] as const)(
+    "retains an equal-valued Activity offset independently of its course: %s", order => {
+      const sourceText = "Apply 1 g 1 day after wound cleaning for 1 day";
+      const cleaning = { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", code: "C65076", display: "Clean" };
+      const courseDuration = { role: AdviceArgumentRole.Duration, text: "1 day",
+        relation: AdviceRelation.For, quantity: { value: 1, unit: "d" } };
+      const offset = { role: AdviceArgumentRole.Duration, text: "1 day",
+        relation: AdviceRelation.After, quantity: { value: 1, unit: "d" } };
+      const durations = order === "course-first" ? [courseDuration, offset] : [offset, courseDuration];
+      const frame: AdviceFrame = { force: AdviceForce.Instruction,
+        predicate: { lemma: "apply", semanticClass: "administration", display: "Apply", i18n: { th: "ทา" },
+          codings: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+        relation: AdviceRelation.After, args: [
+          { role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } }, ...durations,
+          { role: AdviceArgumentRole.Activity, text: "wound cleaning", relation: AdviceRelation.After, coding: cleaning }
+        ], span: { start: 0, end: sourceText.length }, sourceText, sequenceIndex: 0 };
+      const row: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+        method: { coding: [{ system: "http://snomed.info/sct", code: "738991002" }] },
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          boundsDuration: { value: 1, unit: "d" }, extension: [{
+            url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+            extension: [{ url: "relation", valueCode: "after" },
+              { url: "activity", valueCodeableConcept: { text: "wound cleaning", coding: [cleaning] } }]
+          }] } },
+        extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en",
+          primaryOwnership: { administrationActionIndex: 0 }, actions: [frame] })!]
+      };
+      for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+        expect(member.syntax!.instructionGraph!.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Duration))
+          .toMatchObject(durations);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("Apply 1 g 1 day after wound cleaning");
+        expect(en).toContain("for 1 day");
+        expect(th).toContain("1 วันหลังwound cleaning");
+        expect(th).toContain("เป็นเวลา 1 วัน");
+        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 1, unit: "g" });
+        expect(input).toStrictEqual(before);
+      }
+    });
+
+  it("already retains neutral meal advice with the explicitly selected sublingual route", () => {
+    const parsed = parseSig("Take 1 tablet sublingually with or after food");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: "37839007" }));
+      expect(member.additionalInstructions).toContainEqual(expect.objectContaining({
+        text: "With or after food", coding: expect.arrayContaining([expect.objectContaining({ code: "311504000" })])
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("1 tablet sublingually. With or after food.");
+      expect(en).not.toContain("Take with or after food");
+      expect(th).toContain("1 เม็ด ใต้ลิ้น. พร้อมหรือหลังอาหาร.");
+      expect(th).not.toContain("รับประทานพร้อมหรือหลังอาหาร");
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps mixed-governor alternative vehicles in one complete source-backed complement", () => {
+    const source = "Sprinkle the granules in applesauce or with yogurt";
+    for (const { input, member, graph } of views(source)) {
+      const before = structuredClone(input), action = graph.actions[0];
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["sprinkle"]);
+      expect(action.args).toHaveLength(2);
+      expect(action.args[1]).toMatchObject({ role: AdviceArgumentRole.Material,
+        text: "applesauce or with yogurt", normalized: "applesauce or with yogurt", relation: AdviceRelation.In,
+        span: { start: source.indexOf("applesauce"), end: source.length } });
+      expect(action.args[1].coding).toBeUndefined();
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
+      }
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/prescribed quantity per administration is missing/);
+      expect(graph.sourceText).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([false, true])("keeps the final modifier-selected OR daughter structured: %s", immediate => {
+    const source = "Do not crush, chew the tablet or " + (immediate ? "immediately " : "") + "swallow it";
+    expect(parseInstructionActions(source).map(frame => frame.predicate.lemma)).toEqual(["crush", "chew", "swallow"]);
+    for (const { input, member, graph } of views(source)) {
+      const before = structuredClone(input);
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew", "swallow"]);
+      expect(graph.actions.map(frame => frame.polarity)).toEqual(Array(3).fill(AdvicePolarity.Negate));
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({ conceptId: "medication-tablet" }));
+      const times = graph.actions.map(frame => frame.args.filter(arg => arg.role === AdviceArgumentRole.Time));
+      expect(times[0]).toEqual([]); expect(times[1]).toEqual([]);
+      expect(times[2]).toMatchObject(immediate ? [{ conceptId: "immediacy" }] : []);
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/Do not/g)).toHaveLength(3); expect(th.match(/ห้าม/g)).toHaveLength(3);
+      expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
+      expect(graph.sourceText).toBe(source); expect(input).toStrictEqual(before);
     }
   });
 });

@@ -2359,12 +2359,15 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         const complete = selected?.conceptId ? selected : undefined;
         let materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
         let alternativeMembers: Array<{ start: number; end: number; connector: string }> | undefined;
-        let memberStart = materialIndex + 1, connector = "";
-        // Repeated identical governors can belong to one nominal choice.
-        // Complete registered nominals above still own their whole extent.
+        let memberStart = materialIndex + 1, connector = "", sameRelation = true;
+        // Alternative vehicles retain their complete nominal extent. Only
+        // identical governors can share the existing typed coordination.
         while (!complete && materialEnd < segmentEnd &&
-            coordinationConnectorKind(key(parts[materialEnd - 1])) === "disjunction" &&
-            actionArgumentRelation(key(parts[materialEnd])) === materialRelation) {
+            coordinationConnectorKind(key(parts[materialEnd - 1])) === "disjunction") {
+          const nextRelation = actionArgumentRelation(key(parts[materialEnd]));
+          if (!relationHasSemanticClass(nextRelation, "locative") &&
+              !relationHasSemanticClass(nextRelation, "accompaniment")) break;
+          sameRelation = sameRelation && nextRelation === materialRelation;
           if (!alternativeMembers) alternativeMembers = [];
           alternativeMembers.push({ start: memberStart, end: materialEnd - 1, connector });
           connector = key(parts[materialEnd - 1]);
@@ -2385,7 +2388,7 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           const materialStart = !complete && amountIndex === materialIndex + 1 &&
               amountEnd !== undefined && amountEnd <= materialEnd ? amountEnd : materialIndex + 1;
           if (materialStart < materialEnd) {
-            const coordinated = alternativeMembers
+            const coordinated = alternativeMembers && sameRelation
               ? coordinatedTypedArgumentFromParts(parts, materialStart, materialEnd, input, options, alternativeMembers)
               : undefined;
             const material = complete ?? coordinated ?? argumentFromParts(parts, materialStart, materialEnd,
@@ -4992,9 +4995,10 @@ function actionListCoordination(
     let daughter = cursor + 1;
     while (daughter < end && key(parts[daughter]) === ",") daughter += 1;
     if (daughter >= end || /^[;.!?:]$/u.test(key(parts[daughter])) ||
-        ACTION_SEQUENCE_MARKERS.has(key(parts[daughter])) ||
-        prefixedActionAt(parts, daughter, options)?.explicitDirective === true) continue;
-    if (bareHead || directObject && afterComma || actionMatchAt(parts, daughter, options)) {
+        ACTION_SEQUENCE_MARKERS.has(key(parts[daughter]))) continue;
+    const prefixed = prefixedActionAt(parts, daughter, options);
+    if (prefixed?.explicitDirective) continue;
+    if (bareHead || directObject && afterComma || prefixed?.match || actionMatchAt(parts, daughter, options)) {
       return coordinationConnectorKind(token);
     }
     // No clause comma or known action proves this last daughter. Let its
