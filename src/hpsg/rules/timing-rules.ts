@@ -1030,7 +1030,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
     } else if (!FREQUENCY_TIMES_WORDS.has(surface) && !FREQUENCY_CONNECTOR_WORDS.has(surface)) {
       const event = sawCue ? EVENT_TIMING_TOKENS[surface] : undefined;
       if (event && event !== EventTiming.Immediate) {
-        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event] };
+        const complete = resolveEventTimingExpression(eventExpressionPartsAt(context, cursor).parts);
+        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [complete?.timing ?? event] };
+        cursor += complete?.length ?? 1;
+        break;
       } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
           mapFrequencyAdverb(surface)) {
         cadence = singleUnitCadence(surface);

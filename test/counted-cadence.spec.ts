@@ -655,3 +655,49 @@ describe("FULL621116 complete counted and listed meal nominals", () => {
     expect(JSON.stringify(options)).toBe(optionsBefore);
   });
 });
+
+describe("review621209 complete selected temporal constituents", () => {
+  const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 2, eventClock: { CM: "08:00", MORN: "09:00" },
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["12:00"] } } };
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const forms = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ];
+  it.each([
+    ["once morning meal", EventTiming.Breakfast, "08:00"],
+    ["once morning", EventTiming.Morning, "09:00"],
+    ["once every morning meal", EventTiming.Breakfast, "08:00"]
+  ])("binds the complete adjacent counted event %s", (cadence, event, clock) => {
+    const tokens = lexInput(cadence);
+    expect(cadenceNominalEnd({ tokens }, 0)).toBe(tokens.length);
+    expect(countFrequencyNominalAt({ tokens }, 0)).toMatchObject({
+      end: tokens.length, schedule: { frequency: 1, period: 1, periodUnit: "d", when: [event] }
+    });
+    const source = "Take 1 tablet " + cadence, parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of forms(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", anchors: [event]
+      });
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-01T" + clock + ":00+00:00", "2027-01-02T" + clock + ":00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain(style === "short" ? event : event === EventTiming.Breakfast ? "breakfast" : "morning");
+        expect(th).toContain(event === EventTiming.Breakfast ? "อาหารเช้า" : "ตอนเช้า");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+});
