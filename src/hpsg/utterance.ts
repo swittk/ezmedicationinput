@@ -145,9 +145,13 @@ function markedClauseAdjunct(
     }], score };
 }
 function makeMother(
-  left: HpsgSign, right: HpsgSign, value: HpsgUtterance, rule: string,
+  left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
+  // The complete utterance closes cross-clause calendar valence after every
+  // authored successor adjunct is present, still before chart selection.
+  if (left.span.start === 0 && right.span.end === context.limit)
+    value = closeCalendarTransitions(value, context);
   const synsem: HpsgSynsem = { head: {}, valence: {}, cont: { utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
   const score = left.score + right.score + 1;
@@ -168,9 +172,18 @@ function makeMother(
 const CADENCE = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit", "timingCode"] as const;
 const COURSE = ["duration", "durationMax", "durationComparator",
   "durationUnit", "durationMaxUnit", "boundsStart", "boundsEnd"] as const;
-type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number];
+const TIME = ["when", "timeOfDay", "offset", "offsetMin", "offsetMax", "activityTiming", "clockWindow"] as const;
+type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number] | typeof TIME[number];
 function hasScheduleKeys(schedule: HpsgScheduleFeature | undefined, keys: readonly SharedScheduleKey[]): boolean {
   return Boolean(schedule && keys.some(key => schedule[key] !== undefined));
+}
+function evidenceRanges(evidence: readonly HpsgSign["evidence"][number][], context: HpsgClauseContext): TextRange[] {
+  const ranges: TextRange[] = [];
+  for (const item of evidence) {
+    const first = context.tokens[Math.min(...item.tokenIndices)], last = context.tokens[Math.max(...item.tokenIndices)];
+    if (first && last) ranges.push({ start: first.sourceStart, end: last.sourceEnd });
+  }
+  return ranges;
 }
 function shareSchedule(
   target: HpsgUtteranceMember, donor: HpsgUtteranceMember, keys: readonly SharedScheduleKey[], context: HpsgClauseContext,
@@ -183,18 +196,64 @@ function shareSchedule(
     (shared as Record<string, unknown>)[key] = schedule[key];
   const original = memberSigns.get(target)!, source = memberSigns.get(donor)!;
   const evidence = source.evidence.filter(item => item.scheduleFields?.some(field => keys.some(key => key === field)));
-  const ranges: TextRange[] = [];
-  for (const item of evidence) {
-    const first = context.tokens[Math.min(...item.tokenIndices)], last = context.tokens[Math.max(...item.tokenIndices)];
-    if (first && last) ranges.push({ start: first.sourceStart, end: last.sourceEnd });
-  }
-  shared.sourceRanges = [...(shared.sourceRanges ?? []), ...ranges];
+  shared.sourceRanges = [...(shared.sourceRanges ?? []), ...evidenceRanges(evidence, context)];
   const selected = { ...original, evidence: [...original.evidence, ...evidence, ...(proof ? [proof] : [])] };
   const result = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: shared } }, selected);
   if (!target.daughters) return result;
   const scoped = { ...result, daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) };
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
+}
+/** A finite selected date phase supplies the following recurrence's civil
+ * origin. A missing Time is shared only when the predecessor daughters agree. */
+function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
+  const members = value.members.slice();
+  let changed = false;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const predecessor = value.members[link.from], successor = value.members[link.to];
+    const phase = value.members.filter(item => item.phase === predecessor.phase);
+    if (!phase.length || phase.some(item => item.choice || !item.synsem.head.schedule?.calendarEvents?.length)) continue;
+    let lastDate = "", timeSource: HpsgUtteranceMember | undefined, commonTime = true;
+    const evidence: HpsgSign["evidence"] = [];
+    for (const item of phase) {
+      const schedule = item.synsem.head.schedule!;
+      for (const event of schedule.calendarEvents!) if (event.isoDate > lastDate) lastDate = event.isoDate;
+      if (!timeSource) timeSource = item;
+      else if (TIME.some(key => !equalStructuredValues(schedule[key], timeSource!.synsem.head.schedule?.[key])))
+        commonTime = false;
+      evidence.push(...memberSigns.get(item)!.evidence.filter(proof => proof.scheduleFields?.some(field => field === "calendarEvents")));
+    }
+    const date = new Date(lastDate + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime())) continue;
+    date.setUTCDate(date.getUTCDate() + 1);
+    const boundsStart = date.toISOString().slice(0, 10);
+    const tokenIndices = context.tokens.filter(token => link.sourceRange.start <= token.sourceStart &&
+      token.sourceEnd <= link.sourceRange.end).map(token => token.index);
+    const proof = { rule: "hpsg.cx.utterance.calendar-continuation", tokenIndices,
+      scheduleFields: ["boundsStart" as const] };
+    for (let index = 0; index < members.length; index++) {
+      const original = members[index], schedule = original.synsem.head.schedule;
+      if (original.phase !== successor.phase || !schedule || schedule.calendarEvents?.length ||
+          !hasScheduleKeys(schedule, CADENCE) && !schedule.dayOfWeek?.length) continue;
+      // Close the actual weekday daughter's own default cadence before its
+      // missing Time is supplied by the preceding phase.
+      const originalSign = memberSigns.get(original)!;
+      const closed = selectHpsgClauseDefaults(originalSign, context.options)!;
+      let selected = closed === originalSign ? original : changedMember(original, closed.synsem, closed);
+      if (commonTime && timeSource) selected = shareSchedule(selected, timeSource, TIME, context);
+      const own = selected.synsem.head.schedule!;
+      if (own.boundsStart === undefined && own.phaseStartReference === undefined && own.treatmentStartOffsetDays === undefined) {
+        const source = memberSigns.get(selected)!;
+        selected = changedMember(selected, { ...selected.synsem, head: { ...selected.synsem.head,
+          schedule: { ...own, boundsStart, sourceRanges: [...(own.sourceRanges ?? []), ...evidenceRanges(evidence, context)] } } },
+          { ...source, evidence: [...source.evidence, ...evidence, proof] });
+      }
+      if (selected !== original) { members[index] = selected; changed = true; }
+    }
+  }
+  return changed ? { ...value, members } : value;
 }
 function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, eventEllipsis = false
@@ -718,25 +777,25 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (left.synsem.cont.utterance && right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)))
-      return makeMother(left, right, left.synsem.cont.utterance, this.id, acceptMother);
+      return makeMother(left, right, left.synsem.cont.utterance, context, this.id, acceptMother);
     const connective = marker(left);
     if (connective && (administration(right) || eventFragment(right) || right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
-      return makeMother(left, right, { ...body, pending: connective }, this.id, acceptMother);
+      return makeMother(left, right, { ...body, pending: connective }, context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
     if (pending && administration(left)) {
       const value = join(left, right, pending, context);
-      return value && makeMother(left, right, composeUtteranceDaughters(value, context), this.id, acceptMother);
+      return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
     }
     if (juxtaposed(left, right)) {
       const value = join(left, right, { kind: "coordination", implicit: true,
         sourceRange: { start: sourceRange(left).end, end: sourceRange(right).start } }, context);
-      return value && makeMother(left, right, composeUtteranceDaughters(value, context), this.id, acceptMother);
+      return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
     }
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase"
       ? extend(left, right, "left", context)
       : right.synsem.cont.utterance ? extend(right, left, "right", context) : undefined;
-    return value && makeMother(left, right, composeUtteranceDaughters(value, context), this.id, acceptMother);
+    return value && makeMother(left, right, composeUtteranceDaughters(value, context), context, this.id, acceptMother);
   }
 }; }
