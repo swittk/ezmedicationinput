@@ -1,5 +1,5 @@
 import { LexKind } from "../lexer/token-types";
-import { AdviceForce, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
+import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin } from "./action-binding";
 import type {
@@ -9,6 +9,24 @@ import type {
 
 function contains(outer: TextRange, inner: TextRange): boolean {
   return outer.start <= inner.start && inner.end <= outer.end;
+}
+
+/** A measured clause endpoint owns its selected Amount occurrence, including
+ * an omitted administration head. A procedure or prepared material does not
+ * become a second administration merely by carrying a quantity. */
+function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean {
+  const dose = sign.synsem.head.dose;
+  if (!dose || dose.attachmentClass === "procedure" || sign.synsem.head.method?.headClass === "procedure" ||
+      dose.value === undefined && !dose.range && !dose.clinicalQuantity ||
+      dose.actionBinding?.preparation && !dose.actionBinding.administration) return false;
+  const ranges = sign.synsem.valence.temporal?.doseRanges;
+  if (endpoint.administration) return Boolean(ranges?.some(range =>
+    range.start === endpoint.sourceRange.start && range.end === endpoint.sourceRange.end));
+  const action = endpoint.action, binding = dose.actionBinding, amount = binding?.argument.span;
+  if (!action || action.polarity === AdvicePolarity.Negate || !binding || !amount ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action)) return false;
+  return contains(endpoint.sourceRange, amount) && Boolean(ranges?.some(range =>
+    range.start === amount.start && range.end === amount.end));
 }
 
 function endpoints(sign: HpsgSign): HpsgInstructionRelationEndpoint[] {
@@ -119,7 +137,7 @@ export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSyn
 export function composeInstructionRelations(
   left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
   inheritedContent?: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers">
-): HpsgSynsem {
+): HpsgSynsem | undefined {
   const selections = synsem.cont.eventSelections;
   let nestedEvents: NonNullable<typeof selections>[number][] | undefined;
   if (selections) for (let index = 0; index < selections.length; index++) {
@@ -159,6 +177,10 @@ export function composeInstructionRelations(
       if (marker.sourceRange.end <= event.sourceRange.start &&
           (!to || event.sourceRange.start < to.sourceRange.start)) to = event;
     if (!from || !to || sameEndpoint(from, to)) { remaining.push(marker); continue; }
+    // Two actual administration Amounts close their sequence in the utterance
+    // construction. Equal numeric values cannot unify them into one clause head.
+    if (!marker.implicit && marker.kind === AdviceRelation.Then &&
+        ownsAdministrationAmount(left, from) && ownsAdministrationAmount(right, to)) return undefined;
     let sourceRange = marker.sourceRange;
     const prn = synsem.valence.prn?.sourceRange, binding = synsem.head.dose?.actionBinding;
     if (!marker.implicit && marker.kind === AdviceRelation.Then && from.action && prn && binding &&

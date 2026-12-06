@@ -3181,6 +3181,7 @@ export function combineSigns(
   synsem = composeInstructionRelations(
     actionEvent ? { ...left, synsem: selectedLeft } : left,
     actionEvent ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
+  if (!synsem) return undefined;
   synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
   // A measured follow-up refers to the preceding selected administration.
