@@ -619,7 +619,7 @@ class EvidenceContext {
     const opaqueLeft = !sharedNegativeOnly && this.allActions.opaqueSpans?.find(span =>
       span.end <= range.end + 1 && Math.max(0, range.start - span.end) <= 2);
     let precedingAmount = false;
-    let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
+    let left: AdviceFrame | undefined, right: AdviceFrame | undefined, negative: AdviceFrame | undefined;
     for (const action of this.allActions.frames) {
       if (opaqueLeft && action.span.end <= opaqueLeft.start && action.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(frameActionDefinition(action, this.options)) &&
@@ -627,6 +627,8 @@ class EvidenceContext {
         precedingAmount = true;
       if (action.span.start < range.start && action.span.end <= range.end + 1) {
         if (!left || action.span.end > left.span.end) left = action;
+        if (action.polarity === AdvicePolarity.Negate &&
+            (!negative || negative.span.start < action.span.start)) negative = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
     if (opaqueLeft && !precedingAmount) {
@@ -653,9 +655,26 @@ class EvidenceContext {
     }
     if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
     const procedural = !sharedNegativeOnly && frameActionDefinition(left, this.options)?.procedural;
-    if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||
-      left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
-        right.polaritySource === "shared");
+    if (right && Math.max(0, right.span.start - range.end) <= 2) {
+      if (procedural || left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
+          right.polaritySource === "shared") return true;
+      if (sharedNegativeOnly && negative && right.args.some(argument =>
+          argument.role === AdviceArgumentRole.Amount && argument.quantity)) {
+        // Intrinsic action candidates do not carry another head's polarity.
+        // The actual selected mother must own both endpoint occurrences before
+        // its measured warning daughter can prevent a medication-choice split.
+        const selected = this.probe(negative.span.start, right.span.end);
+        const actions = selected.clause.instructionGraph?.actions ?? [];
+        const owns = (source: AdviceFrame) => actions.find(action =>
+          action.predicate.lemma === source.predicate.lemma &&
+          selected.start + action.span.start === source.span.start &&
+          selected.start + action.span.end === source.span.end);
+        const selectedLeft = owns(left), selectedRight = owns(right);
+        return selectedLeft?.polarity === AdvicePolarity.Negate &&
+          selectedRight?.polarity === AdvicePolarity.Negate && selectedRight?.polaritySource === "shared";
+      }
+      return false;
+    }
     if (sharedNegativeOnly || !procedural) return false;
     const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
     return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
