@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceRelation, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, parseSig,
-  resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation
+  resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
+  projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseInstructionActions } from "../src/instruction-action-parser";
@@ -692,5 +693,111 @@ describe("located PRN wording", () => {
       asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] };
     for (const input of wireInputs(dosage))
       for (const locale of ["en-US", "th-TH"]) expect(hasUntranslatedText(input, locale)).toBe(true);
+  });
+});
+
+
+describe("selected rendering and translation obligations", () => {
+  it("preserves a caller's complete qualified Coding and reason translations", () => {
+    const definition = { text: "localized itching", i18n: { en: "localized itching", th: "อาการคันเฉพาะที่" },
+      coding: { system: SNOMED, code: "418363000:363698007=66480008", display: "Itching of left forearm",
+        i18n: { en: "Itching of left forearm", th: "คันบริเวณปลายแขนซ้าย" } } };
+    const saved = JSON.stringify(definition);
+    const parsed = parseSig("Apply 1 g daily prn localized itching", { locale: "en",
+      prnReasonMap: { "localized itching": definition } });
+    const prn = parsed.items[0].meta.canonical?.clauses[0].prn;
+    expect(prn?.reason?.coding?.i18n).toEqual(definition.coding.i18n);
+    expect(prn?.reasons?.[0].i18n).toEqual(definition.i18n);
+    expect(JSON.stringify(definition)).toBe(saved);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("อาการคันเฉพาะที่");
+    }
+  });
+
+  it("keeps inherited reason-text translations off the site-qualified Coding", () => {
+    const parsed = parseSig("Apply 1 g to left forearm daily prn itching");
+    const saved = JSON.stringify(parsed);
+    const prn = parsed.items[0].meta.canonical?.clauses[0].prn;
+    expect(prn?.reason?.coding?.code).toBe("418363000:363698007=66480008");
+    expect(prn?.reason?.coding?.i18n).toBeUndefined();
+    expect(prn?.reasons?.[0].coding?.i18n).toBeUndefined();
+    expect(prn?.reasons?.[0].i18n?.th).toBe("คัน");
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("left forearm");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ปลายแขนซ้าย");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([false, true])("audits the rendered site coding regardless of order: %s", reverse => {
+    const codings = [
+      { system: "urn:clinic:site", code: "local-eye", display: "Clinic target label" },
+      { system: SNOMED, code: "1290031003", display: "Structure of left eye" }
+    ];
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      site: { coding: reverse ? codings.slice().reverse() : codings } };
+    const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+    for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const saved = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain("ตาซ้าย");
+      expect(text).not.toContain("Clinic target label");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    { unit: "มล.", en: true, th: false },
+    { unit: "mL", en: false, th: false },
+    { unit: "มิลลิลิตร", en: true, th: false },
+    { unit: "millilitres", en: false, th: true },
+    { unit: "custom vial", en: true, th: true }
+  ])("audits the verbatim carrier-volume unit $unit", ({ unit, en, th }) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 500, unit: "mg" } }],
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-volume",
+        valueQuantity: { value: 100, unit, system: "http://unitsofmeasure.org", code: "mL" } }] };
+    const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+    for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const saved = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].carrierVolume)
+        .toMatchObject({ value: 100, unit, code: "mL" });
+      for (const [locale, expected] of [["en", en], ["th", th]] as const) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("100 " + unit);
+        expect(hasUntranslatedText(input, locale), locale).toBe(expected);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("retains an authored threshold when the registered adapter omits measurement realization", () => {
+    const locale = "qmf", original = getInstructionActionLocaleAdapter("en");
+    const text = "sbp > 140 mmHg";
+    const graph = { sourceText: "Contact clinic if " + text, sourceLocale: "en",
+      actions: parseInstructionActions("Contact clinic"), relations: [{
+        kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { role: AdviceArgumentRole.Condition, text, normalized: text,
+          measurement: { kind: "measurement" as const, name: "sbp", operation: "gt" as const,
+            value: 140, unit: "mmHg", text } }
+      }] };
+    registerInstructionActionLocaleAdapter({ ...original, locale, renderConditionMeasurement: undefined });
+    try {
+      expect(realizeInstructionGraph(graph, locale)).toContain(text);
+      const row: FhirDosage = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
+      const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+      for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+        const saved = JSON.stringify(input);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
+          .toContain(text.toLowerCase());
+        for (const standard of ["en", "th"]) {
+          const formatted = formatSig(input, "long", { locale: standard, realizationMode: "normalized" });
+          expect(formatted).toContain("140");
+          expect(formatted).toContain("mmHg");
+        }
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...original, locale }); }
   });
 });

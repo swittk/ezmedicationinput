@@ -51,7 +51,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (!value) return false;
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, sourceLocale)) return false;
-  const coding = value.coding?.[0] as FhirCoding | undefined;
+  const coding = ((kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
+    value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
   let complete = false;
@@ -122,6 +123,26 @@ function untranslatedUnit(unit: string | undefined, locale: string,
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
   })?.system === "http://unitsofmeasure.org") return false;
   return !(baseLanguageTag(locale) === "en" && (normalized || getDoseUnitKind(text)));
+}
+
+function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  const text = (measure?.unit ?? measure?.code)?.trim();
+  if (!text || compatibleLocale(getPrimitiveLanguage(
+      (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit), locale)) return false;
+  // Carrier units are emitted verbatim. An available translation or a matching
+  // physical code cannot cover different wording that remains in the output.
+  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  for (const key in labels) {
+    const label = labels[key];
+    if (text === label.long.trim() || text === label.short.trim()) return false;
+  }
+  return getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
+    if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
+    const kind = getDoseUnitKind(canonical);
+    return authoredLabel.toLowerCase() === canonical.toLowerCase() &&
+      (kind === "metric" || kind === "biologic_unit") &&
+      !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
+  })?.system !== "http://unitsofmeasure.org";
 }
 
 function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
@@ -262,6 +283,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
+      untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
