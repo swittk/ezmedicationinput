@@ -6,6 +6,7 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import * as chartParser from "../src/hpsg/chart";
+import * as unification from "../src/hpsg/unification";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { RouteCode } from "../src/types";
@@ -976,4 +977,50 @@ it("assigns output occurrences without mutating its selected event daughter", ()
   expect(output!.frames![0].authoredOccurrenceId).toBe("130:155:take");
   expect(selectedFrame!.authoredOccurrenceId).toBeUndefined();
   expect(JSON.stringify(state.selectedEventConstituents)).toBe(before);
+});
+
+it("preserves early chart admission with an unused configured route", () => {
+  const source = "Take 1 tablet daily";
+  const expected = parsePublicSig(source);
+  const original = unification.combineSigns;
+  const admissions: boolean[] = [];
+  const spy = vi.spyOn(unification, "combineSigns").mockImplementation((...args) => {
+    if (args[3] === "hpsg.phrase.unify-adjacent") admissions.push(typeof args[4] === "function");
+    return original(...args);
+  });
+  try {
+    const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
+    expect(parsed.fhir).toEqual(expected.fhir);
+    expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
+    expect(admissions.length).toBeGreaterThan(0);
+    expect(admissions.every(Boolean)).toBe(true);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("preserves utterance admission with an unused configured route", () => {
+  const source = "Take half a tablet in the morning and one tablet at bedtime for 7 days, then one tablet in the morning and one tablet at bedtime for 7 days.";
+  const expected = parsePublicSig(source);
+  const original = chartParser.parseHpsgChart;
+  let admissions = 0;
+  const spy = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation((context, grammar, options) =>
+    original(context, { ...grammar, phraseRules: grammar.phraseRules.map(rule =>
+      rule.id !== "hpsg.phrase.utterance" ? rule : {
+        ...rule,
+        combine(ctx, left, right, acceptMother) {
+          return rule.combine(ctx, left, right, (...args) => {
+            admissions++;
+            return acceptMother!(...args);
+          });
+        }
+      }) }, options));
+  try {
+    const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
+    expect(parsed.fhir).toEqual(expected.fhir);
+    expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
+    expect(admissions).toBeGreaterThan(0);
+  } finally {
+    spy.mockRestore();
+  }
 });
