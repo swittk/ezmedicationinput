@@ -1348,8 +1348,34 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     : joinLocalizedTokens(c.locale, [localized, target]);
 }
 
+/** A selected event row owns the complete governor plus nominal phrase.
+ * Reuse that wording only for its exact untranslated Activity daughter; the
+ * nominal itself keeps its original span and typed relation. */
+function selectedActivitySourcePhrase(
+  frame: AdviceFrame, argument: AdviceArgument, rendered: string | undefined,
+  locale: string, clause?: CanonicalSigClause
+): string | undefined {
+  if (!clause || !rendered || rendered !== argument.text ||
+      argument.role !== AdviceArgumentRole.Activity || argument.quantity ||
+      argument.relationAlternatives?.length || localizedValue(argument.i18n, locale) !== undefined ||
+      argument.relation !== AdviceRelation.Before && argument.relation !== AdviceRelation.After ||
+      frame.polarity === AdvicePolarity.Negate) return undefined;
+  for (const instruction of clause.additionalInstructions ?? []) {
+    if (instruction.attachment !== "administration" || instruction.frames?.length !== 1) continue;
+    const selected = instruction.frames[0];
+    const sameOccurrence = selectedActionOrigin(selected) === selectedActionOrigin(frame) ||
+      selected.authoredOccurrenceId !== undefined &&
+        selected.authoredOccurrenceId === frame.authoredOccurrenceId;
+    if (!sameOccurrence || selected.args.length !== 1 ||
+        !sameAdviceArgumentMeaning(selected.args[0], argument) ||
+        !selectedAdviceFrameMatchesGraph(selected, frame)) continue;
+    return localizedValue(instruction.i18n, locale) ?? instruction.text;
+  }
+  return undefined;
+}
+
 const DEFAULT_ACTION_REALIZER = (
-  c: ActionRealizationContext, selected = defaultActionArguments(c.frame)
+  c: ActionRealizationContext, selected = defaultActionArguments(c.frame), clause?: CanonicalSigClause
 ): string => {
   const { objectArg, relationTargetArg, amountArg } = selected;
   const object = !objectArg ? undefined : objectArg.role === AdviceArgumentRole.Site ? c.site
@@ -1383,9 +1409,11 @@ const DEFAULT_ACTION_REALIZER = (
   const durationArgument = c.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
   const activityOffset = c.activity && c.selectedActivity && c.duration &&
     durationIsActivityOffset(durationArgument, selectedActivityRelation) ? c.duration : undefined;
-  const activityPhrase = c.activity && (activityRelation || !selectedActivityRelation)
+  const selectedActivityPhrase = !activityOffset && c.selectedActivity
+    ? selectedActivitySourcePhrase(c.frame, c.selectedActivity, c.activity, c.locale, clause) : undefined;
+  const activityPhrase = selectedActivityPhrase ?? (c.activity && (activityRelation || !selectedActivityRelation)
     ? joinLocalizedTokens(c.locale, [activityOffset, activityRelation, c.activity])
-    : undefined;
+    : undefined);
   const siteArgument = objectArg?.role === AdviceArgumentRole.Site ? objectArg
     : c.site ? c.frame.args.find(arg => arg.role === AdviceArgumentRole.Site) : undefined;
   const locativeRelation = c.site ? instructionSiteRelation(c, siteArgument) : undefined;
@@ -1733,7 +1761,7 @@ function realizeAction(
           defaultArguments.relationTargetArg.role === AdviceArgumentRole.MealState) ||
       (realizerKey === "default" || realizerKey === "result") && firstArguments[AdviceArgumentRole.Amount]?.quantity)
     ? genericRealizer === DEFAULT_ACTION_REALIZER
-      ? DEFAULT_ACTION_REALIZER(input, input.frame === frame ? defaultArguments : undefined)
+      ? DEFAULT_ACTION_REALIZER(input, input.frame === frame ? defaultArguments : undefined, clause)
       : genericRealizer(input)
     : undefined);
   const realized = negated ? adapter.renderNegated(input, genericText ??
@@ -1744,7 +1772,7 @@ function realizeAction(
           relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
         (realizerKey === "relation-duration" || realizerKey === "object-time") && firstArguments[AdviceArgumentRole.Amount]?.quantity
           ? adapter.render(realizerKey, input) : undefined))
-    : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input);
+    : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input, undefined, clause);
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = realized;
@@ -1769,11 +1797,12 @@ function realizeAction(
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
       const value = argumentText(adjunct);
-      const temporalPhrase = (adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
-        locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
-      })) || joinLocalizedTokens(locale, [
-        localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
-      ]);
+      const temporalPhrase = selectedActivitySourcePhrase(frame, adjunct, value, locale, clause) ??
+        ((adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+          locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
+        })) || joinLocalizedTokens(locale, [
+          localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
+        ]));
       if (!temporalPhrase) continue;
       // A primary administration's regimen and site must precede a separate
       // preparation, so its cadence cannot appear to modify that preparation.
