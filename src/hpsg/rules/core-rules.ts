@@ -1412,7 +1412,7 @@ export function selectedDoseArgumentBinding(
 }
 
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.dose", (context, start) => {
+  const match: HpsgLexicalRule<HpsgClauseContext>["match"] = (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
     const token = tokens?.[0];
     if (!tokens || !token) {
@@ -1825,6 +1825,27 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: unit ? 8 : 3
       })
     ];
+  };
+  return lexicalRule("hpsg.lex.dose", (context, start) => {
+    const signs = match(context, start);
+    let alternatives: HpsgSign[] | undefined;
+    for (const sign of signs) {
+      const dose = sign.synsem.head.dose;
+      if (sign.type !== "dose-sign" || !dose?.unit || dose.actionBinding ||
+          sign.tokens[sign.tokens.length - 1]?.original !== "." ||
+          dottedDoseUnitAt(context.tokens, sign.span.end - 2) !== dose.unit) continue;
+      // A registered unit can end before its following period. Preserve both
+      // intrinsic readings; the actual Time or independent clause daughter
+      // determines whether the period belongs to the abbreviation or the link.
+      (alternatives ??= signs.slice()).push(lexicalSign({
+        type: sign.type, rule: "hpsg.lex.dose.unit-before-period",
+        tokens: sign.tokens.slice(0, -1), score: sign.score, warnings: sign.warnings,
+        synsem: { ...sign.synsem, head: { ...sign.synsem.head }, valence: { ...sign.synsem.valence } }
+      }));
+    }
+    const lookahead = context.clinicalCache.quantityLookahead;
+    if (alternatives && lookahead?.get(start) === signs) lookahead.set(start, alternatives);
+    return alternatives ?? signs;
   });
 }
 
