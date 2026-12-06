@@ -2263,6 +2263,8 @@ export interface CanonicalInstructionRelation {
   /** Retained Coding annotations; the current typed kind owns meaning. */
   sourceKindCoding?: FhirCoding;
   kind: AdviceRelation;
+  /** The selected grammar inferred this relation from a punctuation connector. */
+  implicit?: boolean;
   fromActionIndex?: number;
   toActionIndex: number;
   /** The other endpoint is the selected canonical administration, which has no action node. */

@@ -466,6 +466,7 @@ export function buildInstructionGraphExtension(
     } else {
       addRelation(relationNested, "kind", relation.kind);
     }
+    add(relationNested, valueBoolean("implicit", relation.implicit));
     add(relationNested, valueInteger("fromActionIndex", relation.fromActionIndex));
     add(relationNested, valueInteger("toActionIndex", relation.toActionIndex));
     add(relationNested, valueBoolean("administrationTarget", relation.administrationTarget));
@@ -1056,6 +1057,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let conditionTiming: AdviceArgument | undefined;
   let targetBindingComplete: FhirExtension | undefined;
   let administrationTarget: FhirExtension | undefined;
+  let implicit: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -1081,6 +1083,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     case "text":
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
+      break;
+    case "implicit":
+      implicit ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
       break;
     case "administrationTarget":
       administrationTarget ??= field;
@@ -1113,6 +1119,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     ...(conditionTiming ? { conditionTiming } : {}),
     ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
     ...(administrationTarget?.valueBoolean === true ? { administrationTarget: true as const } : {}),
+    ...(implicit?.valueBoolean !== undefined ? { implicit: implicit.valueBoolean } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};

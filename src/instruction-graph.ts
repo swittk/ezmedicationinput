@@ -464,11 +464,13 @@ function projectInstructionRelations(
   for (const relation of relations ?? []) {
     const from = indexOf(relation.from), to = indexOf(relation.to);
     if (from >= 0 && to >= 0) result.push({ kind: relation.kind,
+      ...(relation.implicit ? { implicit: true } : {}),
       fromActionIndex: from, toActionIndex: to,
       span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
     else if (from >= 0 && relation.to.administration &&
         (relation.kind === AdviceRelation.Before || relation.kind === AdviceRelation.After))
       result.push({ kind: relation.kind, toActionIndex: from, administrationTarget: true,
+        ...(relation.implicit ? { implicit: true } : {}),
         span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
   }
   return result;
@@ -2170,11 +2172,15 @@ function canonicalWithholdingOccurrence(
       frame.predicate.semanticClass !== "withhold-administration")) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
   for (const relation of graph.relations ?? []) {
-    // An independently ordered/dependent action still owns that relationship.
-    if (relation.fromActionIndex === actionIndex) return undefined;
-    if (relation.toActionIndex !== actionIndex) continue;
-    if (relation.fromActionIndex !== undefined) return undefined;
-    incoming.push(relation);
+    // Punctuation can retain source order while the exact guard shares its
+    // withholding wording. Explicit order and unproved imported edges remain
+    // independently realized; neither endpoint nor the relation is removed.
+    if (relation.fromActionIndex === actionIndex ||
+        relation.toActionIndex === actionIndex && relation.fromActionIndex !== undefined) {
+      if (relation.kind === AdviceRelation.Then && relation.implicit === true) continue;
+      return undefined;
+    }
+    if (relation.toActionIndex === actionIndex) incoming.push(relation);
   }
   // The source condition grammar identifies a medication nominal, but the
   // regimen binder must prove the whole nominal, not just its matched subset.

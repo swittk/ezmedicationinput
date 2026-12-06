@@ -9831,10 +9831,19 @@ describe("single-source withholding on partitioned timing", () => {
       expect(bedtime.patientInstruction?.toLowerCase()).toContain(holdPhrase);
       if (opaque) expect(graphs.flatMap(graph => graph?.opaqueSpans ?? []).map(span => span.text))
         .toEqual(["follow clinic protocol"]);
-      if (prepared) expect(graphs[0]?.actions.some(action => action.predicate.lemma === "dissolve")).toBe(true);
+      if (prepared) {
+        expect(graphs[0]?.actions.some(action => action.predicate.lemma === "dissolve")).toBe(true);
+        expect(bedtimeGraph.relations).toContainEqual(expect.objectContaining({
+          kind: "then", fromActionIndex: bedtimeGraph.actions.findIndex(action => action.predicate.lemma === "drink"),
+          toActionIndex: holdIndex, implicit: true
+        }));
+      }
       if (call) {
         const callIndex = bedtimeGraph.actions.findIndex(action => action.predicate.lemma === "call");
         expect(callIndex).toBeGreaterThanOrEqual(0);
+        if (!sharedCondition) expect(bedtimeGraph.relations).toContainEqual(expect.objectContaining({
+          kind: "then", fromActionIndex: holdIndex, toActionIndex: callIndex, implicit: true
+        }));
         expect(Boolean(bedtimeGraph.relations?.some(edge => edge.kind === "if" && edge.toActionIndex === callIndex)))
           .toBe(Boolean(sharedCondition));
         expect(graphs.flatMap(graph => graph?.actions ?? []).filter(action => action.predicate.lemma === "call")).toHaveLength(1);
@@ -9865,6 +9874,33 @@ describe("single-source withholding on partitioned timing", () => {
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
           .toMatchObject({ totalUnits: due.length, unit: "tab" });
       }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("explicit withholding order in normalized previews", () => {
+  it("retains the ordered action beside the bound medication guard", () => {
+    const source = "Take 1 tablet daily. If pulse < 60, hold the dose, then call the clinic.";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const graph = course.stages.flatMap(stage => stage.administrations)
+        .map(member => member.syntax?.instructionGraph).find(value => value?.actions.some(action => action.predicate.lemma === "hold"))!;
+      const hold = graph.actions.findIndex(action => action.predicate.lemma === "hold");
+      const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+      const edge = graph.relations?.find(relation => relation.kind === "then" &&
+        relation.fromActionIndex === hold && relation.toActionIndex === call);
+      expect(hold).toBeGreaterThanOrEqual(0);
+      expect(call).toBeGreaterThanOrEqual(0);
+      expect(edge).toMatchObject({ text: ", then" });
+      expect(edge?.implicit).not.toBe(true);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(english).toContain("hold the dose");
+      expect(english).toContain("then");
+      expect(english).toContain("call the clinic");
+      expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
