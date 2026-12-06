@@ -177,6 +177,27 @@ it("keeps an unfinished withholding Time from becoming a positive administration
   } finally { chart.mockRestore(); }
 });
 
+it("keeps postposed Activity with its preceding action across a later command", () => {
+  const source = "Shake bottle before use; use in the morning";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    for (const sign of complete) {
+      const members = sign.synsem.cont.utterance?.members.map(member => member.synsem) ?? [sign.synsem];
+      const shake = members.flatMap(member => member.valence.instructionActions ?? [])
+        .find(action => action.predicate.lemma === "shake");
+      expect(shake).toMatchObject({ sourceText: "Shake bottle before use", span: { start: 0, end: 23 } });
+      expect(shake?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "activity", relation: "before", span: { start: 20, end: 23 } })
+      ]));
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("keeps postposed Substance with its preceding action across a later command", () => {
   const source = "rinse with clean water; use in the morning";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");

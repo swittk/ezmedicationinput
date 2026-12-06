@@ -3211,15 +3211,15 @@ export function combineSigns(
        selectedConstruction.construction.headSide === "left" && eventLeft.valence.instructionActions?.length &&
        eventRight.cont.eventSelections?.some(event => !event.owner && event.arguments?.some(argument =>
          argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)))) return undefined;
-  // A postposed Material cannot remain unowned across the actual connector
-  // to a following independent action. It first closes against its own head;
+  // A postposed Material or Activity cannot remain unowned across the actual
+  // connector to a following action. It first closes against its own head;
   // preposed complements before that head retain their existing construction.
   if (selectedConstruction.construction.operation === "unify" && !eventHead &&
       selectedConstruction.construction.kind === "procedure-sequence" &&
       eventLeft.valence.instructionActions?.length &&
       eventRight.cont.eventSelections?.some(event => !event.owner &&
-        event.arguments?.some(argument => argument.role === AdviceArgumentRole.Material ||
-          argument.role === AdviceArgumentRole.Substance) &&
+        (event.arguments ?? event.timing?.arguments)?.some(argument => argument.role === AdviceArgumentRole.Material ||
+          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Activity) &&
         eventRight.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then &&
           event.source.end <= marker.sourceRange.start))) return undefined;
   const actionEvent = selectedConstruction.construction.operation === "unify"
