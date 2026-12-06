@@ -1,4 +1,5 @@
 import { selectedActionValenceAt } from "./procedural-context";
+import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
   doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
@@ -20,10 +21,6 @@ import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from 
 import { normalizeUnit } from "../unit-lexicon";
 import { FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
 import type { MedicationDateListMatch } from "../date-interpretation";
-import {
-  parseMedicationGuard,
-  type ParsedMedicationGuard
-} from "./constructions";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ANTE_MERIDIEM_TOKENS,
@@ -107,8 +104,9 @@ export interface HpsgClauseContext {
     /** Exact timing daughters owned by a complete, admitted unguarded schedule. */
     /** Typed nominal signs requested before generic instruction fallback. */
     siteLookahead?: Map<number, HpsgSign[]>;
-    medicationGuardScanned?: true;
-    medicationGuard?: ParsedMedicationGuard;
+    /** The actual local marker and predicate candidates reused by lexical consumers. */
+    conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
+    conditionLookahead?: Map<number, HpsgSign[]>;
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
      * Numeric, site and advice fallbacks must not detach its daughters. */
     quantityTokenIndices?: Set<number>;
@@ -119,41 +117,28 @@ export interface HpsgClauseContext {
   project?: boolean;
 }
 
-export function medicationGuardForContext(
-  context: HpsgClauseContext
-): ParsedMedicationGuard | undefined {
-  if (!context.clinicalCache.medicationGuardScanned) {
-    context.clinicalCache.medicationGuard = parseMedicationGuard(context.state.input, context.tokens, undefined, context.options);
-    context.clinicalCache.medicationGuardScanned = true;
+/** Actual clinical predicate candidates own only their registered marker tokens.
+ * This also recognizes IF inside a complete ONLY IF marker before chart visitation. */
+function clinicalConditionMarkerOwners(context: HpsgClauseContext, start: number): number[] {
+  const token = context.tokens[start];
+  if (!token || !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
+      .tokenCue.test(token.sourceText ?? token.original)) return [];
+  const owners: number[] = [];
+  for (let index = 0; index <= start; index++) {
+    const marker = intrinsicConditionMarkerAt(context, index);
+    if (!marker || token.sourceStart >= marker.markerEnd) continue;
+    if (intrinsicConditionCandidatesAt(context, index).some(sign =>
+        sign.synsem.valence.instructionCondition?.clinicalGuard)) owners.push(index);
   }
-  return context.clinicalCache.medicationGuard;
+  return owners;
 }
 
-/** A marker phrase owns each of its lexical tokens, including IF inside
- * ONLY IF. Such a token cannot independently introduce a PRN phrase.
- * @param context Shared cached typed guard producer.
- * @param start Candidate lexical token index.
- */
 export function isMedicationGuardMarker(context: HpsgClauseContext, start: number): boolean {
-  const token = context.tokens[start];
-  if (!token || !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input)).tokenCue.test(token.sourceText ?? token.original)) return false;
-  const guard = medicationGuardForContext(context);
-  return Boolean(guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd);
+  return clinicalConditionMarkerOwners(context, start).length > 0;
 }
 
-export function startsMedicationGuard(
-  context: HpsgClauseContext,
-  start: number
-): boolean {
-  const token = context.tokens[start];
-  if (!token ||
-      !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input)).tokenCue.test(token.sourceText ?? token.original)) {
-    return false;
-  }
-  const guard = medicationGuardForContext(context);
-  return Boolean(
-    guard && token.sourceStart <= guard.start && guard.start < token.sourceEnd
-  );
+export function startsMedicationGuard(context: HpsgClauseContext, start: number): boolean {
+  return clinicalConditionMarkerOwners(context, start)[0] === start;
 }
 
 export function sourceRangeOverlapsContextDate(

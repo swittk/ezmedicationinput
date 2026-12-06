@@ -13,11 +13,12 @@ import { LexKind } from "../lexer/token-types";
 import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
+import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
 import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
@@ -27,6 +28,7 @@ import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import type {
   HpsgConstruction,
+  HpsgInstructionConditionDaughter,
   HpsgConstructionKind,
   HpsgConstructionOperation,
   HpsgSign,
@@ -1234,7 +1236,7 @@ export function selectedGuardInstructionPredicate(
  * advice conditional. It need not license a medication administration guard. */
 export function instructionConditionDaughter(
   source: string, tokens: Token[], start: number, end: number,
-  lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions
+  lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions, marker?: HpsgSign
 ): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; calendarDayCondition?: MedicationCondition; clinicalGuard?: true } {
   // A terminal, explicitly governed registered activity is the event
   // adjunct of the entire closed predicate. Reuse the action valence's
@@ -1256,8 +1258,9 @@ export function instructionConditionDaughter(
       span: { start: tokens[index + 1].sourceStart, end: tokens[last - 1].sourceEnd } };
     break;
   }
-  const context: GuardConstituentContext = { source, lexicon, range: { start, end: predicateEnd },
-    proceduralList: true, options };
+  const context: GuardConstituentContext = { source, lexicon,
+    range: { start: marker?.tokens[0]?.sourceStart ?? start, end: predicateEnd },
+    marker: marker?.synsem.cont.guard?.marker, proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.expression;
   const clinicalCondition = expression && guardPredicateValue(expression, context);
@@ -1268,6 +1271,167 @@ export function instructionConditionDaughter(
     ...(sign?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(clinicalCondition)
       ? { clinicalGuard: true as const } : {}),
     ...(predicateTiming ? { predicateTiming } : {}) } : {};
+}
+
+export function conditionTokens(
+  context: HpsgClauseContext,
+  startSource: number,
+  endSource: number
+) {
+  return context.tokens.filter((token) =>
+    token.sourceStart >= startSource && token.sourceEnd <= endSource && !context.state.consumed.has(token.index)
+  );
+}
+
+/** The registered alternative cue is an unbound marker daughter. Its target
+ * and antecedent are supplied only by actual chart composition. */
+export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const lead = context.tokens[start];
+  if (!lead || /^[,;.!?:]$/u.test(lead.original)) return undefined;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  // Token boundaries license the provider's lexical alternative cue in isolation.
+  const cue = lexicon.boundaries.alternative.exec(" " + context.state.input.slice(lead.sourceStart));
+  if (!cue || cue.index > 1) return undefined;
+  const end = lead.sourceStart + cue.index + cue[0].length - 1;
+  const tokens = conditionTokens(context, lead.sourceStart, end);
+  if (!tokens.length || tokens[0].index !== lead.index) return undefined;
+  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  return lexicalSign({ type: "connector-sign", rule: "hpsg.lex.condition.alternative", tokens,
+    synsem: { head: {}, valence: { instructionCondition: {
+      relation: AdviceRelation.Unless, text: context.state.input.slice(lead.sourceStart, sourceEnd),
+      sourceStart: lead.sourceStart, sourceEnd, alternative: true
+    } }, cont: {} }, score: 12 + tokens.length });
+}
+
+
+/** Keep a predicate's actual typed derivation; target valence remains open. */
+function intrinsicConditionSign(
+  context: HpsgClauseContext, start: number, markerEnd: number, end: number,
+  relation: AdviceRelation
+): HpsgSign | undefined {
+  const first = context.tokens[start];
+  const tokens = conditionTokens(context, first.sourceStart, end);
+  while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
+  if (!tokens.length || tokens[tokens.length - 1].sourceEnd <= markerEnd) return undefined;
+  const sourceEnd = tokens[tokens.length - 1].sourceEnd;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
+  if (!markerTokens.length) return undefined;
+  const lead = medicationGuardLeadLexeme(context.state.input.slice(first.sourceStart, markerEnd), true, lexicon);
+  const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: markerTokens,
+    synsem: { head: {}, valence: {}, cont: { guard: {
+      marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
+      ...(lead?.intervalEligibility ? { intervalEligibility: true as const } : {})
+    } } } });
+  const selected = instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd,
+    lexicon, context.options, marker);
+  if (!selected.sign || !selected.predicate) return undefined;
+  // The registered marker composes with this exact predicate daughter through
+  // the existing guard head, retaining UNLESS polarity and interval meaning.
+  const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
+    range: { start: first.sourceStart, end: sourceEnd } }, marker, selected.sign);
+  const adjunct = guard?.synsem.cont.clinicalAdjunct;
+  const clinicalCondition = adjunct?.condition ?? selected.clinicalCondition;
+  const calendarDayCondition = adjunct?.calendarDayCondition ?? selected.calendarDayCondition;
+  const daughter: HpsgInstructionConditionDaughter = {
+    relation, text: context.state.input.slice(first.sourceStart, sourceEnd),
+    sourceStart: first.sourceStart, sourceEnd,
+    predicate: selected.predicate,
+    ...("predicateTiming" in selected && selected.predicateTiming ? { predicateTiming: selected.predicateTiming } : {}),
+    ...(clinicalCondition ? { clinicalCondition } : {}),
+    ...(guard ? { clinicalGuard: true as const } : {}),
+    ...(calendarDayCondition ? { calendarDayCondition } : {})
+  };
+  const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
+  const base = lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.condition.predicate",
+    tokens, synsem, score: 34 + tokens.length });
+  const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
+  return fs ? { ...base, type: "medication-guard-phrase", fs,
+    construction: { kind: "head-complement", operation: "unify", headSide: "left",
+      leftType: marker.type, rightType: selected.sign.type },
+    evidence: guard?.evidence ?? [...marker.evidence, ...selected.sign.evidence] } : undefined;
+}
+
+export interface IntrinsicConditionMarker {
+  relation: AdviceRelation;
+  markerEnd: number;
+}
+
+/** Registered marker extent only; no predicate, consequent or branch is selected. */
+export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: number): IntrinsicConditionMarker | undefined {
+  const cache = context.clinicalCache.conditionMarkerLookahead ??= new Map();
+  if (cache.has(start)) return cache.get(start);
+  const lead = context.tokens[start];
+  if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, undefined); return undefined; }
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
+  const relation = lexical?.start === 0
+    ? lexical.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If
+    : resolveActionRelationSurface(normalizeTokenLower(lead));
+  const marker = relation && relationHasGrammarFeature(relation, "conditionalTail")
+    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd } : undefined;
+  cache.set(start, marker);
+  return marker;
+}
+
+/** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
+export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
+  const cache = context.clinicalCache.conditionLookahead ??= new Map();
+  const prior = cache.get(start);
+  if (prior) return prior;
+  const signs: HpsgSign[] = [];
+  const lead = context.tokens[start];
+  if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, signs); return signs; }
+  const marker = intrinsicConditionMarkerAt(context, start);
+  if (!marker) { cache.set(start, signs); return signs; }
+  const { relation, markerEnd } = marker;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const ends = new Set<number>();
+  const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
+  if (counted) ends.add(markerEnd + counted.end);
+  for (let cursor = start + 1; cursor < context.limit; cursor++) {
+    const token = context.tokens[cursor];
+    if (token.sourceStart < markerEnd) continue;
+    const surface = normalizeTokenLower(token);
+    if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
+    if (token.original === "," || token.original === ":") ends.add(token.sourceStart);
+    const action = actionMatchAt(context.tokens, cursor, context.options);
+    if (action && token.sourceStart > markerEnd) {
+      let boundary = cursor;
+      let explicitConsequent = false;
+      // The registered directive prefix is an intrinsic head daughter; its
+      // tokens are not part of the preceding predicate complement.
+      for (const directive of ACTION_DIRECTIVE_PREFIXES) {
+        const first = cursor - directive.parts.length;
+        if (first > start && context.tokens[first].sourceStart >= markerEnd &&
+            directive.parts.every((part, offset) => normalizeTokenLower(context.tokens[first + offset]) === part)) {
+          boundary = first;
+          explicitConsequent = !directive.polarity && !directive.modality && !directive.force;
+          break;
+        }
+      }
+      while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
+        ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
+      const end = context.tokens[boundary].sourceStart;
+      ends.add(end);
+      // An overt affirmative imperative starts the consequent. Its complete
+      // action cannot also extend the preceding opaque predicate.
+      if (explicitConsequent) break;
+    }
+    if (cursor === context.limit - 1) ends.add(token.sourceEnd);
+  }
+  // Opaque predicates can also close before an actual following head.
+  // Keep their intrinsic extents; the selected predicate and action daughters
+  // determine whether they form a grammatical mother.
+  for (const end of ends) {
+    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation);
+    const condition = sign?.synsem.valence.instructionCondition;
+    if (sign && condition)
+      signs.push(sign);
+  }
+  cache.set(start, signs);
+  return signs;
 }
 
 /** An opaque consequent can select a closed predicate without exporting a
