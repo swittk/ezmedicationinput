@@ -2378,6 +2378,37 @@ function formatLongThai(
   )
     ? undefined
     : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
+  const richPrimaryGraphAction = options?.realizationMode === "roundtrip"
+    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
+    : instructionGraphRichPrimaryAction(clause);
+  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
+    ? { singleScheduledEvent: false } : undefined;
+  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
+    ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
+  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
+  const richPrimaryGraphText = richPrimaryGraphAction
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    : undefined;
+  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  const roundTrip = options?.realizationMode === "roundtrip";
+  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
+    clause.instructionGraph?.relations?.length ? [] : undefined;
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
+    primaryConditions,
+    includeWarnings: true,
+    omitCanonicalAdministration: clause,
+    amountOwner,
+    instructionActionMap: options?.instructionActionMap,
+    preferSourceText: roundTrip,
+    roundtripSafe: roundTrip,
+    omitRenderedAction: richPrimaryGraphAction,
+    displayedWarnings
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
+    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2397,6 +2428,7 @@ function formatLongThai(
   if (schedule.timeOfDay?.length) {
     const timeStrings: string[] = [];
     for (const time of schedule.timeOfDay) {
+      if ((instructionPreview.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;
       const clock = formatAdministrationClockThai(time);
       if (clock) timeStrings.push(clock);
     }
@@ -2472,18 +2504,6 @@ function formatLongThai(
     segments.push(routePart);
   }
   appendLongAdministrationTiming(segments, timingParts);
-  const richPrimaryGraphAction = options?.realizationMode === "roundtrip"
-    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
-    : instructionGraphRichPrimaryAction(clause);
-  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
-    ? { singleScheduledEvent: false } : undefined;
-  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
-    ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
-  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
-    : undefined;
-  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   // Round-trip wording keeps the medication target before its PRN condition:
   // a following locative would instead become part of the parsed symptom.
   const siteBeforePrn = siteFirst || options?.realizationMode === "roundtrip";
@@ -2534,25 +2554,6 @@ function formatLongThai(
   const richGraphAdministrationText = richPrimaryGraphText
     ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
-  const roundTrip = options?.realizationMode === "roundtrip";
-  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
-    clause.instructionGraph?.relations?.length ? [] : undefined;
-  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
-    primaryConditions,
-    includeWarnings: true,
-    omitCanonicalAdministration: clause,
-    amountOwner,
-    instructionActionMap: options?.instructionActionMap,
-    preferSourceText: roundTrip,
-    roundtripSafe: roundTrip,
-    omitRenderedAction: richPrimaryGraphAction,
-    displayedWarnings
-  }, instruction => {
-    const independent = independentTemporalInstructions?.get(instruction);
-    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
-      : formatPatientInstructionSentence(independent, false);
-  },
-    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const wholeGraphInstruction = instructionPreview.whole;

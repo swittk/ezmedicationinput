@@ -1310,6 +1310,26 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
+    clause.instructionGraph?.relations?.length ? [] : undefined;
+  const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
+  const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
+    includeWarnings: true,
+    omitCanonicalAdministration: clause,
+    amountOwner,
+    instructionActionMap: options?.instructionActionMap,
+    preferSourceText: roundTrip,
+    roundtripSafe: roundTrip,
+    omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
+    primaryConditions,
+    displayedWarnings
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
+    [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
   let body = "";
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
@@ -1333,6 +1353,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (schedule.timeOfDay?.length) {
       const timeStrings: string[] = [];
       for (const time of schedule.timeOfDay) {
+        if ((instructionPreview.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;
         const parts = time.split(":");
         const hours = Number(parts[0]);
         const minutes = Number(parts[1]);
@@ -1425,26 +1446,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         )
       : undefined;
   }
-  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
-    clause.instructionGraph?.relations?.length ? [] : undefined;
-  const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
-  const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
-  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
-    includeWarnings: true,
-    omitCanonicalAdministration: clause,
-    amountOwner,
-    instructionActionMap: options?.instructionActionMap,
-    preferSourceText: roundTrip,
-    roundtripSafe: roundTrip,
-    omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
-    primaryConditions,
-    displayedWarnings
-  }, instruction => {
-    const independent = independentTemporalInstructions?.get(instruction);
-    return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
-      : formatPatientInstructionSentence(independent, false);
-  },
-    [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const graphInstruction = instructionPreview.whole ?? postGraphInstruction;

@@ -119,7 +119,7 @@ import {
   sameArgumentQuantity,
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
-  timeArgumentCoversSingleScheduledEvent,
+  timeArgumentCoversSingleScheduledEvent, scheduledClockForTimeArgument,
   primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
@@ -1772,9 +1772,23 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
     sameArgumentQuantity(left, right);
 }
 
+interface ActionRealizationCoverage {
+  singleScheduledEvent: boolean;
+  /** Present only when the dose owner's emitted clocks are requested. */
+  scheduledClocks?: string[];
+}
+
+function recordRenderedClock(
+  coverage: ActionRealizationCoverage, frame: AdviceFrame, arg: AdviceArgument, clause: CanonicalSigClause
+): void {
+  if (!coverage.scheduledClocks) return;
+  const clock = scheduledClockForTimeArgument(frame, arg, clause);
+  if (clock !== undefined && coverage.scheduledClocks.indexOf(clock) < 0) coverage.scheduledClocks.push(clock);
+}
+
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
-  coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
+  coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
   trailingPreparations?: string[], presentation?: "adjunct"
 ): string {
   if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
@@ -1950,6 +1964,8 @@ function realizeAction(
   if (coverage && clause) coverage.singleScheduledEvent = Boolean(
     input.timeWasRendered && timeArg && timeArgumentCoversSingleScheduledEvent(frame, timeArg, clause)
   );
+  if (coverage && clause && !registeredWording && input.timeWasRendered && timeArg)
+    recordRenderedClock(coverage, frame, timeArg, clause);
   if (temporalAdjuncts) {
     // One compound lookup pass serves every independent adjunct. Ordinary
     // actions without a temporal daughter pay no lookup or set allocation.
@@ -1977,8 +1993,10 @@ function realizeAction(
           !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
         trailingPreparations.push(temporalPhrase);
       else temporalPhrases.push(temporalPhrase);
-      if (coverage && clause && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
-        coverage.singleScheduledEvent = true;
+      if (coverage && clause) {
+        if (timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause)) coverage.singleScheduledEvent = true;
+        if (!registeredWording) recordRenderedClock(coverage, frame, adjunct, clause);
+      }
     }
     if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
       temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
@@ -2812,6 +2830,8 @@ interface ClauseInstructionRealization {
   preAdministrationSequence?: boolean;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
+  /** Clocks realized by the selected dose owner in this preview. */
+  renderedDoseClocks?: readonly string[];
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -3121,6 +3141,7 @@ function realizeInstructionGraphInternal(
     warning?: boolean;
     sourceReplayed?: boolean;
     completeAction?: boolean;
+    scheduledClocks?: string[];
     rowIndex?: number;
   }> = [];
   for (const actionIndex of frames) {
@@ -3286,7 +3307,13 @@ function realizeInstructionGraphInternal(
         text: direct.trim().replace(/[.!?]+$/u, ""), understood: false, rowIndex: binding.rowIndex });
       direct = undefined;
     }
-    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
+    const clockCoverage: ActionRealizationCoverage | undefined = !direct && !registeredAdviceWording && preview &&
+        sourceFrame === amountOwner && preview.clause.schedule?.timeOfDay?.length
+      ? { singleScheduledEvent: false, scheduledClocks: [] } : undefined;
+    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale,
+      options?.roundtripSafe === true, clockCoverage, clockCoverage ? preview!.clause : undefined);
+    if (sourceFaithful && clockCoverage)
+      for (const arg of frame.args) recordRenderedClock(clockCoverage, frame, arg, preview!.clause);
     if (graphText && !sourceFaithful) {
       const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
       if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, [inline], actionLocale);
@@ -3332,6 +3359,7 @@ function realizeInstructionGraphInternal(
         actionIndex,
         sourceReplayed: !direct && Boolean(sourceFaithful),
         completeAction: !direct || binding?.completeRow,
+        scheduledClocks: clockCoverage?.scheduledClocks,
         rowIndex: direct ? binding?.rowIndex : undefined,
         warning: isInstructionGraphDisplayWarning(frame) || frame.force === AdviceForce.Caution
       });
@@ -3681,6 +3709,7 @@ function realizeInstructionGraphInternal(
         }
       }
     }
+    if (preview && node.scheduledClocks?.length) preview.result.renderedDoseClocks = node.scheduledClocks;
     // Record actual emitted actions after condition/node selection. A complete
     // authored row can realize several actions; each keeps its own source ID.
     if (options?.displayedWarnings) {

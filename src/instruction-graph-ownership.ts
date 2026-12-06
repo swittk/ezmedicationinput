@@ -636,7 +636,6 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       continue;
     }
     if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
-      const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
       // A separate supplied graph event is not owned by the schedule merely
       // because both are recognizable. Native evidence must select this exact
       // occurrence; serialized ownership already carries that proof.
@@ -649,11 +648,9 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
-      const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
-      const directClock = clock && (!clockRelation || relationHasGrammarFeature(clockRelation, "directTimeRealization"));
+      const directClock = selectedDirectClock(frame, arg);
       const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
-        (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===
-        (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));
+        normalizedClockValue(time) === directClock);
       // A positively owned schedule renders its current event list. A split
       // administration excludes sibling points; a matching singleton keeps its
       // authored wording. Unmapped relations and independent Times remain.
@@ -714,6 +711,29 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
       ? undefined : frame.relation;
   return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };
+}
+
+function normalizedClockValue(time: string): string {
+  return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
+}
+
+function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
+  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
+      !/^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized)) return undefined;
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  return !relation || relationHasGrammarFeature(relation, "directTimeRealization")
+    ? normalizedClockValue(arg.normalized) : undefined;
+}
+
+/** A selected direct Time can cover only the identical canonical clock. */
+export function scheduledClockForTimeArgument(
+  frame: AdviceFrame, arg: AdviceArgument, clause: CanonicalSigClause
+): string | undefined {
+  const clock = selectedDirectClock(frame, arg);
+  if (clock === undefined) return undefined;
+  for (const time of clause.schedule?.timeOfDay ?? [])
+    if (normalizedClockValue(time) === clock) return time;
+  return undefined;
 }
 
 /**

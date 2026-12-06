@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getTimingClocks } from "../src/fhir";
 import {
   AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDoses, parseSig, projectCanonicalCourse
@@ -271,6 +272,37 @@ describe("independent unmeasured ingestion timing ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet at 08:00 daily; swallow it at bedtime",
+      clocks: ["08:00:00"], units: 4, due: dayAndNightDue,
+      en: "Take 1 tablet at 08:00. Then swallow it once daily at bedtime.",
+      th: "รับประทาน 1 เม็ด เวลา 08:00:00. จากนั้นกลืนยานี้ วันละครั้ง ก่อนนอน." },
+    { source: "Take 1 tablet at 08:00 and 20:00 daily; swallow it at bedtime",
+      clocks: ["08:00:00", "20:00:00"], units: 6,
+      due: ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"],
+      en: "Take 1 tablet at 08:00 and 20:00. Then swallow it daily at bedtime.",
+      th: "รับประทาน 1 เม็ด เวลา 08:00:00 เวลา 20:00:00. จากนั้นกลืนยานี้ ทุกวัน ก่อนนอน." }
+  ])("renders each dose-owned clock once before the reference administration: $source", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of freshViews(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].timing?.repeat?.when).toEqual(["HS"]);
+      expect(getTimingClocks(rows[0].timing?.repeat)).toEqual(fixture.clocks);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(fixture.due);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits)
+        .toBe(fixture.units);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+      expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
