@@ -79,7 +79,6 @@ import {
   administrationWindowTemplateAt,
   maximumCountLeadAt,
   medicationAmountAt,
-  medicationGuardForContext,
   hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
   joinTokenText,
@@ -990,9 +989,6 @@ function instructionStartIsLicensed(
   // primary's locative Site likewise remains its typed complement.
   if (enclosedByTypedArgument) return false;
   if (hasLeadingSeparator) return true;
-  const guard = context.clinicalCache.medicationGuard;
-  if (guard?.otherwise && guard.alternative && token &&
-      guard.alternative.start <= token.sourceStart && token.sourceEnd <= guard.alternative.end) return true;
   const previous = context.tokens[start - 1];
   const previousLower = previous ? normalizeTokenLower(previous) : "";
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
@@ -1526,17 +1522,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // and quantities still keep their existing boundaries below.
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
-    const guard = medicationGuardForContext(context);
-    const alternativeDoseStart = guard?.alternativeDoseStart;
-    const noDoseAlternative = guard?.otherwise && firstBodyToken &&
-      guard.otherwise.start <= firstBodyToken.sourceStart && firstBodyToken.sourceEnd <= guard.otherwise.end
-      ? guard.otherwise : undefined;
-    const noDoseAlternativeEnd = noDoseAlternative?.end;
-    // A selected bare-dose alternative leaves no free instruction at its
-    // marker. Its condition and dose are already separate typed daughters.
-    if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
-        guard.alternative.start <= firstBodyToken.sourceStart &&
-        firstBodyToken.sourceEnd <= guard.alternative.end) return [];
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
@@ -1551,8 +1536,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // The selected action already owns a complete argument boundary.
       // Leave a following coordinator to its ordinary chart daughter.
       if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
-      if (isInstructionSeparator(context, cursor) && bodyTokens.length &&
-          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) {
+      if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
       // A complete negative accompaniment cannot absorb a following PRN or
@@ -1569,15 +1553,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             SITE_ANCHORS.has(normalizeTokenLower(token)) || bareSiteHasSign(context, cursor) ||
             routeComplementHasSign(context, cursor) ||
             relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(token)), "accompaniment"))) break;
-      // The selected guard owns an elided positive alternative. Its typed
-      // dose must stay available to the quantity rule, not free advice.
-      if (token.sourceStart === alternativeDoseStart) break;
-      if (noDoseAlternativeEnd !== undefined && token.sourceStart >= noDoseAlternativeEnd) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
       const selectedHead = getProceduralFrames(context).find(frame =>
         frame.span.start === token.sourceStart && isProceduralInstructionFrame(context, frame));
-      if (selectedHead && !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
+      if (selectedHead) break;
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
       if (cursor > start) clinicalQuantityAt(context, cursor);
@@ -1720,7 +1700,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );
-    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative &&
+    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective &&
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
