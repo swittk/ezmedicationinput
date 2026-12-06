@@ -61,9 +61,13 @@ export function selectedMethodScope(
       argument.span && sources.every(source => source && argument.span!.start <= source.start && source.end <= argument.span!.end)));
     return governed ? { ...method, headClass: "procedure" } : method;
   }
+  // The selected directive owns polarity. A lexical Amount binding may still
+  // name the original affirmative head beneath that completed warning.
+  if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
+      action.force === AdviceForce.Caution)
+    return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
   const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
-  if (action.polarity !== AdvicePolarity.Negate && action.force !== AdviceForce.Warning &&
-      action.force !== AdviceForce.Caution && action.predicate.semanticClass === "ingest") {
+  if (action.predicate.semanticClass === "ingest") {
     // A registered manner modifies the sole selected ingestion head. An
     // unbound Amount has no competing authored head from which to take it.
     if (!bindings.length && doses.some(dose => dose && dose.attachmentClass !== "procedure") &&
@@ -93,8 +97,7 @@ export function selectedMethodScope(
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   // An actual affirmative administration keeps its method even when a
   // different selected procedure owns the only measured Amount.
-  if (method.headClass === "administration" && action.polarity !== AdvicePolarity.Negate &&
-      action.predicate.semanticClass === "administration") return method;
+  if (method.headClass === "administration" && action.predicate.semanticClass === "administration") return method;
   const repeatedAdministration = action.predicate.semanticClass === "administration" &&
     bindings.some(binding => binding.frame.predicate.lemma === action.predicate.lemma &&
       binding.frame.predicate.semanticClass === action.predicate.semanticClass);
