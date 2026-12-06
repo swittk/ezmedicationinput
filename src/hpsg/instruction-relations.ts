@@ -77,9 +77,16 @@ export function hasOpenInstructionRelation(synsem: HpsgSynsem): boolean {
     !marker.implicit && relationHasSemanticClass(marker.kind, "temporal")));
 }
 
+const EMPTY_RELATION_CONTENT: Pick<
+  HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"
+> = {};
+
 /** Merge only already selected constituents. No source lookup or lexical recognition. */
 export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSynsem):
   Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> {
+  if (!left.cont.instructionRelations?.length && !right.cont.instructionRelations?.length &&
+      !left.cont.instructionRelationMarkers?.length && !right.cont.instructionRelationMarkers?.length)
+    return EMPTY_RELATION_CONTENT;
   const relations: HpsgInstructionRelation[] = [];
   for (const relation of left.cont.instructionRelations ?? []) appendRelation(relations, relation);
   for (const relation of right.cont.instructionRelations ?? []) appendRelation(relations, relation);
@@ -97,11 +104,17 @@ export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSyn
 export function composeInstructionRelations(
   left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
 ): HpsgSynsem {
-  const inherited = mergeInstructionRelationContent(left.synsem, right.synsem);
-  const nestedEvents = synsem.cont.eventSelections?.filter(event => event.owner &&
-    event.daughters.some(daughter => daughter.nominal.action));
-  if (!inherited.instructionRelationMarkers?.length && !inherited.instructionRelations?.length && !nestedEvents?.length)
+  const selections = synsem.cont.eventSelections;
+  let nestedEvents: NonNullable<typeof selections>[number][] | undefined;
+  if (selections) for (let index = 0; index < selections.length; index++) {
+    const event = selections[index];
+    if (event.owner && event.daughters.some(daughter => daughter.nominal.action))
+      (nestedEvents ??= []).push(event);
+  }
+  if (!left.synsem.cont.instructionRelationMarkers?.length && !right.synsem.cont.instructionRelationMarkers?.length &&
+      !left.synsem.cont.instructionRelations?.length && !right.synsem.cont.instructionRelations?.length && !nestedEvents)
     return synsem;
+  const inherited = mergeInstructionRelationContent(left.synsem, right.synsem);
   const currentActions = synsem.valence.instructionActions;
   const selectedEndpoint = (endpoint: HpsgInstructionRelationEndpoint) => {
     const action = endpoint.action && currentActions?.find(frame =>

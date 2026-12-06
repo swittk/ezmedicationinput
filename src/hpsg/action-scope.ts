@@ -13,15 +13,17 @@ export function recurringProcedureDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   if (left.span.end !== right.span.start ||
-      new Set(left.consumedTokenIndices).size !== left.span.end - left.span.start ||
-      new Set(right.consumedTokenIndices).size !== right.span.end - right.span.start) return undefined;
+      !(leftSynsem.cont.instructionRelationMarkers?.length || rightSynsem.cont.instructionRelationMarkers?.length) ||
+      !(leftSynsem.valence.temporal?.recurrenceRanges?.length || rightSynsem.valence.temporal?.recurrenceRanges?.length)) return undefined;
   const sequences = [...(leftSynsem.cont.instructionRelationMarkers ?? []),
     ...(rightSynsem.cont.instructionRelationMarkers ?? [])].filter(marker =>
       marker.kind === AdviceRelation.Then && !marker.implicit);
   if (!sequences.length) return undefined;
+  // Only an actual explicit sequence with recurrence needs the complete-cover proof.
+  if (new Set(left.consumedTokenIndices).size !== left.span.end - left.span.start ||
+      new Set(right.consumedTokenIndices).size !== right.span.end - right.span.start) return undefined;
   const recurrences = [...(leftSynsem.valence.temporal?.recurrenceRanges ?? []),
     ...(rightSynsem.valence.temporal?.recurrenceRanges ?? [])];
-  if (!recurrences.length) return undefined;
   const actions = [...(leftSynsem.valence.instructionActions ?? []), ...(rightSynsem.valence.instructionActions ?? [])];
   const sourceStart = left.tokens[0]?.sourceStart;
   const sourceEnd = right.tokens[right.tokens.length - 1]?.sourceEnd;
