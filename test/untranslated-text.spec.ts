@@ -171,7 +171,10 @@ describe("hasUntranslatedText", () => {
     const r5 = { ...tablet(), text: "untranslated generated narrative" };
     const r6: FhirR6DosageInstruction = { renderedInstruction: "untranslated generated narrative",
       step: [{ component: [{ ...tablet(), text: "another generated summary" }] }] };
-    for (const input of [r5, [r5], r6]) expect(hasUntranslatedText(input, "th")).toBe(false);
+    for (const input of [r5, [r5]]) expect(hasUntranslatedText(input, "th")).toBe(false);
+    expect(formatSig(r6, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("untranslated generated narrative");
+    expect(hasUntranslatedText(r6, "th")).toBe(true);
   });
 
   it("checks an independently authored source-only R6 instruction", () => {

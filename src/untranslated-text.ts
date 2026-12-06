@@ -3,6 +3,7 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, administrationOwnsSourceDirections } from "./canonical/format-course";
+import { registeredMethodManner } from "./format";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -67,7 +68,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
       Boolean(!text && !coding?.display?.trim() && definition);
   } else if (kind === "method") {
-    definition = resolveMedicationInstructionActionForMethod({ text, coding });
+    definition = resolveMedicationInstructionActionForMethod({ text, coding }) ??
+      registeredMethodManner({ text, coding });
     complete = Boolean(definition);
   } else if (kind === "route") {
     const key = text && normalizeLoosePhraseKey(text);
@@ -392,7 +394,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
 /**
  * Whether clinically meaningful authored text lacks wording for the requested locale.
  * Uses selected canonical meaning, registered terminology and explicit translations.
- * Generated Dosage.text/renderedInstruction narratives are not translation obligations.
+ * Generated narratives covered by selected directions are not translation obligations.
  * The supplied dosage is never changed and the SIG is never parsed again.
  */
 export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
@@ -402,6 +404,11 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
   // directions beside a timing-only member, or be the entire native course.
   const untranslatedHeader = Boolean(course.instruction?.trim() && courseNeedsAuthoredHeader(course, course.instruction) &&
     !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
+  // Independent imported headers are rendered beside structured directions,
+  // including the single-administration path. A dose does not cover that text.
+  const sourceReplayAllowed = course.provenance?.format !== "r6" &&
+    course.provenance?.sourceTextVerified !== false;
+  if (untranslatedHeader && !sourceReplayAllowed) return true;
   let hasAdministration = false;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();

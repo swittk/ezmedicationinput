@@ -30,6 +30,8 @@ export interface LexToken {
   canonical?: string;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
   dottedCanonical?: string;
+  /** Provider-owned grammar particle between selected event adjuncts; literal source stays unchanged. */
+  eventAdjunctParticle?: true;
   /** Provider license for compact punctuation between typed event daughters. */
   compactEventCoordination?: true;
   index: number;

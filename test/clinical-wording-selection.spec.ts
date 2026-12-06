@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   formatSig, getPrimitiveTranslation, hasUntranslatedText, importCanonicalCourse,
-  parseSig, parseSigAsync, projectCanonicalCourse, toFhirR5Dosages, withPrimitiveTranslation
+  parseSig, parseSigAsync, projectCanonicalCourse, toFhirR5Dosages, withPrimitiveTranslation,
+  nextDueDoses, calculateTotalUnits, FhirPeriodUnit
 } from "../src";
 import type { CanonicalCourse, FhirDosage, FhirR6DosageInstruction, ParseOptions } from "../src";
 
@@ -172,5 +173,112 @@ describe("selected clinical wording and translation obligations", () => {
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("registered imported wording and rendered header audit", () => {
+  const daily = () => ({
+    doseAndRate: [{ doseQuantity: { value: 500, unit: "mg" } }],
+    route: { coding: [{ system: SNOMED, code: "26643006" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+  });
+  const query = { from: "2026-12-06T00:00:00Z", orderedAt: "2026-12-06T00:00:00Z", timeZone: "UTC" };
+  const due = ["06", "07", "08"].map(day => "2026-12-" + day + "T09:00:00+00:00");
+
+  it("selects the exact requested regional component translation before provider fallback", () => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ text: "Use the blue container",
+      _text: withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en-US", "Use the blue vial"),
+        "en-GB", "Use the blue bottle") }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        expect(formatSig(input, style, { locale: "en-GB", realizationMode: "normalized" })).toBe("Use the blue bottle");
+        expect(formatSig(input, style, { locale: "en-US", realizationMode: "normalized" })).toBe("Use the blue vial");
+        expect(formatSig(input, style, { locale: "en-US", i18n: { locale: "en-GB" },
+          realizationMode: "normalized" })).toBe("Use the blue bottle");
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0].text).toBe("Use the blue container");
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { label: "registered stock display", display: "Itching of skin", translated: true },
+    { label: "code-only stock finding", display: undefined, translated: true },
+    { label: "unknown qualified display", display: "Itching of skin around the dressing", translated: false }
+  ])("preserves complete PRN wording for $label", ({ display, translated }) => {
+    const coding = { system: SNOMED, code: "418363000", ...(display ? { display } : {}) };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...daily(),
+      asNeeded: true, asNeededFor: [{ coding: [coding] }] }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "th")) {
+        expect(text).toContain(translated ? "คัน" : display!);
+        if (translated) expect(text).not.toContain("Itching of skin");
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      const course = importCanonicalCourse(input), a = course.stages[0].administrations[0];
+      expect(a.asNeeded).toBe(true);
+      expect(a.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mg" });
+      expect(a.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].asNeededFor?.[0].coding)
+        .toEqual([coding]);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1500, unit: "mg", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { label: "registered manner", coding: { system: SNOMED, code: "420162004", display: "To be spread thinly" },
+      expected: "ทาบาง", untranslated: false },
+    { label: "untranslated local method", coding: { system: "urn:clinic:method", code: "local", display: "Use the clinic applicator" },
+      expected: "Use the clinic applicator", untranslated: true }
+  ])("audits the formatter's selected method wording for $label", ({ coding, expected, untranslated }) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...daily(),
+      route: { coding: [{ system: SNOMED, code: "6064005" }] }, method: { coding: [coding] } }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(expected);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].method?.coding)
+        .toEqual([coding]);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1500, unit: "mg", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("audits the rendered course header beside a structured dose, translated=%s", translated => {
+    const source: FhirR6DosageInstruction = { renderedInstruction: "Use the blue bottle",
+      ...(translated ? { _renderedInstruction: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") } : {}),
+      step: [{ component: [daily()] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "th")) {
+        expect(text).toContain(translated ? "ใช้ขวดสีฟ้า" : "Use the blue bottle");
+        expect(text).toContain("500");
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      expect(importCanonicalCourse(input).instruction).toBe("Use the blue bottle");
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1500, unit: "mg", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("does not audit a native header omitted by normalized source-replay policy", () => {
+    const course: CanonicalCourse = { kind: "course", instruction: "Use the blue bottle", stages: [{
+      administrations: [{ kind: "administration", amounts: [{ quantity: { value: 500, unit: "mg" } }] }]
+    }] };
+    const before = JSON.stringify(course);
+    for (const text of previews(course, "th")) expect(text).not.toContain("Use the blue bottle");
+    expect(hasUntranslatedText(course, "th")).toBe(false);
+    expect(JSON.stringify(course)).toBe(before);
   });
 });
