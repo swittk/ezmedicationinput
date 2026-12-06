@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
-  hasUntranslatedText, importCanonicalCourse, parseSig, projectCanonicalCourse,
-  type FhirDosage, type MultilingualDosageInput
+  hasUntranslatedText, importCanonicalCourse, parseSig, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
+  type FhirDosage, type FhirR6DosageInstruction, type MultilingualDosageInput
 } from "../src";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -93,6 +93,7 @@ describe("clinical output meaning and wording", () => {
       if (!combined.ok) expect(combined.conflicts.some(conflict => conflict.reason === "different-meaning")).toBe(true);
       expect(formatSig(left, "long", { locale: "en" })).toContain("wound itching at left knee");
       expect(formatSig(right, "long", { locale: "en" })).toContain("itching at left knee");
+      expect(formatSig(right, "long", { locale: "en" })).not.toContain("wound");
       expect(JSON.stringify([left, right])).toBe(saved);
     }
   });
@@ -119,5 +120,103 @@ describe("clinical output meaning and wording", () => {
         expect(JSON.stringify(input)).toBe(saved);
       }
     }
+  });
+});
+
+describe("independent wording coverage", () => {
+  it("keeps a located PRN restriction distinct without separating ordinary symptom aliases", () => {
+    const restricted = views(reason("itching at left knee only"));
+    const plain = views(reason("itching at left knee"));
+    const alias = views(reason("itch at left knee"));
+    for (let index = 0; index < restricted.length; index++) {
+      const inputs = [restricted[index], plain[index], alias[index]], saved = JSON.stringify(inputs);
+      expect(compareDosages(inputs[0], inputs[1]).status).toBe("different");
+      expect(combineMultilingualDosages({ en: inputs[0], th: inputs[1] }).ok).toBe(false);
+      expect(compareDosages(inputs[1], inputs[2]).status).toBe("equivalent");
+      expect(combineMultilingualDosages({ en: inputs[1], th: inputs[2] }).ok).toBe(true);
+      for (const style of ["short", "long"] as const) {
+        expect(formatSig(inputs[0], style, { locale: "en", realizationMode: "normalized" })).toContain("left knee only");
+        expect(formatSig(inputs[0], style, { locale: "th", realizationMode: "normalized" })).toContain("เข่าซ้ายเท่านั้น");
+        expect(formatSig(inputs[1], style, { locale: "en", realizationMode: "normalized" })).not.toContain("only");
+        expect(hasUntranslatedText(inputs[0], "th")).toBe(false);
+      }
+      expect(JSON.stringify(inputs)).toBe(saved);
+    }
+  });
+
+  it.each([
+    { label: "unknown display", coding: { system: "urn:clinic:reason", code: "local-pain", display: "เจ็บจี๊ดบริเวณแผล" }, expected: true },
+    { label: "code only", coding: { system: "urn:clinic:reason", code: "local-pain" }, expected: false },
+    { label: "registered pain", coding: { system: "http://snomed.info/sct", code: "22253000", display: "Pain" }, expected: false },
+    { label: "supplied display translation", coding: { system: "urn:clinic:reason", code: "local-pain", display: "เจ็บจี๊ดบริเวณแผล",
+      _display: withPrimitiveTranslation(undefined, "en", "stinging at the wound") }, expected: false }
+  ])("audits the actual PRN wording of $label", ({ coding, expected }) => {
+    const source: FhirDosage = { ...tablet(), asNeeded: true, asNeededFor: [{ coding: [coding] }] };
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input);
+      expect(hasUntranslatedText(input, "en")).toBe(expected);
+      if (expected) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(coding.display);
+      if (coding._display) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("stinging at the wound");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("recognizes the emitted English temperature name without accepting an unknown name or unit", () => {
+    for (const [name, unit, untranslated] of [
+      ["temperature", "C", false], ["clinic measurement", "C", true], ["temperature", "clinic degrees", true]
+    ] as const) {
+      const source = tablet();
+      setDosageCondition(source, { kind: "measurement", name, operation: "gt", value: 38, unit, text: name + " > 38 " + unit });
+      for (const input of views(source)) {
+        const saved = JSON.stringify(input);
+        expect(hasUntranslatedText(input, "en")).toBe(untranslated);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(name + " > 38 " + unit);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].predicate)
+          .toMatchObject({ kind: "measurement", name, operation: "gt", value: 38, unit });
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+    }
+  });
+
+  it.each(["start", "end"] as const)("renders the supplied complete %s boundary translation", kind => {
+    const text = kind === "start" ? "At your next appointment" : "Until your next appointment";
+    const translated = kind === "start" ? "เมื่อถึงนัดครั้งถัดไปของคุณ" : "จนถึงนัดครั้งถัดไปของคุณ";
+    const boundary = { text, _text: withPrimitiveTranslation(undefined, "th", translated) };
+    const source: FhirR6DosageInstruction = { step: [{ [kind]: boundary, component: [tablet()] }] };
+    const original = JSON.stringify(source);
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0][kind]?.description).toBe(text);
+      expect(course.stages[0][kind]?.provenance?._text).toEqual(boundary._text);
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain(translated);
+        expect(th).not.toContain(text);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(text);
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(source)).toBe(original);
+  });
+
+  it("renders the supplied site reference translation while preserving its original display", () => {
+    const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark",
+      _display: withPrimitiveTranslation(undefined, "th", "ท่อนแขนซ้ายตรงจุดสีฟ้า") };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: { reference } }] }] };
+    const original = JSON.stringify(source);
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].siteReference).toEqual(reference);
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain("ท่อนแขนซ้ายตรงจุดสีฟ้า");
+        expect(th).not.toContain(reference.display);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(reference.display);
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(source)).toBe(original);
   });
 });

@@ -3,7 +3,7 @@ import { resolveMedicationInstructionActionForMethod, selectMedicationInstructio
  * course. No FHIR serialization or reconstruction occurs in this module.
  * Source grammar is interpreted once; numerical execution consumes only
  * these normalized facts and preserves syntax as read-only evidence. */
-import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, ParseOptions } from "../types";
+import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, FhirR6PrimitiveElement, ParseOptions } from "../types";
 import type {
   CanonicalAdministration,
   CanonicalAmount,
@@ -29,6 +29,7 @@ import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
+import { getPrimitiveTranslation } from "../fhir-translations";
 
 const quantity = (
   value: number | undefined,
@@ -798,6 +799,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }else result.route=undefined;
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
+  const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||
       (base?.site?.coding?.system??SNOMED_SYSTEM)!==(targetCode?.system??SNOMED_SYSTEM);
@@ -808,14 +810,17 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       a.target.text === undefined
       ? resolveBodySiteTargetText(a.target) : a.target.text;
     const text = resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
-      a.siteReference?.display;
+      getPrimitiveTranslation(siteReference?._display, options?.locale) ?? siteReference?.display;
     // A decoded restriction belongs to the live site, independently of
     // whether its optional text was supplied or derived from that code.
     result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
     result.site.text=text;
     result.site.administrationTargetCount=a.targetCount;
     if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
-  }else if(a.siteReference?.display)result.site={text:a.siteReference.display,administrationTargetCount:a.targetCount};
+  }else if(siteReference?.display)result.site={
+    text:getPrimitiveTranslation(siteReference._display, options?.locale) ?? siteReference.display,
+    administrationTargetCount:a.targetCount
+  };
   else result.site=undefined;
   if (a.siteSpatialRelation) (result.site ??= {}).spatialRelation = a.siteSpatialRelation;
   const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);

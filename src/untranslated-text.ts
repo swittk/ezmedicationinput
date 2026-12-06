@@ -62,10 +62,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   } else if (kind === "prn") {
     const wording = resolveCompletePrnWording({ text, coding });
+    definition = wording?.symptom ?? (coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : undefined);
     complete = Boolean(wording && (!wording.site ||
       registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
-      Boolean(!text && coding?.code);
-    definition = wording?.symptom ?? (coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : undefined);
+      Boolean(!text && definition);
   } else if (kind === "method") {
     definition = resolveMedicationInstructionActionForMethod({ text, coding });
     complete = Boolean(definition);

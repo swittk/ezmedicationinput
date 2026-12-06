@@ -235,24 +235,11 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     occurrenceUnit === "h" ? 1 / 24 : occurrenceUnit === "d" ? 1 : occurrenceUnit === "wk" ? 7 : undefined;
   const occurrenceDays = recurrence?.occurrenceDuration === undefined ? occurrenceUnit ? undefined : 0 :
     occurrenceScale === undefined ? undefined : recurrence.occurrenceDuration * occurrenceScale;
-  const intervalDays = occurrenceDays !== undefined && occurrenceDays > 0 && recurrence?.period !== undefined
-    ? exactCourseDays({ value: recurrence.period, unit: recurrence.periodUnit }) : undefined;
-  // The active course bounds starts, not completion. For a duration-bearing
-  // administration, only an unqualified uniform recurrence proves its last
-  // nominal start; clocks, events and windows keep their own execution owner.
-  const finalOccurrenceStart = activeDays !== undefined && activeDays > 0 &&
-    intervalDays !== undefined && intervalDays > 0 && recurrence?.frequency === 1 &&
-    recurrence.frequencyMax === undefined && recurrence.periodMax === undefined &&
-    !recurrence.frequencyUnresolved && !member?.asNeeded && !member?.schedule?.code &&
-    !member?.schedule?.explicitEvents?.length && !recurrence.clocks?.length && !recurrence.anchors?.length &&
-    !recurrence.dayOfWeek?.length && !recurrence.monthDays?.length && recurrence.weekdayOrdinal === undefined &&
-    !recurrence.clockWindow && !recurrence.eventWindow && !recurrence.activityTiming?.length &&
-    !recurrence.occurrenceCap && recurrence.offset === undefined &&
-    recurrence.offsetMin === undefined && recurrence.offsetMax === undefined
-    ? (Math.ceil(activeDays / intervalDays) - 1) * intervalDays : undefined;
+  // Daily starts use the execution caller's clock, not the cycle origin.
+  // An occurrence with elapsed duration cannot prove a medication-free tail
+  // from start-count bounds alone.
   const pause = cycleDays !== undefined && activeDays !== undefined &&
-    occurrenceDays !== undefined && Number.isFinite(occurrenceDays) && occurrenceDays >= 0 &&
-    (occurrenceDays === 0 || finalOccurrenceStart !== undefined && finalOccurrenceStart + occurrenceDays <= activeDays) &&
+    occurrenceDays === 0 &&
     !recurrence?.occurrenceDurationComparator &&
     recurrence?.occurrenceDurationMax === undefined && !recurrence?.occurrenceDurationRange &&
     activeDays > 0 && cycleDays > activeDays &&
@@ -366,6 +353,12 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined): 
   return fallback;
 }
 
+/** Supplied whole-boundary wording remains a fallback after typed positions. */
+function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale?: string): string | undefined {
+  return getPrimitiveTranslation(boundary?.provenance?._text as FhirR6PrimitiveElement | undefined, locale) ??
+    boundary?.description;
+}
+
 /** Show a known external event and displacement without inventing its date. */
 function boundaryEventText(
   boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
@@ -398,7 +391,7 @@ function boundaryEventText(
   const quantity = boundary.displacement;
   if (quantity) {
     // A unit alone is not a displacement point; retain the authored boundary.
-    if (quantity.value === undefined) return boundary.description ?? event;
+    if (quantity.value === undefined) return boundaryDescriptionText(boundary, locale) ?? event;
     const before = quantity.value < 0;
     if (before) return qualifiedRelativeTimePoint(quantity, words, event);
     const offset = formatCourseTimeQuantity(quantity, words);
@@ -1331,9 +1324,11 @@ function formatStageScope(
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
           const start = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ?? step.start?.description;
+            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ??
+            boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
           const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ?? displayEnd?.description;
+            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ??
+            boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
           const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
           const unresolvedEnd = Boolean(displayEnd && !end);
@@ -1387,7 +1382,7 @@ function formatStageScope(
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
       courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
       boundaryEventText(step.end, words, cycleStart, environment.locale ?? environment.localization?.locale);
-    const limit = point ? words.upTo(point) : words.reviewTiming(step.end.description, "end");
+    const limit = point ? words.upTo(point) : words.reviewTiming(boundaryDescriptionText(step.end, environment.locale ?? environment.localization?.locale), "end");
     timing = timing ? timing + "; " + limit : limit;
   }
   const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
@@ -1796,7 +1791,7 @@ export function formatCanonicalCourse(
             memberTiming = knownOrigin && memberStartPoint
               ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
                 : days !== undefined ? words.fromDay(days + 1) : words.calendarWindow(memberStartPoint)
-              : words.reviewTiming(point ?? boundary.description ?? (knownOrigin ? originText : undefined));
+              : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
           }
           if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
             const stageOrigin = treatmentStepOffsetQuantity(step.start);
@@ -1821,7 +1816,7 @@ export function formatCanonicalCourse(
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
               courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
               boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
-            const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundary.description, "end");
+            const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
             memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
           }

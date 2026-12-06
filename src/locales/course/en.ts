@@ -26,7 +26,7 @@ const UNITS: Readonly<Record<string, readonly [string, string]>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
-  pulse: "pulse", ชีพจร: "pulse",
+  pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,

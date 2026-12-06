@@ -5360,6 +5360,19 @@ describe("FULL6203456970 structured duration beside unknown advice", () => {
 
 
 describe("cycle pause respects the complete administration duration", () => {
+  it("retains the ordinary tablet cycle pause", () => {
+    const source: FhirR6DosageInstruction = { repeatCycle: { value: 14, unit: "d" }, step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, boundsDuration: { value: 1, unit: "d" } } }
+    }] }] };
+    for (const input of [importCanonicalCourse(source), JSON.parse(JSON.stringify(toFhirR5Dosages(source))),
+      JSON.parse(JSON.stringify(source))]) {
+      const saved = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Then stop for 13 days");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("จากนั้นเว้นยา 13 วัน");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
   it.each([
     { hours: 24, activeDays: 1 }, { hours: 46, activeDays: 1 },
     { hours: 24, activeDays: 2 }, { hours: 46, activeDays: 2 }
@@ -5382,14 +5395,13 @@ describe("cycle pause respects the complete administration duration", () => {
       expect(en).toContain("over " + hours + " hours");
       expect(en).toContain("Repeat this schedule every 14 days");
       expect(th).toContain(hours + " ชั่วโมง");
-      if (hours === 24) {
-        expect(en).toContain("Then stop for " + (14 - activeDays) + " days");
-        expect(th).toContain("จากนั้นเว้นยา " + (14 - activeDays) + " วัน");
-      } else {
-        expect(en).not.toContain("Then stop");
-        expect(th).not.toContain("จากนั้นเว้นยา");
-      }
-      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      // A daily start is chosen by execution options, not by the cycle origin.
+      // Even a 24-hour infusion can finish after the active start window.
+      expect(en).not.toContain("Then stop");
+      expect(th).not.toContain("จากนั้นเว้นยา");
+      const defaultClock = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...defaultClock, limit: 1 })).toEqual(["2027-01-01T09:00:00+00:00"]);
+      const options = { ...defaultClock,
         frequencyDefaults: { byFrequency: { "freq:1/d": ["00:00"] } } };
       expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([
         "2027-01-01T00:00:00+00:00", activeDays === 1 ? "2027-01-15T00:00:00+00:00" : "2027-01-02T00:00:00+00:00"
