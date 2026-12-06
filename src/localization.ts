@@ -91,10 +91,9 @@ export function localizedValue(
   if (!target) return undefined;
   const base = baseLanguageTagFromNormalized(target);
   let baseValue: string | undefined, compatibleValue: string | undefined;
-  // Preserve own-key order within each priority while examining a key once.
+  // Preserve key order within each priority while examining a key once.
   // A later exact label always wins over an earlier fallback.
   for (const key in i18n) {
-    if (!Object.prototype.hasOwnProperty.call(i18n, key)) continue;
     const normalizedKey = normalizeLocaleTag(key);
     if (!normalizedKey) continue;
     if (normalizedKey === target) {
