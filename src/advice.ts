@@ -2679,6 +2679,20 @@ export function additionalInstructionFallbackText(
     ? concept.coding?.find(coding => coding.display)?.display : undefined);
 }
 
+/** Read the existing typed templates without constructing source-bound frames. */
+export function additionalInstructionHasAdministrationAmount(system: string, code: string): boolean {
+  const frames = findRuleByCoding(system, code)?.frames;
+  if (!frames) return false;
+  for (let index = 0; index < frames.length; index++) {
+    const frame = frames[index];
+    if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
+    for (let argIndex = 0; argIndex < frame.args.length; argIndex++) {
+      if (frame.args[argIndex].role === AdviceArgumentRole.Amount) return true;
+    }
+  }
+  return false;
+}
+
 export function buildAdditionalInstructionFramesFromCoding(
   system: string,
   code: string,

@@ -713,9 +713,11 @@ function parseRealizerLocale(extension:FhirExtension):{
     implicit:FhirExtension|undefined,direct:FhirExtension|undefined,
     directDose:FhirExtension|undefined,durationPrefix:FhirExtension|undefined,proceduralDurationPrefix:FhirExtension|undefined;
   let routePhrases:Record<string,string>|undefined;
-  const activities:string[]=[],sites:string[]=[];
+  let activities:string[]|undefined,sites:string[]|undefined;
   let annotated = hasFieldMetadata(extension, "extension");
-  for(const field of extension.extension??[]) {
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
     const valueKey = field.extension ? "extension" : field.valueBoolean !== undefined ? "valueBoolean"
       : field.valueCode !== undefined ? "valueCode" : "valueString";
     if (hasFieldMetadata(field, valueKey)) annotated = true;
@@ -736,8 +738,8 @@ function parseRealizerLocale(extension:FhirExtension):{
       if(route!==undefined&&text!==undefined)(routePhrases??={})[route]=text;
       break;
     }
-    case "suppressActivityConcept":if(field.valueString)activities.push(field.valueString);break;
-    case "suppressSiteConcept":if(field.valueString)sites.push(field.valueString);break;
+    case "suppressActivityConcept":if(field.valueString)(activities??=[]).push(field.valueString);break;
+    case "suppressSiteConcept":if(field.valueString)(sites??=[]).push(field.valueString);break;
     default: annotated = true; break;
     }
   }
@@ -747,9 +749,10 @@ function parseRealizerLocale(extension:FhirExtension):{
     implicitMedicationObject:implicit?.valueBoolean,directSiteObject:direct?.valueBoolean,
     directDose:directDose?.valueBoolean,routePhrases,administrationDurationPrefix:durationPrefix?.valueString,
     proceduralDurationPrefix:proceduralDurationPrefix?.valueString,
-    suppressActivityConcepts:activities.length?activities:undefined,suppressSiteConcepts:sites.length?sites:undefined};
+    suppressActivityConcepts:activities,suppressSiteConcepts:sites};
   if (finite?.valueString !== undefined) config.finiteUnmodalLabel = finite.valueString;
-  return {locale:locale.valueCode,...(annotated ? { source: extension } : {}),config};
+  return annotated ? { locale: locale.valueCode, source: extension, config }
+    : { locale: locale.valueCode, config };
 }
 function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
   let lemma:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,

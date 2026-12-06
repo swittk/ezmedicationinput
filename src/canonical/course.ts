@@ -12,8 +12,7 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { AdviceArgumentRole, AdvicePolarity } from "../types";
-import { buildAdditionalInstructionFramesFromCoding } from "../advice";
+import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import type {
   BodySiteSpatialRelation,
@@ -605,22 +604,27 @@ export function administrationHasAmountFacts(
   a: Pick<CanonicalAdministration, "amounts" | "additionalInstructions">,
   includeRates = true
 ): boolean {
-  for (const amount of a.amounts ?? [])
+  const amounts = a.amounts;
+  if (amounts) for (let index = 0; index < amounts.length; index++) {
+    const amount = amounts[index];
     if (amount.quantity?.value !== undefined || amount.range?.low?.value !== undefined ||
         amount.range?.high?.value !== undefined || expressionHasContent(amount.expression) || includeRates && (
           amount.rate?.value !== undefined || amount.rateRange?.low?.value !== undefined ||
           amount.rateRange?.high?.value !== undefined || amount.rateRatio?.numerator?.value !== undefined ||
           expressionHasContent(amount.rateExpression))) return true;
+  }
   // Coded qualitative amounts use the same typed administration templates
   // as clause realization. Unrelated advice cannot replace source-only dose
   // wording, and opaque text never supplies an amount here.
-  for (const instruction of a.additionalInstructions ?? []) for (const coding of instruction.coding ?? []) {
-    const system = codingSystemWithSnomedDefault(coding);
-    if (!coding.code || system === undefined) continue;
-    const frames = buildAdditionalInstructionFramesFromCoding(system, coding.code);
-    for (const frame of frames ?? []) {
-      if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
-      for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Amount) return true;
+  const instructions = a.additionalInstructions;
+  if (instructions) for (let index = 0; index < instructions.length; index++) {
+    const codings = instructions[index].coding;
+    if (!codings) continue;
+    for (let codingIndex = 0; codingIndex < codings.length; codingIndex++) {
+      const coding = codings[codingIndex];
+      const system = codingSystemWithSnomedDefault(coding);
+      if (coding.code && system !== undefined &&
+          additionalInstructionHasAdministrationAmount(system, coding.code)) return true;
     }
   }
   return false;
