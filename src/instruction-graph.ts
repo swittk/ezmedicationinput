@@ -523,18 +523,6 @@ export function buildInstructionCoverage(
   };
 }
 
-function actionAddsStructuredMeaning(frame: AdviceFrame): boolean {
-  return frame.args.some((arg) =>
-    Boolean(
-      arg.quantity ||
-      arg.coding?.code ||
-      arg.codings?.length ||
-      arg.conceptId ||
-      (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Free)
-    )
-  );
-}
-
 function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptions): boolean {
   return frame.args.some((arg) => {
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
@@ -561,77 +549,6 @@ function actionContainedInCanonicalNominal(
     }
   }
   return false;
-}
-
-function actionDominatedByCanonicalMethod(
-  frame: AdviceFrame,
-  clause: CanonicalSigClause,
-  options?: ParseOptions,
-  primaryAdministrationSpan?: TextRange
-): boolean {
-  const method = clause.method;
-  const definition = frameActionDefinition(frame, options);
-  if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
-  if (frame.modality !== undefined) return false;
-  if (!method || actionAddsStructuredMeaning(frame) || actionAddsPrimaryObjectMeaning(frame, options)) return false;
-
-  const methodText = normalizeActionSurface(method.text ?? "");
-  const candidates = [
-    frame.predicate.lemma,
-    frame.predicate.display ?? "",
-    definition?.display ?? "",
-    ...(definition?.aliases ?? [])
-  ]
-    .map(normalizeActionSurface)
-    .filter((candidate) => candidate.length > 0);
-  const textMatch = candidates.some((candidate) =>
-    methodText === candidate ||
-    methodText.startsWith(`${candidate} `) ||
-    methodText.endsWith(` ${candidate}`) ||
-    methodText.includes(` ${candidate} `)
-  );
-
-  const methodSpans: TextRange[] = primaryAdministrationSpan
-    ? [primaryAdministrationSpan]
-    : [];
-  if (!methodSpans.length) {
-    for (const evidence of clause.evidence) {
-      if (evidence.lexicalCategory !== "method") continue;
-      for (const span of evidence.spans) methodSpans.push({ start: span.start, end: span.end });
-    }
-  }
-  if (methodSpans.length) {
-    const overlapsPrimaryMethod = methodSpans.some((span) =>
-      frame.span.start < span.end && span.start < frame.span.end
-    );
-    if (!overlapsPrimaryMethod) {
-      // Product methods such as "Use shampoo" are composed from a primary
-      // USE head plus a product sign. The action is already represented when
-      // the composite method text names it; an exact later RINSE/WASH action
-      // is not dominated merely because it shares the method coding.
-      const exactMethodText = candidates.some((candidate) => methodText === candidate);
-      return Boolean(textMatch && !exactMethodText);
-    }
-  } else {
-    const workflowStarts: number[] = [];
-    for (const evidence of clause.evidence) {
-      if (evidence.lexicalCategory !== "workflow") continue;
-      for (const span of evidence.spans) workflowStarts.push(span.start);
-    }
-    if (workflowStarts.length) {
-      const primaryWorkflowStart = Math.min(...workflowStarts);
-      if (frame.span.start !== primaryWorkflowStart) return false;
-    }
-  }
-
-  if (method.coding?.code && frame.predicate.codings?.some((coding) =>
-    coding.code === method.coding?.code &&
-    (coding.system ?? "http://snomed.info/sct") ===
-      (method.coding?.system ?? "http://snomed.info/sct")
-  )) {
-    return true;
-  }
-  return textMatch;
 }
 
 function pushActionIfUnique(target: AdviceFrame[], frame: AdviceFrame): boolean {
@@ -1054,13 +971,7 @@ export function buildInstructionGraph(
     if (
       !consumesSelectedPreparation(actions[index]) && !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
-        actionContainedInCanonicalNominal(actions[index], clause) ||
-        // A procedural step remains part of a multi-action workflow even
-        // when its verb also supplies the canonical administration method.
-        // Removing it would turn "crush, mix, swallow" into a program that
-        // never administers its prepared medicine.
-        (!participatesInProcedureSequence &&
-          actionDominatedByCanonicalMethod(actions[index], clause, options, primaryAdministrationSpan))
+        actionContainedInCanonicalNominal(actions[index], clause)
       )
     ) {
       actions.splice(index, 1);
