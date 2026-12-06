@@ -1922,7 +1922,7 @@ export function scopeMedicationConditionTargets(
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
       let opportunities = 0, administrations = 0, consistentOpportunities = true;
-      let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"], Map<number, number>> | undefined;
+      let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"], Map<number | undefined, number>> | undefined;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!connectedTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
@@ -1965,14 +1965,17 @@ export function scopeMedicationConditionTargets(
         selected.push(index);
       }
       // Earlier selective holds can partition one alternative into several
-      // daughters. Sum its positions, then count the exclusive source once.
+      // daughters. Independent positions accompany every real branch; they
+      // are not another exclusive option.
       if (projectedOpportunities) for (const branches of projectedOpportunities.values()) {
+        const independent = branches.get(undefined) ?? 0;
         let positions: number | undefined;
-        for (const count of branches.values()) {
+        for (const [alternative, count] of branches) {
+          if (alternative === undefined) continue;
           if (positions !== undefined && positions !== count) consistentOpportunities = false;
           positions ??= count;
         }
-        opportunities += positions ?? 0;
+        opportunities += independent + (positions ?? 0);
       }
       // Selection is complete across the related regimen. A missing dose or
       // site target is unresolved just like a missing named clock.
