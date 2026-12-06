@@ -564,6 +564,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           }]
           : frame.predicate.semanticClass === "medical_advice"
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
+      // A completed preparation can own a registered instruction code without
+      // an overt directive marker. Uncoded preparations keep their graph only.
+      if (!directiveInstructions.length && frame.predicate.semanticClass === "prepare") {
+        const instruction = selectAdditionalInstructionFromFrames(text, directiveFrames);
+        if (instruction.coding?.code) directiveInstructions.push(instruction);
+      }
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.

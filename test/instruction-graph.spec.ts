@@ -2071,6 +2071,45 @@ describe("HL7 entity handling as exact composed instructions", () => {
         expect.objectContaining({ coding: expect.objectContaining(code) })
       ]));
   });
+  it("preserves the selected container when assigning the preparation code", () => {
+    const source = "Shake the bottle before use";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 3 };
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.syntax?.additionalInstructions).toContainEqual(expect.objectContaining({
+        coding: expect.objectContaining({ system, code: "SBU" })
+      }));
+      const action = member.syntax?.instructionGraph?.actions[0];
+      expect(action).toMatchObject({ sourceText: source, relation: AdviceRelation.Before });
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Container, text: "the bottle", conceptId: "bottle",
+        coding: expect.objectContaining({ code: "68276009" })
+      }));
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, conceptId: "use", relation: AdviceRelation.Before
+      }));
+      expect(member.amounts ?? []).toEqual([]);
+      expect(member.route).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/Shake (?:the )?bottle before use/);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เขย่าขวดก่อนใช้");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query,
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toThrow();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
   it("keeps the actual shake timing relation in both output languages", () => {
     const result = parsePublicSig("Shake after use");
     expect(result.meta.canonical.clauses[0].instructionGraph?.actions[0]?.relation).toBe("after");
