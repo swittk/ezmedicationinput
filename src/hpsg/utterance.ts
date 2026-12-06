@@ -12,6 +12,7 @@ import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
+import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
@@ -137,11 +138,12 @@ function markedClauseAdjunct(
 ): HpsgSign | undefined {
   const negative = negativeAdjunct(right);
   const anatomical = anatomicalCalendarTarget(right);
+  const eventCalendar = eventCalendarTargets(right);
   const limit = scheduleAdjunct(right) && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const calendar = scheduleAdjunct(right) && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
   const connective = marker(left);
   if (!(connective?.kind === "independent" || limit && connective?.kind === "coordination" && connective.implicit) ||
-      !negative && !anatomical && !limit && !calendar || !closed(right)) return undefined;
+      !negative && !anatomical && !eventCalendar && !limit && !calendar || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   const type = calendar ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
@@ -158,7 +160,7 @@ function markedClauseAdjunct(
       headSide: "right", leftType: left.type, rightType: right.type },
     evidence: [...left.evidence, ...right.evidence, {
       rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
-        : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
+        : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
       tokenIndices: tokens.map(token => token.index)
     }], score };
@@ -390,7 +392,8 @@ function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule:
     score: left.score + right.score + 1 };
 }
 function composeAdjunct(
-  head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left"
+  head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
+  eventTargets?: readonly SelectedCalendarTarget[]
 ): HpsgSign | undefined {
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
   const unified = adjunct.type === "utterance-adjunct-phrase"
@@ -399,16 +402,18 @@ function composeAdjunct(
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");
   const target = anatomicalCalendarTarget(adjunct), site = head.synsem.valence.site;
-  if (!selected || !target || !site || !selectsAnatomicalSite(target.site!, site) ||
-      target.dose && target.dose.unit !== head.synsem.head.dose?.unit) return selected;
+  const targets = eventTargets ?? (target && site && selectsAnatomicalSite(target.site!, site) &&
+    (!target.dose || target.dose.unit === head.synsem.head.dose?.unit) ? [target] : undefined);
+  if (!selected || !targets?.length) return selected;
   const clinical = selected.synsem.cont.clinicalAdjunct!;
-  const bound = {
-    ...clinical,
-    excludedWeekdays: target.excludedWeekdays?.length
-      ? [...new Set([...(clinical.excludedWeekdays ?? []), ...target.excludedWeekdays])] : clinical.excludedWeekdays,
-    excludedDates: target.excludedDates?.length
-      ? [...new Set([...(clinical.excludedDates ?? []), ...target.excludedDates])] : clinical.excludedDates
-  };
+  let excludedWeekdays = clinical.excludedWeekdays, excludedDates = clinical.excludedDates;
+  for (const target of targets) {
+    if (target.excludedWeekdays?.length)
+      excludedWeekdays = [...new Set([...(excludedWeekdays ?? []), ...target.excludedWeekdays])];
+    if (target.excludedDates?.length)
+      excludedDates = [...new Set([...(excludedDates ?? []), ...target.excludedDates])];
+  }
+  const bound = { ...clinical, excludedWeekdays, excludedDates };
   const schedule = selectCalendarRestriction(selected.synsem.head.schedule, bound,
     selected.synsem.valence.temporal?.constraints);
   const synsem: HpsgSynsem = { ...selected.synsem,
@@ -434,6 +439,95 @@ function anatomicalCalendarTarget(sign: HpsgSign) {
       target.condition || !target.excludedWeekdays?.length && !target.excludedDates?.length) return undefined;
   return target;
 }
+type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
+
+/** Complete selected event/quantifier nominals refine calendar members, not source text. */
+function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[] | undefined {
+  const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (!target) return undefined;
+  const targets = target.members ?? [target];
+  return targets.length && targets.every(value => !value.members && !value.site && !value.dose &&
+    !value.hasUnconsumedSource && !value.durationBounded && !value.allocationUnresolved && !value.condition &&
+    !value.timeOfDay?.length && !value.clockRanges?.length &&
+    (value.excludedWeekdays?.length || value.excludedDates?.length) &&
+    (value.quantifier === "both" && !value.when?.length || !value.quantifier && value.when?.length))
+    ? targets : undefined;
+}
+
+/** Partition only the selected alternative Time; the existing helper retains its allowance. */
+function refineEventCalendarMembers(value: HpsgUtterance): HpsgUtterance {
+  const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
+  const links: HpsgUtteranceLink[] = [];
+  let changed = false;
+  for (const item of value.members) {
+    first.push(members.length);
+    const schedule = item.synsem.head.schedule;
+    const event = schedule?.eventAlternatives?.length && !item.choice
+      ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
+          selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
+    const projections = event && eventAlternativeScheduleProjections(schedule!,
+      item.administrationGroup ?? "administration-" + item.sourceRange.start + "-" + item.sourceRange.end);
+    if (projections) {
+      changed = true;
+      const groupId = "event-choice-" + event!.source.start + "-" + event!.source.end;
+      for (const projection of projections) {
+        const selected = changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
+          schedule: { ...schedule, ...projection.schedule } } }, undefined, item.phase,
+          projection.alternativeIndex === undefined ? undefined
+            : { groupId, branchId: "branch-" + (projection.alternativeIndex + 1) });
+        if (members.length > first[first.length - 1]) links.push({
+          from: members.length - 1, to: members.length,
+          kind: projection.alternativeIndex && projection.alternativeIndex > 0 ? "alternative" : "coordination",
+          implicit: true, sourceRange: event!.source
+        });
+        members.push(selected);
+      }
+    } else members.push(item);
+    last.push(members.length - 1);
+  }
+  if (!changed) return value;
+  for (const link of value.links) links.push(movedLink(link, last[link.from], first[link.to]));
+  const adjuncts = value.adjuncts?.map(scope => movedScope(scope, first[scope.from], last[scope.to]));
+  return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
+}
+
+function eventCalendarPair(value: HpsgUtterance, from: number, to: number, phase: number): boolean {
+  let independent = 0;
+  const groups = new Map<string, Map<string, number>>();
+  for (let index = from; index <= to; index++) {
+    const item = value.members[index], schedule = item.synsem.head.schedule;
+    if (item.phase !== phase || !item.synsem.head.dose) continue;
+    const positions = (schedule?.when?.length ?? 0) + (schedule?.timeOfDay?.length ?? 0);
+    if (!positions) return false;
+    if (!item.choice) independent += positions;
+    else {
+      let branches = groups.get(item.choice.groupId);
+      if (!branches) groups.set(item.choice.groupId, branches = new Map());
+      branches.set(item.choice.branchId, (branches.get(item.choice.branchId) ?? 0) + positions);
+    }
+  }
+  for (const branches of groups.values()) {
+    let positions: number | undefined;
+    for (const count of branches.values()) {
+      if (positions !== undefined && positions !== count) return false;
+      positions = count;
+    }
+    independent += positions ?? 0;
+  }
+  return independent === 2;
+}
+
+function eventCalendarTargetMatches(target: SelectedCalendarTarget, member: HpsgUtteranceMember, pair: boolean): boolean {
+  const schedule = member.synsem.head.schedule;
+  if (!member.synsem.head.dose || !schedule) return false;
+  if (target.quantifier === "both") return pair;
+  return Boolean(!schedule.timeOfDay?.length && schedule.when?.length &&
+    schedule.when.every(event => target.when!.indexOf(event) >= 0) &&
+    (target.offset === undefined || target.offset === schedule.offset) &&
+    (target.offsetMin === undefined || target.offsetMin === schedule.offsetMin) &&
+    (target.offsetMax === undefined || target.offsetMax === schedule.offsetMax));
+}
+
 /** Registered paired anatomy supplies actual recipient daughters only when this
  * selected adjunct distinguishes them. An authored metric total is never split. */
 function refineAnatomicalMembers(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtterance {
@@ -1057,8 +1151,9 @@ function extend(
     (adjunct.type === "utterance-adjunct-phrase" && administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   if (value.pending && headSide === "right") return undefined;
-  const anatomical = anatomicalCalendarTarget(adjunct);
+  const anatomical = anatomicalCalendarTarget(adjunct), eventTargets = eventCalendarTargets(adjunct);
   if (anatomical) value = refineAnatomicalMembers(value, adjunct);
+  if (eventTargets) value = refineEventCalendarMembers(value);
   const edge = headSide === "left" ? value.members.length - 1 : 0;
   const phase = value.members[edge].phase;
   const distribute = sharedAdjunct(adjunct, value, phase);
@@ -1070,6 +1165,8 @@ function extend(
     if (headSide === "left") domainStart = link.to;
     else { domainEnd = link.from; break; }
   }
+  const pair = eventTargets?.some(target => target.quantifier === "both") &&
+    eventCalendarPair(value, domainStart, domainEnd, phase);
   let changed = false;
   const members = value.members.slice();
   for (let index = 0; index < members.length; index++) {
@@ -1084,8 +1181,10 @@ function extend(
     const site = members[index].synsem.valence.site;
     if (anatomical && (!site || !selectsAnatomicalSite(anatomical.site!, site) ||
         anatomical.dose && anatomical.dose.unit !== members[index].synsem.head.dose?.unit)) continue;
+    const selectedTargets = eventTargets?.filter(target => eventCalendarTargetMatches(target, members[index], Boolean(pair)));
+    if (eventTargets && !selectedTargets?.length) continue;
     const original = memberSigns.get(members[index])!;
-    const selected = composeAdjunct(original, adjunct, context, headSide);
+    const selected = composeAdjunct(original, adjunct, context, headSide, selectedTargets);
     if (!selected || !closed(selected)) return undefined;
     // This actual adjunct selects the whole coordinated phrase. Its source
     // remains in evidence, while no one clause claims it as a local qualifier.
@@ -1098,18 +1197,20 @@ function extend(
     if (prior.daughters) {
       const daughters = prior.daughters.map(daughter => {
         const source = memberSigns.get(daughter)!;
-        const composed = composeAdjunct(source, adjunct, context, headSide);
+        const targets = eventTargets?.filter(target => eventCalendarTargetMatches(target, daughter, Boolean(pair)));
+        const composed = eventTargets && !targets?.length ? undefined
+          : composeAdjunct(source, adjunct, context, headSide, targets);
         return composed ? changedMember(daughter, composed.synsem, composed) : daughter;
       });
       const scoped = { ...members[index], daughters };
       memberSigns.set(scoped, memberSigns.get(members[index])!);
       members[index] = scoped;
     }
-    if (index === edge || anatomical) members[index] = { ...members[index], sourceRange: {
+    if (index === edge || anatomical || eventTargets) members[index] = { ...members[index], sourceRange: {
       start: Math.min(members[index].sourceRange.start, sourceRange(adjunct).start),
       end: Math.max(members[index].sourceRange.end, sourceRange(adjunct).end)
     } };
-    if (index === edge || anatomical) memberSigns.set(members[index], synsem === selected.synsem ? selected : { ...selected, synsem,
+    if (index === edge || anatomical || eventTargets) memberSigns.set(members[index], synsem === selected.synsem ? selected : { ...selected, synsem,
       fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
     changed = true;
   }
