@@ -187,7 +187,15 @@ export function composeInstructionRelations(
       for (const { condition } of left.synsem.cont.scopedAdministrations ?? []) {
         if (condition.predicateDaughter?.predicate && condition.targetEnd <= condition.sourceStart &&
             condition.sourceEnd === marker.sourceRange.start && condition.frames.some(frame =>
-              selectedActionOrigin(frame) === selectedActionOrigin(from!.action!))) return undefined;
+              selectedActionOrigin(frame) === selectedActionOrigin(from!.action!))) {
+          // Implicit sequence markers also cover independent sentence boundaries.
+          // Only the actual selected comma can introduce this consequent.
+          const delimiter = left.tokens.find(token => token.sourceStart === marker.sourceRange.start &&
+            token.sourceEnd === marker.sourceRange.end) ??
+            right.tokens.find(token => token.sourceStart === marker.sourceRange.start &&
+              token.sourceEnd === marker.sourceRange.end);
+          if (delimiter?.kind === LexKind.Separator && delimiter.original === ",") return undefined;
+        }
       }
     }
     // Two actual administration Amounts close their sequence in the utterance
