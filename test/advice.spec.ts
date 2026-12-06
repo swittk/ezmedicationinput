@@ -3982,3 +3982,93 @@ describe("registered meal alternatives retain selected administration wording", 
     expect(JSON.stringify(selected)).toBe(saved);
   });
 });
+
+
+describe("FULL f2 complete adjunct ownership", () => {
+const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const sourceViews = (source: string, options?: ParseOptions) => {
+    const parsed = parsePublicSig(source, options);
+    return [parsed.meta.canonical.course!, persist(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      persist(parsed.fhirNext)];
+  };
+it.each(["", " in applesauce"])("retains an alternative preparation Time before its independent vehicle%s", vehicle => {
+    const source = "Sprinkle the granules with breakfast or with dinner" + vehicle;
+    for (const input of sourceViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("sprinkle");
+      const times = actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ text: "breakfast or with dinner", relation: AdviceRelation.With });
+      expect(source.slice(times[0].span!.start, times[0].span!.end)).toBe("breakfast or with dinner");
+      const materials = actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Material);
+      expect(materials).toHaveLength(vehicle ? 1 : 0);
+      if (vehicle) expect(materials[0]).toMatchObject({ text: "applesauce", relation: AdviceRelation.In });
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence?.anchors ?? []).toHaveLength(0);
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("breakfast or with dinner");
+        if (vehicle) expect(text).toContain("applesauce");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("fresh typed withholding finding agreement", () => {
+
+it.each(["left-eye-pain", "right-eye-pain", undefined])(
+    "suppresses only a matching coded finding: %s", code => {
+      const body = "eye pain", source = "Take 1 tablet daily. If eye pain, skip.";
+      const finding = { system: "urn:example:findings", code: "right-eye-pain", display: body };
+      const predicate: import("../src/types").MedicationCondition = { kind: "not",
+        condition: { kind: "state", name: body, text: body, expected: true, finding } };
+      const start = source.indexOf("skip"), conditionStart = source.indexOf(body);
+      const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+        force: AdviceForce.Instruction, polarity: AdvicePolarity.Affirm,
+        predicate: { lemma: "withhold-administration", semanticClass: "withhold-administration",
+          display: "Withhold administration", i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+        args: [], sourceText: "skip", span: { start, end: start + 4 }
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If " + body,
+        span: { start: conditionStart - 3, end: conditionStart + body.length },
+        condition: { role: AdviceArgumentRole.Condition, text: body,
+          span: { start: conditionStart, end: conditionStart + body.length },
+          ...(code ? { coding: { ...finding, code } } : {}) } }] };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00"] } },
+        condition: [conditionToR6(predicate)], extension: [buildInstructionGraphExtension(graph)!]
+      }] }] };
+      const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+        JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(view), member = importCanonicalCourse(view).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { finding } });
+        const relation = member.syntax!.instructionGraph!.relations![0];
+        expect(relation.condition).toMatchObject({ text: body });
+        expect("operator" in relation.condition! ? undefined : relation.condition!.coding?.code).toBe(code);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+          const warning = locale === "en" ? /withhold administration/i : /งดการให้ยา/;
+          if (code === finding.code) expect(text).not.toMatch(warning);
+          else expect(text).toMatch(warning);
+        }
+        const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+          timeZone: "UTC", limit: 2, evaluateCondition: () => true };
+        expect(nextDueDoses(view, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: view, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(nextDueDoses(view, { ...options, evaluateCondition: () => false })).toEqual([]);
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(view)).toBe(before);
+      }
+    });
+});

@@ -12022,3 +12022,55 @@ describe("bounded bedtime medication references and phone follow-up", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("registered guard boundaries and fractional endpoints", () => {
+
+it.each([
+    { source: "If SBP > 160 do call your doctor", administration: false,
+      condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
+    { source: "If SBP > 160 do give 5 mL", administration: true,
+      condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
+    { source: "If temperature is over 38 C please call your doctor", administration: false,
+      condition: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } },
+    { source: "If temperature is over 38 C please give 5 mL", administration: true,
+      condition: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } }
+  ])("separates a procedural consequent from an administration: $source", ({ source, administration, condition }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.schedule?.recurrence?.anchors ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      if (administration) {
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.predicate).toMatchObject(condition);
+        expect(() => calculateTotalUnits({
+          dosage: input, durationValue: 2, durationUnit: "d",
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC"
+        })).toThrow(/no executable frequency or dosing time/u);
+      } else {
+        expect(member.amounts ?? []).toHaveLength(0);
+        expect(member.predicate).toBeUndefined();
+        expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "call" })
+        }));
+        expect(member.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: 0,
+          condition: expect.objectContaining({ measurement: expect.objectContaining(condition) })
+        }));
+      }
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
