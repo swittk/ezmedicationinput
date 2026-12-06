@@ -299,11 +299,21 @@ function closeAlternativeCadence(value: HpsgUtterance, context: HpsgClauseContex
 function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
 }
-/** A consumed text-only instruction retains unresolved source in this clause.
- * Its local cadence is known, but the shared cadence domain is still open. */
+/** Unresolved source inside this cadence clause leaves its shared domain open.
+ * A selected independent administration boundary closes the earlier domain. */
 function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
-  return !member.synsem.valence.instructions?.some(instruction =>
-    !instruction.coding?.code && !instruction.frames?.length && !instruction.unresolvedMaximum);
+  const synsem = member.synsem;
+  return !synsem.valence.instructions?.some(instruction => {
+    if (instruction.coding?.code || instruction.frames?.length || instruction.unresolvedMaximum) return false;
+    const cadence = synsem.valence.temporal?.recurrenceRanges, evidence = instruction.evidence;
+    if (!cadence?.length || !evidence?.some(item => item.spans?.length)) return true;
+    return !synsem.cont.instructionRelations?.some(relation =>
+      relation.kind === AdviceRelation.Then && relation.implicit && relation.from.administration &&
+      relation.from.sourceRange.end <= relation.sourceRange.start &&
+      relation.sourceRange.end <= relation.to.sourceRange.start &&
+      cadence.every(range => range.end <= relation.sourceRange.start) &&
+      evidence.every(item => !item.spans?.some(span => span.start < relation.sourceRange.end)));
+  });
 }
 function cadenceProof(links: readonly HpsgUtteranceLink[], context: HpsgClauseContext) {
   return { rule: "hpsg.cx.coordination.trailing-shared-cadence",
@@ -314,6 +324,8 @@ function cadenceProof(links: readonly HpsgUtteranceLink[], context: HpsgClauseCo
 function composeBoundarySchedule(
   member: HpsgUtteranceMember, adjunct: HpsgSign, proof: HpsgSign["evidence"][number], context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
+  // A deferred whole modifier still has to fit the target's local anchor slot.
+  if (hasAnchors(adjunct.synsem.head.schedule) && hasAnchors(member.synsem.head.schedule)) return undefined;
   const original = memberSigns.get(member)!;
   const selected = composeAdjunct(original, adjunct, context);
   if (!selected || !closed(selected)) return undefined;
