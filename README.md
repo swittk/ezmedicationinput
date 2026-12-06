@@ -596,7 +596,7 @@ FHIR cannot represent zero as `Timing.repeat.frequency` because the primitive is
 
 `urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min`
 
-## Procedural instruction semantics and opaque-span enrichment
+## Procedural instruction semantics and lexical extensions
 
 Complex directions may contain preparation/application workflow that does not fit
 FHIR `Dosage` fields cleanly. `ParseResult.meta.normalized.instructionGraph`
@@ -610,44 +610,29 @@ be extended with `instructionActionMap` / `instructionConceptMap`, including
 institution-owned coding systems. Exact external mappings (such as SNOMED CT)
 are additive rather than approximate.
 
-For opaque text that deterministic parsing deliberately leaves uninterpreted,
-applications may optionally register `instructionSemanticResolvers`. Resolver
-output is a proposal, not trusted parser state: ezmedicationinput revalidates
-source ranges, procedural action terminology, argument concepts/body sites, and
-units before accepting an action. Invalid proposals leave the source opaque.
+Register source expressions through the action and concept dictionaries before
+parsing. Their lexical entries participate in the same typed HPSG selection as
+the built-in vocabulary.
 
 ```ts
-const result = await parseSigAsync("shake bottle, then croon a song", {
+const result = parseSig("Agitate bottle for 10 seconds", {
+  unitMap: { s: "s" },
   instructionActionMap: {
-    sing: {
-      code: "sing",
-      semanticClass: "activity",
-      display: "Sing",
-      i18n: { th: "ร้องเพลง" },
-      procedural: true
+    "clinic-agitation": {
+      ...getMedicationInstructionAction("shake"),
+      code: "clinic-agitation",
+      display: "Agitate",
+      aliases: ["agitate"]
     }
-  },
-  instructionSemanticResolvers: async ({ sourceText }) => {
-    if (sourceText !== "croon a song") return undefined;
-    return {
-      actions: [
-        {
-          action: "sing",
-          range: { start: 0, end: sourceText.length },
-          confidence: 0.91
-        }
-      ]
-    };
   }
 });
 ```
 
-Resolver ranges are relative to the supplied opaque `sourceText`. Accepted
-actions are marked `origin: "semantic-resolver"`; optional resolver confidence
-is preserved separately from graph `coverage`, so learned semantics are never
-indistinguishable from grammar-derived semantics. A resolver failure preserves
-the original text and adds a warning. Synchronous resolvers may be used with
-`parseSig`; Promise-returning resolvers require `parseSigAsync`.
+Text without a licensed lexical entry remains opaque and retains its exact
+source wording. Parsing does not accept post-selection callbacks that turn
+opaque text into new actions. Independently supplied typed instruction graphs
+remain supported through the native and FHIR input APIs, with their supplied
+provenance retained.
 
 ## Dictionaries
 

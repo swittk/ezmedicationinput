@@ -1720,56 +1720,6 @@ export interface MedicationInstructionConceptInput
   role?: AdviceArgumentRole;
 }
 
-export interface InstructionSemanticArgumentProposal {
-  /** Typed argument role the resolver believes this phrase fills. */
-  role: AdviceArgumentRole;
-  /** Range relative to the opaque source span supplied in the resolver request. */
-  range: TextRange;
-  /** Registered instruction concept or body-site surface/code. */
-  concept?: string;
-  /** Explicit quantity, still validated against the parser's unit terminology. */
-  quantity?: {
-    value?: number;
-    low?: number;
-    high?: number;
-    unit?: string;
-  };
-}
-
-export interface InstructionSemanticActionProposal {
-  /** Registered instruction action surface/code. */
-  action: string;
-  /** Range relative to the opaque source span supplied in the resolver request. */
-  range: TextRange;
-  polarity?: AdvicePolarity;
-  /** Resolver confidence only; it never bypasses deterministic validation. */
-  confidence?: number;
-  args?: InstructionSemanticArgumentProposal[];
-}
-
-export interface InstructionSemanticResolution {
-  actions: InstructionSemanticActionProposal[];
-}
-
-export interface InstructionSemanticResolverRequest {
-  inputText: string;
-  sourceText: string;
-  /** Absolute range of sourceText within inputText. */
-  range: TextRange;
-  locale?: string;
-  context?: MedicationContext | null;
-  /** Read-only semantic context produced before learned enrichment. */
-  existingGraph: CanonicalInstructionGraph;
-}
-
-export type InstructionSemanticResolver = (
-  request: InstructionSemanticResolverRequest
-) =>
-  | InstructionSemanticResolution
-  | null
-  | undefined
-  | Promise<InstructionSemanticResolution | null | undefined>;
-
 export type MedicationDateOrder = "DMY" | "MDY";
 
 export interface MedicationDatePlausibleWindow {
@@ -1848,14 +1798,6 @@ export interface ParseOptions extends FormatOptions {
    * results, activities, etc. Body sites still use the richer siteCodeMap.
    */
   instructionConceptMap?: Record<string, MedicationInstructionConceptInput>;
-  /**
-   * Optional learned/remote semantic proposal providers. parseSig() accepts
-   * synchronous providers; parseSigAsync() also accepts asynchronous providers.
-   * Both apply proposals only to spans the deterministic parser left opaque.
-   * Proposals are validated against registered action/concept/site/unit vocabularies
-   * before they can enter the canonical graph.
-   */
-  instructionSemanticResolvers?: InstructionSemanticResolver | InstructionSemanticResolver[];
   freqMap?: Record<
     string,
     {

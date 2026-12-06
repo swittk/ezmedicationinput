@@ -192,10 +192,6 @@ import { cloneBodySiteSpatialRelation } from "./body-site-spatial";
 import { cloneExtensions, cloneI18nRecord } from "./fhir-translations";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "./unit-lexicon";
 import {
-  applyInstructionSemanticResolvers,
-  applyInstructionSemanticResolversAsync
-} from "./instruction-semantic-resolver";
-import {
   BodySiteCode,
   FhirDosage,
   FhirQuantity,
@@ -844,7 +840,6 @@ export function parseSig(input: string, options?: ParseOptions): ParseBatchResul
   for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
     applyPrnReasonCoding(state, options);
     applySiteCoding(state, options);
-    applyInstructionSemanticResolvers(state, options);
     states.push(state);
   }
   return finishParsedBatch(input, options, boundaryPlan, segments, states);
@@ -960,7 +955,6 @@ export async function parseSigAsync(
   for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
     await applyPrnReasonCodingAsync(state, options);
     await applySiteCodingAsync(state, options);
-    await applyInstructionSemanticResolversAsync(state, options);
     states.push(state);
   }
   return finishParsedBatch(input, options, boundaryPlan, segments, states);
@@ -1907,7 +1901,6 @@ function resolvePrimaryParseResult(
   const state = parseClauseState(input, options);
   applyPrnReasonCoding(state, options);
   applySiteCoding(state, options);
-  applyInstructionSemanticResolvers(state, options);
   return buildParseResult(state, options);
 }
 
