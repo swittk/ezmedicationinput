@@ -113,7 +113,6 @@ import {
   primaryNominalCoveredBySelectedSource,
   isInstructionGraphDisplayWarning,
   sameTypedWarning,
-  inferPrimaryOwnership,
   defaultActionArguments,
   durationIsActivityOffset,
   sameArgumentQuantity,
@@ -819,6 +818,8 @@ export function buildInstructionGraph(
   program: Pick<InstructionActionProgram, "frames" | "opaqueSpans">,
   selection: {
     primaryAdministrationSpan?: TextRange;
+    /** Actual selected administration head, distinct from a dose-only source span. */
+    administrationHeadSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
     dose?: { frame: AdviceFrame; argument: AdviceArgument; administration?: AdviceFrame; nominal?: AdviceArgument };
     relations?: readonly HpsgInstructionRelation[];
@@ -837,8 +838,9 @@ export function buildInstructionGraph(
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   lowerSelectedAdviceCodings(clause, fullInputFrames, input, sourceLocale);
   const primaryAdministrationSpan = selection.primaryAdministrationSpan;
-  const selectedPrimaryAction = fullInputFrames.find(frame => primaryAdministrationSpan &&
-    frame.span.start <= primaryAdministrationSpan.start && primaryAdministrationSpan.end <= frame.span.end) ?? null;
+  const administrationHead = selection.administrationHeadSpan;
+  const selectedPrimaryAction = fullInputFrames.find(frame => administrationHead &&
+    frame.span.start <= administrationHead.start && administrationHead.end <= frame.span.end) ?? null;
   const consumingOrigin = selection.dose?.administration &&
     selectedActionOrigin(selection.dose.administration) !== selectedActionOrigin(selection.dose.frame)
     ? selectedActionOrigin(selection.dose.administration) : undefined;
@@ -1118,14 +1120,22 @@ export function buildInstructionGraph(
         .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ");
     }
   }
-  graph.primaryOwnership = inferPrimaryOwnership(graph, clause, options);
-  if (selection?.dose) {
-    const binding = selection.dose;
-    const actionIndex = graph.actions.findIndex(action => action.args.indexOf(binding.argument) >= 0);
-    if (actionIndex >= 0) graph.primaryOwnership = {
-      ...graph.primaryOwnership,
-      dose: { actionIndex, argumentIndex: graph.actions[actionIndex].args.indexOf(binding.argument) }
-    };
+  // Index the actual selected head and Amount. Missing bindings stay unowned;
+  // graph order, matching quantities and source wording cannot create them.
+  const ownership: NonNullable<CanonicalInstructionGraph["primaryOwnership"]> = {};
+  graph.primaryOwnership = ownership;
+  const binding = selection.dose;
+  const administration = binding?.administration ?? selectedPrimaryAction;
+  const administrationOrigin = administration && selectedActionOrigin(administration);
+  const doseOrigin = binding && selectedActionOrigin(binding.frame);
+  for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
+    const action = graph.actions[actionIndex];
+    const origin = selectedActionOrigin(action);
+    if (origin === administrationOrigin) ownership.administrationActionIndex = actionIndex;
+    if (binding && origin === doseOrigin) {
+      const argumentIndex = action.args.indexOf(binding.argument);
+      if (argumentIndex >= 0) ownership.dose = { actionIndex, argumentIndex };
+    }
   }
   return graph;
 }
@@ -1991,7 +2001,7 @@ export function realizeRichPrimaryWithCanonicalDose(
   options?: Pick<ParseOptions, "instructionActionMap" | "realizationMode">,
   coverage?: { singleScheduledEvent: boolean },
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
-    clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined,
+    clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause) : undefined,
   trailingPreparations?: string[]
 ): string {
   const sourceFrame = frame;
@@ -2668,7 +2678,7 @@ export function generateInstructionAdviceTranslations(
           let selected = selectedByLocale.get(locale);
           if (!selected) {
             if (!eligibleFrames) {
-              const primary = primaryInstructionOwnership(graph, clause);
+              const primary = primaryInstructionOwnership(graph);
               eligibleFrames = [];
               for (let index = 0; index < graph.actions.length; index++) {
                 if (index !== primary.administrationActionIndex &&
@@ -2878,12 +2888,9 @@ function realizeInstructionGraphInternal(
   }
   const doseOwner = preview?.amountOwner !== undefined ? preview.amountOwner
     : options?.omitCanonicalAdministration
-      ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
+      ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration) : undefined;
   const amountOwner = doseOwner?.action;
-  const primaryAction = graph.primaryOwnership
-    ? graph.primaryOwnership.administrationActionIndex ?? -1
-    : primary ? graph.actions.findIndex(frame =>
-      frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
+  const primaryAction = graph.primaryOwnership?.administrationActionIndex ?? -1;
   const localeAdapter = getInstructionActionLocaleAdapter(locale);
   const targetLanguage = localeAdapter.locale;
   const sourceLocale = graph.sourceLocale ?? "en";

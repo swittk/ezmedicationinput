@@ -1495,7 +1495,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
           const graph = left.clause.instructionGraph;
           const owner = graph && !left.method && canReceivePostposedOnset(left)
-            ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
+            ? primaryDoseAmountOwner(graph, left.clause) : undefined;
           if (owner && amountSharesMeasuredAccompaniment(owner.action, owner.argument)) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             if (right.hasDose) {

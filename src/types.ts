@@ -2300,8 +2300,8 @@ export interface CanonicalInstructionGraph {
   /** Source span of the canonical primary administration head, when known. */
   primaryAdministrationSpan?: TextRange;
   /** Selected typed source owners, independent of later clinical edits.
-   * Presence is authoritative: an omitted member has no retained graph owner.
-   * Older graphs without this record retain their conservative span fallback. */
+   * An absent binding has no retained graph owner; source wording and quantity
+   * similarity do not supply a missing relationship. */
   primaryOwnership?: {
     administrationActionIndex?: number;
     dose?: { actionIndex: number; argumentIndex: number };

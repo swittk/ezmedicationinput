@@ -882,66 +882,13 @@ export function frameWithReconciledAmount(
 
 type PrimaryInstructionOwnership = NonNullable<CanonicalInstructionGraph["primaryOwnership"]>;
 
-/** Resolve the selected source head and Amount once while HPSG/action facts
- * and the original vocabulary are available. Older saved graphs reuse this
- * conservative inference; an explicit binding never depends on edited values. */
-export function inferPrimaryOwnership(
-  graph: CanonicalInstructionGraph,
-  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
-  options?: Pick<ParseOptions, "instructionActionMap">
-): PrimaryInstructionOwnership {
-  const primary = graph.primaryAdministrationSpan;
-  const canOwnDose = Boolean(clause.dose || clause.sourceProjectionVerified === false && primary);
-  let administrationActionIndex: number | undefined, overlap: number | undefined,
-    overlapArgument = -1, earliest: number | undefined, earliestArgument = -1,
-    earlier: number | undefined, earlierArgument = -1, earlierCount = 0;
-  for (let index = 0; index < graph.actions.length; index++) {
-    const action = graph.actions[index];
-    if (action.polarity === AdvicePolarity.Negate) continue;
-    const overlaps = Boolean(primary && action.span.start < primary.end && primary.start < action.span.end);
-    if (overlaps && administrationActionIndex === undefined) administrationActionIndex = index;
-    if (!canOwnDose) continue;
-    let amountIndex = -1, theme: AdviceArgument | undefined;
-    for (let argumentIndex = 0; argumentIndex < action.args.length; argumentIndex++) {
-      const argument = action.args[argumentIndex];
-      if (amountIndex < 0 && argument.role === AdviceArgumentRole.Amount && argument.quantity) amountIndex = argumentIndex;
-      if (!theme && (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Object)) theme = argument;
-    }
-    if (amountIndex < 0) continue;
-    if (overlaps && overlap === undefined) { overlap = index; overlapArgument = amountIndex; }
-    if (primary && action.span.end > primary.start) continue;
-    const amount = action.args[amountIndex];
-    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : (theme.span && amount.span
-      ? theme.span.start <= amount.span.start && amount.span.end <= theme.span.end
-      : quantityCoveredByDose(theme, amount.quantity) || !theme.relation &&
-        sourceAmountLabelOffset(theme.text ?? "", amount.text ?? "") >= 0);
-    if (!ownsAmount) continue;
-    const definition = frameActionDefinition(action, options);
-    if ((!definition || definition.definesDose || definition.primaryAdministrationHead || definition.administrationMethod) &&
-        (earliest === undefined || action.span.start < graph.actions[earliest].span.start)) {
-      earliest = index; earliestArgument = amountIndex;
-    }
-    if (definition?.definesDose) { earlierCount++; earlier = index; earlierArgument = amountIndex; }
-  }
-  const doseAction = overlap ?? (earlierCount === 1 ? earlier : primary ? undefined : earliest);
-  const doseArgument = overlap !== undefined ? overlapArgument : earlierCount === 1 ? earlierArgument : earliestArgument;
-  // A saved graph with no selected head can supply a missing administration
-  // only from the same matching dose owner, never a later coincidental amount.
-  if (!primary && !clause.method && doseAction !== undefined &&
-      quantityCoveredByDose(graph.actions[doseAction].args[doseArgument], clause.dose))
-    administrationActionIndex = doseAction;
-  return {
-    ...(administrationActionIndex !== undefined ? { administrationActionIndex } : {}),
-    ...(doseAction !== undefined ? { dose: { actionIndex: doseAction, argumentIndex: doseArgument } } : {})
-  };
-}
+const EMPTY_PRIMARY_OWNERSHIP: PrimaryInstructionOwnership = {};
 
+/** Read the selected/imported binding without inferring ownership from text or quantities. */
 export function primaryInstructionOwnership(
-  graph: CanonicalInstructionGraph,
-  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
-  options?: Pick<ParseOptions, "instructionActionMap">
+  graph: CanonicalInstructionGraph
 ): PrimaryInstructionOwnership {
-  return graph.primaryOwnership ?? inferPrimaryOwnership(graph, clause, options);
+  return graph.primaryOwnership ?? EMPTY_PRIMARY_OWNERSHIP;
 }
 
 export interface PrimaryDoseAmountOwner {
@@ -951,11 +898,10 @@ export interface PrimaryDoseAmountOwner {
 
 export function primaryDoseAmountOwner(
   graph: CanonicalInstructionGraph,
-  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
-  options?: Pick<ParseOptions, "instructionActionMap">
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">
 ): PrimaryDoseAmountOwner | undefined {
   if (!clause.dose && clause.sourceProjectionVerified !== false) return undefined;
-  const owner = primaryInstructionOwnership(graph, clause, options).dose;
+  const owner = primaryInstructionOwnership(graph).dose;
   if (!owner) return undefined;
   const action = graph.actions[owner.actionIndex];
   return { action, argument: action.args[owner.argumentIndex] };
@@ -970,7 +916,7 @@ export function instructionGraphPreparationOwnsDose(
   const primary = graph?.primaryAdministrationSpan;
   if (!clause.dose || !graph || !primary || !graph.actions.length ||
       graph.actions[0].span.start >= primary.start) return false;
-  const owner = primaryDoseAmountOwner(graph, clause, options);
+  const owner = primaryDoseAmountOwner(graph, clause);
   return Boolean(owner && owner.action.span.end <= primary.start);
 }
 
@@ -994,7 +940,7 @@ export function instructionGraphSourceConflictsWithDose(
   // The single-dose default is precisely one discrete unit. Changing that
   // amount does not inherit permission to replay the old amountless wording.
   if (hasUnchangedDefaultDose(dose)) return false;
-  const owner = primaryDoseAmountOwner(graph, clause, options);
+  const owner = primaryDoseAmountOwner(graph, clause);
   if (!owner) {
     // HPSG primary-dose facts need not be repeated in auxiliary actions.
     // Failed live-source proof was handled above; an Amount owner below
@@ -1012,7 +958,7 @@ export function instructionGraphRichPrimaryAction(
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
-  const index = primaryInstructionOwnership(graph, clause).administrationActionIndex;
+  const index = primaryInstructionOwnership(graph).administrationActionIndex;
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action || action.polarity === AdvicePolarity.Negate) return undefined;
   const hasCanonicalAdministration = Boolean(
@@ -1041,7 +987,7 @@ export function instructionGraphRoundTripPrimaryAction(
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph) return undefined;
-  const ownership = primaryInstructionOwnership(graph, clause);
+  const ownership = primaryInstructionOwnership(graph);
   const index = ownership.administrationActionIndex;
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action) return undefined;
@@ -1093,18 +1039,8 @@ export function instructionGraphPrimaryAdministrationModality(
   clause: CanonicalSigClause
 ): AdviceModality | undefined {
   const graph = clause.instructionGraph;
-  const primary = graph?.primaryAdministrationSpan;
-  if (!graph || !primary) return undefined;
-  return graph.actions
-    .filter((action) =>
-      action.polarity !== AdvicePolarity.Negate &&
-      action.modality !== undefined &&
-      action.span.start < primary.end && primary.start < action.span.end &&
-      actionMatchesCanonicalMethod(action, clause)
-    )
-    .sort((left, right) =>
-      left.span.start - right.span.start || left.span.end - right.span.end
-    )[0]?.modality;
+  const index = graph?.primaryOwnership?.administrationActionIndex;
+  return index === undefined ? undefined : graph!.actions[index].modality;
 }
 
 /** The selected primary span owns overlapping positive action semantics. */

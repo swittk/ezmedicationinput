@@ -333,6 +333,7 @@ function finalizeClause(
         state.selectedInstructionDoseBinding?.frame.span ??
         (clause.dose && state.temporalValence?.doseRanges?.length === 1
           ? state.temporalValence.doseRanges[0] : undefined),
+      administrationHeadSpan: state.selectedAdministrationHeadRange,
       dose: state.selectedInstructionDoseBinding,
       relations: state.selectedInstructionRelations,
       administrationSpans: state.selectedAdministrationHeadRanges
