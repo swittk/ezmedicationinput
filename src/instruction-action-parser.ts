@@ -95,6 +95,7 @@ import {
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
   MEAL_RELATION_BY_TOKEN,
+  MEAL_TIMING_BY_RELATION,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
   ROUTE_SITE_PREPOSITIONS,
@@ -2541,10 +2542,15 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
     selectedDoseSlot = {};
-    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false, selectedDoseSlot);
+    const words = parts.slice(argumentStart, objectEnd).map(key);
+    const nominalEnd = medicationDoseSlotNominalEnd(words, options, false, selectedDoseSlot);
+    const nominalEvent = nominalEnd === undefined ? resolveEventTimingExpression(words) : undefined;
+    // Without a dose head or temporal governor, a meal is the action's
+    // physical nominal. A contained meal word cannot prove an omitted dose.
+    const physicalMeal = nominalEvent && MEAL_TIMING_BY_RELATION.get("with")?.has(nominalEvent.timing);
     const timeStart = argumentStart + (nominalEnd ?? 0);
-    const whole = timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
-    const times = whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
+    const whole = !physicalMeal && timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
+    const times = physicalMeal ? undefined : whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
       : timeArgumentsFromParts(parts, timeStart, objectEnd, input, offset,
         undefined, objectEnd, options, true, true);
     // A complete dose noun or the existing omitted-medication target precedes
@@ -4427,10 +4433,12 @@ function actionTailIsRegimenModifier(
 ): boolean {
   const token = key(parts[index]);
   if (!token) return false;
-  // A withholding verb can select an elliptical temporal DOSE nominal. That
-  // argument is not an additional global administration timing modifier.
+  // A withholding verb selects its own nominal, including a physical meal
+  // or an elliptical temporal dose. Its Object/Time valence decides that
+  // meaning; a contained event word cannot begin an unrelated regimen.
   if (definition?.argumentParserConfig?.medicationConditionEffect &&
-      (DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[token]) ||
+      (MEAL_TIMING_BY_RELATION.get("with")?.has(EVENT_TIMING_TOKENS[token]) ||
+       DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[token]) ||
        DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
        (EVENT_TIMING_TOKENS[token] &&
         isMedicationDoseSlotNominal(parts.slice(argumentStart, index + 1).map(key), options)))) return false;

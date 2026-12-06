@@ -3343,6 +3343,20 @@ describe("clinical execution adversarial source keeps patient intent and dose id
       item.meta.canonical.clauses[0]?.clinicalAdjuncts?.evidence ?? []
     ).some(evidence => evidence.rule === "hpsg.cx.medication-withholding-conditional"))
       .toBe(false);
+    const publicParsed = parseBatch(source), saved = JSON.stringify(publicParsed);
+    for (const input of [publicParsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(publicParsed.fhir, publicParsed.course))),
+      JSON.parse(JSON.stringify(publicParsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      for (const member of course.stages.flatMap(stage => stage.administrations)) {
+        expect(member.amounts ?? []).toEqual([]);
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(member.predicate).toBeUndefined();
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(publicParsed)).toBe(saved);
   });
 
   it("leaves independent PRN and positive administration conditions unchanged", () => {
