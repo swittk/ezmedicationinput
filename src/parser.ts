@@ -1,18 +1,17 @@
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
-import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
+import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
 import type { LexToken } from "./lexer/token-types";
-import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
   ROUTE_TEXT,
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionSourceRange, realizeSelectedInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -23,9 +22,7 @@ export {
   applySiteCodingAsync
 } from "./site-coding";
 import {
-  AdviceForce,
   AdviceFrame,
-  AdvicePolarity,
   BodySiteDefinition,
   CanonicalScheduleSemanticField,
   CanonicalSigClause,
@@ -311,112 +308,6 @@ function cleanupClause(state: ParserState): void {
   }
 }
 
-function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClause): void {
-  const graph = clause.instructionGraph;
-  if (!graph) return;
-  const primary = graph.primaryAdministrationSpan;
-  let instructions = clause.additionalInstructions;
-  if (primary && instructions?.length) {
-    // The primary action owns its modality. Preliminary advice from that same
-    // occurrence must not also become an independent patient instruction.
-    instructions = instructions.filter(instruction => instruction.coding?.code || !instruction.frames?.length ||
-      !instruction.frames.every(frame => frame.modality !== undefined && frame.polarity !== AdvicePolarity.Negate &&
-        primary.start <= frame.span.start && frame.span.end <= primary.end));
-    clause.additionalInstructions = instructions;
-  }
-  // Selected argument-bearing prohibitions need action-local standard rows:
-  // their inherited facts and registered locale wording cannot be represented
-  // by one unspecialized source label. Complete authored modal/translated groups
-  // retain their own wording authority, as do bare coordinated predicates.
-  let expanded: CanonicalAdditionalInstructionExpr[] | undefined;
-  for (let index = 0; index < (instructions?.length ?? 0); index++) {
-    const instruction = instructions![index], frames = instruction.frames;
-    if (!instruction.coding?.code && !instruction.i18n && frames && frames.length > 1 &&
-        frames.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === undefined) &&
-        frames.some(frame => frame.args.length > 0)) {
-      const range = instructionSourceRange(graph, instruction.text);
-      // A selected conditional instruction owns its complete source scope.
-      // Splitting it into action-only labels would discard that constituent and
-      // force each consumer to reconstruct the external condition again.
-      const ownsCondition = range && graph.relations?.some(relation =>
-        relation.fromActionIndex === undefined && relation.span &&
-        range.start <= relation.span.start && relation.span.end <= range.end &&
-        frames.some(frame => frame.span.start === graph.actions[relation.toActionIndex]?.span.start &&
-          frame.span.end === graph.actions[relation.toActionIndex]?.span.end));
-      if (ownsCondition) { expanded?.push(instruction); continue; }
-      expanded ??= instructions!.slice(0, index);
-      for (const frame of frames) expanded.push({ ...instruction, text: frame.sourceText, frames: [frame] });
-    } else expanded?.push(instruction);
-  }
-  if (expanded) instructions = clause.additionalInstructions = expanded;
-  let associations: ReturnType<typeof instructionGraphAdviceAssociation>[] | undefined;
-  let source: string | undefined;
-  for (let index = 0; index < graph.actions.length; index += 1) {
-    const warning = graph.actions[index];
-    const sourceText = warning.sourceText.trim();
-    const primaryOverlap = instructionGraphPrimaryOverlap(graph, warning);
-    if (!sourceText || warning.polarity !== AdvicePolarity.Negate &&
-        (primaryOverlap || warning.force !== AdviceForce.Warning && (!warning.modality || !primary))) continue;
-    if (!associations) associations = (instructions ?? []).map(instruction =>
-      instructionGraphAdviceAssociation(graph, instruction));
-    let rowIndex = -1;
-    let uncodedBindings = 0;
-    for (let candidate = 0; candidate < associations.length; candidate += 1) {
-      if (associations[candidate].actionIndices.indexOf(index) < 0) continue;
-      const coded = Boolean(instructions![candidate].coding?.code);
-      if (rowIndex < 0 || !coded && instructions![rowIndex].coding?.code) rowIndex = candidate;
-      if (!coded) uncodedBindings += 1;
-    }
-    let previous: CanonicalAdditionalInstructionExpr | undefined;
-    let range: TextRange | undefined;
-    if (rowIndex >= 0) {
-      previous = instructions![rowIndex];
-      // One daughter cannot replace a split or wider selected instruction.
-      if (previous.coding?.code || uncodedBindings !== 1 || previous.frames?.length !== 1 ||
-          associations[rowIndex].actionIndices.length !== 1) continue;
-      range = instructionSourceRange(graph, previous.text,
-        source ??= graph.sourceText.toLocaleLowerCase("en"));
-      if (range && (range.start < warning.span.start || range.end > warning.span.end)) continue;
-    }
-    const wordingRange = range ?? warning.span;
-    const composedSource = warning.polaritySource === "shared" || warning.args.some(argument =>
-      argument.span && (argument.span.start < wordingRange.start || argument.span.end > wordingRange.end));
-    const completeModalSource = previous?.frames?.[0].modality === warning.modality &&
-      range?.start === warning.span.start && range.end === warning.span.end;
-    const incomingCondition = graph.relations?.some(relation =>
-      relation.fromActionIndex === undefined && relation.toActionIndex === index);
-    const realizeSelected = composedSource || incomingCondition ||
-      warning.modality !== undefined && !completeModalSource;
-    if (previous && !realizeSelected) {
-      if (previous.frames![0] !== warning) instructions![rowIndex] = { ...previous, frames: [warning] };
-      continue;
-    }
-    // Preserve a complete authored occurrence. Generated or shorter rows need
-    // the selected modality and inherited facts realized in their wording.
-    const text = realizeSelected
-      ? realizeSelectedInstructionAction(warning, "en", graph)
-      : sourceText.charAt(0).toUpperCase() + sourceText.slice(1);
-    if (!text.trim()) continue;
-    const selected: CanonicalAdditionalInstructionExpr = previous
-      ? { ...previous, text, frames: [warning] } : { text, frames: [warning] };
-    if (realizeSelected) {
-      // These labels are materialized from this exact selected frame, not loose
-      // authored advice. Existing native and wire ownership consume the proof.
-      if (composedSource || incomingCondition)
-        selected.evidence = [{ rule: "parser.selected-instruction", lexicalCategory: "instruction",
-          spans: [{ ...warning.span, text: warning.sourceText }] }];
-      let labels: Record<string, string> | undefined;
-      for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
-        const translated = realizeSelectedInstructionAction(warning, locale, graph);
-        if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
-      }
-      if (labels) selected.i18n = labels;
-    }
-    if (previous) instructions![rowIndex] = selected;
-    else (instructions ??= clause.additionalInstructions = []).push(selected);
-  }
-}
-
 function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
@@ -447,7 +338,6 @@ function finalizeClause(
       administrationSpans: state.selectedAdministrationHeadRanges
     }
   );
-  promoteGraphDirectivesToAdditionalInstructions(clause);
 }
 
 export function findUnparsedTokenGroups(

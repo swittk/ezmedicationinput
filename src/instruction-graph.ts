@@ -803,10 +803,11 @@ function scopeAdviceCodingFrames(
   for (const relation of relations) {
     const frame = scoped[relation.toActionIndex];
     const predicate = relation.condition && !("operator" in relation.condition) ? relation.condition : undefined;
-    const body = predicate?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
+    if (!frame || !predicate) continue;
+    // Coding can inspect an actual selected condition argument. Source wording
+    // alone cannot supply a new predicate after grammar selection.
     scoped[relation.toActionIndex] = { ...frame, relation: relation.kind,
-      args: body ? [...frame.args, { ...(predicate ?? { role: AdviceArgumentRole.Condition, text: body }),
-        relation: relation.kind, span: relation.span }] : frame.args };
+      args: [...frame.args, { ...predicate, relation: relation.kind, span: predicate.span ?? relation.span }] };
   }
   return scoped;
 }
@@ -832,7 +833,6 @@ function lowerSelectedAdviceCodings(
   if (!actionProgram.length) return;
   const relations = clause.instructionScopes?.length
     ? conditionRelationsFromHpsgScopes(clause, input, actionProgram) : undefined;
-  const codingProgram = scopeAdviceCodingFrames(actionProgram, relations ?? []);
   const scopedGraph: CanonicalInstructionGraph | undefined = relations?.length
     ? { actions: actionProgram, relations, sourceText: input, sourceLocale } : undefined;
   const reconciled: CanonicalAdditionalInstructionExpr[] = [];
@@ -888,31 +888,9 @@ function lowerSelectedAdviceCodings(
     // authority. A different overlapping action cannot retract or replace it.
     reconciled.push(instruction);
   }
-  const sameCoding = (instruction: CanonicalAdditionalInstructionExpr, coding: FhirCoding) =>
-    instruction.coding?.code === coding.code &&
-    (instruction.coding?.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM);
-  for (const definition of matchComposedAdviceCodings(codingProgram)) {
-    const coding = definition.coding;
-    if (!coding?.code) continue;
-    const supporting = composedCodedAdviceActions(codingProgram, coding);
-    if (!supporting.length) continue;
-    // Independent repetitions lower separately. A genuinely composite coding
-    // retains the matcher's exact selected daughter set as one occurrence.
-    const groups = supporting.every(frame => composedCodedAdviceActions([frame], coding).indexOf(frame) >= 0)
-      ? supporting.map(frame => [frame]) : [supporting];
-    for (const group of groups) {
-      const frames = group.map(frame => actionProgram[codingProgram.indexOf(frame)]);
-      if (frames.every(frame => reconciled.some(instruction => sameCoding(instruction, coding) &&
-          instruction.frames?.some(candidate => selectedActionOrigin(candidate) === selectedActionOrigin(frame))))) continue;
-      reconciled.push({
-        text: definition.text,
-        i18n: definition.i18n ? { ...definition.i18n } : undefined,
-        coding: { ...coding, i18n: definition.i18n ? { ...definition.i18n } : undefined },
-        frames,
-        attachment: "independent"
-      });
-    }
-  }
+  // Additional instructions are selected daughters. Registered coding may
+  // annotate those occurrences, but a graph pass cannot synthesize another
+  // independent advice group from the aggregate action list.
   if (reconciled.length || clause.additionalInstructions?.length) clause.additionalInstructions = reconciled;
 }
 
