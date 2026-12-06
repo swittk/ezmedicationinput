@@ -398,9 +398,14 @@ describe("hasUntranslatedText", () => {
     it("honors an explicit unit translation through native and fresh wire inputs", () => {
       const quantity = { value: 1, unit: "blue measuring scoop",
         _unit: withPrimitiveTranslation(undefined, "th", "ช้อนตวงสีฟ้า") };
-      for (const [, amount] of slots)
-        for (const input of unitViews(quantitySource(amount(quantity))))
+      for (const [slot, amount] of slots)
+        for (const input of unitViews(quantitySource(amount(quantity)))) {
+          const saved = JSON.stringify(input);
           expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+          if (slot.startsWith("rate")) expect(formatSig(importCanonicalCourse(input), "long", { locale: "th-TH", realizationMode: "normalized" }))
+            .toContain("ช้อนตวงสีฟ้า");
+          expect(JSON.stringify(input)).toBe(saved);
+        }
     });
 
     it("respects the authored unit's explicit language", () => {

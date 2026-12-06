@@ -127,9 +127,9 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
-  if (!text || compatibleLocale(getPrimitiveLanguage(
-      (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit), locale)) return false;
-  // Carrier units are emitted verbatim. An available translation or a matching
+  if (!text || suppliedTranslation(locale,
+      (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit)) return false;
+  // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
   const labels = resolveSigLocalization(locale)?.doseUnitLabels;
   for (const key in labels) {
@@ -369,10 +369,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         untranslatedExpression(amount.rateExpression, locale) ||
         untranslatedMeasure(amount.quantity, locale) ||
         untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale) ||
-        untranslatedMeasure(amount.rate, locale) ||
-        untranslatedMeasure(amount.rateRange?.low, locale) || untranslatedMeasure(amount.rateRange?.high, locale) ||
-        untranslatedMeasure(amount.rateRatio?.numerator, locale) ||
-        untranslatedMeasure(amount.rateRatio?.denominator, locale)) return true;
+        untranslatedVerbatimMeasure(amount.rate, locale) ||
+        untranslatedVerbatimMeasure(amount.rateRange?.low, locale) || untranslatedVerbatimMeasure(amount.rateRange?.high, locale) ||
+        untranslatedVerbatimMeasure(amount.rateRatio?.numerator, locale) ||
+        untranslatedVerbatimMeasure(amount.rateRatio?.denominator, locale)) return true;
   return false;
 }
 
