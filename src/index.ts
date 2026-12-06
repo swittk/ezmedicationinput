@@ -1692,9 +1692,14 @@ function buildParseResult(
         )))
     )
   );
+  // Selected scope and source ownership are independent: a shared condition
+  // can still be authored inside this clause's retained source envelope.
+  const authoredConditionSource = clause.sourceProjectionVerified !== false &&
+    Boolean(adjunct?.condition && guardRanges?.length && guardRanges.every(range =>
+      clause.raw.start <= range.start && range.end <= clause.raw.end));
   const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
-    (adjunct?.localRanges?.length && !guardRenderedByInstruction) ||
+    ((adjunct?.localRanges?.length || authoredConditionSource) && !guardRenderedByInstruction) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
@@ -1710,7 +1715,7 @@ function buildParseResult(
   // the one FHIR projection instead of deleting and regenerating Dosage.text.
   if (clause.clinicalAdjuncts && !clause.clinicalAdjuncts.localRanges?.length) {
     const condition = clause.clinicalAdjuncts.condition;
-    if (condition && !guardRenderedByInstruction) {
+    if (condition && !guardRenderedByInstruction && !authoredConditionSource) {
       shortText = appendMedicationConditionText(shortText, condition, options);
       if (useOriginalText)
         longText = appendMedicationConditionText(longText, condition, options);
