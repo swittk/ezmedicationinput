@@ -5,6 +5,7 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
+import * as chartParser from "../src/hpsg/chart";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
 import { RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
@@ -123,6 +124,42 @@ describe("bounded coordination tokens", () => {
     const sign = connectorLexicalRule().match(context, comma)[0];
     expect(sign?.consumedTokenIndices).toEqual([context.tokens[comma].index]);
   });
+});
+
+it("retains the authored clock governor in every complete reading", () => {
+  const source = "From day 4 1 drop OD at 08:00 daily for 5 days";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    expect(complete.length).toBeGreaterThan(0);
+    // OD retains both actual lexical readings. Each must still account for AT.
+    expect(complete.some(sign => sign.synsem.valence.site?.text === "right eye")).toBe(true);
+    expect(complete.some(sign => sign.synsem.head.schedule?.timingCode === "QD" &&
+      !sign.synsem.valence.site)).toBe(true);
+    for (const sign of complete) {
+      expect(sign.synsem.valence.temporal?.clocks?.[0]).toMatchObject({
+        values: ["08:00:00"], sourceRange: { start: 21, end: 29 },
+        arguments: [expect.objectContaining({ relation: "on" })]
+      });
+    }
+  } finally { chart.mockRestore(); }
+});
+
+it.each([
+  ["From day 4 1 drop OD at 08:00 daily for 5 days", "at 08:00", "08:00:00", "on"],
+  ["Take 1 tablet @09:00", "@09:00", "09:00:00", undefined],
+  ["Take 1 tablet 08:00", "08:00", "08:00:00", undefined]
+] as const)("retains the authored clock daughter in %s", (source, authored, value, relation) => {
+  const selected = parseClauseSign(source)!;
+  const clock = selected.synsem.valence.temporal?.clocks?.[0];
+  expect(clock?.values).toEqual([value]);
+  const start = source.indexOf(authored);
+  expect(clock?.sourceRange).toEqual({ start, end: start + authored.length });
+  expect(clock?.arguments?.[0].relation).toBe(relation);
+  expect(selected.synsem.head.schedule?.timeOfDay).toEqual([value]);
 });
 
 describe("formal HPSG typed feature structures", () => {

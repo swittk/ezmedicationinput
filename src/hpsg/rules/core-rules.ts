@@ -1886,6 +1886,10 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         return start + offset < context.limit && member && !context.state.consumed.has(member.index) &&
           normalizeTokenLower(member) === part;
       }))) return [];
+    // A declared clock lead is a governor, not an empty gap connector.
+    // Its complete Clock/Event/locative construction owns the source token;
+    // standalone bare clocks retain their independent lexical candidates.
+    if (CLOCK_LEAD_TOKENS.has(lower)) return [];
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
     if ((lower === AdviceRelation.In || CONNECTORS.has(lower) && eventOffsetQuantityAt(context, start)?.bound) &&
         isScheduleLead(context, start)) return [];
