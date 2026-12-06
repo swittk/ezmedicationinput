@@ -507,8 +507,8 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 
 
 /**
- * An authored maximum selects an actual Quantity plus a FOR Duration daughter.
- * Retain the bound wording without turning its quantity into an administration
+ * An authored maximum selects an actual Quantity, optionally with FOR Duration.
+ * Retain the unresolved bound without turning its quantity into an administration
  * dose, its duration into a course, or either daughter into an inferred rate.
  */
 const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
@@ -519,19 +519,21 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
     const quantities = valence.temporal?.doseRanges;
     const durations = valence.temporal?.durations;
     if (!maximum || left.span.end !== right.span.start || !head.dose?.unit ||
-        quantities?.length !== 1 || durations?.length !== 1 ||
+        quantities?.length !== 1 || (durations?.length ?? 0) > 1 ||
         head.method || head.route || valence.site || valence.prn ||
         head.dose.clinicalQuantity && head.dose.clinicalQuantity.representation !== "dose" ||
         valence.instructions?.length || valence.instructionActions?.length) return undefined;
     const quantity = quantities[0];
-    const duration = durations[0];
+    const duration = durations?.[0];
     const first = right.tokens[0];
     const last = right.tokens[right.tokens.length - 1];
-    if (duration.kind !== "duration" || duration.relation !== AdviceRelation.For ||
-        quantity.start !== first.sourceStart || duration.sourceRange.end !== last.sourceEnd ||
-        quantity.end > duration.sourceRange.start ||
-        context.state.input.slice(quantity.end, duration.sourceRange.start).trim()) return undefined;
-    const sourceRange = { start: maximum.sourceRange.start, end: duration.sourceRange.end };
+    if (quantity.start !== first.sourceStart) return undefined;
+    if (duration) {
+      if (duration.kind !== "duration" || duration.relation !== AdviceRelation.For ||
+          duration.sourceRange.end !== last.sourceEnd || quantity.end > duration.sourceRange.start ||
+          context.state.input.slice(quantity.end, duration.sourceRange.start).trim()) return undefined;
+    } else if (head.schedule || quantity.end !== last.sourceEnd) return undefined;
+    const sourceRange = { start: maximum.sourceRange.start, end: duration?.sourceRange.end ?? quantity.end };
     const synsem: HpsgSynsem = {
       head: { schedule: { attachmentClass: "administration", sourceRanges: [sourceRange] } },
       valence: { instructions: [{
