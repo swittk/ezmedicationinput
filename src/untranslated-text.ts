@@ -1,8 +1,8 @@
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
-import { importCanonicalCourse, unchangedR6SourceDisplay } from "./adapters/canonical-course";
+import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, administrationOwnsSourceDirections } from "./canonical/format-course";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -24,7 +24,7 @@ import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-su
 import { relationHasGrammarFeature } from "./relation-terminology";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6DosageInstructionInput, FhirR6PrimitiveElement, MedicationCondition
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -390,12 +390,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
 export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
   const target = normalizeLocaleTag(locale) ?? "";
   const course: CanonicalCourse = importCanonicalCourse(dosage);
-  // The adapter already distinguishes an independently authored source-only
-  // header from narrative accompanying structured administrations.
-  if (course.instruction?.trim() && course.provenance?.format === "r6" &&
-      unchangedR6SourceDisplay(course.provenance.data as FhirR6DosageInstructionInput) &&
-      !suppliedTranslation(target, course.provenance.data._renderedInstruction as FhirR6PrimitiveElement | undefined))
-    return true;
+  // Reuse the formatter's ownership test: a header can still supply independent
+  // directions beside a timing-only member, or be the entire native course.
+  const untranslatedHeader = Boolean(course.instruction?.trim() && courseNeedsAuthoredHeader(course, course.instruction) &&
+    !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
+  let hasAdministration = false;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;
@@ -403,6 +402,9 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||
         untranslatedSafety(stage.safety, stage.provenance?.safety, target)) return true;
     for (const administration of stage.administrations) {
+      hasAdministration = true;
+      if (untranslatedHeader && !administrationOwnsSourceDirections(administration,
+          administration.syntax?.instructionGraph, course.instruction)) return true;
       if (untranslatedAdministration(administration, target)) return true;
       if (batchLeftover)
         batchSourceCompatible = (batchSourceCompatible ?? true) &&
@@ -410,5 +412,5 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     }
   }
   // Every source owner must agree; absent and mixed source evidence remain unknown.
-  return Boolean(batchLeftover && !batchSourceCompatible);
+  return untranslatedHeader && !hasAdministration || Boolean(batchLeftover && !batchSourceCompatible);
 }
