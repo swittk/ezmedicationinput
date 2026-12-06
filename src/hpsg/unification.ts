@@ -2237,13 +2237,14 @@ function selectedActionEventDaughters(
       // An unmeasured inner administration replaces only a selected procedure
       // head; it cannot displace another unmeasured medication administration.
       if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
-      const localize = (daughter: HpsgSynsem): HpsgSynsem => {
+      const localize = (daughter: HpsgSynsem, owner: AdviceFrame = event.owner!): HpsgSynsem => {
+        const localOrigin = owner === event.owner ? origin : selectedActionOrigin(owner);
         const dose = daughter.head.dose, actual = dose?.actionBinding;
-        const ownDose = actual && selectedActionOrigin(actual.administration ?? actual.frame) === origin;
+        const ownDose = actual && selectedActionOrigin(actual.administration ?? actual.frame) === localOrigin;
         const method = daughter.head.method;
-        const ownMethod = method && selectedActionOwnsMethod(event.owner!, method);
+        const ownMethod = method && selectedActionOwnsMethod(owner, method);
         const amounts = daughter.valence.instructionAmounts?.map(member =>
-          selectedActionOrigin(member.dose.actionBinding!.administration ?? member.dose.actionBinding!.frame) === origin
+          selectedActionOrigin(member.dose.actionBinding!.administration ?? member.dose.actionBinding!.frame) === localOrigin
             ? { ...member, dose: { ...member.dose, attachmentClass: "procedure" as const } } : member);
         return { ...daughter, head: { ...daughter.head,
           ...(ownDose ? { dose: undefined } : {}),
@@ -2253,6 +2254,26 @@ function selectedActionEventDaughters(
             ? [...amounts ?? [], { dose: { ...dose!, attachmentClass: "procedure" as const }, method }]
             : amounts } };
       };
+      const current = side === "left" ? selectedLeft : selectedRight;
+      const other = side === "left" ? selectedRight : selectedLeft;
+      const currentBinding = current.head.dose?.actionBinding;
+      const nextBinding = other.head.dose?.actionBinding;
+      const nextAction = nextBinding?.administration ?? nextBinding?.frame;
+      // A complete nested administration keeps its local Amount when the
+      // selected phrase continues with a separately measured administration.
+      // Its Activity relation does not make it a second primary head.
+      if (binding && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
+          selectedActionOrigin(currentBinding.administration ?? currentBinding.frame) === selectedActionOrigin(innerAction) &&
+          selectedActionOrigin(nextAction) !== origin &&
+          selectedActionOrigin(nextAction) !== selectedActionOrigin(innerAction) &&
+          event.source.end <= nextAction.span.start &&
+          selectedActionOwnsMethod(nextAction, other.head.method) &&
+          other.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(nextAction))) {
+        if (side === "left") selectedLeft = localize(current, innerAction);
+        else selectedRight = localize(current, innerAction);
+        changed = true;
+        continue;
+      }
       selectedLeft = localize(selectedLeft); selectedRight = localize(selectedRight);
       const adjunct = side === "left" ? selectedLeft : selectedRight;
       // This is the exact selected inner constituent, not a reconstructed dose.

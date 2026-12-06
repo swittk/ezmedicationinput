@@ -11937,6 +11937,40 @@ describe("selected activity ownership with medication action aliases", () => {
   ] as const)("keeps independently licensed administration boundaries: %s", (source, heads) => {
     expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(heads);
   });
+
+  it("keeps the measured nested action and later primary dose distinct", () => {
+    const source = "Wash hands before applying 1 g to skin apply 2 g to skin";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "g" });
+      expect(member.schedule).toBeUndefined();
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["wash", "apply"]);
+      expect(graph?.actions[1].args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity)
+        .toMatchObject({ value: 1, unit: "g" });
+      expect(graph?.relations).toEqual([expect.objectContaining({
+        kind: AdviceRelation.Before, fromActionIndex: 0, toActionIndex: 1
+      })]);
+      expect(graph?.actions[1].sourceText).toBe("applying 1 g to skin");
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("1 g");
+        expect(text).toContain("2 g");
+      }
+      const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 4 };
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
 });
 
 
