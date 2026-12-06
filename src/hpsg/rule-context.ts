@@ -636,19 +636,9 @@ export function occurrenceCapPeriodAt(
 ): { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit; unitDenominator?: boolean } | undefined {
   const adverb = maximumTokensAvailable(context, start, 1)?.[0];
   const lower = adverb ? normalizeTokenLower(adverb) : undefined;
-  // A normalized frequency adverb can retain an explicitly authored denominator.
-  // Read its registered complete lexical identity before the cadence fallback.
-  const authored = adverb && adverb.lower !== lower
-    ? OCCURRENCE_CAP_PERIOD_PHRASES.find(definition =>
-      definition.parts.length === 1 && definition.parts[0] === adverb.lower)
-    : undefined;
-  const authoredUnit = authored && mapIntervalUnit(authored.periodUnit);
-  if (adverb && authored && authoredUnit) return {
-    tokens: [adverb], period: authored.period, periodUnit: authoredUnit,
-    ...(authored.unitDenominator ? { unitDenominator: true } : {})
-  };
   const adverbUnit = lower !== undefined ? mapFrequencyAdverb(lower) : undefined;
-  if (adverb && adverbUnit) return { tokens: [adverb], period: 1, periodUnit: adverbUnit };
+  if (adverb && adverbUnit) return { tokens: [adverb], period: 1, periodUnit: adverbUnit,
+    ...(adverb.unitDenominator ? { unitDenominator: true } : {}) };
   for (const definition of OCCURRENCE_CAP_PERIOD_PHRASES) {
     if (definition.parts[0] !== lower) continue;
     const tokens = maximumTokensAvailable(context, start, definition.parts.length);

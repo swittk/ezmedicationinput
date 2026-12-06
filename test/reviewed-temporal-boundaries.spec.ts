@@ -62,6 +62,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       expect(th).toContain("10 มิลลิลิตร");
       expect(th).toContain("30 วินาที");
       expect(th).toContain("โทรติดต่อแพทย์ของคุณ");
+      expect(en).toMatch(/call your doctor if bleeding continues/iu);
+      expect(th).toContain("โทรติดต่อแพทย์ของคุณถ้าbleeding continues");
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))

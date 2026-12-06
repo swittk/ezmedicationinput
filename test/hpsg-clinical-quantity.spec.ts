@@ -9734,3 +9734,54 @@ describe("FULL6208297780 unheaded shared-unit course range", () => {
     }
   });
 });
+
+
+describe("provider-owned period denominator meaning", () => {
+  it("preserves a provider-owned denominator distinct from daily cadence", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...original, apply: (tokens, input) =>
+      original.apply(tokens, input).map(token => token.lower === "clinicperday"
+        ? { ...token, canonical: "daily", unitDenominator: true } : token)
+    });
+    try {
+      for (const [source, denominator] of [
+        ["Take at most 2 tablets clinicperday", true],
+        ["Take at most 2 tablets per day", true],
+        ["Take at most 2 tablets daily", false],
+        ["กินไม่เกิน 2 เม็ดต่อวัน", true]
+      ] as const) {
+        const parsed = parsePublicSig(source), originalParse = JSON.stringify(parsed);
+        for (const input of [parsed.meta.canonical.course!,
+          JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+          const members = course.stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          const member = members[0];
+          const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+          if (denominator) {
+            expect(member.amounts?.[0]?.quantity).toBeUndefined();
+            expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+            expect(member.limits).toMatchObject([{ scope: "period",
+              amount: { value: 2, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+            expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+              .toThrow("prescribed quantity per administration is missing");
+            expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("maximum: 2 tablets per 1 day");
+            expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("สูงสุด 2 เม็ดต่อ 1 วัน");
+          } else {
+            expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab", comparator: "<=" });
+            expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+            expect(member.limits).toBeUndefined();
+            expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+            expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+              .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "maximum" });
+          }
+          expect(course.instruction).toBe(source);
+          expect(JSON.stringify(input)).toBe(saved);
+        }
+        expect(JSON.stringify(parsed)).toBe(originalParse);
+      }
+    } finally {
+      registerMedicationLexerLocalePack(original);
+    }
+  });
+});

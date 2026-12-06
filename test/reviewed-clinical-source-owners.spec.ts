@@ -180,7 +180,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(alternatives.map(member => member.amounts?.[0].quantity)).toMatchObject([
         { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
       ]);
+      expect(alternatives[0].choice).toBeDefined();
+      expect(alternatives[1].choice).toBeDefined();
       expect(alternatives[0].choice?.groupId).toBe(alternatives[1].choice?.groupId);
+      expect(alternatives[0].choice?.branchId).not.toBe(alternatives[1].choice?.branchId);
       expect(alternatives[0].schedule?.recurrence?.anchors).toEqual(["CM"]);
       expect(alternatives[1].schedule?.recurrence?.activityTiming).toContainEqual(expect.objectContaining({
         relation: "after", activity: expect.objectContaining({ coding: expect.objectContaining({ code: "108241001" }) })
@@ -220,6 +223,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members).toHaveLength(2);
+      expect(members.every(member => member.choice !== undefined)).toBe(true);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
       for (const member of members) {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(member.schedule?.recurrence?.anchors).toEqual(["ACM"]);

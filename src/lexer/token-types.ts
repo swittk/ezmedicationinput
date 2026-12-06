@@ -28,6 +28,8 @@ export interface LexToken {
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */
   canonical?: string;
+  /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
+  unitDenominator?: true;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
   dottedCanonical?: string;
   /** Provider-owned grammar particle between selected event adjuncts; literal source stays unchanged. */

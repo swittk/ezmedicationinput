@@ -1512,7 +1512,10 @@ function selectedConditionAnchors(
     (target.offsetMax === undefined || concreteOffset <= target.offsetMax) ||
     target.offset === undefined && target.offsetMax === undefined && target.offsetMin !== undefined &&
     concreteOffset === undefined && schedule?.offsetMax === undefined && schedule?.offsetMin !== undefined &&
-    schedule.offsetMin >= target.offsetMin;
+    schedule.offsetMin >= target.offsetMin ||
+    target.offset === undefined && target.offsetMin === undefined && target.offsetMax !== undefined &&
+    concreteOffset === undefined && schedule?.offsetMin === undefined && schedule?.offsetMax !== undefined &&
+    schedule.offsetMax <= target.offsetMax;
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
   return { times, events };
@@ -2058,10 +2061,24 @@ export function scopeMedicationConditionTargets(
       }
       for (const owner of actionOwners.values()) for (let index = 0; index <= donorIndex; index++) {
         if (partitioned.has(states[index]) && segments[index] === segments[donorIndex] &&
-            !owner.selected.has(index))
+            !owner.selected.has(index)) {
+          const projection = states[index].eventAlternativeProjection;
+          let exclusiveAlternative = false;
+          if (projection?.alternativeIndex !== undefined) for (const selectedIndex of owner.selected) {
+            const selected = states[selectedIndex].eventAlternativeProjection;
+            if (selected?.source !== projection.source || selected.alternativeIndex === undefined) continue;
+            // Concurrent positions retain their shared option identity after
+            // target partitioning; they are not an alternative to their sibling.
+            if (selected.alternativeIndex === projection.alternativeIndex) {
+              exclusiveAlternative = false;
+              break;
+            }
+            exclusiveAlternative = true;
+          }
           retainDirectionsOutsideWithholding(states[index].primaryClause, owner.target,
-            Boolean(states[index].eventAlternativeProjection) ||
+            exclusiveAlternative ||
             [...actionOwners.values()].some(other => other.selected.has(index)), options);
+        }
       }
       markCompleteConditionTargetBinding(donor.primaryClause);
       const sourceAlternative = donor.eventAlternativeProjection?.source;
