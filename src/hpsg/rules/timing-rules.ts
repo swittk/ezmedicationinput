@@ -763,6 +763,9 @@ function separatedFrequencyRangeAt(
     const interval = countedIntervalAt(context, cursor);
     return interval ? {
       end: interval.end,
+      // Keep the selected event complement open for the same cadence mother.
+      // The count range must not collapse its complete nominal to a stock word.
+      eventStart: interval.eventStart,
       schedule: withCountedCadence(interval.schedule, low, high),
       rule: "hpsg.lex.schedule.separatedFrequencyRange",
       score: 22 + interval.score
@@ -2294,7 +2297,7 @@ export function durationNominalAt(
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
-  if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number &&
+  if (!headed && !marked && !hasModifier && !range && valueToken.kind !== LexKind.Number &&
       valueToken.kind !== LexKind.NumberRange) return undefined;
   cursor = following?.range ? following.tokenEnd - 1 : (ranged?.numericIndex ?? cursor) + 1;
   const trailingModifier = tokens[cursor];
@@ -2421,7 +2424,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       durationNominalAt(context.tokens, start, context.limit);
     if (duration) {
       const previous = context.tokens[start - 1];
-      const bare = token.kind === LexKind.Number;
+      const bare = token.kind === LexKind.Number || RANGE_HEAD_CONNECTORS.has(lower);
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
