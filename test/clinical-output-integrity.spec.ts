@@ -333,7 +333,7 @@ describe("selected accompaniment and directive scope", () => {
           .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-          expect(text.match(/10\s*(?:mL|มิลลิลิตร)/gi)).toHaveLength(1);
+          expect(text.match(/(?<![\d.])10\s*(?:mL|มิลลิลิตร)/gi)).toHaveLength(1);
         }
         expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);

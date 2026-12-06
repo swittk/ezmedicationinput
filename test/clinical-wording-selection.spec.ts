@@ -216,7 +216,10 @@ describe("registered imported wording and rendered header audit", () => {
       const before = JSON.stringify(input);
       for (const text of previews(input, "th")) {
         expect(text).toContain(translated ? "คัน" : display!);
-        if (translated) expect(text).not.toContain("Itching of skin");
+        if (translated) {
+          expect(text).not.toContain("Itching of skin");
+          expect(text).not.toContain("คันแผล");
+        }
       }
       expect(hasUntranslatedText(input, "th")).toBe(!translated);
       const course = importCanonicalCourse(input), a = course.stages[0].administrations[0];
@@ -346,7 +349,10 @@ describe("independent supplied wording and primitive annotations", () => {
       const before = JSON.stringify(input);
       for (const text of previews(input, "en"))
         expect(text.toLowerCase()).toContain(separate ? "wound itching" : "skin itch");
-      for (const text of previews(input, "th")) expect(text).toContain(separate ? "คันแผล" : "คัน");
+      for (const text of previews(input, "th")) {
+        expect(text).toContain(separate ? "คันแผล" : "คัน");
+        if (!separate) expect(text).not.toContain("คันแผล");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -375,6 +381,59 @@ describe("independent supplied wording and primitive annotations", () => {
       }
       for (const text of previews(input, "en")) expect(text).toContain("wound itching");
       expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621116 supplied whole PRN translation ownership", () => {
+  it.each(["vocabulary", "async vocabulary", "selection", "resolver", "async resolver"] as const)("retains a display-only located definition's complete Coding translation from %s", async provider => {
+    const text = "pain at left knee", translation = "ปวดที่เข่าซ้ายตามอาการที่ระบุ";
+    const definition = { coding: { system: SNOMED,
+      code: "22253000:363698007=82169009", display: text }, i18n: { th: translation } };
+    const original = JSON.stringify(definition);
+    const options: ParseOptions = { locale: "en", ...(provider.includes("vocabulary")
+      ? { prnReasonMap: { [text]: definition } }
+      : provider === "selection" ? { prnReasonSelections: { text, resolution: definition } }
+      : { prnReasonResolvers: provider === "async resolver" ? async () => definition : () => definition }) };
+    const parse = provider.startsWith("async") ? parseSigAsync : parseSig;
+    const parsed = await parse("1 tab po prn " + text, options);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(getPrimitiveTranslation(reason._text, "th")).toBe(translation);
+    expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translation);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const preview of previews(input, "th")) expect(preview).toContain(translation);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(definition)).toBe(original);
+  });
+
+  it.each([
+    { label: "same complete display", text: "Itching of skin", expected: "อาการคันตามคำของคลินิก", conceptTranslation: undefined },
+    { label: "independent wound wording", text: "Wound itching", expected: "คันแผล", conceptTranslation: undefined },
+    { label: "explicit concept translation", text: "Itching of skin", expected: "คำแปลอาการคันที่เลือก", conceptTranslation: "คำแปลอาการคันที่เลือก" }
+  ])("retains $label before stock PRN fallback", ({ text, expected, conceptTranslation }) => {
+    const reason = { text,
+      ...(conceptTranslation ? { _text: withPrimitiveTranslation(undefined, "th", conceptTranslation) } : {}),
+      coding: [{ system: SNOMED, code: "418363000", display: "Itching of skin",
+        _display: withPrimitiveTranslation({ id: "clinic-display" }, "th", "อาการคันตามคำของคลินิก") }] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), asNeeded: true,
+      asNeededFor: [reason] }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const preview of previews(input, "th")) {
+        expect(preview).toContain(expected);
+        if (text !== "Wound itching") expect(preview).not.toContain("คันแผล");
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].asNeededFor![0];
+      expect(projected.text).toBe(text);
+      expect(projected.coding![0].code).toBe("418363000");
+      expect(projected.coding![0]._display!.id).toBe("clinic-display");
+      expect(getPrimitiveTranslation(projected.coding![0]._display, "th")).toBe("อาการคันตามคำของคลินิก");
+      if (conceptTranslation) expect(getPrimitiveTranslation(projected._text, "th")).toBe(conceptTranslation);
       expect(JSON.stringify(input)).toBe(before);
     }
   });

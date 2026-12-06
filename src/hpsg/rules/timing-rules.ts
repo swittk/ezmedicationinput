@@ -940,7 +940,10 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 }
 
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
-  const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
+  // A complete registered event nominal precedes a shorter interval spelling.
+  const alternate = alternateEventCadenceAt(context, start);
+  const interval = alternate && "unresolved" in alternate
+    ? alternate : separatedIntervalAt(context, start) ?? alternate;
   if (interval) {
     if ("unresolved" in interval) return {
       end: interval.end, unresolved: true, schedule: {},
@@ -1659,6 +1662,20 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   // Either side may supply the qualified nominal; an ordinary executable
   // event list keeps its existing regimen choice construction.
   const member = qualifiedEventAdviceMemberAt(context, index);
+  // Every daughter of a shared relation selects its complete nominal. A
+  // qualified meal anywhere in the conjunctive list keeps that whole list
+  // authored, including when an ordinary first meal precedes it.
+  if (relation && member) {
+    const qualifiedEndAt = (start: number): number | undefined => {
+      const end = qualifiedMealStateNominalEnd(
+        context.tokens, start, context.options, context.state.input);
+      return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
+    };
+    const events = relatedEventSpanAt(context, index + 1, relation, relation !== "with", 2,
+      undefined, qualifiedEndAt);
+    if (events?.hasQualifiedNominal && tokensAvailable(context, index, events.next - index))
+      return completeQualifiedEventAdvice(context, index, events.next);
+  }
   // A complete nominal can be governed by a recurrence as well as a meal
   // preposition; its contained stock event cannot escape that selected meaning.
   if (member?.nominalEnd !== undefined && member.nominalStart === index)

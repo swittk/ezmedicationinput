@@ -87,8 +87,8 @@ function selectedDefinitionCodingTranslation(
   if (!definition?.i18n || coding?.i18n || !coding?.code ||
       codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
       !hasSnomedFindingSitePostcoordination(coding.code) ||
-      !definition.text || !coding.display ||
-      normalizePrnReasonKey(definition.text) !== normalizePrnReasonKey(coding.display)) return definition;
+      !coding.display ||
+      normalizePrnReasonKey(definition.text ?? coding.display) !== normalizePrnReasonKey(coding.display)) return definition;
   return { ...definition, coding: { ...coding,
     i18n: coding._display ? getPrimitiveTranslations(coding._display, definition.i18n) : definition.i18n } };
 }

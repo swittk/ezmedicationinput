@@ -43,7 +43,7 @@ import { buildActionExtension, buildInstructionCoverageExtension, buildInstructi
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
-import { defaultSymptomTextTranslations } from "./symptom-terminology";
+import { defaultSymptomTextTranslations, normalizeSymptomKey } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
   routeTextForDisplay,
@@ -1285,9 +1285,10 @@ function codeableConceptTranslationI18n(
   display?: Record<string, string>;
 } {
   const display = getPrimitiveTranslations(coding?._display, coding?.i18n);
-  // A display supplies the whole reason only when there is no separate text.
-  // Its explicit translation precedes stock fallback; concept text stays first.
-  const textFallback = fallback && !concept?.text?.trim() && display
+  // A display supplies the whole reason when no independent concept wording
+  // separates them. Explicit concept translations still precede this fallback.
+  const textFallback = fallback && display && (!concept?.text?.trim() ||
+    coding?.display && normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display))
     ? { ...fallback, ...display } : fallback;
   return {
     text: getPrimitiveTranslations(concept?._text, textFallback),
