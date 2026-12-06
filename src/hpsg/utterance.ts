@@ -568,6 +568,29 @@ function refineAnatomicalMembers(value: HpsgUtterance, adjunct: HpsgSign): HpsgU
   const adjuncts = value.adjuncts?.map(scope => movedScope(scope, first[scope.from], last[scope.to]));
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
+/** The selected treatment locus closes against the actual following application.
+ * Ordinary daughter unification retains the preparation Action and its Material. */
+function fuseTreatmentMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, site = a.valence.site, method = b.head.method;
+  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule ||
+      !site?.treatmentLocus || !site.actionOwner || site.administrationOwner || b.valence.site ||
+      !method?.applicationVerb || !equalStructuredValues(left.choice, right.choice)) return undefined;
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-treatment-action");
+  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.treatment-application");
+  const recipient = selected?.synsem.valence.site;
+  if (!selected || !closed(selected) || !recipient?.actionOwner || !recipient.administrationOwner ||
+      selectedActionOrigin(recipient.actionOwner) !== selectedActionOrigin(site.actionOwner) ||
+      !selectedActionOwnsMethod(selectedActionOrigin(recipient.administrationOwner), method)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -662,7 +685,8 @@ function composeUtteranceDaughters(value: HpsgUtterance, context: HpsgClauseCont
   for (let index = 0; index < value.members.length; index++) {
     const current = value.members[index], link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
     const fused = members.length && link
-      ? fuseReferencedMembers(members[members.length - 1], current, link, context) ??
+      ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
+        fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
     else members.push(current);
