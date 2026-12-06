@@ -203,6 +203,139 @@ function markedClauseAdjunct(
       tokenIndices: tokens.map(token => token.index)
     }], score };
 }
+interface SelectedTemporalChoiceBranch {
+  member: HpsgUtteranceMember;
+  frame: AdviceFrame;
+  arguments: AdviceArgument[];
+  ranges: TextRange[];
+  remainder: AdviceFrame;
+}
+function choiceInGroup(choice: HpsgUtteranceMember["choice"], group: string) {
+  while (choice && choice.groupId !== group) choice = choice.nested;
+  return choice;
+}
+function temporalChoiceBranch(item: HpsgUtteranceMember): SelectedTemporalChoiceBranch | undefined {
+  const s = item.synsem, binding = s.head.dose?.actionBinding, frames = s.valence.instructionActions;
+  if (item.authored === false || !binding || binding.preparation || !s.head.method || frames?.length !== 1 ||
+      s.valence.instructionCondition || s.cont.condition || s.cont.scopedAdministrations?.length ||
+      s.nonlocal?.scopeRequirements?.length) return undefined;
+  const frame = frames[0], origin = selectedActionOrigin(frame);
+  if (selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
+      !selectedActionOwnsMethod(frame, s.head.method)) return undefined;
+  const arguments_: AdviceArgument[] = [], ranges: TextRange[] = [];
+  for (const clock of s.valence.temporal?.clocks ?? []) {
+    if (!clock.owner || selectedActionOrigin(clock.owner) !== origin ||
+        clock.selectedScope !== "administration" || !clock.arguments?.length) return undefined;
+    arguments_.push(...clock.arguments);
+    ranges.push(clock.sourceRange);
+  }
+  for (const event of s.cont.eventSelections ?? []) {
+    if (!event.owner || selectedActionOrigin(event.owner) !== origin ||
+        event.representation !== "schedule" || !event.timing?.arguments.length) return undefined;
+    arguments_.push(...event.timing.arguments);
+    ranges.push(event.source);
+  }
+  if (!arguments_.length || arguments_.some(argument => !argument.span ||
+      !frame.args.some(actual => equalStructuredValues(actual, argument)))) return undefined;
+  const args = frame.args.filter(argument => !arguments_.some(actual => equalStructuredValues(actual, argument)));
+  // Compare every non-temporal value, including provider annotations and force.
+  // Only each branch's selected timing and source envelope may differ.
+  const remainder = { ...frame, args, span: { start: 0, end: 0 }, sourceText: "" };
+  return { member: item, frame, arguments: arguments_, ranges, remainder };
+}
+/** A shared head selecting an actual temporal disjunction retains one complete
+ * argument as well as its executable branch daughters. Later mothers derive it
+ * again from their current selected scope, never from a stale prefix frame. */
+function temporalChoiceSynsem(
+  value: HpsgUtterance, left: HpsgSign, right: HpsgSign, context: HpsgClauseContext
+): HpsgSynsem | undefined {
+  if (value.pending || !value.links.some(link => link.kind === "alternative" && !link.condition)) return undefined;
+  const groups = new Map<string, HpsgUtteranceLink[]>();
+  for (const link of value.links) {
+    if (link.kind !== "alternative" || link.condition) continue;
+    const connector = connectiveSigns.get(link);
+    if (connector?.synsem.cont.coordinationMarker?.coordination !== "disjunction") continue;
+    for (let choice = value.members[link.from].choice; choice; choice = choice.nested) {
+      const other = choiceInGroup(value.members[link.to].choice, choice.groupId);
+      if (!other || other.branchId === choice.branchId) continue;
+      const links = groups.get(choice.groupId);
+      if (links) links.push(link);
+      else groups.set(choice.groupId, [link]);
+      break;
+    }
+  }
+  if (!groups.size) return undefined;
+  const actions: AdviceFrame[] = [];
+  let completeHead: HpsgSynsem | undefined;
+  for (const [group, links] of groups) {
+    const members = value.members.filter(item => choiceInGroup(item.choice, group));
+    const firstIndex = value.members.indexOf(members[0]), lastIndex = value.members.indexOf(members[members.length - 1]);
+    if (members.length < 2 || lastIndex - firstIndex + 1 !== members.length ||
+        value.links.some(link => firstIndex <= link.from && link.to <= lastIndex &&
+          (link.kind === "sequence" || link.kind === "independent" || link.condition))) continue;
+    const branches = members.map(temporalChoiceBranch);
+    if (branches.some(branch => !branch)) continue;
+    const selected = branches as SelectedTemporalChoiceBranch[], first = selected[0];
+    const origin = selectedActionOrigin(first.frame), firstSynsem = first.member.synsem;
+    if (selected.some(branch => branch.member.phase !== first.member.phase ||
+        selectedActionOrigin(branch.frame) !== origin ||
+        !equalStructuredValues(branch.member.synsem.head.dose, firstSynsem.head.dose) ||
+        !equalStructuredValues(branch.remainder, first.remainder) ||
+        !equalStructuredValues(branch.member.synsem.head.method, firstSynsem.head.method) ||
+        !equalStructuredValues(branch.member.synsem.head.route, firstSynsem.head.route) ||
+        !equalStructuredValues(branch.member.synsem.valence.site, firstSynsem.valence.site) ||
+        !equalStructuredValues(branch.member.synsem.valence.prn, firstSynsem.valence.prn) ||
+        !equalStructuredValues(branch.member.synsem.cont.guard, firstSynsem.cont.guard) ||
+        !equalStructuredValues(branch.member.synsem.cont.clinicalAdjunct, firstSynsem.cont.clinicalAdjunct))) continue;
+    const args = selected.reduce((all, branch) => all.concat(branch.arguments), [] as AdviceArgument[]);
+    const ranges = selected.reduce((all, branch) => all.concat(branch.ranges), [] as TextRange[]);
+    const relation = args[0].relation ?? first.frame.relation;
+    const completePhrase = args.some(argument => argument.authoredPhrase || argument.role === AdviceArgumentRole.Duration ||
+      (argument.relation ?? first.frame.relation) !== relation);
+    const span = {
+      start: completePhrase ? Math.min(...ranges.map(range => range.start)) : Math.min(...args.map(argument => argument.span!.start)),
+      end: Math.max(...ranges.map(range => range.end))
+    };
+    const coverage = ranges.concat(links.map(link => link.sourceRange)).sort((a, b) => a.start - b.start);
+    // The complete argument may contain only its actual temporal and connective
+    // daughters. An intervening independent argument is not swallowed by a span.
+    let covered = true;
+    for (const daughter of [left, right]) {
+      let index = 0;
+      for (const token of daughter.tokens) {
+        if (token.sourceStart < span.start || token.sourceEnd > span.end) continue;
+        while (index < coverage.length && coverage[index].end < token.sourceEnd) index++;
+        if (index === coverage.length || token.sourceStart < coverage[index].start) { covered = false; break; }
+      }
+      if (!covered) break;
+    }
+    if (!covered || actions.some(action => selectedActionOrigin(action) === origin)) continue;
+    const argument: AdviceArgument = { role: AdviceArgumentRole.Time,
+      text: context.deps.sourceText?.(span.start, span.end) ?? context.state.input.slice(span.start, span.end),
+      span, ...(completePhrase ? { authoredPhrase: true } : relation ? { relation } : {}) };
+    const parentSpan = { start: first.frame.span.start, end: Math.max(span.end, ...selected.map(branch => branch.frame.span.end)) };
+    const parent = preserveSelectedActionOrigin(first.frame, { ...first.frame,
+      args: [...first.remainder.args, argument].sort((a, b) => (a.span?.start ?? parentSpan.start) - (b.span?.start ?? parentSpan.start)),
+      span: parentSpan, sourceText: context.deps.sourceText?.(parentSpan.start, parentSpan.end) ??
+        context.state.input.slice(parentSpan.start, parentSpan.end) });
+    actions.push(parent);
+    if (members.length === value.members.length) completeHead = firstSynsem;
+  }
+  if (!actions.length) return undefined;
+  return { head: completeHead ? {
+    method: completeHead.head.method, dose: completeHead.head.dose, route: completeHead.head.route
+  } : {}, valence: { instructionActions: actions,
+    ...(completeHead?.valence.site ? { site: completeHead.valence.site } : {}),
+    ...(completeHead?.valence.prn ? { prn: completeHead.valence.prn } : {}),
+    ...(completeHead?.valence.instructionDirectives ? {
+      instructionDirectives: completeHead.valence.instructionDirectives.filter(directive =>
+        selectedActionOrigin(directive.frame) === selectedActionOrigin(actions[0])).map(directive =>
+        ({ ...directive, frame: actions[0] }))
+    } : {}) }, cont: {
+      ...(completeHead?.cont.guard ? { guard: completeHead.cont.guard } : {}),
+      ...(completeHead?.cont.clinicalAdjunct ? { clinicalAdjunct: completeHead.cont.clinicalAdjunct } : {})
+    } };
+}
 function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
@@ -218,7 +351,8 @@ function makeMother(
     value = closeDelayedRecipientTransitions(value, context);
     value = closeOrderedAdministrationPoints(value, context);
   }
-  const synsem: HpsgSynsem = { head: {}, valence: {}, cont: { utterance: value } };
+  const selected = temporalChoiceSynsem(value, left, right, context);
+  const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
   const score = left.score + right.score + 1;
   const consumed = new Set(left.consumedTokenIndices);

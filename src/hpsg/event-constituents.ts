@@ -893,6 +893,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
         l?.kind === "connector") &&
         right.synsem.valence.instructionActions?.length === 1 &&
+        !right.synsem.cont.coordinationMarker && !right.synsem.cont.utterance?.pending &&
         !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
         !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length &&
         new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
