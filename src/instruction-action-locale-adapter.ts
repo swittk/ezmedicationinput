@@ -461,8 +461,11 @@ function suppliedTimeAnchorMatches(label: string, normalized: string, locale: st
     return tokens.length === 1 && EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[0])] === normalized;
   }
   const clock = parseClockAt(tokens, 0);
-  return Boolean(clock && clock.tokens.length === tokens.length &&
-    (clock.value === normalized || clock.value === normalized + ":00"));
+  if (!clock || clock.tokens.length !== tokens.length) return false;
+  if (clock.value === normalized || clock.value === normalized + ":00") return true;
+  // Equivalent clock precision does not turn an anchor into complete Time wording.
+  const expected = normalized.split(":");
+  return clock.value.split(":").every((part, index) => Number(part) === Number(expected[index] ?? 0));
 }
 
 /** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
