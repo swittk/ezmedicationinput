@@ -377,8 +377,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   };
 
   for (let index = 0; index < limit; index += 1) {
-    for (const rule of grammar.lexicalRules) {
-      for (const sign of rule.match(context, index)) {
+    const lexicalRules = grammar.lexicalRules;
+    for (let ruleIndex = 0; ruleIndex < lexicalRules.length; ruleIndex++) {
+      const rule = lexicalRules[ruleIndex];
+      const matches = rule.match(context, index);
+      for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
+        const sign = matches[matchIndex];
         enqueue(sign);
         const syntax = sign.synsem.cont.eventSyntax;
         const openCandidate = hasOpenInstructionDirective(sign.synsem) || syntax?.kind === "modifier" ||
@@ -419,7 +423,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const combinePair = (
     left: HpsgSign, right: HpsgSign, rules: readonly HpsgPhraseRule<TContext>[]
   ) => {
-    for (const rule of rules) combineRule(rule, left, right);
+    for (let ruleIndex = 0; ruleIndex < rules.length; ruleIndex++) {
+      combineRule(rules[ruleIndex], left, right);
+    }
   };
 
   while (agendaCursor < agenda.length && agendaCursor < maxAgendaItems) {
@@ -501,7 +507,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     sourceCoverage.set(sign, length);
     return length;
   };
-  for (const sign of signs) {
+  for (let signIndex = 0; signIndex < signs.length; signIndex++) {
+    const sign = signs[signIndex];
     if (isBetterSign(sign, best, ownedSource)) {
       best = sign;
     }
