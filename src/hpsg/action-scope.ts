@@ -736,9 +736,19 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material) && argument.relation === "with"));
+  // A selected qualitative Amount licenses the administration without
+  // inventing a numeric dose. Its actual instruction daughter owns the same
+  // argument source; a provisional frame argument alone is not sufficient.
+  const qualitativeAmount = frames.length === 1 && frames[0].args.some(argument =>
+    argument.role === AdviceArgumentRole.Amount && !argument.quantity && argument.span &&
+    target.valence.instructions?.some(instruction => instruction.attachment === "administration" &&
+      instruction.frames?.some(selected => selected.args.some(amount =>
+        amount.role === AdviceArgumentRole.Amount && !amount.quantity && amount.span &&
+        sameRange(amount.span, argument.span!) &&
+        Boolean(amount.conceptId || amount.coding?.code || amount.codings?.length)))));
   return !localAccompaniment && Boolean(
     method.headClass === "administration" && frames.length === 1 &&
-      frames[0].predicate.semanticClass === "administration" && !frames[0].args.length ||
+      frames[0].predicate.semanticClass === "administration" && (!frames[0].args.length || qualitativeAmount) ||
     target.valence.site && method.applicationVerb || schedule &&
       (schedule.frequency !== undefined || schedule.period !== undefined || schedule.timeOfDay?.length ||
         schedule.when?.length || schedule.activityTiming?.length));
