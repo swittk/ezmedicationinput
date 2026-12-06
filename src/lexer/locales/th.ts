@@ -27,6 +27,7 @@ import { getMedicationInstructionAction } from "../../instruction-action-termino
 import instructionConceptSource from "../../instruction-concept-terminology.json";
 import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
+import lexicalSource from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
@@ -271,6 +272,10 @@ function registerDeclarativeAdviceStyleAliases(): void {
 }
 registerDeclarativeAdviceStyleAliases();
 
+const UNIT_DENOMINATOR_LEXEMES = new Set(lexicalSource.occurrenceCapPeriodPhrases
+  .filter(definition => definition.unitDenominator && definition.parts.length === 1)
+  .map(definition => definition.parts[0]));
+
 function canonicalLocaleLexeme(value: string): string | undefined {
   return THAI_LEXEME_ALIASES[value] ?? DECLARATIVE_THAI_CANONICAL[value] ?? DECLARATIVE_LOCALE_CANONICAL[value];
 }
@@ -278,6 +283,7 @@ function canonicalLocaleLexeme(value: string): string | undefined {
 interface LocalePhrase {
   parts: readonly string[];
   canonical: string;
+  unitDenominator?: true;
 }
 
 interface UnitTerminologySource {
@@ -407,10 +413,10 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly" },
   { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily" },
+  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily", unitDenominator: true },
   { parts: ["ต่อ", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ต่อ", "เดือน"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน"], canonical: "daily" },
+  { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
   { parts: ["สวน", "ล้าง"], canonical: "douche" },
   { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
   { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
@@ -737,13 +743,15 @@ function mergePhrase(
   phrase: LocalePhrase,
   input: string
 ): LexToken {
-  return mergeSourceSpan(
+  const token = mergeSourceSpan(
     tokens,
     start,
     start + phrase.parts.length - 1,
     input,
     phrase.canonical
   );
+  if (phrase.unitDenominator) token.unitDenominator = true;
+  return token;
 }
 
 export interface MedicationLocaleLexeme {
@@ -1179,6 +1187,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
+    if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");
