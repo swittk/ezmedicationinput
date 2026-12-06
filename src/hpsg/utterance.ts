@@ -661,6 +661,45 @@ function fusePreparationMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A selected qualitative Amount licenses the actual Application head without
+ * a numeric Dose. Its untimed procedural predecessor keeps its own local Site. */
+function fuseQualitativePreparationMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, preparation = a.valence.site?.actionOwner;
+  const priorMethod = a.head.method, method = b.head.method;
+  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule || b.head.dose ||
+      !priorMethod?.procedureHead || !method?.applicationVerb || !preparation ||
+      preparation.args.some(argument => argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
+      !equalStructuredValues(left.choice, right.choice)) return undefined;
+  const application = b.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
+  const amount = application?.args.find(argument => argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
+    Boolean(argument.conceptId || argument.coding?.code));
+  if (!application || !amount || selectedActionAttachment(application, undefined, method) !== "administration") return undefined;
+  const before = selectedActionOrigin(preparation), after = selectedActionOrigin(application);
+  if (!selectedActionOwnsMethod(before, priorMethod)) return undefined;
+  const connector = connectiveSigns.get(link), original = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || original.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  const scoped = changedMember(left, { ...a, head: { ...a.head, method: { ...priorMethod, headClass: "procedure" } } });
+  const first = memberSigns.get(scoped)!;
+  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-qualitative-application");
+  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.qualitative-preparation");
+  const selectedMethod = selected?.synsem.head.method;
+  if (!selected || !closed(selected) || selected.synsem.head.dose || !selectedMethod ||
+      !selectedActionOwnsMethod(after, selectedMethod) ||
+      selectedActionAttachment(preparation, undefined, selectedMethod) !== "procedure" ||
+      selectedActionAttachment(application, undefined, selectedMethod) !== "administration" ||
+      !selected.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === after && action.args.indexOf(amount) >= 0) ||
+      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
+        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
+        relation.sourceRange.end === link.sourceRange.end)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -757,6 +796,7 @@ function composeUtteranceDaughters(value: HpsgUtterance, context: HpsgClauseCont
     const fused = members.length && link
       ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
+        fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
