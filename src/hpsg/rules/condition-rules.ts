@@ -1040,13 +1040,6 @@ function intrinsicConditionSign(
     evidence: [...marker.evidence, ...selected.sign.evidence] } : undefined;
 }
 
-function hasTypedInstructionPredicate(predicate: HpsgInstructionConditionDaughter["predicate"]): boolean {
-  if (!predicate) return false;
-  if ("operator" in predicate) return predicate.operands.every(hasTypedInstructionPredicate);
-  return Boolean(predicate.coding?.code || predicate.codings?.length || predicate.measurement ||
-    predicate.conceptId || predicate.aspect);
-}
-
 export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const lead = context.tokens[start];
@@ -1063,15 +1056,15 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const markerEnd = lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd;
     const guard = medicationGuardForContext(context);
     if (guard && guard.start <= lead.sourceStart && lead.sourceStart < guard.markerEnd) return [];
-    const ends = new Map<number, boolean>();
+    const ends = new Set<number>();
     const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
-    if (counted) ends.set(markerEnd + counted.end, true);
+    if (counted) ends.add(markerEnd + counted.end);
     for (let cursor = start + 1; cursor < context.limit; cursor++) {
       const token = context.tokens[cursor];
       if (token.sourceStart < markerEnd) continue;
       const surface = normalizeTokenLower(token);
-      if (/^[.;!?]$/u.test(token.original)) { ends.set(token.sourceStart, true); break; }
-      if (token.original === "," || token.original === ":") ends.set(token.sourceStart, true);
+      if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
+      if (token.original === "," || token.original === ":") ends.add(token.sourceStart);
       const action = actionMatchAt(context.tokens, cursor, context.options);
       if (action && token.sourceStart > markerEnd) {
         let boundary = cursor;
@@ -1088,15 +1081,18 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
           coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
         const end = context.tokens[boundary].sourceStart;
-        if (!ends.has(end)) ends.set(end, false);
+        ends.add(end);
       }
-      if (cursor === context.limit - 1) ends.set(token.sourceEnd, true);
+      if (cursor === context.limit - 1) ends.add(token.sourceEnd);
     }
     const signs: HpsgSign[] = [];
-    for (const [end, delimited] of ends) {
+    // Opaque predicates can also close before an actual following head.
+    // Keep their intrinsic extents; the selected predicate and action daughters
+    // determine whether they form a grammatical mother.
+    for (const end of ends) {
       const sign = intrinsicConditionSign(context, start, markerEnd, end, relation);
       const condition = sign?.synsem.valence.instructionCondition;
-      if (sign && condition && (delimited || hasTypedInstructionPredicate(condition.predicate) || condition.clinicalGuard))
+      if (sign && condition)
         signs.push(sign);
     }
     return signs;
