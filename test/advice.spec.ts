@@ -748,12 +748,20 @@ describe("selected advice evidence and supporting occurrences", () => {
     expect(composedCodedAdviceActions(actions, { system: SNOMED_SYSTEM, code: "418693002" }))
       .toEqual([actions[0], actions[1]]);
     expect(actions[2].args).toContainEqual(expect.objectContaining({ text: "gum" }));
+    const gum = actions[2].args.find(argument => argument.text === "gum");
+    expect(gum?.role).toBe(AdviceArgumentRole.Object);
+    expect(gum?.coding).toBeUndefined();
     expect(JSON.stringify(actions)).toBe(saved);
     const parsed = parsePublicSig(source), projected = projectCanonicalCourse(parsed.meta.canonical.course);
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(projected.fhir)),
       JSON.parse(JSON.stringify(projected.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions).toHaveLength(3);
+      const selectedGum = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[2].args
+        .find(argument => argument.text === "gum");
+      expect(selectedGum?.role).toBe(AdviceArgumentRole.Object);
+      expect(selectedGum?.coding).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("เหงือก");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).match(/do not chew gum/giu))
         .toHaveLength(1);
       expect(JSON.stringify(input)).toBe(before);

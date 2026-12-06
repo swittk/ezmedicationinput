@@ -126,6 +126,39 @@ describe("procedural instruction graph", () => {
     expect(parsed.meta.canonical.clauses.every(clause => clause.dose === undefined)).toBe(true);
     expect(parsed.fhir.every(row => !row.doseAndRate?.length)).toBe(true);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    if (source === "Chew gum") {
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const gum = member.syntax!.instructionGraph!.actions[0].args.find(argument => argument.text === "gum");
+        expect(gum?.role).toBe(AdviceArgumentRole.Object);
+        expect(gum?.coding).toBeUndefined();
+        expect(member.target).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        const chew = member.additionalInstructions?.find(instruction =>
+          instruction.coding?.some(coding => coding.code === "418991002"));
+        expect(chew?.text).toBe(source);
+        expect(chew?._text).toBeUndefined();
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Chew gum.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("เหงือก");
+        expect(input).toEqual(before);
+      }
+    }
+  });
+
+  it("retains a complete configured nominal before declared direct Object fallback", () => {
+    const options: ParseOptions = { instructionConceptMap: { gum: {
+      code: "clinic-gum", role: AdviceArgumentRole.Object, display: "clinic gum",
+      i18n: { en: "clinic gum", th: "หมากฝรั่งคลินิก" }
+    } } };
+    const before = structuredClone(options);
+    const action = parseInstructionActions("Chew gum", 0, options)[0];
+    expect(action.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Object, text: "gum", conceptId: "clinic-gum",
+      i18n: { en: "clinic gum", th: "หมากฝรั่งคลินิก" }
+    }));
+    expect(options).toEqual(before);
   });
 
   it.each([

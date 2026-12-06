@@ -743,7 +743,8 @@ function argumentFromParts(
   endExclusive: number,
   input: string,
   preferredRole: AdviceArgumentRole | undefined,
-  options?: ParseOptions
+  options?: ParseOptions,
+  declaredRole?: AdviceArgumentRole.Object
 ): AdviceArgument | undefined {
   if (endExclusive <= start) return undefined;
   const bounds = semanticArgumentBounds(parts, start, endExclusive);
@@ -774,7 +775,9 @@ function argumentFromParts(
     // constructional fallback. The fallback is only for opaque/free text.
     return direct;
   }
-  let resolvedSite = codingFromSite(text, options);
+  // A declared Object slot keeps an unclassified noun instead of choosing
+  // its bare anatomical homonym. Complete concepts and qualified Sites win above.
+  let resolvedSite = declaredRole ? undefined : codingFromSite(text, options);
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
     const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {
       bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
@@ -2093,7 +2096,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
-  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
+    c.definition.argumentParserConfig?.directObjectRole);
   if (object && unresolvedObjectArgument(object) && c.polarity !== AdvicePolarity.Negate &&
       c.definition.administrationMethod && !c.definition.procedural) {
     // Only this affirmative administration head selects the complete lexical

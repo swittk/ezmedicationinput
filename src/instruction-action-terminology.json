@@ -868,6 +868,7 @@
     {
       "code": "chew",
       "semanticClass": "manipulate",
+      "argumentParserConfig": { "directObjectRole": "object" },
       "acceptsAmount": true,
       "definesDose": true,
       "display": "Chew",

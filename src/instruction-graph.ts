@@ -751,11 +751,13 @@ function lowerSelectedAdviceCodings(
           const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
           const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
           if (!frames.length) continue;
+          const retainSelectedWording = frames.length === selected.frames.length &&
+            adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
           coded.push({
             ...selected,
             frames,
-            text: definition.text ?? selected.text,
-            i18n: definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
+            text: retainSelectedWording ? selected.text : definition.text ?? selected.text,
+            i18n: !retainSelectedWording && definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
             coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
           });
           for (const frame of frames) covered.add(frame);

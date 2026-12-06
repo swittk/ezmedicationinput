@@ -1615,6 +1615,8 @@ export interface MedicationInstructionActionDefinition {
   /** Declarative realization family used by English/Thai graph generation. */
   realizer?: MedicationInstructionActionRealizer;
   argumentParserConfig?: {
+    /** Declared role of a bare direct nominal, before generic anatomical fallback. */
+    directObjectRole?: AdviceArgumentRole.Object;
     /** Polarity that licenses this lexical frame as a directive rather than an event predicate. */
     requiredDirectivePolarity?: AdvicePolarity;
     /** Semantic effect of an affirmative conditional action on its medication-dose complement.
