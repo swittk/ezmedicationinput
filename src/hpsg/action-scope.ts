@@ -769,6 +769,20 @@ export function selectedInstructionCondition(
     // procedure clock alone cannot become a medication target.
     if (!conditionTargetIsAdministration(targetSign.synsem, actions) ||
         daughter.sourceEnd > first.sourceStart) return undefined;
+    // With no overt medication head, an actual consequent delimiter separates
+    // its timing from an event still inside the predicate ("if fever after dinner").
+    let consequent = false;
+    for (let side = 0; side < 2 && !consequent; side++) {
+      const sign = side ? targetSign : conditionSign;
+      for (const token of sign.tokens) if (/^[,:]$/u.test(token.original) &&
+          daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart) {
+        consequent = true; break;
+      }
+      if (!consequent) for (const marker of sign.synsem.cont.instructionRelationMarkers ?? [])
+        if (!marker.implicit && marker.kind === "then" && daughter.sourceEnd <= marker.sourceRange.start &&
+            marker.sourceRange.end <= first.sourceStart) { consequent = true; break; }
+    }
+    if (!consequent) return undefined;
   }
   const nested = targetSign.synsem.cont.scopedAdministrations;
   if (nested?.length) {
