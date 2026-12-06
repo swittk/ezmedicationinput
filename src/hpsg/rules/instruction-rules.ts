@@ -364,7 +364,16 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // This does not invent a canonical administration method for that action.
       // A polarity prefix may also be a registered action alias. It is not the
       // selected predicate daughter when this frame names a different action.
-      if (head?.definition.procedural && head.definition.code === frame.predicate.lemma) signs.push(lexicalSign({
+      // A complete medical-advice head carries the finalized instruction
+      // semantics shared with its full constituent below.
+      const completeMedicalAdviceHead = head?.definition.procedural &&
+        head.definition.code === frame.predicate.lemma &&
+        frame.predicate.semanticClass === "medical_advice" &&
+        frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
+        context.tokens[frameStart + head.length - 1]?.sourceEnd === frame.span.end
+          ? head : undefined;
+      if (head?.definition.procedural && head.definition.code === frame.predicate.lemma &&
+          !completeMedicalAdviceHead) signs.push(lexicalSign({
         type: "instruction-sign", rule: "hpsg.cx.action-head",
         tokens: context.tokens.slice(frameStart, frameStart + head.length),
         synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
@@ -613,6 +622,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         },
         score: 18 + tokens.length + frame.args.length * 2
       });
+      if (completeMedicalAdviceHead) signs.push(lexicalSign({
+        type: "instruction-sign", rule: "hpsg.cx.action-head",
+        tokens: context.tokens.slice(frameStart, frameStart + completeMedicalAdviceHead.length),
+        synsem: sign.synsem,
+        score: 8 + completeMedicalAdviceHead.length
+      }));
       const preposed = preposedActionDaughters(frame);
       const complement = preposed?.complements.length === 1 ? preposed.complements[0] : undefined;
       const split = preposed ? tokens.findIndex(token => token.sourceStart === preposed.head.start) : -1;
