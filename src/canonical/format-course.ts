@@ -801,7 +801,8 @@ export function formatDoseLimits(
   const formatAmount = formatDose === native.dose ? native.quantity : formatDose;
   let rendered = "";
   const readable = (quantity: CanonicalMeasure): string => {
-    const unit = quantity.unit ?? getDoseQuantityUnit(quantity) ?? quantity.code;
+    const unit = measureUnitTranslation(quantity, environment.locale) ??
+      quantity.unit ?? getDoseQuantityUnit(quantity) ?? quantity.code;
     const value = quantity.value !== undefined && Number.isFinite(quantity.value)
       ? String(quantity.value) : words.unspecified;
     return (getQuantityComparator(quantity) ?? "") + value + (unit ? " " + unit : "");
@@ -809,7 +810,8 @@ export function formatDoseLimits(
   const amountText = (quantity: CanonicalMeasure): string => {
     const fallback = readable(quantity);
     if (quantity.value === undefined || !Number.isFinite(quantity.value)) return fallback;
-    const unit = quantity.unit ?? getDoseQuantityUnit(quantity, false);
+    const unit = measureUnitTranslation(quantity, environment.locale) ??
+      quantity.unit ?? getDoseQuantityUnit(quantity, false);
     // An unrecognized code is visible source data, not a licensed unit label.
     if (!unit && quantity.code) return fallback;
     const dose = { value: quantity.value, unit, comparator: getQuantityComparator(quantity) };

@@ -657,3 +657,32 @@ describe("bare pair targets over mutually exclusive event positions", () => {
     }
   });
 });
+
+describe("selected conditional hold dependency", () => {
+  it.each(["native", "r5", "r6"] as const)(
+    "retains a sequenced call guard without conditioning independent swallowing in %s", view => {
+      const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. " +
+        "Hold the before-breakfast dose if dizzy; then call your doctor. Swallow whole.";
+      const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+      const input = view === "native" ? native : view === "r5"
+        ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+      const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+      expect(members.map(member => Boolean(member.predicate))).toEqual([true, false]);
+      const after = members[1], graph = after.syntax!.instructionGraph!;
+      const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+      const swallow = graph.actions.findIndex(action => action.predicate.lemma === "swallow");
+      expect(call).toBeGreaterThanOrEqual(0);
+      expect(swallow).toBeGreaterThanOrEqual(0);
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: call, condition: expect.objectContaining({ text: "dizzy" })
+      }));
+      expect(graph.relations?.some(relation => relation.kind === "if" && relation.toActionIndex === swallow)).toBe(false);
+      const single = { kind: "course" as const, stages: [{ administrations: [after] }] };
+      const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(en).toContain("if dizzy, call your doctor");
+      expect(en).toContain("swallow whole");
+      expect(en).not.toContain("hold the before-breakfast");
+      expect(JSON.stringify(input)).toBe(saved);
+    });
+});

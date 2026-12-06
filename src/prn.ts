@@ -109,6 +109,12 @@ export function getPrnReasonTextFallbackI18n(
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
   if (i18n && prnReasonCodingCoversText(reason)) return i18n;
+  if (!reason.coding?.code && reason.text) {
+    const registered = resolveWholePrnSymptom(reason.text);
+    if (registered?.i18n) return {
+      ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text
+    };
+  }
   // An inherited site qualifies the finding, not the authored focus label.
   // Recover only that complete registered label's text translation.
   const finding = codingSystemWithSnomedDefault(reason.coding) === SNOMED_SYSTEM
@@ -136,6 +142,9 @@ export function getLocalizedCanonicalPrnReasonText(
     if (translated) return translated;
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;
+    const display = item.coding?.display?.trim();
+    if (display && inferMedicationLocale(display, "en") === targetLocale && prnReasonCodingCoversText(item))
+      return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     const complete = resolveCompletePrnWording(item);
     if (complete && !complete.site) {
       const translated = localizedValue(complete.symptom.i18n, locale);
@@ -143,7 +152,6 @@ export function getLocalizedCanonicalPrnReasonText(
       const wording = targetLocale === "en" ? complete.symptom.text ?? complete.symptom.coding?.display : undefined;
       if (wording) return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(wording) ?? wording;
     }
-    const display = item.coding?.display?.trim();
     if (display && prnReasonCodingCoversText(item))
       return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     return text;

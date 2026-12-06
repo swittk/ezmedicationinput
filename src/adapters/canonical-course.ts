@@ -1189,7 +1189,8 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     if (b.contextCode && "i18n" in b.contextCode) {
       const { i18n, ...concept } = b.contextCode;
       contextCode = { ...concept,
-        _text: mergeTranslationPrimitiveElement(clonePrimitiveElement(contextCode?._text), i18n) };
+        _text: quantityPrimitiveForWire(
+          mergeTranslationPrimitiveElement(clonePrimitiveElement(contextCode?._text), i18n), "r6") };
     }
     assign(output, "contextCode", contextCode);
   }

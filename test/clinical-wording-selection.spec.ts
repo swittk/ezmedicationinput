@@ -282,3 +282,100 @@ describe("registered imported wording and rendered header audit", () => {
     expect(JSON.stringify(course)).toBe(before);
   });
 });
+
+describe("independent supplied wording and primitive annotations", () => {
+  it("retains the native approximate annotation on a translated boundary", () => {
+    const annotation = { id: "quantity-note", url: "urn:clinic:quantity-annotation",
+      valueQuantity: { value: 5, unit: "mg", comparator: "~" as const } };
+    const primitive = withPrimitiveTranslation({ id: "anchor-text", extension: [annotation] },
+      "th", "การเปลี่ยนแผล");
+    const source: FhirR6DosageInstruction = { step: [{
+      start: { contextCode: { text: "Dressing change", _text: primitive } }, component: [tablet()]
+    }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projected = projectCanonicalCourse(course).fhirNext.step![0].start!.contextCode!._text!;
+      expect(projected.id).toBe("anchor-text");
+      expect(getPrimitiveTranslation(projected, "th")).toBe("การเปลี่ยนแผล");
+      expect(projected.extension!.find(row => row.url === annotation.url)).toEqual(annotation);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("uses the translated unit of a finite administration maximum", () => {
+    const amount = { value: 5, unit: "clinic units", comparator: "<=" as const,
+      _unit: withPrimitiveTranslation({ id: "limit-unit" }, "th", "หน่วยของคลินิก") };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(),
+      safety: { doseLimit: [{ scope: "administration", valueQuantity: amount }] }
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].limits![0].amount)
+        .toMatchObject({ value: 5, unit: "clinic units", comparator: "<=" });
+      for (const text of previews(input, "th")) {
+        expect(text).toContain("ไม่เกิน 5 หน่วยของคลินิก");
+        expect(text).not.toContain("clinic units");
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].safety!.doseLimit![0].valueQuantity)
+        .toEqual(amount);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a supplied whole PRN Coding display ahead of stock English", () => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), asNeeded: true,
+      asNeededFor: [{ text: "ปวด", coding: [{ system: SNOMED, code: "22253000", display: "Pain (finding)" }] }]
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "en")) expect(text.toLowerCase()).toContain("pain (finding)");
+      for (const text of previews(input, "th")) expect(text).toContain("ปวด");
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("keeps supplied whole PRN translations and separate concept wording: %s", separate => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), asNeeded: true,
+      asNeededFor: [{ ...(separate ? { text: "Wound itching" } : {}),
+        coding: [{ system: SNOMED, code: "418363000", display: "Itching of skin",
+          _display: withPrimitiveTranslation(undefined, "en", "Skin itch") }] }]
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "en"))
+        expect(text.toLowerCase()).toContain(separate ? "wound itching" : "skin itch");
+      for (const text of previews(input, "th")) expect(text).toContain(separate ? "คันแผล" : "คัน");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a supplied concept translation ahead of the PRN Coding display", () => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), asNeeded: true,
+      asNeededFor: [{ text: "ปวด", _text: withPrimitiveTranslation(undefined, "en", "Clinic pain wording"),
+        coding: [{ system: SNOMED, code: "22253000", display: "Pain (finding)" }] }]
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "en")) expect(text).toContain("Clinic pain wording");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("localizes an uncoded complete wound itching reason consistently with its audit", () => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), asNeeded: true,
+      asNeededFor: [{ text: "wound itching" }]
+    }] }] };
+    for (const input of wireViews(source)) {
+      const before = JSON.stringify(input);
+      for (const text of previews(input, "th")) {
+        expect(text).toContain("คันแผล");
+        expect(text).not.toContain("wound itching");
+      }
+      for (const text of previews(input, "en")) expect(text).toContain("wound itching");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

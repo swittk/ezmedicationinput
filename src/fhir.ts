@@ -1283,9 +1283,14 @@ function codeableConceptTranslationI18n(
   text?: Record<string, string>;
   display?: Record<string, string>;
 } {
+  const display = getPrimitiveTranslations(coding?._display, coding?.i18n);
+  // A display supplies the whole reason only when there is no separate text.
+  // Its explicit translation precedes stock fallback; concept text stays first.
+  const textFallback = fallback && !concept?.text?.trim() && display
+    ? { ...fallback, ...display } : fallback;
   return {
-    text: getPrimitiveTranslations(concept?._text, fallback),
-    display: getPrimitiveTranslations(coding?._display, coding?.i18n)
+    text: getPrimitiveTranslations(concept?._text, textFallback),
+    display
   };
 }
 

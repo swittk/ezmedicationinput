@@ -16,7 +16,7 @@ import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
-import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
@@ -1587,6 +1587,22 @@ function retainDirectionsOutsideWithholding(
 
   const retainedRelations = graph.relations.filter(relation => !removed.has(relation.toActionIndex) &&
     (relation.fromActionIndex === undefined || !removed.has(relation.fromActionIndex)));
+  // A selected sequence connector keeps its sequel dependent on the removed
+  // hold's antecedent. Punctuation-only following directions stay independent.
+  if (preserveFollowingDirections && graph.connectorSpans?.length) for (const edge of graph.relations) {
+    if (edge.kind !== AdviceRelation.Then || edge.fromActionIndex === undefined ||
+        !removed.has(edge.fromActionIndex) || removed.has(edge.toActionIndex) || !edge.span ||
+        !graph.connectorSpans.some(span => edge.span!.start <= span.start && span.end <= edge.span!.end)) continue;
+    for (const guard of graph.relations) {
+      if (guard.fromActionIndex !== undefined || guard.toActionIndex !== edge.fromActionIndex ||
+          !relationHasGrammarFeature(guard.kind, 'conditionScope') || !guard.condition ||
+          retainedRelations.some(other => other.toActionIndex === edge.toActionIndex &&
+            other.kind === guard.kind && other.span?.start === guard.span?.start &&
+            other.span?.end === guard.span?.end)) continue;
+      const { targetBindingComplete: _boundHold, ...condition } = guard;
+      retainedRelations.push({ ...condition, toActionIndex: edge.toActionIndex });
+    }
+  }
   const excluded: Array<Pick<CanonicalSourceSpan, "start" | "end">> =
     graph.actions.filter((_, index) => removed.has(index)).map(action => action.span);
   if (!preserveFollowingDirections) excluded.push({ start: firstRemovedStart, end: Infinity });

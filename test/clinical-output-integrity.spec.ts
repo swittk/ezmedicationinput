@@ -80,7 +80,7 @@ describe("clinical output meaning and wording", () => {
       for (const style of ["short", "long"] as const) for (const locale of ["en", "th"]) {
         const rendered = formatSig(input, style, { locale, realizationMode: "normalized" });
         // Unknown saline can retain its authored unit without repeating the amount.
-        expect(rendered.match(/5\s*(?:mL|มิลลิลิตร|มล\.)/gi)).toHaveLength(1);
+        expect(rendered.match(/(?<![\d.])5\s*(?:mL|มิลลิลิตร|มล\.)/gi)).toHaveLength(1);
         if (style === "long" && text.endsWith("saline")) expect(rendered).toContain("saline");
       }
       expect(JSON.stringify(input)).toBe(saved);
