@@ -557,7 +557,8 @@ function stockPrnWording(
     if (registered?.coding?.code === coding.code &&
         codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)) return registered;
     const complete = resolveCompletePrnWording({ text: row.text, coding });
-    if (complete) return complete.symptom;
+    // A shared anatomical code does not discharge an authored nominal restriction.
+    if (complete && !complete.site?.nominalModifiers?.length) return complete.symptom;
   }
   return undefined;
 }
