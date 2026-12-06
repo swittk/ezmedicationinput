@@ -432,13 +432,14 @@ export function buildInstructionGraphExtension(
     add(ownership, valueInteger("administrationActionIndex", graph.primaryOwnership.administrationActionIndex));
     add(ownership, valueInteger("doseActionIndex", graph.primaryOwnership.dose?.actionIndex));
     add(ownership, valueInteger("doseArgumentIndex", graph.primaryOwnership.dose?.argumentIndex));
+    add(ownership, valueCode("dosePreparation", graph.primaryOwnership.dose?.preparation));
     const activeFields = ownership.length;
     for (const field of quantityAnnotationExtensions(graph.primaryOwnership.sourceExtensions ?? [], "r5")) {
       let index = -1;
       for (let i = 0; i < activeFields; i++) if (ownership[i].url === field.url) { index = i; break; }
       if (index >= 0) ownership[index] = { ...field, ...ownership[index] };
       else if (field.url === "resolved" || field.url === "administrationActionIndex" ||
-          field.url === "doseActionIndex" || field.url === "doseArgumentIndex")
+          field.url === "doseActionIndex" || field.url === "doseArgumentIndex" || field.url === "dosePreparation")
         ownership.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [field] });
       else ownership.push(field);
     }
@@ -1218,7 +1219,8 @@ function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCover
 
 function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGraph["primaryOwnership"] {
   let resolved: FhirExtension | undefined, administration: FhirExtension | undefined,
-    doseAction: FhirExtension | undefined, doseArgument: FhirExtension | undefined;
+    doseAction: FhirExtension | undefined, doseArgument: FhirExtension | undefined,
+    dosePreparation: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   for (const field of extension.extension ?? []) switch (field.url) {
     case "resolved":
@@ -1237,6 +1239,11 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
       if (!doseArgument) doseArgument = field;
       if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
       break;
+    case "dosePreparation":
+      if (!dosePreparation) dosePreparation = field;
+      if (hasFieldMetadata(field, "valueCode") || field.valueCode !== "amount" && field.valueCode !== "theme")
+        (sourceExtensions ??= []).push(field);
+      break;
     default: (sourceExtensions ??= []).push(field); break;
   }
   if (resolved?.valueBoolean !== true) return undefined;
@@ -1244,8 +1251,11 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   if (extension.id !== undefined) ownership.sourceId = extension.id;
   if (sourceExtensions) ownership.sourceExtensions = sourceExtensions;
   if (administration?.valueInteger !== undefined) ownership.administrationActionIndex = administration.valueInteger;
-  if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined)
+  if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined) {
     ownership.dose = { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger };
+    if (dosePreparation?.valueCode === "amount" || dosePreparation?.valueCode === "theme")
+      ownership.dose.preparation = dosePreparation.valueCode;
+  }
   return ownership;
 }
 

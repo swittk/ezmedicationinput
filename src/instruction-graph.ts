@@ -1,4 +1,4 @@
-import type { HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
+import type { HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { rememberDisplayedWarning } from "./instruction-occurrence";
@@ -819,7 +819,7 @@ export function buildInstructionGraph(
     /** Actual selected administration head, distinct from a dose-only source span. */
     administrationHeadSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
-    dose?: { frame: AdviceFrame; argument: AdviceArgument; administration?: AdviceFrame; nominal?: AdviceArgument };
+    dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
   }
 ): CanonicalInstructionGraph | undefined {
@@ -1134,7 +1134,8 @@ export function buildInstructionGraph(
     if (origin === administrationOrigin) ownership.administrationActionIndex = actionIndex;
     if (binding && origin === doseOrigin) {
       const argumentIndex = action.args.indexOf(binding.argument);
-      if (argumentIndex >= 0) ownership.dose = { actionIndex, argumentIndex };
+      if (argumentIndex >= 0) ownership.dose = { actionIndex, argumentIndex,
+        ...(binding.preparation ? { preparation: binding.preparation } : {}) };
     }
   }
   return graph;

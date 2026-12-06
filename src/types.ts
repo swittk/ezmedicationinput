@@ -2306,7 +2306,12 @@ export interface CanonicalInstructionGraph {
    * similarity do not supply a missing relationship. */
   primaryOwnership?: {
     administrationActionIndex?: number;
-    dose?: { actionIndex: number; argumentIndex: number };
+    dose?: {
+      actionIndex: number;
+      argumentIndex: number;
+      /** Selected preparation role of this bound quantity; it is not an administration action. */
+      preparation?: "amount" | "theme";
+    };
     /** Opaque annotations retained independently of the active source binding. */
     sourceId?: string;
     sourceExtensions?: FhirExtension[];

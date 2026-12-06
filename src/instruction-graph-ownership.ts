@@ -940,7 +940,12 @@ export function instructionGraphRichPrimaryAction(
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
-  const index = primaryInstructionOwnership(graph).administrationActionIndex;
+  const ownership = primaryInstructionOwnership(graph);
+  // A selected preparation can express its bound dose without a separate
+  // generic administration sentence. Its clinical role remains preparation.
+  const index = ownership.administrationActionIndex ??
+    (!clause.method && !clause.route && ownership.dose?.preparation
+      ? ownership.dose.actionIndex : undefined);
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action || action.polarity === AdvicePolarity.Negate) return undefined;
   const hasCanonicalAdministration = Boolean(
