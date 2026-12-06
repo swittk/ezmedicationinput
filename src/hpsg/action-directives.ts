@@ -4,7 +4,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type A
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
-import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instructionDirectives"],
   right: HpsgSynsem["valence"]["instructionDirectives"]): HpsgSynsem["valence"]["instructionDirectives"] {
@@ -121,29 +121,40 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
       if ((!after || value.head.start < after.head.start) &&
           rightActions.some(action => selectedActionOrigin(action) === origin)) after = value;
     }
-    const from = before && leftActions.find(action => selectedActionOrigin(action) === selectedActionOrigin(before.frame));
-    const commaMarker = from && after && !after.explicit &&
-      [...(leftSynsem.cont.instructionRelationMarkers ?? []),
-        ...(rightSynsem.cont.instructionRelationMarkers ?? [])].find(marker =>
-        marker.kind === AdviceRelation.Then && marker.implicit &&
-        marker.sourceRange.start === selectedActionOrigin(from).span.end &&
-        marker.sourceRange.end <= after.head.start &&
-        [...left.tokens, ...right.tokens].some(token => token.original === "," &&
-          token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end));
+    const beforeOrigin = before && selectedActionOrigin(before.frame);
+    const from = before && leftActions.find(action => selectedActionOrigin(action) === beforeOrigin);
+    const fromEnd = from && selectedActionOrigin(from).span.end;
+    let commaMarker: HpsgInstructionRelationMarker | undefined;
+    if (from && after && !after.explicit) {
+      const afterStart = after.head.start;
+      const matches = (marker: HpsgInstructionRelationMarker) => {
+        if (!(marker.kind === AdviceRelation.Then && marker.implicit &&
+            marker.sourceRange.start === fromEnd && marker.sourceRange.end <= afterStart)) return false;
+        const comma = (token: HpsgSign["tokens"][number]) => token.original === "," &&
+          token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end;
+        return left.tokens.some(comma) || right.tokens.some(comma);
+      };
+      commaMarker = leftSynsem.cont.instructionRelationMarkers?.find(matches) ??
+        rightSynsem.cont.instructionRelationMarkers?.find(matches);
+    }
     if (commaMarker) coordinations = mergeInstructionCoordinations(coordinations, [{
       left: before!.frame, right: after!.frame, coordination: "conjunction", implicit: true,
       sourceRange: commaMarker.sourceRange
     }]);
     const boundary = right.tokens[0]?.sourceStart;
-    const gapMarker = before && after && [
-      leftSynsem.cont.coordinationMarker, rightSynsem.cont.coordinationMarker,
-      ...(leftSynsem.cont.instructionRelationMarkers ?? []), ...(rightSynsem.cont.instructionRelationMarkers ?? [])
-    ].some(marker => marker?.sourceRange && before!.head.end <= marker.sourceRange.start &&
-      marker.sourceRange.end <= after!.head.start);
+    let gapMarker = false;
+    if (before && after) {
+      const beforeEnd = before.head.end, afterStart = after.head.start;
+      const withinGap = (marker: { sourceRange?: { start: number; end: number } } | undefined) =>
+        Boolean(marker?.sourceRange && beforeEnd <= marker.sourceRange.start && marker.sourceRange.end <= afterStart);
+      gapMarker = withinGap(leftSynsem.cont.coordinationMarker) || withinGap(rightSynsem.cont.coordinationMarker) ||
+        Boolean(leftSynsem.cont.instructionRelationMarkers?.some(withinGap) ||
+          rightSynsem.cont.instructionRelationMarkers?.some(withinGap));
+    }
     const last = left.tokens[left.tokens.length - 1];
-    const comma = from && last?.original === "," && last.sourceStart === selectedActionOrigin(from).span.end;
+    const comma = from && last?.original === "," && last.sourceStart === fromEnd;
     if (from && after && !after.explicit && !gapMarker && boundary === after.head.start &&
-        (last?.sourceEnd === selectedActionOrigin(from).span.end || comma))
+        (last?.sourceEnd === fromEnd || comma))
       coordinations = mergeInstructionCoordinations(coordinations, [{ left: before!.frame, right: after.frame,
         coordination: "conjunction", implicit: true, sourceRange: comma
           ? { start: last.sourceStart, end: last.sourceEnd } : { start: boundary, end: boundary } }]);
