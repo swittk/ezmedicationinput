@@ -3885,9 +3885,9 @@ function actionCandidateIsNominalComplement(
   argumentStart = index
 ): boolean {
   const previous = parts[index - 1];
-  // An overt determiner selects an object nominal even when its final noun
-  // is also a registered action (for example, "swallow the rinse").
-  const determined = Boolean(governor && index > argumentStart && INSTRUCTION_NOMINAL_ARTICLES.has(key(previous)));
+  // A determiner at the direct object's start selects its nominal even when
+  // that noun is also a registered action (for example, "swallow the rinse").
+  const determined = Boolean(governor && index === argumentStart + 1 && INSTRUCTION_NOMINAL_ARTICLES.has(key(previous)));
   if (!determined && (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration")) return false;
   // A later nominal head can follow a modifier or a preceding noun. An
   // explicit coordinator still introduces its own possible directive.
