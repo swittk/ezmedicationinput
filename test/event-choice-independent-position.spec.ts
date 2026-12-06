@@ -426,17 +426,58 @@ describe("withholding actions retain their selected administration owners", () =
 });
 
 describe("next-day selected event option counts", () => {
+  it.each([
+    { name: "three configured meals", eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" },
+      branches: [["07:30", "11:30", "17:30"], ["07:00", "11:00", "17:00"]], total: 3 },
+    { name: "two configured meals", eventClock: { CM: "08:00", CV: "18:00" },
+      branches: [["07:30", "17:30"], ["07:00", "17:00"]], total: 2 }
+  ])("keeps generic meal choices on the selected next day for $name", fixture => {
+    const source = "Take 1 tablet the next day 30 minutes or 1 hour before meals";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const native = parsed.meta.canonical.course!, projection = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["AC"], ["AC"]]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", eventClock: fixture.eventClock, limit: 8 };
+      expect(() => nextDueDosesDetailed(input, query)).toThrow(/Choose one branch/);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toThrow(/Choose one branch/);
+      for (const [index, member] of members.entries()) {
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, selected).map(dose => dose.time)).toEqual(
+          fixture.branches[index].map(clock => "2027-01-02T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 3, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      }
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /Choose one:/ : /เลือกอย่างใดอย่างหนึ่ง:/);
+        expect(text).toMatch(locale === "en" ? /30 minutes before meals.*1 hour before meals/ : /ก่อนอาหาร 30 นาที.*ก่อนอาหาร 1 ชั่วโมง/);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
   const fixtures = [
     { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast and dinner",
-      branches: [["07:30", "17:30"], ["09:00", "19:00"]], total: 2 },
+      branches: [["07:30", "17:30"], ["09:00", "19:00"]], total: 2, choices: 2 },
     { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast",
-      branches: [["07:30"], ["09:00"]], total: 1 },
+      branches: [["07:30"], ["09:00"]], total: 1, choices: 2 },
     { source: "Take 1 tablet the next day before breakfast and dinner",
-      branches: [["08:00", "18:00"]], total: 2 },
+      branches: [["08:00", "18:00"]], total: 2, choices: 0 },
     { source: "Take 1 tablet the next day",
-      branches: [["00:00"]], total: 1 },
+      branches: [["00:00"]], total: 1, choices: 0 },
     { source: "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast at bedtime",
-      branches: [["07:30", "22:00"], ["09:00", "22:00"]], total: 2 }
+      branches: [["07:30", "22:00"], ["09:00", "22:00"]], total: 2, choices: 2 }
   ];
   it.each(fixtures)("executes every selected next-day position once: $source", fixture => {
     const parsed = parseSig(fixture.source), native = parsed.meta.canonical.course!;
@@ -446,13 +487,14 @@ describe("next-day selected event option counts", () => {
       const choices = course.stages.flatMap(stage => stage.administrations).map(member => member.choice).filter(Boolean);
       const unique = choices.filter((value, index) => choices.findIndex(other =>
         other!.groupId === value!.groupId && other!.branchId === value!.branchId) === index);
+      expect(unique).toHaveLength(fixture.choices);
       for (const [index, expected] of fixture.branches.entries()) {
         const choice = unique[index];
         const options = {
           orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
           eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" }, limit: 6,
           frequencyDefaults: { byFrequency: { "freq:1/d": ["00:00"] } },
-          alternativeChoices: choice ? { [choice.groupId]: choice.branchId } : {}
+          ...(choice ? { alternativeChoices: { [choice.groupId]: choice.branchId } } : {})
         };
         expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
           expected.map(clock => "2027-01-02T" + clock + ":00+00:00"));

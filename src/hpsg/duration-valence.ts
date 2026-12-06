@@ -1,4 +1,4 @@
-import { AdviceRelation, FhirPeriodUnit } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
 import { licensesAdministrationDuration } from "../instruction-action-terminology";
 import { elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
@@ -90,6 +90,12 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
   return result;
 }
 
+/** Generic meals expand to the caller's configured daily positions at execution. */
+function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
+  return positions?.some(position => position === EventTiming.Meal ||
+    position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
+}
+
 /** A selected administration quantity supplies its occurrence duration and
  * cardinality. NEXT contributes a typed single-day or continuing onset;
  * projection does not reinterpret rule names to supply these meanings.
@@ -114,7 +120,11 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
       schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
       !schedule.boundsEnd && !sign.synsem.valence.prn) {
     const target = writable();
-    if (schedule.timingReference === "previous") {
+    if (schedule.timingReference === "previous" ||
+        dividedCount === undefined && (hasGenericMealAnchor(schedule.when) ||
+          schedule.eventAlternatives?.some(alternative => hasGenericMealAnchor(alternative.when)))) {
+      // Generic or inherited positions close over one civil day; their
+      // cardinality is resolved from the selected configured positions.
       target.duration = 1;
       target.durationUnit = FhirPeriodUnit.Day;
     } else {
