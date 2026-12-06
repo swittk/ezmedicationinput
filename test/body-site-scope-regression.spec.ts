@@ -423,7 +423,7 @@ describe("EC O10 explicit dose allocation", () => {
     const parsed = parseSig(source, { locale: "th" });
     expect(parsed.meta.canonical.course?.instruction).toBe(source);
     expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
-    expect(parsed.fhir[0].text).toBe("หยอดตาข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
+    expect(parsed.fhir[0].text).toBe(source);
     const site = { coding: [{ system: snomed, code: "40638003", display: "Structure of both eyes" }] };
     const dose = { route: { coding: [{ system: snomed, code: "54485002" }] },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
@@ -443,6 +443,7 @@ describe("EC O10 explicit dose allocation", () => {
         expect(oneDay(input, from)).toBe(expectedCount * (perTarget ? 2 : 1));
       }
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (perTarget) expect(text).toBe("หยอดตาข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
       // The same allocation fact controls the preview and unchanged supply.
       expect(text).toContain(perTarget ? "ตาข้างละ" : "ตาทั้งสองข้าง");
       expect(text.includes("ข้างละ")).toBe(perTarget);

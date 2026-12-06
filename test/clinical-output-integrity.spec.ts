@@ -64,6 +64,25 @@ describe("clinical output meaning and wording", () => {
       expect(th).not.toMatch(/5 มิลลิลิตร\s*5 mL/i);
       expect(JSON.stringify(input)).toBe(saved);
     }
+    // parseSig exports carry their selected source proof. Explicitly reprojecting
+    // an imported course above is a separate contract that can retain original text.
+    const parsed = parseSig(text);
+    for (const input of [importCanonicalCourse(parsed), fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const saved = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(text);
+      expect(graph.actions.find(frame => frame.predicate.lemma === "rinse")?.args
+        .find(arg => arg.role === AdviceArgumentRole.Amount))
+        .toMatchObject({ quantity: { value: 5, unit: "mL" }, span: { start: 6, end: 10 } });
+      for (const style of ["short", "long"] as const) for (const locale of ["en", "th"]) {
+        const rendered = formatSig(input, style, { locale, realizationMode: "normalized" });
+        // Unknown saline can retain its authored unit without repeating the amount.
+        expect(rendered.match(/(?<![\d.])5\s*(?:mL|มิลลิลิตร|มล\.)/gi)).toHaveLength(1);
+        if (style === "long" && text.endsWith("saline")) expect(rendered).toContain("saline");
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
   });
 
   it("retains a configured rinse nominal beside its selected amount", () => {
