@@ -1,5 +1,5 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -866,6 +866,10 @@ describe("decimal slash doses retain quantity ownership", () => {
           .toEqual([[5, "mL"], [2.5, "mL"]]);
         expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
         expect(members[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/^Take 5 mL orally at 8:00 am[.;] Take 2\.5 mL orally at bedtime\.$/);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/^รับประทานครั้งละ 5 มิลลิลิตร เวลา 08:00[.;] รับประทานครั้งละ 2\.5 มิลลิลิตร ก่อนนอน\.$/);
       }
       for (const token of lexInput(source))
         expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));

@@ -56,6 +56,7 @@ import {
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
   COUNT_CONNECTOR_WORDS_DATA,
+  COMPACT_LIST_SEPARATORS,
   INSTRUCTION_DURATION_UNITS,
   INSTRUCTION_LEADING_SEPARATORS,
   INSTRUCTION_NOMINAL_ARTICLES,
@@ -884,9 +885,10 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   if (INSTRUCTION_DURATION_UNITS.has(lower) && getProceduralFrames(context).some(frame =>
     frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity &&
       argument.span?.end === token.sourceEnd && argument.span.start <= token.sourceStart))) return false;
+  // A registered compact coordinator is not an unresolved lexical head.
   if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) ||
       resolveMedicationInstructionAction(lower, context.options) ||
-      resolveMedicationInstructionConcept(lower, context.options) ||
+      resolveMedicationInstructionConcept(lower, context.options) || COMPACT_LIST_SEPARATORS.has(lower) ||
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
