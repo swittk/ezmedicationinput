@@ -951,6 +951,11 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
       schedule: { ...interval.schedule, when: [event.when] }
     } : interval;
   }
+  const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
+  if (qualifiedEnd !== undefined) {
+    for (let index = start + 1; index < qualifiedEnd; index++) if (!quantityTokenAvailable(context, index)) return undefined;
+    return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
+  }
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
   return {
@@ -1016,6 +1021,11 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
     } else if (!FREQUENCY_TIMES_WORDS.has(surface) && !FREQUENCY_CONNECTOR_WORDS.has(surface)) {
       const event = sawCue ? EVENT_TIMING_TOKENS[surface] : undefined;
       if (event && event !== EventTiming.Immediate) {
+        const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, cursor, context.options);
+        if (qualifiedEnd !== undefined) {
+          for (let index = cursor; index < qualifiedEnd; index++) if (!quantityTokenAvailable(context, index)) return undefined;
+          return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
+        }
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event] };
       } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
           mapFrequencyAdverb(surface)) {
@@ -3283,7 +3293,7 @@ export function durationNominalAt(
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
-  if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number) return undefined;
+  if (!headed && !marked && !hasModifier && !range && valueToken.kind !== LexKind.Number) return undefined;
   cursor = following?.range ? following.tokenEnd - 1 : (ranged?.numericIndex ?? cursor) + 1;
   const trailingModifier = tokens[cursor];
   const hasTrailingModifier = headed && trailingModifier &&
@@ -3389,7 +3399,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? undefined : durationNominalAt(context.tokens, start, context.limit));
     if (duration) {
       const previous = context.tokens[start - 1];
-      const bare = token.kind === LexKind.Number;
+      const bare = token.kind === LexKind.Number || RANGE_HEAD_CONNECTORS.has(lower);
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));

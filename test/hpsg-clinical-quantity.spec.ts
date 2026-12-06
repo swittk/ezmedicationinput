@@ -9680,3 +9680,57 @@ describe("FULL6202827684 Thai complete clock unit and duration constituents", ()
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("FULL6208297780 unheaded shared-unit course range", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+  it.each([
+    ["รับประทานวันละครั้ง ระหว่าง 1 กับ 2 สัปดาห์", false],
+    ["รับประทาน 1 เม็ด วันละครั้ง ระหว่าง 1 กับ 2 สัปดาห์", true],
+    ["Take once daily between 1 and 2 weeks", false]
+  ] as const)("retains the complete range without inventing dose: %s", (source, hasDose) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], recurrence = member.schedule?.recurrence;
+      const range = recurrence?.courseLengthRange;
+      expect(recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(recurrence?.courseLength).toBeUndefined();
+      expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+        range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([1, "wk", 2, "wk"]);
+      if (hasDose) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 21, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 14, unit: "tab" });
+      } else expect(member.amounts).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhir[0].site).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 20 })).toHaveLength(14);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/1.*2 weeks/);
+      expect(th).toMatch(/1.*2 สัปดาห์/);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("leaves a relative event range outside course duration", () => {
+    const source = "Take 1 tablet daily between 1 and 2 hours before meals", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.schedule?.recurrence?.courseLengthRange).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+  });
+});

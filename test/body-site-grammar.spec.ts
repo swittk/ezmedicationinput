@@ -1368,3 +1368,33 @@ describe("complete unresolved anatomical nominal ownership", () => {
     expect(JSON.stringify(parsed)).toBe(snapshot);
   });
 });
+
+
+describe("FULL6208297780 complete symptom before route", () => {
+  it.each([false, true])("keeps the complete selected nominal with whole provider=%s", provider => {
+    const source = "Apply 1 g to eczema topically twice daily";
+    const coding = { system: "urn:clinic:site", code: "COMPLETE" };
+    const parsed = parseNativeSig(source, provider ? { siteCodeMap: {
+      "eczema topically": { text: "clinic selected complete site", coding }
+    } } : undefined), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.site?.text).toBe(provider ? "clinic selected complete site" : "eczema");
+      expect(row.site?.coding ?? []).toEqual(provider ? [coding] : []);
+      expect(row.route?.coding?.[0].code).toBe(RouteCode["Topical route"]);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(provider ? "clinic selected complete site" : "eczema");
+        expect(text).not.toContain("eczema topically");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

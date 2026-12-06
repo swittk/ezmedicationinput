@@ -738,3 +738,47 @@ describe("FULL6207856110 selected meal cadence and mixed alternatives", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("FULL6208297780 counted complete meal nominals", () => {
+  it.each(["once every", "1 or 2 times every"])("keeps the selected complete meal with %s", cadence => {
+    const options: ParseOptions = { instructionConceptMap: {
+      "breakfast with milk": { code: "breakfast-with-milk", display: "breakfast with milk", role: AdviceArgumentRole.MealState }
+    } };
+    for (const qualified of [true, false]) {
+      const source = "Take 1 tablet " + cadence + " breakfast" + (qualified ? " with milk" : "");
+      const parsed = parseSig(source, options), saved = JSON.stringify(parsed), savedOptions = JSON.stringify(options);
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const recurrence = members[0].schedule?.recurrence;
+        const query = { ...timing, eventClock: { CM: "08:00" }, limit: 2 };
+        if (qualified) {
+          expect(recurrence?.anchors).toBeUndefined();
+          expect(recurrence?.period).toBeUndefined();
+          expect(nextDueDoses(input, query)).toEqual([]);
+          expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+            .toThrow(/no executable frequency/);
+          for (const locale of ["en", "th"]) {
+            expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
+              .toContain(cadence + " breakfast with milk");
+          }
+        } else {
+          expect(recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: ["CM"] });
+          expect(recurrence?.frequencyMax).toBe(cadence === "once every" ? undefined : 2);
+          expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 4, unit: "tab" });
+        }
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
+    }
+  });
+});

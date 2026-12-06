@@ -1,5 +1,5 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
-import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
+import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, durationNominalAt } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -60,6 +60,7 @@ import {
   PRN_STANDALONE_REASON_LEADS,
   SITE_ANCHORS,
   ROUTE_SITE_PREPOSITIONS,
+  RANGE_HEAD_CONNECTORS,
   SITE_DISPLAY_FILLERS,
   SITE_MULTIPLICITY_WORDS,
   SITE_RELATIVE_MARKERS,
@@ -644,6 +645,12 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     // A selected temporal quantity owns its governor even when the following
     // event complement is unknown. WITHIN plus anatomy remains a site.
     if (DURATION_ARGUMENT_LEAD_TOKENS.has(lower) && eventOffsetQuantityAt(context, start)) return signs;
+    // A complete bounded temporal measure closes its range governor. It is
+    // not a bare spatial Site followed by an independent lower dose.
+    if (RANGE_HEAD_CONNECTORS.has(lower)) {
+      const duration = durationNominalAt(context.tokens, start, context.limit);
+      if (duration && duration.tokens.every(member => !context.state.consumed.has(member.index))) return signs;
+    }
     // A recognized quantity owns an overlapping word such as AROUND.
     // Anatomical complements still use the ordinary locative rule below.
     if (DOSE_COMPARATOR_PREFIXES.has(lower)) {
@@ -748,7 +755,11 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       }
       if (!selectedModifier && coordinationStartsAction(context, cursor)) break;
       const routePresent = Boolean(getRouteMeaning(candidate) || context.options?.routeMap?.[candidateLower]);
-      const governedRouteNominal = routePresent && bodySiteModifierHasLocativeGovernor(context.tokens, cursor);
+      // A selected whole anatomy keeps priority. Otherwise a complete symptom
+      // already closes this locative nominal before an independent route word.
+      const governedRouteNominal = routePresent && bodySiteModifierHasLocativeGovernor(context.tokens, cursor) &&
+        (selectedModifier || !resolveSymptomDefinition(
+          joinTokenText(displayTokens), context.options?.symptomMap, context.options?.prnReasonMap));
       retainedRouteNominal ||= governedRouteNominal;
       const siteModifierCanBridgeBoundary = selectedModifier || governedRouteNominal || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
