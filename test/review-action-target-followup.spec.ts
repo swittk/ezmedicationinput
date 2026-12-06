@@ -443,3 +443,48 @@ describe("preparation vehicles and modified conditional directives", () => {
     }
   });
 });
+
+
+describe("FULL6207856110 quantified reference clock coordination", () => {
+  it.each(["or", "and"] as const)("keeps %s clocks on the referenced tablet, preserving the mouthwash administration", connector => {
+    const source = "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am " + connector + " 8 pm, then spit out";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.choice).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swish", "take", "spit"]);
+      expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "s" })
+      }));
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" })
+      }));
+      const times = graph.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      if (connector === "or") {
+        expect(times).toHaveLength(1);
+        expect(times[0].text).toBe("8 am or 8 pm");
+      } else {
+        expect(times.map(arg => arg.normalized)).toEqual(["08:00:00", "20:00:00"]);
+      }
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+      ]));
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...query, limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 20, unit: "mL" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("5");
+        expect(text).toContain("30");
+        if (connector === "or") expect(text).toContain("8 am or 8 pm");
+      }
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

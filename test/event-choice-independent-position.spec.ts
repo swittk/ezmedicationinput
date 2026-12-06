@@ -543,3 +543,47 @@ describe("inherited event choices retain local finite allowances", () => {
     expect(JSON.stringify(schedule)).toBe(before);
   });
 });
+
+describe("FULL6207856110 suffix clock coordination", () => {
+  it.each([{ connector: "หรือ", alternative: true }, { connector: "และ", alternative: false }])(
+    "retains the selected $connector relation between complete Thai whole-hour clocks", ({ connector, alternative }) => {
+      const source = "รับประทาน 1 เม็ด เวลา 8 นาฬิกา " + connector + " 20 นาฬิกา";
+      const parsed = parseSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(alternative ? 2 : 1);
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+        if (alternative) {
+          expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+          expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+          expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+          expect(() => nextDueDosesDetailed(input, query)).toThrow(/Choose one branch/);
+          for (const [index, member] of members.entries()) {
+            const choice = member.choice!;
+            const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+            expect(nextDueDosesDetailed(input, selected).map(dose => dose.time)).toEqual(
+              ["01", "02"].map(day => "2027-01-" + day + "T" + (index ? "20" : "08") + ":00:00+00:00"));
+            expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 4, durationUnit: "d" }))
+              .toMatchObject({ totalUnits: 4, unit: "tab" });
+          }
+        } else {
+          expect(members[0].choice).toBeUndefined();
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+          expect(nextDueDosesDetailed(input, query).map(dose => dose.time))
+            .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 8, unit: "tab" });
+        }
+        for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toMatch(locale === "en" ? /8:00 am.*8:00 pm/ : /08:00.*20:00/);
+          if (alternative) expect(text).toMatch(locale === "en" ? /Choose one:/ : /เลือกอย่างใดอย่างหนึ่ง:/);
+        }
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+});

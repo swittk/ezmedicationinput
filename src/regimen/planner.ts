@@ -103,7 +103,11 @@ function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[
       let members = 1;
       while (listConnector(tokens[end]) || kind === 'clock-list' && isClockListSeparator(lexeme(tokens[end]))) {
         let next = end + 1;
-        if (tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))) next++;
+        const connector = tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))
+          ? next++ : end;
+        // Disjunctive clocks belong to the regimen choice owner, not an
+        // indivisible conjunctive clock-list claim.
+        if (kind === 'clock-list' && coordinationConnectorKind(lexeme(tokens[connector])) === 'disjunction') break;
         const after = atomEnd(next);
         if (after === undefined) break;
         members++; end = after;

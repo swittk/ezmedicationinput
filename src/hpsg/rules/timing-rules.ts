@@ -1116,6 +1116,15 @@ function alternateEventCadenceAt(
         normalizeTokenLower(context.tokens[start + offset]) === part)) continue;
     // A registered recurrence prefix selects the complete registered event.
     // Other registered templates retain their exact lexical admission.
+    // A complete selected meal nominal owns the cadence before a stock
+    // event prefix can supply a definite alternate-day anchor.
+    const nominalEnd = selectsEvent
+      ? qualifiedMealStateNominalEnd(context.tokens, start + eventOffset, context.options) : undefined;
+    if (nominalEnd !== undefined) {
+      for (let index = start + eventOffset; index < nominalEnd; index++)
+        if (!quantityTokenAvailable(context, index)) return undefined;
+      return { end: nominalEnd, unresolved: true };
+    }
     const event = selectsEvent ? eventComplementAt(context, start + eventOffset) : undefined;
     if (selectsEvent && (!event || event.when === EventTiming.Immediate)) continue;
     // An unspecified meal can occur several times per day. Alternating its
@@ -1637,6 +1646,10 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   // Either side may supply the qualified nominal; an ordinary executable
   // event list keeps its existing regimen choice construction.
   const member = qualifiedEventAdviceMemberAt(context, index);
+  // A complete nominal can be governed by a recurrence as well as a meal
+  // preposition; its contained stock event cannot escape that selected meaning.
+  if (member?.nominalEnd !== undefined && member.nominalStart === index)
+    return completeQualifiedEventAdvice(context, index, member.end, undefined, member);
   if (member && (!member.qualifiedNominal || member.substance)) {
     const connector = context.tokens[member.end];
     if (connector && coordinationConnectorKind(normalizeTokenLower(connector)) === "disjunction") {
@@ -2507,10 +2520,9 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
     const firstLower = normalizeTokenLower(first);
     const qualified = qualifiedEventAdviceAt(context, start);
     if (qualified) {
-      // WITH contributes its unmeasured meal branch; the selected alternative
-      // contributes the measured branch over that same complete event list.
-      const alternative = qualified.start === start && mealRelationFromToken(firstLower) === "with"
-        ? qualified.measuredAlternative : undefined;
+      // The selected unmeasured relation contributes one branch beside the
+      // measured relation. Both own the same complete event daughter.
+      const alternative = qualified.start === start ? qualified.measuredAlternative : undefined;
       const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
       return alternative && right ? [eventOffsetAlternativeSign(context, start, qualified.end,
         [{ when: alternative.left }, right])] : [];
