@@ -2546,7 +2546,7 @@ function realizeAction(
   // A dose-defining procedure can use the measured companion as its dose.
   // Its shared source extent and quantity prove one nominal, rendered intact
   // by the accompaniment owner rather than repeated before the duration.
-  if (amount && realizerKey === "amount-duration" && amountArgument &&
+  if (amount && (realizerKey === "amount-duration" || realizerKey === "site-relation") && amountArgument &&
       amountSharesMeasuredAccompaniment(frame, amountArgument)) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
   let objectText = objectArg ? argumentText(objectArg) : undefined;
@@ -2866,7 +2866,7 @@ function canonicalWithholdingOccurrence(
     return conditionForWording
       ? Boolean(relation.condition && !relation.conditionTiming &&
           samePrimaryConditionOccurrence(currentCondition, relation.condition, relation.kind !== AdviceRelation.Unless, true))
-      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
+      : primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless, true);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2916,16 +2916,17 @@ function selectedConditionCoversRelationSource(relation: CanonicalInstructionRel
 /** Equal selected trees prove the shared predicate, not coverage of an
  * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
-  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean,
+  requireFindingAgreement = false
 ): boolean {
   const selected = relation.condition;
   // Timing and symptom aspect remain owned by the richer instruction relation;
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
-  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, requireFindingAgreement))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireFindingAgreement));
 }
 
 function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
@@ -2977,19 +2978,19 @@ function samePrimaryConditionOccurrence(
  * matching authored descriptions alone cannot cover different measurements. */
 function primaryConditionOwnsSource(
   condition: MedicationCondition, source: string, negative: boolean, negated = false,
-  selected?: CanonicalInstructionCondition
+  selected?: CanonicalInstructionCondition, requireFindingAgreement = false
 ): boolean {
   if (condition.kind === "not")
-    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected);
+    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected, requireFindingAgreement);
   if ("conditions" in condition) {
     if (!condition.conditions.length) return false;
-    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected);
+    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected, requireFindingAgreement);
     const conjunction = (condition.kind === "all") !== negated;
     return conjunction ? condition.conditions.some(owns) : condition.conditions.every(owns);
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
-    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated));
+    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, requireFindingAgreement));
 }
 
 function sameCountedInstructionConditionScope(

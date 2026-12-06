@@ -3831,3 +3831,53 @@ describe("fresh typed withholding threshold agreement", () => {
     expect(JSON.stringify(input)).toBe(original);
   });
 });
+
+
+describe("fresh typed withholding finding agreement", () => {
+  it.each(["left-eye-pain", "right-eye-pain", undefined])(
+    "suppresses only a matching coded finding: %s", code => {
+      const body = "eye pain", source = "Take 1 tablet daily. If eye pain, skip.";
+      const finding = { system: "urn:example:findings", code: "right-eye-pain", display: body };
+      const predicate: import("../src/types").MedicationCondition = { kind: "not",
+        condition: { kind: "state", name: body, text: body, expected: true, finding } };
+      const start = source.indexOf("skip"), conditionStart = source.indexOf(body);
+      const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+        force: AdviceForce.Instruction, polarity: AdvicePolarity.Affirm,
+        predicate: { lemma: "withhold-administration", semanticClass: "withhold-administration",
+          display: "Withhold administration", i18n: { th: "งดการให้ยา" }, realizer: "object-duration" },
+        args: [], sourceText: "skip", span: { start, end: start + 4 }
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If " + body,
+        span: { start: conditionStart - 3, end: conditionStart + body.length },
+        condition: { role: AdviceArgumentRole.Condition, text: body,
+          span: { start: conditionStart, end: conditionStart + body.length },
+          ...(code ? { coding: { ...finding, code } } : {}) } }] };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00"] } },
+        condition: [conditionToR6(predicate)], extension: [buildInstructionGraphExtension(graph)!]
+      }] }] };
+      const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      for (const view of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhirNext))),
+        JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(view), member = importCanonicalCourse(view).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { finding } });
+        const relation = member.syntax!.instructionGraph!.relations![0];
+        expect(relation.condition).toMatchObject({ text: body });
+        expect("operator" in relation.condition! ? undefined : relation.condition!.coding?.code).toBe(code);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+          const warning = locale === "en" ? /withhold administration/i : /งดการให้ยา/;
+          if (code === finding.code) expect(text).not.toMatch(warning);
+          else expect(text).toMatch(warning);
+        }
+        const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+          timeZone: "UTC", limit: 2, evaluateCondition: () => true };
+        expect(nextDueDoses(view, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: view, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(nextDueDoses(view, { ...options, evaluateCondition: () => false })).toEqual([]);
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(view)).toBe(before);
+      }
+    });
+});

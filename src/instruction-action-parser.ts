@@ -2674,11 +2674,12 @@ function nominalAccompanimentArgument(
   return companion;
 }
 
-/** The amount-duration valence may use its present measured material as the
- * dose. Site-relation material, excluded material, and instruments keep
- * their own quantities. */
+/** A dose-defining measured action may use its present material as the
+ * dose while retaining that quantity on the companion. Excluded material
+ * and instruments keep their own quantities. */
 function doseDefiningAccompaniment(definition: ActionDefinition, argument?: AdviceArgument): boolean {
-  return Boolean(definition.definesDose && definition.argumentParser === "amount-duration" &&
+  return Boolean(definition.definesDose &&
+    (definition.argumentParser === "amount-duration" || definition.argumentParser === "site-relation") &&
     argument?.quantity && argument.relation === AdviceRelation.With &&
     (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
 }
@@ -4633,8 +4634,12 @@ function actionTailIsRegimenModifier(
           argument.role === AdviceArgumentRole.MealState)) return true;
     }
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
-    const complement = argumentFromParts(parts, cursor + 1, index, input, undefined, options);
-    if (complement?.role === AdviceArgumentRole.Substance && complement.conceptId) {
+    const complement = definition?.argumentParser === "site-relation"
+      ? nominalAccompanimentArgument(parts, cursor + 1, index, input, 0, relation, options)
+      : argumentFromParts(parts, cursor + 1, index, input, undefined, options);
+    if (complement?.role === AdviceArgumentRole.Substance && complement.conceptId ||
+        definition?.argumentParser === "site-relation" && complement?.quantity &&
+        (complement.role === AdviceArgumentRole.Substance || complement.role === AdviceArgumentRole.Material)) {
       return true;
     }
   }
@@ -5635,7 +5640,7 @@ export function parseInstructionActionProgram(
       if (openOpaqueDirective) {
         const local = withinActionDirectiveScope(parts, openOpaqueDirective.end, frame.span.start, baseOffset);
         const coordination = local ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
-        const independentlySelected = prefixed || (coordination === "unknown" || coordination === "conjunction") &&
+        const independentlySelected = prefixed?.explicitDirective === true || (coordination === "unknown" || coordination === "conjunction") &&
           (frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ||
             actionHasIndependentComplement(frame, startingMatch?.definition));
         if (local && !independentlySelected) {

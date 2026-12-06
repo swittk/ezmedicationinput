@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
   hasUntranslatedText, importCanonicalCourse, parseSig, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
+  nextDueDoses, calculateTotalUnits, toFhirR5Dosages,
   type FhirDosage, type FhirR6DosageInstruction, type MultilingualDosageInput
 } from "../src";
 
@@ -11,6 +12,9 @@ const tablet = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: { value: 1, un
 function views(source: MultilingualDosageInput) {
   const native = importCanonicalCourse(source), wire = projectCanonicalCourse(native);
   return [native, fresh(wire.fhir), fresh(wire.fhirNext)];
+}
+function parseExportViews(parsed: ReturnType<typeof parseSig>) {
+  return [importCanonicalCourse(parsed), fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
 }
 const reason = (text: string): FhirDosage => ({ ...tablet(), asNeeded: true,
   asNeededFor: [{ text, coding: [{ system: "http://snomed.info/sct", code: "418363000:363698007=82169009" }] }] });
@@ -61,6 +65,24 @@ describe("clinical output meaning and wording", () => {
       expect(en).toContain(text);
       expect(en).not.toMatch(/5 mL\s+5 mL/i);
       expect(th).not.toMatch(/5 มิลลิลิตร\s*5 mL/i);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    // parseSig exports carry their selected source proof. Explicitly reprojecting
+    // an imported course above is a separate contract that can retain original text.
+    for (const input of parseExportViews(parseSig(text))) {
+      const saved = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(text);
+      expect(graph.actions.find(frame => frame.predicate.lemma === "rinse")?.args
+        .find(arg => arg.role === AdviceArgumentRole.Amount))
+        .toMatchObject({ quantity: { value: 5, unit: "mL" }, span: { start: 6, end: 10 } });
+      for (const style of ["short", "long"] as const) for (const locale of ["en", "th"]) {
+        const rendered = formatSig(input, style, { locale, realizationMode: "normalized" });
+        // Unknown saline can retain its authored unit without repeating the amount.
+        expect(rendered.match(/5\s*(?:mL|มิลลิลิตร|มล\.)/gi)).toHaveLength(1);
+        if (style === "long" && text.endsWith("saline")) expect(rendered).toContain("saline");
+      }
       expect(JSON.stringify(input)).toBe(saved);
     }
   });
@@ -218,5 +240,82 @@ describe("independent wording coverage", () => {
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(source)).toBe(original);
+  });
+});
+
+describe("selected accompaniment and directive scope", () => {
+  it.each(["Rinse with 10 mL of saline twice daily", "Rinse 10 mL of saline twice daily"])(
+    "keeps the measured rinse dose and cadence: %s", source => {
+      for (const input of parseExportViews(parseSig(source))) {
+        const before = JSON.stringify(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        const rinse = member.syntax!.instructionGraph!.actions.find(frame => frame.predicate.lemma === "rinse")!;
+        expect(rinse.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+          .toMatchObject({ value: 10, unit: "mL" });
+        if (source.includes("with")) expect(rinse.args.find(arg => arg.relation === "with")?.quantity)
+          .toMatchObject({ value: 10, unit: "mL" });
+        const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+        expect(nextDueDoses(input, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.match(/10\s*(?:mL|มิลลิลิตร)/gi)).toHaveLength(1);
+        }
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it.each(["Do not pulverize or immediately chew the tablet", "Do not pulverize or chew the tablet"])(
+    "keeps an unresolved prohibition over its bare continuation: %s", source => {
+      for (const input of parseExportViews(parseSig(source))) {
+        const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.syntax!.instructionGraph!.actions.some(frame =>
+          frame.predicate.lemma === "chew" && frame.polarity !== "negate")).toBe(false);
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        expect(nextDueDoses(input, { from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 1 })).toEqual([]);
+        for (const locale of ["en", "th"])
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(source);
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it("keeps a separately licensed modifier command independent of an opaque prohibition", () => {
+    const source = "Do not pulverize or please immediately chew the tablet";
+    for (const input of parseExportViews(parseSig(source))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const chew = member.syntax!.instructionGraph!.actions.find(frame => frame.predicate.lemma === "chew")!;
+      expect(chew.polarity).not.toBe("negate");
+      expect(chew.args.find(arg => arg.conceptId === "immediacy")?.role).toBe(AdviceArgumentRole.Time);
+      expect(formatSig(input, "long", { locale: "en" })).toContain("Do not pulverize");
+      expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+    }
+  });
+
+  it("keeps the Thai oral prohibition distinct from generic withholding", () => {
+    for (const source of ["งดรับประทานยา", "Do not take by mouth"]) {
+      for (const input of parseExportViews(parseSig(source))) {
+        const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const actions = member.syntax!.instructionGraph!.actions;
+        expect(actions).toEqual(expect.arrayContaining([expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "take" }), polarity: "negate"
+        })]));
+        expect(actions.some(frame => frame.predicate.lemma === "withhold-administration")).toBe(false);
+        expect(formatSig(input, "long", { locale: "en" })).toMatch(/do not take/i);
+        expect(formatSig(input, "long", { locale: "th" })).toMatch(/(?:ห้าม|งด)รับประทาน/);
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+    for (const input of parseExportViews(parseSig("งดยา"))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions[0].predicate.lemma).toBe("withhold-administration");
+      expect(member.route).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en" })).toBe("Withhold administration.");
+    }
   });
 });
