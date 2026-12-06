@@ -9786,7 +9786,7 @@ describe("provider-owned period denominator meaning", () => {
             expect(member.schedule?.recurrence?.frequency).toBeUndefined();
             expect(member.limits).toMatchObject([{ scope: "period",
               amount: { value: 2, unit: "tab" }, period: { value: 1, unit: "d" } }]);
-            expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
               .toThrow("prescribed quantity per administration is missing");
             expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("maximum: 2 tablets per 1 day");
             expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("สูงสุด 2 เม็ดต่อ 1 วัน");
@@ -9795,7 +9795,7 @@ describe("provider-owned period denominator meaning", () => {
             expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
             expect(member.limits).toBeUndefined();
             expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
-            expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
               .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "maximum" });
           }
           expect(course.instruction).toBe(source);
@@ -9834,7 +9834,7 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
         expect(members[0].limits).toMatchObject([{ scope: "period",
           amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }]);
         expect(nextDueDoses(input, query)).toEqual([]);
-        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toThrow("prescribed quantity per administration is missing");
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
           .toContain("maximum: 4 tablets per 1 day");
@@ -9855,7 +9855,7 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(member.limits).toBeUndefined();
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 8, unit: "tab", quantityKind: "maximum" });
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -9878,7 +9878,7 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].schedule?.recurrence?.clocks).toEqual(["20:00:30"]);
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T20:00:30+00:00", "2027-01-02T20:00:30+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("20:00:30");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("8:00:30 pm");
