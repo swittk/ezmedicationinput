@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
   hasUntranslatedText, importCanonicalCourse, parseSig, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
-  nextDueDoses, calculateTotalUnits,
+  nextDueDoses, calculateTotalUnits, toFhirR5Dosages,
   type FhirDosage, type FhirR6DosageInstruction, type MultilingualDosageInput
 } from "../src";
 
@@ -291,4 +291,36 @@ describe("independent wording coverage", () => {
     }
     expect(JSON.stringify(source)).toBe(original);
   });
+});
+
+function parseExportViews(parsed: ReturnType<typeof parseSig>) {
+  return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+}
+
+describe("selected accompaniment and directive scope", () => {
+  it.each(["Rinse with 10 mL of saline twice daily", "Rinse 10 mL of saline twice daily"])(
+    "keeps the measured rinse dose and cadence: %s", source => {
+      for (const input of parseExportViews(parseSig(source))) {
+        const before = JSON.stringify(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        const rinse = member.syntax!.instructionGraph!.actions.find(frame => frame.predicate.lemma === "rinse")!;
+        expect(rinse.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+          .toMatchObject({ value: 10, unit: "mL" });
+        if (source.includes("with")) expect(rinse.args.find(arg => arg.relation === "with")?.quantity)
+          .toMatchObject({ value: 10, unit: "mL" });
+        const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+        expect(nextDueDoses(input, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.match(/(?<![\d.])10\s*(?:mL|มิลลิลิตร)/gi)).toHaveLength(1);
+        }
+        expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
 });

@@ -947,7 +947,11 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 }
 
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
-  const interval = separatedIntervalAt(context, start) ?? alternateEventCadenceAt(context, start);
+  // An event cadence selects its complete nominal in the chart. A shorter
+  // interval spelling cannot supply that nominal\'s event meaning eagerly.
+  const alternate = alternateEventCadenceAt(context, start);
+  const interval = alternate?.unresolved || alternate?.eventStart !== undefined
+    ? alternate : separatedIntervalAt(context, start) ?? alternate;
   if (interval) {
     if (interval.unresolved) return interval;
     // Keep the interval's period while completing its registered event daughter.

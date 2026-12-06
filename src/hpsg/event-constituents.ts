@@ -1073,7 +1073,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         r.kind === "phrase" && r.selection.kind === "coordination" &&
         r.selection.coordination === "conjunction" &&
         r.selection.daughters.every(daughter => daughter.bare && !daughter.relation && !daughter.quantity &&
-          daughter.nominal.event && l.heads.every(head => acceptsNominal(head, daughter.nominal)))) {
+          (daughter.nominal.event || daughter.nominal.kind === "qualified-meal") &&
+          l.heads.every(head => acceptsNominal(head, daughter.nominal)))) {
       // The two actual daughters are a coordinated head and a complete nominal
       // list. Each head keeps that whole list inside its own alternative.
       const groups = l.heads.map(head => r.selection.daughters.map(daughter => ({
@@ -1209,13 +1210,21 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const sharedActivity = !LIST_SEPARATORS.has(r.connector) && (inherited === "before" || inherited === "after") &&
       first.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === inherited) &&
       following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity");
+    // One overt temporal head selects the complete coordinated nominal list,
+    // including registered meals whose qualified meaning is not executable.
+    const sharedTemporalNominal = coordinationConnectorKind(r.connector) !== "unknown" &&
+      (!inherited || inherited === "before" || inherited === "after" || inherited === "with") &&
+      first.every(daughter => daughter.relation === inherited && (inherited || daughter.bare) &&
+        (daughter.nominal.event || daughter.nominal.kind === "qualified-meal")) &&
+      following.every(daughter => daughter.bare && !daughter.relation &&
+        (daughter.nominal.event || daughter.nominal.kind === "qualified-meal"));
     const daughters = [...first, ...following.map((daughter, index) => {
       const mealEllipsis = !daughter.relation && daughter.bare &&
         daughter.nominal.event && inherited && inherited !== "without" &&
         governing.nominal.event?.nominalEllipsis
         ? governing.nominal.event.nominalEllipsis[daughter.nominal.event.timing] : undefined;
       const relation = !daughter.relation && daughter.bare && inherited &&
-        (inherited === "with" || inherited === "without" || sharedActivity || mealEllipsis || daughter.nominal.event &&
+        (inherited === "with" || inherited === "without" || sharedActivity || sharedTemporalNominal || mealEllipsis || daughter.nominal.event &&
           eventTimingForRelation(daughter.nominal.event, daughter.nominal.lead, inherited))
         ? inherited : daughter.relation;
       return { ...daughter, nominal: governedEventNominal(context, daughter.nominal, relation),
@@ -1231,7 +1240,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // Qualified/opaque AND daughters with their own governors are independent
     // clauses; only an actual alternative or a licensed material/negative list
     // forms one non-executable event constituent.
-    if (r.coordination === "conjunction" && !sharedActivity && !daughters.every(daughter => daughter.nominal.kind === "event") &&
+    if (r.coordination === "conjunction" && !sharedActivity && !sharedTemporalNominal &&
+        !daughters.every(daughter => daughter.nominal.kind === "event") &&
         !daughters.every(daughter => daughter.relation === "without") &&
         !daughters.every(daughter => daughter.relation === "with" &&
           daughter.nominal.argument?.role === AdviceArgumentRole.Substance)) return undefined;
