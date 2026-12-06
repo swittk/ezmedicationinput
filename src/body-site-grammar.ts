@@ -128,6 +128,8 @@ export interface ResolvedBodySitePhrase {
 export interface BodySitePhraseContext {
   bodySiteContext?: string;
   allowTerminalModifierInheritance?: boolean;
+  /** Actual bounded nominal tokens; lexical focus meaning does not replace authored anatomy. */
+  nominalTokens?: readonly Token[];
 }
 
 /** The existing relation and clinical lexicons own qualified modifiers. They
@@ -375,14 +377,23 @@ function coordinatedLateralityDefinition(
 function modifiedBodySiteDefinition(
   canonical: string,
   customSiteMap: Record<string, BodySiteDefinition> | undefined,
-  allowAttributiveInheritance: boolean
+  allowAttributiveInheritance: boolean,
+  nominalTokens?: readonly Token[]
 ): { canonical: string; definition: BodySiteDefinition; modifiers: string[] } | undefined {
+  const terminalToken = nominalTokens && nominalTokens[nominalTokens.length - 1];
+  const focus = terminalToken && normalizeTokenLower(terminalToken);
+  const authoredFocus = terminalToken && normalizeBodySiteKey(terminalToken.original);
+  // Only the actual terminal focus token supplies this lexical substitution.
+  // Articles or anatomical aliases may change the preceding nominal independently.
+  const modifierCanonical = focus && authoredFocus && focus !== authoredFocus &&
+      BODY_SITE_POSTPOSITIVE_MODIFIERS.has(focus) && canonical.endsWith(authoredFocus)
+    ? `${canonical.slice(0, -authoredFocus.length).trim()} ${focus}`.trim() : canonical;
   if (!allowAttributiveInheritance) {
-    const firstSpace = canonical.indexOf(" ");
-    if (firstSpace < 0 || !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(canonical.slice(0, firstSpace)) &&
-        !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(canonical.slice(canonical.lastIndexOf(" ") + 1))) return undefined;
+    const firstSpace = modifierCanonical.indexOf(" ");
+    if (firstSpace < 0 || !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifierCanonical.slice(0, firstSpace)) &&
+        !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifierCanonical.slice(modifierCanonical.lastIndexOf(" ") + 1))) return undefined;
   }
-  const words = canonical.split(/\s+/).filter(Boolean);
+  const words = modifierCanonical.split(/\s+/).filter(Boolean);
   let end = words.length;
   while (end > 1 && BODY_SITE_POSTPOSITIVE_MODIFIERS.has(words[end - 1])) end--;
   for (let start = 0; start < end; start++) {
@@ -1214,7 +1225,7 @@ export function resolveBodySiteLexeme(
   // A registered whole constituent may itself be partitive. The modifier
   // reader owns terminal focus licensing after exact definition precedence.
   const terminal = directDefinition ? undefined
-    : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance));
+    : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance), context?.nominalTokens);
   const baseDefinition = directDefinition ?? terminal?.definition;
   const finalDisplayText = directDefinition?.text ?? displayText;
   let inheritedDefinition: BodySiteDefinition | undefined;

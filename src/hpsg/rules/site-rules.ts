@@ -781,7 +781,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         sourceText,
         resolved: resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext,
-          allowTerminalModifierInheritance: true
+          allowTerminalModifierInheritance: true,
+          nominalTokens: displayTokens
         })
       };
     };
@@ -1075,7 +1076,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         ? modifierNominal.site
         : resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext,
-            allowTerminalModifierInheritance: selectedSiteEnd !== undefined
+            allowTerminalModifierInheritance: selectedSiteEnd !== undefined,
+            nominalTokens: tokens
           });
       let completeNominal: AdviceArgument | undefined;
       if (!resolved?.coding && !resolved?.definition) {
