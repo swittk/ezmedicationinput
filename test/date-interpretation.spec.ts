@@ -151,7 +151,7 @@ describe("calendar date interpretation", () => {
         spans: [{ start: 35, end: 50, text: "after breakfast" }] }),
       expect.objectContaining({ rule: "hpsg.lex.schedule.calendarDateList" }),
       expect.objectContaining({
-        rule: "regimen.sequence.whole-predecessor-phase",
+        rule: "hpsg.cx.utterance.calendar-continuation",
         spans: [expect.objectContaining({ text: "จากนั้น" })]
       })
     ]));
