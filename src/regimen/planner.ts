@@ -532,7 +532,7 @@ class EvidenceContext {
   }
 
   /** Only the selected ellipsis may pass its contextual probe to the consumer. */
-  admitInheritedAdministration(probe: ProbeSummary): void {
+  admitInheritedAdministration(probe: Range): void {
     (this.inheritedAdministrationRanges ?? (this.inheritedAdministrationRanges = new Set())).add(probe.start + ":" + probe.end);
   }
 
@@ -1145,16 +1145,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   contexts.set(plan, evidence);
   let start = 0, inheritedAdministration = false;
   let selectedSiteContext: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
+  let selectedActivityContext: Range | undefined;
 
   const segment = (end: number, inheritTrailingDurationFromNext = false): boolean => {
     let a = start, b = end;
     while (a < b && /\s/u.test(input[a])) a++;
     while (b > a && /\s/u.test(input[b - 1])) b--;
     if (b <= a) return false;
-    // The selected daughter keeps its anatomy through retained adjuncts. Admit
-    // it under the final segment range, never a prefix lookup in another segment.
+    // Selected daughters keep their context through retained adjuncts. Admit
+    // only the final segment range, never a prefix lookup in another segment.
     if (selectedSiteContext?.probe.start === a && selectedSiteContext.probe.end <= b)
       evidence.admitInheritedSite({ start: a, end: b }, selectedSiteContext.site);
+    if (selectedActivityContext?.start === a && selectedActivityContext.end <= b)
+      evidence.admitInheritedAdministration({ start: a, end: b });
     plan.segments.push({ text: input.slice(a, b), start: a, end: b,
       inheritTrailingDurationFromNext: inheritTrailingDurationFromNext || undefined });
     return true;
@@ -1381,7 +1384,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // "Shake bottle. Take 5 mL BID" remains one dosed instruction.
             // Reuse the bounded typed clause probe only after a complete RHS
             // is established; ordinary one-dose input never incurs this work.
-            const left = evidence.probe(start, site.start);
+            // An already selected Activity ellipsis remains an administration
+            // until this boundary, so it can close before a new explicit head.
+            const left = evidence.probe(start, site.start,
+              selectedActivityContext && selectedActivityContext.end <= site.start
+                ? true : undefined);
             const establishedLeft =
               left.hasDose && (left.method || left.hasTargets) ||
               left.hasSchedule && (left.method || left.hasDose || inheritedAdministration);
@@ -1739,13 +1746,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         decision.selected.inheritFollowingDuration === true
       );
       selectedSiteContext = undefined;
+      selectedActivityContext = undefined;
       if (hasPredecessor) {
         if (inheritedSiteProbe && (decision.selected.semanticLicense === 'dose-continuation' ||
             decision.selected.semanticLicense === 'target-transition')) {
           selectedSiteContext = inheritedSiteProbe;
         }
         if (inheritedActivityProbe && decision.selected.semanticLicense === 'event-timing-ellipsis') {
-          evidence.admitInheritedAdministration(inheritedActivityProbe);
+          selectedActivityContext = inheritedActivityProbe;
         }
         plan.relations.push({ from: plan.segments.length - 1, to: plan.segments.length,
           kind: decision.selected.relation ?? 'independent', rule: decision.selected.rule,
