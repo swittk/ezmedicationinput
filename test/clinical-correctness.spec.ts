@@ -6009,12 +6009,19 @@ describe("registered guard boundaries and fractional endpoints", () => {
       expect(evaluateMedicationCondition(member.predicate!, { sbp: 161 })).toBe(true);
     }
   });
-  it.each(["call your doctor", "give 5 mL"])("separates a procedural consequent from an administration: %s", consequent => {
-    const source = "If SBP > 160 do " + consequent;
+  it.each([
+    { source: "If SBP > 160 do call your doctor", administration: false,
+      condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
+    { source: "If SBP > 160 do give 5 mL", administration: true,
+      condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
+    { source: "If temperature is over 38 C please call your doctor", administration: false,
+      condition: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } },
+    { source: "If temperature is over 38 C please give 5 mL", administration: true,
+      condition: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } }
+  ])("separates a procedural consequent from an administration: $source", ({ source, administration, condition }) => {
     const guard = parseMedicationGuard(source)!;
-    expect(guard?.condition).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
-    const isAdministration = consequent.startsWith("give");
-    expect(guard.administrationStart).toBe(isAdministration ? source.indexOf("give") : undefined);
+    expect(guard?.condition).toMatchObject(condition);
+    expect(guard.administrationStart).toBe(administration ? source.indexOf("give") : undefined);
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
@@ -6023,20 +6030,30 @@ describe("registered guard boundaries and fractional endpoints", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0];
-      if (isAdministration) {
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.schedule?.recurrence?.anchors ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      if (administration) {
         expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
-        expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+        expect(member.predicate).toMatchObject(condition);
+        expect(() => calculateTotalUnits({
+          dosage: input, durationValue: 2, durationUnit: "d",
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC"
+        })).toThrow(/no executable frequency or dosing time/u);
       } else {
         expect(member.amounts ?? []).toHaveLength(0);
         expect(member.predicate).toBeUndefined();
-        expect(member.asNeeded).toBeFalsy();
         expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
           predicate: expect.objectContaining({ lemma: "call" })
         }));
-        expect(nextDueDoses(input, {
-          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
-        })).toEqual([]);
+        expect(member.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: 0,
+          condition: expect.objectContaining({ measurement: expect.objectContaining(condition) })
+        }));
       }
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }

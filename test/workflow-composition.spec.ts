@@ -1255,7 +1255,7 @@ describe("measured rinse with elapsed duration and an independent conditional ca
       expect(rinse.args.some(arg => arg.role === AdviceArgumentRole.Site)).toBe(false);
       expect(graph?.relations).toEqual(expect.arrayContaining([
         expect.objectContaining({ kind: AdviceRelation.When, toActionIndex: 1,
-          condition: expect.objectContaining({ text: "pain starts, please" }) })
+          condition: expect.objectContaining({ text: "pain starts", span: { start: 44, end: 55 } }) })
       ]));
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
