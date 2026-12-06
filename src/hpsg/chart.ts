@@ -22,7 +22,6 @@ export interface HpsgChartContext {
 
 export interface HpsgChartOptions {
   limit?: number;
-  maxIterations?: number;
 }
 
 export interface HpsgChartParseResult {
@@ -323,12 +322,6 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   options: HpsgChartOptions = {}
 ): HpsgChartParseResult {
   const limit = options.limit ?? context.tokens.length;
-  // maxIterations historically bounded whole-chart rescans. In the agenda
-  // implementation it bounds processed agenda items, scaled so normal parses
-  // retain substantially more headroom than the old rescan loop.
-  const maxAgendaItems = options.maxIterations !== undefined
-    ? Math.max(options.maxIterations, limit * 8)
-    : Math.max(192, limit * limit * 4);
   const signs: HpsgSign[] = [];
   const cells = new Map<string, ChartCell>();
   // Selected typed daughters are immutable; their hashes live only for this parse.
@@ -477,7 +470,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   };
 
-  while (agendaCursor < agenda.length && agendaCursor < maxAgendaItems) {
+  // Every admitted live mother must be visited. Exact semantic packing handles
+  // repeated derivations; pending distinct meanings cannot be discarded.
+  while (agendaCursor < agenda.length) {
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
 

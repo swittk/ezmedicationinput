@@ -433,6 +433,31 @@ describe("HPSG structural equality hygiene", () => {
     expect(result.best).toBe(complete);
   });
 
+  it("exhausts the live agenda after many distinct lexical readings", () => {
+    const tokens = tokenize("1 tab");
+    const readings = Array.from({ length: 256 }, (_, index) =>
+      lexicalSign({ type: "dose-sign", rule: "test.reading", tokens: tokens.slice(0, 1),
+        synsem: { head: { dose: { value: index + 1, unit: "tab" } }, valence: {}, cont: {} } }));
+    const last = readings[readings.length - 1];
+    const unit = lexicalSign({ type: "connector-sign", rule: "test.unit", tokens: tokens.slice(1),
+      synsem: { head: {}, valence: {}, cont: {} } });
+    const complete = lexicalSign({ type: "dose-sign", rule: "test.complete", tokens,
+      synsem: last.synsem });
+    const visited: number[] = [];
+    const result = parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "test.readings", type: "dose-sign", match: (_context, start) =>
+        start === 0 ? readings : [unit] }],
+      phraseRules: [{ id: "test.selected-reading", combine: (_context, left, right) => {
+        if (right !== unit) return undefined;
+        visited.push(left.synsem.head.dose!.value!);
+        return left === last ? complete : undefined;
+      } }]
+    });
+    expect(visited).toEqual(readings.map(sign => sign.synsem.head.dose!.value));
+    expect(result.signs).toContain(complete);
+    expect(result.best).toBe(complete);
+  });
+
   it("retains distinct meanings and incumbents until a preferred mother materializes", () => {
     const tokens = tokenize("1 tab");
     const makeSign = (rule: string, start: number, end: number, value: number, score = 1) =>
