@@ -2,7 +2,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
-import { AdviceRelation, AdvicePolarity } from "../types";
+import { AdviceRelation, AdvicePolarity, EventTiming } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
@@ -169,8 +169,10 @@ function makeMother(
 ): HpsgSign | undefined {
   // The complete utterance closes cross-clause calendar valence after every
   // authored successor adjunct is present, still before chart selection.
-  if (left.span.start === 0 && right.span.end === context.limit)
+  if (left.span.start === 0 && right.span.end === context.limit) {
     value = closeCalendarTransitions(value, context);
+    value = closeContinuationTime(value, context);
+  }
   const synsem: HpsgSynsem = { head: {}, valence: {}, cont: { utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
   const score = left.score + right.score + 1;
@@ -192,7 +194,9 @@ const CADENCE = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit
 const COURSE = ["duration", "durationMax", "durationComparator",
   "durationUnit", "durationMaxUnit", "boundsStart", "boundsEnd"] as const;
 const TIME = ["when", "timeOfDay", "offset", "offsetMin", "offsetMax", "activityTiming", "clockWindow"] as const;
-type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number] | typeof TIME[number];
+const CONTINUATION_TIME = [...TIME, "eventWindow"] as const;
+const CADENCE_VALUES = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit"] as const;
+type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number] | typeof CONTINUATION_TIME[number];
 function hasScheduleKeys(schedule: HpsgScheduleFeature | undefined, keys: readonly SharedScheduleKey[]): boolean {
   return Boolean(schedule && keys.some(key => schedule[key] !== undefined));
 }
@@ -222,6 +226,43 @@ function shareSchedule(
   const scoped = { ...result, daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) };
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
+}
+/** A complete onset/cadence continuation can share its selected phase's Time.
+ * Closing this valence at the complete source leaves every authored successor
+ * Clock, Event, Activity and window in place before inheritance is considered. */
+function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const donor = members[link.from], source = donor.synsem.head.schedule;
+    if (!source || source.attachmentClass === "procedure" || !hasScheduleKeys(source, CONTINUATION_TIME) ||
+        (source.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) continue;
+    // A coordinated predecessor supplies a Time only when its actual members
+    // agree. No one branch or last-listed clock chooses for the whole phase.
+    let common = true;
+    for (const prior of members) {
+      if (prior.phase !== donor.phase) continue;
+      if (prior.choice || CONTINUATION_TIME.some(key =>
+          !equalStructuredValues(source[key], prior.synsem.head.schedule?.[key]))) { common = false; break; }
+    }
+    if (!common) continue;
+    const phase = members[link.to].phase;
+    for (let index = 0; index < members.length; index++) {
+      const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
+      if (target.phase !== phase || target.choice ||
+          !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
+          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
+      if (temporal.independentFrequency && CADENCE_VALUES.some(key =>
+          !equalStructuredValues(source[key], schedule?.[key]))) continue;
+      const selected = shareSchedule(target, donor, CONTINUATION_TIME, context);
+      if (selected === target) continue;
+      if (!changed) { changed = members.slice(); members = changed; }
+      changed[index] = selected;
+    }
+  }
+  return changed ? { ...value, members: changed } : value;
 }
 /** A finite selected date phase supplies the following recurrence's civil
  * origin. A missing Time is shared only when the predecessor daughters agree. */
