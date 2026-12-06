@@ -52,7 +52,7 @@ import {
   medicationGuardLexicalRule,
   selectedWithholdingDaughter
 } from "./rules/condition-rules";
-import { resolveOpaquePrnNominals, prepareInstructionCandidates } from "./procedural-context";
+import { prepareInstructionCandidates } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -280,22 +280,17 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
   prepareInstructionCandidates(context);
-  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
+  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement)
     return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
   const lexicalRules = [CONDITION_RULE];
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
-  if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length
-    ? withLexicalArguments(WEEKDAY_COMPLEMENT_RULE)
-    : BOUND_WEEKDAY_COMPLEMENT_RULE);
+  if (hasWeekdayComplement) lexicalRules.push(BOUND_WEEKDAY_COMPLEMENT_RULE);
   for (let index = 0; index < LEXICAL_RULES.length; index++) {
     const rule = LEXICAL_RULES[index];
-    lexicalRules.push(opaqueSpans?.length && rule !== PROCEDURAL_RULE
-      ? withLexicalArguments(rule)
-      : BOUND_LEXICAL_RULES[index]);
+    lexicalRules.push(BOUND_LEXICAL_RULES[index]);
   }
   const grammar = { lexicalRules, phraseRules: PHRASE_RULES };
   return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;

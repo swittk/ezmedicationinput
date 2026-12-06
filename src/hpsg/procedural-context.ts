@@ -2,7 +2,7 @@ import { registerActionLexicalValence } from "./action-binding";
 import { actionValenceCovering, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
+import { instructionActionLexicalCandidates, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -21,111 +21,28 @@ import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-r
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
-type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
-type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
-const PROCEDURAL_FRAME_CACHE = new WeakMap<object, ProceduralProgram>();
+type InstructionCandidates = Pick<InstructionActionProgram, "frames" | "interleavedCadences">;
+const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>();
 
-/** Close the condition with its selected unresolved consequent before
- * lexical admission. A previous action or sentence delimits the search. */
-function attachFrontedOpaqueConditions(
-  context: Pick<HpsgClauseContext, "state" | "options">,
-  program: ProceduralProgram
-): void {
-  const { frames, opaqueSpans: spans } = program;
-  if (!spans?.length) return;
-  const { input, tokens } = context.state;
-  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(input));
-  const cycles = cycleSchedulesForContext(context);
-  let tokenIndex = 0, frameIndex = 0, cycleIndex = 0, floor = 0;
-  let expanded: OpaqueSpans | undefined;
-  for (let index = 0; index < spans.length; index++) {
-    const span = spans[index];
-    while (frameIndex < frames.length && frames[frameIndex].span.end <= span.start) {
-      floor = Math.max(floor, frames[frameIndex++].span.end);
-    }
-    while (cycleIndex < cycles.length && cycles[cycleIndex].start < span.start) cycleIndex++;
-    const cycle = cycles[cycleIndex];
-    if (cycle?.start === span.start && cycle.end === span.end && cycle.maxTreatmentDays !== undefined) {
-      // The complete schedule daughter owns this source beside the procedure.
-      expanded ??= spans.slice(0, index);
-      floor = span.end;
-      continue;
-    }
-    let head: HpsgClauseContext["tokens"][number] | undefined;
-    while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < span.start) {
-      const token = tokens[tokenIndex++];
-      if (token.sourceStart < floor) continue;
-      if (/^[;.!?]$/u.test(token.original)) {
-        head = undefined;
-        continue;
-      }
-      if (head) continue;
-      const surface = normalizeTokenLower(token);
-      if (lexicon.tokenCue.test(surface) || lexicon.circumstantialCue?.test(surface) ||
-          relationHasGrammarFeature(resolveActionRelationSurface(surface), "conditionalTail")) head = token;
-    }
-    if (head && hasFrontedInstructionCondition(input, tokens, head, span.start, lexicon)) {
-      const attached = { ...span, start: head.sourceStart, text: input.slice(head.sourceStart, span.end) };
-      (expanded ??= spans.slice(0, index)).push(attached);
-      (program.frontedConditionSpans ??= []).push(attached);
-    } else expanded?.push(span);
-    floor = span.end;
-  }
-  if (expanded) program.opaqueSpans = expanded.length ? expanded : undefined;
-}
-
-/**
- * Parse procedural semantics once per ParserState and share the result across
- * HPSG lexical constructions and graph finalization. Keeping this cache in
- * the HPSG context avoids independently parsing the same action program.
- */
-export function getProceduralActionProgram(
-  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">,
-  plannedProgram?: InstructionActionProgram
-): ProceduralProgram {
-  const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
+/** Retain intrinsic lexical alternatives once per clause. No candidate supplies
+ * another head's scope, opacity, polarity or completed argument ownership. */
+export function getInstructionActionCandidates(
+  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
+): InstructionCandidates {
+  const cached = INSTRUCTION_CANDIDATE_CACHE.get(context.state);
   if (cached) return cached;
-  // The clause owns its scope selections; frame identity still links each
-  // selected action to its interleaved cadence.
-  const program: ProceduralProgram = plannedProgram ? { ...plannedProgram } : parseInstructionActionProgram(
-    context.state.input, 0, context.options, context.rawTokens
+  const candidates = instructionActionLexicalCandidates(
+    context.state.input, context.options, context.rawTokens
   );
-  attachFrontedOpaqueConditions(context, program);
-  PROCEDURAL_FRAME_CACHE.set(context.state, program);
-  return program;
+  INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
+  return candidates;
 }
 
-/** Before chart admission, a complete typed PRN nominal can own source that
- * generic action fallback left opaque. The remaining fronted conditions retain
- * their full spans and the existing subset cache. */
-export function resolveOpaquePrnNominals(context: HpsgClauseContext): ProceduralProgram {
-  const program = getProceduralActionProgram(context), spans = program.opaqueSpans;
-  if (!spans?.length) return program;
-  let nextOpaque = 0;
-  let owned: Set<OpaqueSpans[number]> | undefined;
-  for (let start = 0; start < context.limit && nextOpaque < spans.length; start++) {
-    const token = context.tokens[start];
-    while (nextOpaque < spans.length && spans[nextOpaque].start < token.sourceStart) nextOpaque++;
-    if (nextOpaque >= spans.length) break;
-    if (!isExplicitPrnClauseLead(context.tokens, start, context.state.consumed)) continue;
-    const end = prnNominalOwnsOpaqueRange(context, start, spans[nextOpaque]);
-    if (end === undefined) continue;
-    while (nextOpaque < spans.length && spans[nextOpaque].end <= end)
-      (owned ??= new Set()).add(spans[nextOpaque++]);
-  }
-  if (owned) {
-    const remaining = spans.filter(span => !owned.has(span));
-    const fronted = program.frontedConditionSpans?.filter(span => !owned.has(span));
-    program.opaqueSpans = remaining.length ? remaining : undefined;
-    program.frontedConditionSpans = fronted?.length ? fronted : undefined;
-  }
-  return program;
-}
-
+/** These are intrinsic candidates; only chart selection grants an action role. */
 export function getProceduralFrames(
   context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
 ): AdviceFrame[] {
-  return getProceduralActionProgram(context).frames;
+  return getInstructionActionCandidates(context).frames;
 }
 
 
@@ -241,7 +158,7 @@ function actionDoseValence(
 function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState {
   const cached = ACTION_VALENCE_CACHE.get(context.state);
   if (cached) return cached;
-  const program = getProceduralActionProgram(context), frames = program.frames;
+  const frames = getInstructionActionCandidates(context).frames;
   const actions = frames.map((frame): ActionValenceSelection => {
     const definition = frameActionDefinition(frame, context.options);
     const attachment = lexicalActionAttachment(frame, definition);
@@ -257,7 +174,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       dose: actionDoseValence(frame, definition) };
   });
   const state: ActionValenceState = { registered: false,
-    selection: { actions, opaque: program.opaqueSpans ?? [] } };
+    selection: { actions, opaque: [] } };
   ACTION_VALENCE_CACHE.set(context.state, state);
   return state;
 }

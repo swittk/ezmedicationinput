@@ -28,7 +28,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
+import { getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -321,30 +321,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
     const signs: HpsgSign[] = [];
-    const program = getProceduralActionProgram(context);
-    const opaque = program.opaqueSpans?.find(span => span.start === startToken.sourceStart);
-    if (opaque) {
-      const tokens = context.tokens.filter(token =>
-        opaque.start <= token.sourceStart && token.sourceEnd <= opaque.end);
-      if (tokens.some(token => context.state.consumed.has(token.index))) return [];
-      const registered = resolveRegisteredAdditionalInstruction(
-        opaque.text, opaque, actionMatchAt(context.tokens, frameStart, context.options)?.definition);
-      return [lexicalSign({
-        type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
-        lexicalCategory: "instruction",
-        tokens: frameStart > start ? [...context.tokens.slice(start, frameStart), ...tokens] : tokens,
-        synsem: {
-          head: {}, valence: { instructions: [registered ? {
-            ...registered,
-            evidence: [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
-              spans: [{ ...opaque }] }]
-          } : { text: opaque.text, frames: [] }] },
-          cont: { clauseKind: "administration" }
-        },
-        score: 18 + tokens.length
-      })];
-    }
-    const selectedFrames = program.frames;
+    const candidates = getInstructionActionCandidates(context);
+    const selectedFrames = candidates.frames;
     const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
     const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
       durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
@@ -482,7 +460,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
       let selectedScheduleDaughters: HpsgSelectedScheduleDaughter[] | undefined;
-      const interleavedCadence = program.interleavedCadences?.get(frame);
+      const interleavedCadence = candidates.interleavedCadences?.get(frame);
       if (interleavedCadence) {
         let cadence: SelectedScheduleDaughterBuilder | undefined;
         let meal: SelectedScheduleDaughterBuilder | undefined;
@@ -1712,13 +1690,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
-    // The opaque candidate is an intrinsic lexical extent. Its selected
-    // prefix can expose a qualifier slot, but cannot stand as a complete row
-    // until an actual event daughter closes that same extent.
-    const opaque = instructions.length === 1 && !hasStructuredInstruction
-      ? getProceduralActionProgram(context).opaqueSpans?.find(candidate =>
-          candidate.start === range.start && range.end < candidate.end) : undefined;
-    const opaqueInstruction = opaque ? { sourceRange: opaque, instruction: instructions[0] } : undefined;
     return [
       lexicalSign({
         type: "instruction-sign",
@@ -1727,7 +1698,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: [...consumed, ...bodyTokens],
         synsem: {
           head: {},
-          valence: { instructions, opaqueInstruction },
+          valence: { instructions },
           cont: { clauseKind: "administration" }
         },
         score: 8 + instructions.length

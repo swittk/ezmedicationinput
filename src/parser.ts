@@ -1,8 +1,6 @@
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { getProceduralActionProgram } from "./hpsg/procedural-context";
-import type { InstructionActionProgram } from "./instruction-action-parser";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
@@ -433,13 +431,12 @@ function finalizeClause(
   clause.warnings = state.warnings.length ? state.warnings.slice() : undefined;
   clause.confidence = Math.max(0, Number((1 - Math.min(0.6, clause.leftovers.length * 0.12)).toFixed(2)));
   cleanupClause(state);
-  const proceduralProgram = getProceduralActionProgram({ state, options });
   clause.instructionGraph = buildInstructionGraph(
     state.input,
     clause,
     options,
     semanticOwnershipRanges,
-    { frames: state.selectedInstructionActions ?? [], opaqueSpans: proceduralProgram.opaqueSpans },
+    { frames: state.selectedInstructionActions ?? [] },
     {
       primaryAdministrationSpan: state.selectedAdministrationHeadRange ??
         state.selectedInstructionDoseBinding?.frame.span ??
@@ -501,9 +498,7 @@ function parseTypedClauseSign(
   return parseHpsgClause({
     state,
     tokens: state.tokens,
-    // An explicit empty locale remains eligible for the legacy inferred-locale
-    // procedural pass. The default and defined locale share lexical selection.
-    rawTokens: options?.locale === "" ? undefined : rawTokens,
+    rawTokens,
     options,
     dateSpans: findMedicationDateListSpans(state.input, options),
     limit: state.tokens.length,
@@ -551,14 +546,12 @@ export function parseClauseState(
   input: string,
   options?: ParseOptions,
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
-  plannedProgram?: InstructionActionProgram,
   rawTokens = lexInput(input, options),
   inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
-  if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
 

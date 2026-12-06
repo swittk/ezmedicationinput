@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, formatSig,
   parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits, toFhirR5Dosages } from "../src/index";
 import { canonicalToFhir } from "../src/fhir";
-import { getProceduralActionProgram } from "../src/hpsg/procedural-context";
+import { getInstructionActionCandidates } from "../src/hpsg/procedural-context";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan, takeBoundaryParsedState } from "../src/regimen/planner";
@@ -568,7 +568,7 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const plan = createBoundaryPlan(source, options);
     expect(plan.metrics).toMatchObject({ actionScans: 1, clauseProbes: 0 });
     const state = takeBoundaryParsedState(plan, 0, source.length, source)!;
-    const program = getProceduralActionProgram({ state, options });
+    const program = getInstructionActionCandidates({ state, options });
     const [frame] = program.frames;
     expect(frame.sourceText).toBe("Gargle 10 mL BID for 30 seconds");
     const start = source.indexOf("BID");
@@ -593,7 +593,7 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const options = { locale: "en" };
     const raw = parseInstructionActionProgram(source, 0, options);
     const state = parseClauseState(source, options, undefined, raw);
-    const scoped = getProceduralActionProgram({ state, options });
+    const scoped = getInstructionActionCandidates({ state, options });
     const span = { start: 0, end: source.length, text: source };
     expect(scoped.opaqueSpans).toEqual([span]);
     expect(scoped.frontedConditionSpans).toEqual([span]);
