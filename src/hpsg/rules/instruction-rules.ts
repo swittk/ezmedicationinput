@@ -4,7 +4,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
-import { preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective } from "../action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective } from "../action-binding";
 import { combineSigns } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -101,8 +101,9 @@ const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
+const DIRECT_TIME_COMPLEMENT_RULE = timingLexicalRule();
 const CADENCE_COMPLEMENT_RULES = [
-  timingLexicalRule(), cadenceFirstFrequencyRule(), countFrequencyRule(),
+  DIRECT_TIME_COMPLEMENT_RULE, cadenceFirstFrequencyRule(), countFrequencyRule(),
   separatedIntervalRule(), compactIntervalRule()
 ];
 
@@ -388,17 +389,26 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
         preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
       const procedural = isProceduralInstructionFrame(context, frame);
+      const directNominal = frame.args.some(argument =>
+        argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+        argument.role === AdviceArgumentRole.Substance);
+      const directiveHead = intrinsicActionDirective(frame);
+      const modifierHead = directiveHead?.head;
+      const preposedModifier = modifierHead && frame.args.some(argument =>
+        (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Manner) &&
+        !argument.relation && argument.span && frame.span.start <= argument.span.start &&
+        argument.span.end <= modifierHead.start);
       if ((!procedural || head?.definition.administrationMethod) &&
           frame.polarity !== AdvicePolarity.Negate &&
           !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
-          frame.args.some(argument =>
-            argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-            argument.role === AdviceArgumentRole.Substance)) {
+          (directNominal || preposedModifier)) {
         const members = frameTokens(context, frame);
         if (members.length && members.every(token => !context.state.consumed.has(token.index))) {
           // A complete non-medication object belongs to this independent
           // action. A medication nominal still needs its administration head
           // or a selected negative mother to discharge the instruction reading.
+          // A preposed modifier without a direct nominal also waits for that
+          // actual negative mother; it does not create a positive instruction.
           const medicationNominal = frame.args.some(argument =>
             !argument.relation && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
             (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
@@ -412,28 +422,48 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           });
           const synsem: HpsgSynsem = { ...candidate.synsem, valence: { ...candidate.synsem.valence,
             instructionDirectives: candidate.synsem.valence.instructionDirectives?.map(directive =>
-              medicationNominal ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
+              medicationNominal || !directNominal
+                ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
           } };
           if (synsem.valence.instructionDirectives?.length) signs.push({ ...candidate, synsem,
             fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
         }
       }
       if (!procedural && !referenceComplement && !preposedProcedure) {
-        if ((frame.modality || ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(startToken))) &&
+        if ((frame.modality || preposedModifier || ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(startToken))) &&
             frame.polarity !== AdvicePolarity.Negate) {
-          // The selected subject or modal prefix composes with its actual
-          // method daughter. Dose and timing remain separate chart daughters.
+          // The actual prefixed head retains its own lexical complements. A
+          // shorter bare head must not discard its selected preposed Time.
+          const selectedValence = preposedModifier
+            ? selectedActionValenceAt(context, frame.span.start, frame.span.end) : undefined;
+          const methodRule = selectedValence?.frame === frame ? methodLexicalRule(selectedValence) : MODAL_METHOD_HEAD_RULE;
           for (let headStart = frameStart + 1; headStart < context.limit &&
               context.tokens[headStart].sourceStart < frame.span.end; headStart++) {
-            const method = MODAL_METHOD_HEAD_RULE.match(context, headStart).find(candidate =>
+            const method = methodRule.match(context, headStart).find(candidate =>
               (candidate.synsem.valence.instructionActions?.indexOf(frame) ?? -1) >= 0);
             if (!method) continue;
+            const modifier = preposedModifier ? frame.args.find(argument =>
+              argument.role === AdviceArgumentRole.Time && !argument.relation && argument.span &&
+              frame.span.start <= argument.span.start && argument.span.end <= modifierHead!.start) : undefined;
+            const modifierStart = modifier?.span
+              ? context.tokens.findIndex(token => token.sourceStart === modifier.span!.start) : undefined;
+            const time = modifierStart !== undefined && modifierStart >= 0
+              ? DIRECT_TIME_COMPLEMENT_RULE.match(context, modifierStart).find(candidate =>
+                candidate.tokens[candidate.tokens.length - 1]?.sourceEnd === modifier!.span!.end)
+              : undefined;
             const prefix = lexicalSign({
               type: "instruction-sign", rule: frame.modality
-                ? "hpsg.lex.action.modalPrefix" : "hpsg.lex.action.subjectPrefix",
+                ? "hpsg.lex.action.modalPrefix" : preposedModifier
+                  ? "hpsg.lex.action.modifierPrefix" : "hpsg.lex.action.subjectPrefix",
               tokens: context.tokens.slice(frameStart, headStart),
-              synsem: { head: {}, valence: {}, cont: {} }, score: headStart - frameStart
+              synsem: time ? { head: { ...time.synsem.head }, valence: { ...time.synsem.valence },
+                cont: { ...time.synsem.cont } } : { head: {}, valence: {}, cont: {} }, score: headStart - frameStart
             });
+            if (preposedModifier) {
+              const composed = combineSigns(prefix, method, context.deps, "hpsg.cx.action.modifier-method");
+              if (composed) signs.push(composed);
+              break;
+            }
             const fs = combineSignFeatureStructures(prefix.fs, method.fs,
               "head-complement-phrase", "right", method.synsem);
             if (fs) signs.push({

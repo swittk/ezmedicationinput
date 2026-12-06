@@ -1887,6 +1887,19 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         return start + offset < context.limit && member && !context.state.consumed.has(member.index) &&
           normalizeTokenLower(member) === part;
       }))) return [];
+    // A complete positive directive with a recognized preposed modifier owns
+    // its prefix. An empty connector would discard that actual polarity and
+    // let a shorter bare head inherit a preceding prohibition.
+    if (POSITIVE_DIRECTIVE_MARKERS.has(lower)) {
+      const action = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+      const directive = action && intrinsicActionDirective(action.frame);
+      if (action?.frame.span.start === token.sourceStart && directive?.explicit &&
+          action.frame.polarity !== AdvicePolarity.Negate && directive.head.start > token.sourceEnd &&
+          action.frame.args.some(argument =>
+            (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Manner) &&
+            !argument.relation && argument.span && token.sourceEnd <= argument.span.start &&
+            argument.span.end <= directive.head.start)) return [];
+    }
     // A declared clock lead is a governor, not an empty gap connector.
     // Its complete Clock/Event/locative construction owns the source token;
     // standalone bare clocks retain their independent lexical candidates.

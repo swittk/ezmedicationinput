@@ -242,6 +242,18 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
       selected.set(selectedActionOrigin(to), preserveSelectedActionOrigin(to, { ...to,
         polarity: AdvicePolarity.Negate, polaritySource: "shared", force: AdviceForce.Warning,
         modality: to.modality ?? from.modality }));
+    // A Time inside this actual closed warning-list member belongs to its
+    // selected action. A shorter action cannot leave that complement as an
+    // independent administration schedule. WITHOUT keeps its separate scope.
+    if (scope === "directive") for (const daughter of [leftSynsem, rightSynsem]) {
+      for (const anchor of daughter.valence.temporal?.eventAnchors ?? []) {
+        if (edge.sourceRange.end <= anchor.sourceRange.start &&
+            anchor.sourceRange.end <= directive.head.start &&
+            !to.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+              argument.span.start <= anchor.sourceRange.start && anchor.sourceRange.end <= argument.span.end))
+          return null;
+      }
+    }
   }
   const replace = (frame: AdviceFrame) => selected.get(selectedActionOrigin(frame)) ?? frame;
   // Closing a negative directive cannot reuse a quantity already owned by a
