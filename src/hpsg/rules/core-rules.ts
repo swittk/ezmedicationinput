@@ -6,6 +6,7 @@ import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { siteLexicalRule } from "./site-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -1899,6 +1900,12 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (lower === AdviceRelation.In && eventTimingPhraseRule().match(context, start)
       .some(sign => Boolean(sign.synsem.head.schedule?.when?.length))) return [];
     const lexicalRelation = resolveActionRelationSurface(lower);
+    // A complete coded Site owns its locative governor. Keep the ordinary
+    // connector fallback when the Site grammar has no such actual daughter.
+    if (CONNECTORS.has(lower) && lexicalRelation && relationHasSemanticClass(lexicalRelation, "locative") &&
+        siteLexicalRule().match(context, start).some(sign =>
+          sign.synsem.valence.site?.locativeGovernor === lexicalRelation &&
+          Boolean(sign.synsem.valence.site.coding?.code))) return [];
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
       ? lexicalRelation : undefined;
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);

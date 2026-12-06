@@ -139,6 +139,26 @@ it("leaves the following administration coordinator outside a governed anatomica
   expect(context.tokens[site!.span.end].original).toBe("and");
 });
 
+it("retains the authored destination governor in every complete anatomical Site reading", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    const sites = complete.flatMap(sign => sign.synsem.valence.site ? [sign.synsem.valence.site] : []);
+    expect(sites.length).toBeGreaterThan(0);
+    expect(complete.some(sign => !sign.synsem.valence.site &&
+      sign.synsem.valence.instructionActions?.some(action => action.predicate.lemma === "pour" &&
+        action.args?.some(argument => argument.relation === "into" && argument.text === "the palm")))).toBe(true);
+    for (const site of sites) {
+      expect(site).toMatchObject({ text: "palm", locativeGovernor: "into",
+        coding: { code: "731973001" }, range: { start: 54, end: 58 } });
+    }
+  } finally { chart.mockRestore(); }
+});
+
 it("retains governed morning and evening Time in every complete administration reading", () => {
   const source = "use in the morning in the evening";
   const chart = vi.spyOn(chartParser, "parseHpsgChart");
