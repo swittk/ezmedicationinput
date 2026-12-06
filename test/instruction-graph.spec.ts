@@ -1275,7 +1275,8 @@ describe("source-backed duration valence for procedural rinsing", () => {
     const parsed = parsePublicSig(source);
     const parsedBefore = JSON.stringify(parsed);
     expect(parsed.meta.canonical.clauses[0].schedule?.duration).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].dose).toEqual(volume === undefined ? undefined :
+      expect.objectContaining({ value: volume, unit: "mL" }));
     const note: FhirExtension = { url: "urn:review:site-relation-duration-note", valueString: "keep this note" };
     const r5: FhirDosage[] = JSON.parse(JSON.stringify(parsed.fhir));
     r5[0].extension = [...(r5[0].extension ?? []), note];
@@ -1292,7 +1293,9 @@ describe("source-backed duration valence for procedural rinsing", () => {
       expect(graph?.sourceText).toBe(source);
       expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["rinse", "spit"]);
       const args = graph!.actions[0].args;
-      expect(args).toHaveLength(2);
+      expect(args).toHaveLength(volume === undefined ? 2 : 3);
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+        .toEqual(volume === undefined ? undefined : { value: volume, unit: "mL" });
       const material = args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
       const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration)!;
       expect(material).toMatchObject({ text: materialText, normalized: "water", conceptId: "water",
@@ -1310,7 +1313,11 @@ describe("source-backed duration valence for procedural rinsing", () => {
       const projected = projectCanonicalCourse(course);
       for (const dosage of projected.fhir) {
         expect(dosage.timing?.repeat?.boundsDuration).toBeUndefined();
-        expect(dosage.doseAndRate).toBeUndefined();
+        if (volume === undefined) expect(dosage.doseAndRate).toBeUndefined();
+        else {
+          expect(dosage.doseAndRate).toHaveLength(1);
+          expect(dosage.doseAndRate![0].doseQuantity).toMatchObject({ value: volume, unit: "mL" });
+        }
       }
       if (kind === "r5") expect(projected.fhir[0].extension).toContainEqual(note);
       if (kind === "r6") expect(projected.fhirNext.extension).toContainEqual(note);
@@ -6692,7 +6699,9 @@ describe("independent primary graph rendering owners", () => {
     if (material) {
       expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
         normalized: "water", relation: AdviceRelation.With, quantity: { value: 10, unit: "mL" } }));
-      expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+        .toEqual({ value: 10, unit: "mL" });
+      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 10, unit: "mL" });
     }
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
       for (const locale of ["en", "th"]) {
@@ -9567,7 +9576,16 @@ describe("Rinse qualitative material ownership", () => {
       expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
         .toMatchObject({ value: 30, unit: "s" });
       expect(course.instruction).toBe(source);
-      expect(projectCanonicalCourse(course).fhir.every(row => !row.doseAndRate?.length)).toBe(true);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+        .toEqual(value === undefined ? undefined : { value, unit: "mL" });
+      const projected = projectCanonicalCourse(course).fhir;
+      expect(projected).toHaveLength(1);
+      expect(projected[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      if (value === undefined) expect(projected[0].doseAndRate).toBeUndefined();
+      else {
+        expect(projected[0].doseAndRate).toHaveLength(1);
+        expect(projected[0].doseAndRate![0].doseQuantity).toMatchObject({ value, unit: "mL" });
+      }
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(parsedBefore);
@@ -11223,10 +11241,32 @@ describe("dose-defining quantified rinse complement", () => {
     }
   });
 
-  it.each(["Rinse the wound with 15 mL saline", "Rinse mouth with water for 30 seconds"])(
-    "does not invent a dose from a nondose material or duration: %s", source => {
+  it.each([
+    ["Rinse the wound with 15 mL saline", 15],
+    ["Rinse mouth with water for 30 seconds", undefined]
+  ] as const)("retains only the authored rinse quantity without promoting duration: %s", (source, value) => {
     const frame = parseInstructionActions(source)[0];
-    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+      .toEqual(value === undefined ? undefined : { value, unit: "mL" });
+    const material = frame.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+    expect(material.relation).toBe(AdviceRelation.With);
+    expect(material.quantity).toEqual(value === undefined ? undefined : { value, unit: "mL" });
+    if (value === undefined)
+      expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+        .toEqual({ value: 30, unit: "s" });
+    else expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Site)?.normalized).toBe("wound");
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule).toBeUndefined();
+      if (value === undefined) expect(members[0].amounts).toBeUndefined();
+      else expect(members[0].amounts).toMatchObject([{ quantity: { value, unit: "mL" } }]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("keeps a negated measured rinse out of the positive dose", () => {

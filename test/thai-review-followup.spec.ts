@@ -1649,15 +1649,17 @@ describe("Paired Until and modifier ownership", () => {
       const members: CanonicalCourse["stages"][number]["administrations"] = [];
       for (const stage of course.stages) members.push(...stage.administrations);
       const kind = id.startsWith("hold") ? "hold" : id.startsWith("drive") ? "drive" : "cover";
+      const oralHold = id === "hold-th-take";
       const member = members.find(candidate => candidate.syntax?.instructionGraph?.actions.some(action =>
-        kind === "hold" ? action.predicate.semanticClass === "withhold-administration" : action.predicate.lemma === kind));
+        oralHold ? action.predicate.lemma === "take" :
+          kind === "hold" ? action.predicate.semanticClass === "withhold-administration" : action.predicate.lemma === kind));
       expect(member, id).toBeDefined();
       const graph = member!.syntax!.instructionGraph!;
-      const action = graph.actions.find(candidate => kind === "hold"
+      const action = graph.actions.find(candidate => oralHold ? candidate.predicate.lemma === "take" : kind === "hold"
         ? candidate.predicate.semanticClass === "withhold-administration" : candidate.predicate.lemma === kind)!;
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      if (kind !== "hold") {
+      if (kind !== "hold" || oralHold) {
         expect.soft(action.polarity).toBe("negate");
         expect.soft(action.force).toBe(AdviceForce.Warning);
       }
@@ -1669,7 +1671,14 @@ describe("Paired Until and modifier ownership", () => {
         expect.soft(member!.schedule).toBeUndefined();
         expect.soft(member!.predicate).toBeUndefined();
         expect.soft(member!.excludedWeekdays).toBeUndefined();
-        expect.soft(en).toMatch(/(?:Hold|Withhold administration).*until Monday/u);
+        if (oralHold) {
+          expect.soft(action.predicate.semanticClass).toBe("administration");
+          expect.soft(action.predicate.codings).toContainEqual(expect.objectContaining({
+            system: SNOMED, code: "419652001"
+          }));
+          expect.soft(en).toBe("Do not take by mouth until Monday.");
+          expect.soft(th).toBe("งดรับประทานยาจนถึงวันจันทร์.");
+        } else expect.soft(en).toMatch(/(?:Hold|Withhold administration).*until Monday/u);
         expect.soft(th).toMatch(/งด.*จน(?:กว่า|ถึง)วันจันทร์/u);
       } else if (kind === "drive") {
         const result = action.args.find(argument => argument.role === AdviceArgumentRole.Result);
