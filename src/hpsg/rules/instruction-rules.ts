@@ -45,6 +45,7 @@ import {
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  ACTION_DIRECTIVE_SUBJECTS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ACTIVITY_DAY_ADJUNCTS,
@@ -430,8 +431,9 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         }
       }
       if (!procedural && !referenceComplement && !preposedProcedure) {
-        if (frame.modality && frame.polarity !== AdvicePolarity.Negate) {
-          // The typed modal prefix composes with the ordinary registered
+        if ((frame.modality || ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(startToken))) &&
+            frame.polarity !== AdvicePolarity.Negate) {
+          // The selected subject or modal prefix composes with its actual
           // method daughter. Dose and timing remain separate chart daughters.
           for (let headStart = frameStart + 1; headStart < context.limit &&
               context.tokens[headStart].sourceStart < frame.span.end; headStart++) {
@@ -439,7 +441,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
               (candidate.synsem.valence.instructionActions?.indexOf(frame) ?? -1) >= 0);
             if (!method) continue;
             const prefix = lexicalSign({
-              type: "instruction-sign", rule: "hpsg.lex.action.modalPrefix",
+              type: "instruction-sign", rule: frame.modality
+                ? "hpsg.lex.action.modalPrefix" : "hpsg.lex.action.subjectPrefix",
               tokens: context.tokens.slice(frameStart, headStart),
               synsem: { head: {}, valence: {}, cont: {} }, score: headStart - frameStart
             });

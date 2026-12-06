@@ -3997,6 +3997,12 @@ function prefixedActionAt(
         ? { preposedTheme: { start: complementStart, end: actionIndex } } : {})
     };
   }
+  // A registered subject also selects a bare finite action. Keep the subject
+  // with that head without assigning modal force or explicit directive polarity.
+  if (!productSubject && prefixStart > index) {
+    const match = actionMatchAt(parts, prefixStart, options);
+    if (match) return { actionIndex: prefixStart, match };
+  }
   // A complete registered modifier immediately before a procedure belongs
   // to that action, including across coordination. Retain the selected typed
   // daughter so its meaning and source survive the same frame/wire owners.
