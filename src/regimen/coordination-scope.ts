@@ -1547,15 +1547,17 @@ function clearPartitionedConditionTarget(
  * daughters. Independent actions and shared antecedents retain their owners. */
 function retainDirectionsOutsideWithholding(
   clause: CanonicalSigClause,
-  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
+  preserveFollowingDirections: boolean
 ): void {
   const graph = clause.instructionGraph, sources = target.sourceActionRanges;
   if (!sources?.length || !graph?.primaryAdministrationSpan || !graph.relations) return;
   const removed = new Set<number>();
+  // A negated administration remains a complete authored warning when an
+  // individual timing daughter is viewed on its own.
   for (const [index, action] of graph.actions.entries()) {
     if (sources.some(source => action.span.start === source.start && action.span.end === source.end) &&
-        (action.predicate.semanticClass === 'withhold-administration' ||
-          action.polarity === AdvicePolarity.Negate && action.predicate.semanticClass === 'administration'))
+        action.predicate.semanticClass === 'withhold-administration')
       removed.add(index);
   }
   if (!removed.size || sources.some(source => source.start < graph.primaryAdministrationSpan!.end)) return;
@@ -1563,10 +1565,17 @@ function retainDirectionsOutsideWithholding(
   if (primary?.administrationActionIndex !== undefined && removed.has(primary.administrationActionIndex) ||
       primary?.dose && removed.has(primary.dose.actionIndex)) return;
 
+  // Concurrent timing daughters share one authored tail. Every alternative
+  // retains independent directions, including after a nested anchor split.
+  const firstRemovedStart = Math.min(...[...removed].map(index => graph.actions[index].span.start));
+  if (!preserveFollowingDirections) for (const [index, action] of graph.actions.entries())
+    if (action.span.start >= firstRemovedStart) removed.add(index);
+
   const retainedRelations = graph.relations.filter(relation => !removed.has(relation.toActionIndex) &&
     (relation.fromActionIndex === undefined || !removed.has(relation.fromActionIndex)));
   const excluded: Array<Pick<CanonicalSourceSpan, "start" | "end">> =
     graph.actions.filter((_, index) => removed.has(index)).map(action => action.span);
+  if (!preserveFollowingDirections) excluded.push({ start: firstRemovedStart, end: Infinity });
   for (const relation of graph.relations) {
     if (!relation.span || !removed.has(relation.toActionIndex) ||
         !relationHasGrammarFeature(relation.kind, 'conditionScope')) continue;
@@ -1595,8 +1604,7 @@ function retainDirectionsOutsideWithholding(
         item.spans.every(outside)) ||
         (() => { const range = instructionSourceRange(graph, row.text); return range && outside(range); })()));
   clause.additionalInstructions = instructions?.length ? instructions : undefined;
-  const scopes = clause.instructionScopes?.filter(scope => !scope.target || sources.every(source =>
-    scope.target!.end <= source.start || scope.target!.start >= source.end));
+  const scopes = clause.instructionScopes?.filter(scope => !scope.target || outside(scope.target));
   clause.instructionScopes = scopes?.length ? scopes : undefined;
 
   const remapped = new Map<number, number>(), actions: AdviceFrame[] = [];
@@ -1955,7 +1963,9 @@ export function scopeMedicationConditionTargets(
       for (const owner of actionOwners.values()) for (let index = 0; index <= donorIndex; index++) {
         if (partitioned.has(states[index]) && segments[index] === segments[donorIndex] &&
             !owner.selected.has(index))
-          retainDirectionsOutsideWithholding(states[index].primaryClause, owner.target);
+          retainDirectionsOutsideWithholding(states[index].primaryClause, owner.target,
+            Boolean(states[index].eventAlternativeProjection) ||
+            [...actionOwners.values()].some(other => other.selected.has(index)));
       }
       markCompleteConditionTargetBinding(donor.primaryClause);
       const sourceAlternative = donor.eventAlternativeProjection?.source;
