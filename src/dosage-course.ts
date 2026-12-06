@@ -1662,6 +1662,10 @@ export function dosageClinicalProjectionFingerprint(dosage: FhirDosage | EzDosag
 }
 
 export function matchesDosageProjectionFingerprint(dosage: FhirDosage | EzDosage | FhirR6Dosage, expected: string | undefined): boolean {
+  // Reuse only the same immutable row's already verified saved projection.
+  // A cached false may instead reflect source disagreement, so it is not a hash result.
+  if (expected !== undefined && SAVED_PROJECTION_MATCHES.get(dosage) === true &&
+      expected === getDosageSourceProjectionFingerprint(dosage)) return true;
   return expected === (expected?.startsWith("clinical-v2:")
     ? dosageClinicalProjectionFingerprint(dosage) : dosageProjectionFingerprint(dosage));
 }
