@@ -357,3 +357,73 @@ describe("registered progressive state and preparation restrictions", () => {
     }
   });
 });
+
+describe("preparation vehicles and modified conditional directives", () => {
+  it.each([
+    "Sprinkle the granules in applesauce",
+    "Sprinkle the granules with breakfast, in applesauce"
+  ])("retains an uncoded locative Material for %s", source => {
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(graph.actions).toHaveLength(1);
+      const action = graph.actions[0];
+      expect(action.predicate.lemma).toBe("sprinkle");
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("the granules");
+      const material = action.args.find(arg => arg.role === AdviceArgumentRole.Material);
+      expect(material).toMatchObject({
+        text: "applesauce", normalized: "applesauce", relation: AdviceRelation.In,
+        span: { start: source.indexOf("applesauce"), end: source.length }
+      });
+      expect(material?.coding).toBeUndefined();
+      expect(material?.conceptId).toBeUndefined();
+      const timed = source.indexOf("breakfast") >= 0;
+      const time = action.args.find(arg => arg.role === AdviceArgumentRole.Time);
+      if (timed) expect(time).toMatchObject({ text: "breakfast", relation: AdviceRelation.With });
+      else expect(time).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(
+        "Sprinkle the granules in applesauce" + (timed ? " with breakfast" : "") + "."
+      );
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("applesauce");
+      expect(nextDueDoses(input, {
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["", "immediately "])("keeps a licensed %sshould directive under its own condition", modifier => {
+    const source = "Rinse your mouth if irritation persists, you should " + modifier + "contact the clinic";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth", "contact"]);
+      const contactIndex = graph.actions.findIndex(action => action.predicate.lemma === "contact");
+      const contact = graph.actions[contactIndex];
+      expect(contact.modality).toBe("should");
+      expect(graph.relations).toHaveLength(1);
+      expect(graph.relations?.[0]).toMatchObject({
+        kind: AdviceRelation.If, toActionIndex: contactIndex,
+        condition: { text: "irritation persists", coding: { code: "257553007" }, aspect: "persists" }
+      });
+      const immediate = contact.args.find(arg => arg.role === AdviceArgumentRole.Time);
+      if (modifier) expect(immediate).toMatchObject({
+        text: "immediately", conceptId: "immediacy", coding: { code: "88694003" },
+        span: { start: source.indexOf("immediately"), end: source.indexOf("immediately") + "immediately".length }
+      });
+      else expect(immediate).toBeUndefined();
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toMatch(/Rinse mouth; if irritation persists, you should contact the clinic/i);
+      if (modifier) expect(english).toContain("contact the clinic immediately");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("ถ้ายังระคายเคืองควรติดต่อคลินิก");
+      if (modifier) expect(thai).toContain("ติดต่อคลินิกทันที");
+      expect(nextDueDoses(input, {
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

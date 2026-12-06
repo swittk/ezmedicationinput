@@ -2345,7 +2345,11 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {
       const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
-      if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) pushArgument(args, tail);
+      if (tail && relationHasSemanticClass(relation, "locative")) {
+        const bounds = semanticArgumentBounds(parts, tailStart, segmentEnd);
+        pushArgument(args, { ...tail, relation,
+          span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+      } else if (relationHasGrammarFeature(relation, "accompanimentComplement") || tail?.conceptId) pushArgument(args, tail);
     }
   }
   return { args };
@@ -3944,7 +3948,8 @@ export function actionFrameHasExplicitDirective(
 ): boolean {
   const start = parts.findIndex(part => part.sourceStart === frame.span.start);
   const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
-  return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === true;
+  return prefixed !== undefined && actionDirectiveLicenseAt(
+    parts, prefixed.preposedModifier?.index ?? prefixed.actionIndex) === true;
 }
 
 /** Preserve the lexical daughter while the conditional owner selects whether
@@ -3955,7 +3960,8 @@ export function actionFrameHasEmbeddedModal(
   if (frame.modality === undefined) return false;
   const start = parts.findIndex(part => part.sourceStart === frame.span.start);
   const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
-  return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === false;
+  return prefixed !== undefined && actionDirectiveLicenseAt(
+    parts, prefixed.preposedModifier?.index ?? prefixed.actionIndex) === false;
 }
 
 function negatedActionAt(

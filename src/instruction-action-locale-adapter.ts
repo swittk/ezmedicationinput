@@ -302,6 +302,8 @@ export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceAr
   if (!target?.relation) {
     let explicitTemporalOwner = false;
     for (const arg of frame.args) {
+      // An explicitly governed vehicle owns this relation, not the direct target.
+      if (arg.role === AdviceArgumentRole.Material && arg.relation === relation) return undefined;
       if (!instructionFrameRelationOwnsTemporalArgument(frame, arg)) continue;
       if (!target || !arg.relation) return undefined;
       explicitTemporalOwner = true;
