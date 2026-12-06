@@ -12,7 +12,7 @@ import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -22,7 +22,6 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
-import { matchRouteDisplay } from "./locales/course/en";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
@@ -77,11 +76,12 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     complete = Boolean(definition);
   } else if (kind === "route") {
     const label = text ?? coding?.display?.trim();
-    const key = label && normalizeLoosePhraseKey(label);
+    const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const route = routeCodeFromCodings(value.coding) ?? registered?.code;
-    complete = Boolean(route && (!label || !matchRouteDisplay(label, route, true)?.kind ||
-      key === normalizeLoosePhraseKey(ROUTE_SNOMED[route].display)));
+    complete = Boolean(route && (!label ||
+      registered && registered.text === ROUTE_TEXT[registered.code] ||
+      key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
     if (complete && route && hasNativeRouteWording(locale, route)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
