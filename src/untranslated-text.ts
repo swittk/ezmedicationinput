@@ -26,7 +26,7 @@ import { matchRouteDisplay } from "./locales/course/en";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
@@ -231,8 +231,12 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     untranslatedArgument(condition, locale, sourceLocale);
 }
 
-function untranslatedFrame(frame: AdviceFrame, locale: string, sourceLocale?: string): boolean {
+function untranslatedFrame(
+  frame: AdviceFrame, locale: string, sourceLocale?: string,
+  graph?: CanonicalInstructionGraph, actionIndex?: number
+): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
+  if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
@@ -389,8 +393,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (graph) {
     for (const span of graph.opaqueSpans ?? [])
       if (span.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(span.text)) return true;
-    for (const frame of graph.actions)
-      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale)) return true;
+    for (let index = 0; index < graph.actions.length; index++) {
+      const frame = graph.actions[index];
+      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;
+    }
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       if (!compatibleLocale(sourceLocale, locale) &&

@@ -2714,7 +2714,7 @@ export function realizeInstructionAction(
     }
   }
   const conditions = inlineInstructionConditions(frame, sourceLocale, actionLocale,
-    graph?.relations, actionIndex >= 0 ? actionIndex : undefined) ?? [];
+    graph?.relations, actionIndex >= 0 ? actionIndex : undefined, graph?.sourceText) ?? [];
   if (actionIndex >= 0) for (const relation of graph!.relations!) {
     if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex) continue;
     const condition = instructionGraphCondition(relation, frame, sourceLocale, actionLocale);
@@ -2806,10 +2806,13 @@ export function realizeRichPrimaryWithCanonicalDose(
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
+  return relationHasGrammarFeature(kind, "conditionScope") ? adviceRelationBody(text, kind) : undefined;
+}
+
+function adviceRelationBody(text: string, kind: AdviceRelation): string | undefined {
   const trimmed = trimSemanticText(text);
   if (!trimmed) return undefined;
   let body = trimmed;
-  if (!relationHasGrammarFeature(kind, "conditionScope")) return undefined;
   for (const surface of getAdviceRelationSurfaceForms(kind)) {
     const normalizedSurface = surface.trim();
     if (!normalizedSurface) continue;
@@ -2879,23 +2882,57 @@ function canonicalWithholdingOccurrence(
 
 /** The selected mother retains the source it actually owns. Imported partial
  * predicates without that evidence cannot subsume independent relation wording. */
-function selectedConditionCoversRelationSource(relation: CanonicalInstructionRelation): boolean {
+function selectedConditionCoversBody(
+  condition: CanonicalInstructionCondition, body: string, sourceLocale?: string
+): boolean {
+  const selected = normalizedInstructionSurface(condition.text ?? "");
+  if (normalizedInstructionSurface(body) === selected) return true;
+  if ("operator" in condition || !condition.aspect || !sourceLocale) return false;
+  const adapter = getInstructionActionLocaleAdapter(sourceLocale);
+  const predicate = condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
+    : adapter.parseConditionWorsening?.(body);
+  return predicate !== undefined && normalizedInstructionSurface(predicate) === selected;
+}
+
+function selectedConditionCoversRelationSource(
+  relation: CanonicalInstructionRelation, sourceLocale?: string
+): boolean {
   const selected = relation.condition;
   if (!selected?.text || !selected.span) return false;
   if (relation.span && (selected.span.start < relation.span.start || selected.span.end > relation.span.end))
     return false;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   if (!body) return false;
-  const normalized = normalizedInstructionSurface(body);
-  if (normalized === normalizedInstructionSurface(selected.text)) return true;
-  const timing = relation.conditionTiming;
-  if (!timing?.text || !timing.span || !relation.span ||
-      selected.span.end > timing.span.start || timing.span.end > relation.span.end) return false;
-  const bridge = relation.text!.slice(selected.span.end - relation.span.start,
-    timing.span.start - relation.span.start);
-  const bridgeRelation = bridge.trim();
-  if (bridgeRelation && resolveActionRelationSurface(bridgeRelation) !== timing.relation) return false;
-  return normalized === normalizedInstructionSurface(selected.text + bridge + timing.text);
+  if (selectedConditionCoversBody(selected, body, sourceLocale)) return true;
+  const timing = relation.conditionTiming, span = relation.span, text = relation.text!;
+  if (!timing?.text || !timing.span || !span || selected.span.end > timing.span.start ||
+      timing.span.end > span.end || span.end - span.start !== text.length ||
+      trimSemanticText(text.slice(timing.span.end - span.start))) return false;
+  const timingSource = text.slice(timing.span.start - span.start, timing.span.end - span.start);
+  const prefix = text.slice(0, timing.span.start - span.start).replace(/\s+$/u, "");
+  const timeSurface = normalizedInstructionSurface(timing.text);
+  // The selected time can own its relation lead, or the source gap can own it.
+  // Neither layout authorizes dropping an unrepresented condition qualifier.
+  if (normalizedInstructionSurface(timingSource) !== timeSurface) {
+    if (!timing.relation || normalizedInstructionSurface(adviceRelationBody(timingSource, timing.relation) ?? "") !== timeSurface)
+      return false;
+    const predicate = conditionRelationBody(prefix, relation.kind);
+    return Boolean(predicate && selectedConditionCoversBody(selected, predicate, sourceLocale));
+  }
+  if (!timing.relation) {
+    const predicate = conditionRelationBody(prefix, relation.kind);
+    return Boolean(predicate && selectedConditionCoversBody(selected, predicate, sourceLocale));
+  }
+  for (const surface of getAdviceRelationSurfaceForms(timing.relation)) {
+    const lead = surface.trim();
+    if (!lead || !prefix.toLowerCase().endsWith(lead.toLowerCase())) continue;
+    const before = prefix.slice(0, -lead.length);
+    if (before && /^[\p{L}\p{N}]/u.test(lead) && !/[\s,;:()]$/u.test(before) &&
+        !shouldJoinAdjacentSourceTokens(before, lead)) continue;
+    const predicate = conditionRelationBody(before, relation.kind);
+    if (predicate && selectedConditionCoversBody(selected, predicate, sourceLocale)) return true;
+  }
+  return false;
 }
 
 /** Equal selected trees prove the shared predicate, not coverage of an
@@ -3039,19 +3076,13 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 export function instructionConditionRetainsAuthoredQualifier(
   relation: CanonicalInstructionRelation, sourceLocale: string
 ): boolean {
-  const condition = relation.condition, timing = relation.conditionTiming;
-  if (!relation.text || !condition || !timing) return false;
-  if ("operator" in condition) return !selectedConditionCoversRelationSource(relation);
-  if (timing.span && relation.span && timing.span.start >= relation.span.start &&
-      timing.span.end <= relation.span.end) return false;
-  let body = conditionRelationBody(relation.text, relation.kind);
-  if (body && !("operator" in condition) && condition.aspect) {
-    const adapter = getInstructionActionLocaleAdapter(sourceLocale);
-    body = condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
-      : adapter.parseConditionWorsening?.(body) ?? body;
+  const condition = relation.condition;
+  if (!relation.text || !condition) return false;
+  if (!relation.conditionTiming && !("operator" in condition)) {
+    const body = conditionRelationBody(relation.text, relation.kind);
+    return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
   }
-  return Boolean(body &&
-    normalizedInstructionSurface(body) !== normalizedInstructionSurface(condition.text ?? ""));
+  return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
 function localizeConditionRelationText(
@@ -3082,10 +3113,6 @@ function localizeConditionRelationText(
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
   if (text && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
-  // Selected daughters may cover only part of a compound relation's wording.
-  // Keep any independent qualifier intact instead of translating only the tree.
-  if (text && !timing && relation.condition && "operator" in relation.condition &&
-      !selectedConditionCoversRelationSource(relation)) return text;
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
     const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
@@ -3137,22 +3164,57 @@ function inlineConditionRelationCoversArgument(
     conditionRelationBody(relation.text ?? "", kind) === argument.text.trim();
 }
 
-/** A negated action's inline condition uses the same condition realizer as edges.
- * A corresponding selected edge retains its own source placement and wording. */
-function inlineInstructionConditions(
-  frame: AdviceFrame, sourceLocale: string, targetLocale: string,
-  relations?: readonly CanonicalInstructionRelation[], actionIndex?: number
-): InstructionGraphPrimaryCondition[] | undefined {
+/** Copy the complete authored group, including its connector, without assigning
+ * a Boolean operator from equal relation labels. Spans or unique exact anchors
+ * locate the selected arguments; they do not reinterpret the intervening words. */
+function inlineConditionGroupSource(
+  group: readonly AdviceArgument[], frame: AdviceFrame, sourceText?: string
+): string | undefined {
+  const source = sourceText ?? frame.sourceText;
+  if (!source) return undefined;
+  const offset = sourceText === undefined ? frame.span.start : 0;
+  let first = -1, end = -1;
+  for (const argument of group) {
+    let start: number, finish: number;
+    if (argument.span) {
+      start = argument.span.start - offset;
+      finish = argument.span.end - offset;
+      if (start < 0 || finish > source.length ||
+          normalizedInstructionSurface(source.slice(start, finish)) !== normalizedInstructionSurface(argument.text))
+        return undefined;
+    } else {
+      const wording = argument.text.trim();
+      start = source.indexOf(wording);
+      if (start < 0 || source.indexOf(wording, start + wording.length) >= 0) return undefined;
+      finish = start + wording.length;
+    }
+    if (start < end) return undefined;
+    if (first < 0) first = start;
+    end = finish;
+  }
+  return first < 0 ? undefined : source.slice(first, end);
+}
+
+interface InlineInstructionConditionGroup {
+  kind: AdviceRelation;
+  arguments: readonly AdviceArgument[];
+  authoredBody?: string;
+}
+
+/** The selected inline occurrence groups are shared by realization and audit. */
+function inlineInstructionConditionGroups(
+  frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
+  actionIndex?: number, sourceText?: string
+): InlineInstructionConditionGroup[] | undefined {
   if (frame.polarity !== AdvicePolarity.Negate) return undefined;
   const inheritedKind = frame.relation;
   let arguments_: AdviceArgument[] | undefined;
-  for (let index = 0; index < frame.args.length; index++) {
-    const argument = frame.args[index];
+  for (const argument of frame.args) {
     if ((argument.role === AdviceArgumentRole.Free || argument.role === AdviceArgumentRole.Condition) && argument.text.trim())
       (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
-  const conditions: InstructionGraphPrimaryCondition[] = [];
+  const groups: InlineInstructionConditionGroup[] = [];
   for (let start = 0; start < arguments_.length;) {
     const kind = arguments_[start].relation ?? inheritedKind;
     let end = start + 1;
@@ -3160,27 +3222,65 @@ function inlineInstructionConditions(
     const group = start === 0 && end === arguments_.length ? arguments_ : arguments_.slice(start, end);
     start = end;
     if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
-    // Occurrence coverage precedes locale callbacks. Distinct typed relations
-    // retain their own source order; only equally governed arguments can join.
-    if (group.length === 1 && actionIndex !== undefined && relations?.some(relation =>
+    const authoredBody = group.length > 1 ? inlineConditionGroupSource(group, frame, sourceText) : undefined;
+    // A complete selected edge owns its Boolean tree and is realized once.
+    // Equal inline relation labels alone do not select that tree's operator.
+    if (actionIndex !== undefined && relations?.some(relation =>
         relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
-        inlineConditionRelationCoversArgument(relation, group[0], kind))) continue;
-    const body = getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
+        (group.length === 1 ? inlineConditionRelationCoversArgument(relation, group[0], kind)
+          : authoredBody !== undefined && relation.kind === kind &&
+            normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
+              normalizedInstructionSurface(authoredBody)))) continue;
+    groups.push({ kind, arguments: group, ...(authoredBody === undefined ? {} : { authoredBody }) });
+  }
+  return groups.length ? groups : undefined;
+}
+
+/** An authored connector without a selected Boolean tree keeps source wording. */
+export function instructionFrameRetainsAuthoredCondition(
+  frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
+  actionIndex?: number, sourceText?: string
+): boolean {
+  return inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText)
+    ?.some(group => group.authoredBody !== undefined) ?? false;
+}
+
+/** A negated action's inline condition uses the same condition realizer as edges.
+ * A corresponding selected edge retains its own source placement and wording. */
+function inlineInstructionConditions(
+  frame: AdviceFrame, sourceLocale: string, targetLocale: string,
+  relations?: readonly CanonicalInstructionRelation[], actionIndex?: number, sourceText?: string
+): InstructionGraphPrimaryCondition[] | undefined {
+  const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText);
+  if (!groups) return undefined;
+  const conditions: InstructionGraphPrimaryCondition[] = [];
+  for (const { kind, arguments: group, authoredBody } of groups) {
+    const body = authoredBody ?? getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
     if (!body) continue;
     const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
     const relation: CanonicalInstructionRelation = { kind, toActionIndex: actionIndex ?? 0,
       text: getInstructionActionLocaleAdapter(sourceLocale).joinConditionLead(lead, body),
       ...(group.length === 1 && group[0].span ? { span: group[0].span } : {}) };
-    const selectedBodies = group.map(arg => localizedValue(arg.i18n, targetLocale));
     let wordingLocale = sourceLocale;
-    if (selectedBodies.every((value): value is string => Boolean(value))) {
-      const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies)!;
+    if (authoredBody) {
       relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
-        localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
+        localizeAdviceRelation(kind, targetLocale) ?? kind, authoredBody);
       wordingLocale = targetLocale;
+    } else {
+      const selectedBodies = group.map(arg => localizedValue(arg.i18n, targetLocale));
+      if (selectedBodies.every((value): value is string => Boolean(value))) {
+        const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies)!;
+        relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+          localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
+        wordingLocale = targetLocale;
+      }
     }
     const condition = instructionGraphCondition(relation, frame, wordingLocale, targetLocale);
-    if (condition) conditions.push(condition);
+    if (condition) {
+      if (authoredBody && baseLanguageTag(sourceLocale) !== baseLanguageTag(targetLocale))
+        condition.sourceLocale = sourceLocale;
+      conditions.push(condition);
+    }
   }
   return conditions.length ? conditions : undefined;
 }
@@ -4008,7 +4108,7 @@ function realizeInstructionGraphInternal(
     }
     let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
-      const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
+      const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex, graph.sourceText);
       if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, inline, actionLocale);
     }
     const text = direct ? direct.trim().replace(/[.!?]+$/u, "") : graphText;
