@@ -3513,7 +3513,7 @@ export function combineSigns(
       // The construction appends disjoint selected action daughters. Ordinary
       // feature equality cannot unify two different list heads into a sequence.
       synsem.valence.instructionSupports?.length || synsem.valence.instructionManners?.length || synsem.valence.relativeInterval ||
-      synsem.valence.instructionActions?.length || synsem.cont.eventSelections?.length ||
+      synsem.valence.instructionActions?.length || synsem.valence.instructionAmounts?.length || synsem.cont.eventSelections?.length ||
       synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length ||
       // The mother concatenates actual temporal daughters. Their distinct
       // source/value list heads are not equality constraints on one daughter.
