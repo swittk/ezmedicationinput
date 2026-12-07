@@ -502,3 +502,83 @@ describe("FULL621209 root advice-only clinical wording", () => {
     }
   });
 });
+
+
+describe("FULL621511 translated quantity identity and resolved locale", () => {
+  const unit = withPrimitiveTranslation(withPrimitiveTranslation(
+    withPrimitiveTranslation({ id: "clinic-unit" }, "en", "clinic patch"), "th", "แผ่น"), "fr", "timbre");
+  const patch = (): FhirR6DosageInstruction => ({ step: [{ component: [{
+    method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "patch", _unit: fresh(unit) } }]
+  }] }] });
+  it("keeps the selected patch method when a translated dose has no Site", () => {
+    for (const input of wireViews(patch())) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "patch", _unit: unit });
+      expect(member.target).toBeUndefined(); expect(member.siteReference).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/^แปะ/);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("1 แผ่น");
+      expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].doseAndRate![0].doseQuantity)
+        .toMatchObject({ value: 1, unit: "patch", _unit: unit });
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it.each([
+    ["inherited", { locale: "en", i18n: { inherit: "th" } }, "แผ่น"],
+    ["explicit", { locale: "en", i18n: { inherit: "th", locale: "en" } }, "clinic patch"],
+    ["regional", { locale: "th-TH" }, "แผ่น"],
+    ["unregistered", { locale: "fr" }, "timbre"]
+  ] as const)("selects the dose unit translation with the resolved renderer locale: %s", (_id, options, expected) => {
+    const savedOptions = structuredClone(options);
+    for (const input of wireViews(patch())) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { ...options, realizationMode: "normalized" })).toContain(expected);
+      expect(course.stages[0].administrations[0].amounts![0].quantity)
+        .toMatchObject({ value: 1, unit: "patch", _unit: unit });
+      expect(input).toStrictEqual(before);
+    }
+    expect(options).toStrictEqual(savedOptions);
+  });
+  it.each([
+    ["inherited", { locale: "en", i18n: { inherit: "th" } }, "ปวด"],
+    ["explicit", { locale: "th", i18n: { inherit: "th", locale: "en" } }, "Pain"],
+    ["regional", { locale: "th-TH" }, "ปวด"]
+  ] as const)("selects the long PRN condition with the actual inherited locale: %s", (_id, options, expected) => {
+    const reason = { text: "Pain",
+      _text: withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", "Pain"), "th", "ปวด"),
+      coding: [{ system: SNOMED, code: "22253000", display: "Pain" }] };
+    const row: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], asNeeded: true, asNeededFor: [reason]
+    }] }] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true); expect(member.schedule).toBeUndefined();
+      expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(formatSig(input, "long", { ...options, realizationMode: "normalized" })).toContain(expected);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
+describe("FULL621511 retained measurement symbol and wording audit", () => {
+  it.each([
+    ["µg", "ug", false], ["μg", "ug", false], ["ug", "ug", false], ["mcg", "ug", false],
+    ["milliliters", "mL", true]
+  ] as const)("audits the actual retained rate unit without rewriting %s", (unit, code, untranslated) => {
+    const quantity = { value: 5, unit, system: "http://unitsofmeasure.org", code,
+      extension: [{ url: "urn:clinic:unit-note", valueString: "authored rate" }] };
+    const row: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ rateRatio: { numerator: quantity,
+        denominator: { value: 1, unit: "min", system: "http://unitsofmeasure.org", code: "min" } } }]
+    }] }] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(unit);
+      expect(course.stages[0].administrations[0].amounts![0].rateRatio!.numerator).toMatchObject(quantity);
+      expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].doseAndRate![0].rateRatio!.numerator)
+        .toMatchObject(quantity);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

@@ -12,7 +12,7 @@ import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -152,7 +152,7 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   return getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
     const kind = getDoseUnitKind(canonical);
-    return authoredLabel.toLowerCase() === canonical.toLowerCase() &&
+    return (authoredLabel.toLowerCase() === canonical.toLowerCase() || isMetricDoseUnitAbbreviation(authoredLabel)) &&
       (kind === "metric" || kind === "biologic_unit") &&
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
   })?.system !== "http://unitsofmeasure.org";

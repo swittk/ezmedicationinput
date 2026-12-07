@@ -1,4 +1,4 @@
-import { resolveCourseLanguage } from "./i18n";
+import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
@@ -2559,7 +2559,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     }
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {
     const comparator = getQuantityComparator(doseAndRate.doseQuantity);
-    const translatedUnit = getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
+    const translatedUnit = doseAndRate.doseQuantity._unit && getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
+      resolveSigLocalization(options?.locale, options?.i18n)?.locale ??
       options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
     const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;

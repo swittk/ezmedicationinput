@@ -2314,7 +2314,7 @@ function formatLongThai(
 ): string {
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
-  const conditionLocale = options?.i18n?.locale ?? options?.locale ?? requestedLocale;
+  const conditionLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
   const schedule = scheduleOf(clause);
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&

@@ -1941,6 +1941,17 @@ const METRIC_UNIT_BASES: readonly UnitBaseDefinition[] = [
   },
 ];
 
+/** Read the same registered abbreviation spellings used by metric unit lookup. */
+export function isMetricDoseUnitAbbreviation(unit: string): boolean {
+  const key = unit.toLowerCase();
+  for (const prefix of UNIT_PREFIXES) for (const base of METRIC_UNIT_BASES)
+    for (const prefixAbbreviation of prefix.abbreviations) for (const baseAbbreviation of base.abbreviations) {
+      const abbreviation = prefixAbbreviation + baseAbbreviation;
+      if (key === abbreviation || key === abbreviation + "s") return true;
+    }
+  return false;
+}
+
 function assignUnitSynonym(map: UnitSynonymMap, key: string, canonical: string) {
   const normalized = key.trim().toLowerCase();
   if (!normalized || map[normalized]) {

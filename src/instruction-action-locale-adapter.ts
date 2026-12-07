@@ -15,7 +15,7 @@ import {
   localizeAdviceRelation,
   relationHasGrammarFeature,
   relationHasSemanticClass,
-  resolveActionRelationSurfaceByGrammarFeature
+  resolveActionRelationSurfaceByGrammarFeature, resolveActionRelationSurface
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
@@ -467,7 +467,14 @@ function suppliedTimeAnchor(label: string, normalized: string, locale: string): 
   }), label, locale);
   if (!CLOCK_ARGUMENT.test(normalized)) {
     const event = eventTimingExpressionAt(tokens, 0);
-    return event?.timing === normalized ? label : undefined;
+    if (!event || event.timing !== normalized) return undefined;
+    if (event.length === tokens.length) return label;
+    // A nominal's registered locative or accompaniment remains part of its
+    // anchor. Other supplied wording can already express the complete Time.
+    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[event.length]));
+    return event.length + 1 < tokens.length &&
+      (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
+      ? label : undefined;
   }
   const start = tokens[0] && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
   const clock = parseClockAt(tokens, start);

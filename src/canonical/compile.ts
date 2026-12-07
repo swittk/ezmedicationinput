@@ -30,6 +30,7 @@ import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { getPrimitiveTranslation } from "../fhir-translations";
+import { resolveSigLocalization } from "../i18n";
 
 const quantity = (
   value: number | undefined,
@@ -685,11 +686,12 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   // role coding remains complete; multiple amounts keep independent labels.
   const value=primaryAdministrationAmount(a);
   if(value?.quantity){
-    const unitIdentity = a.target || a.siteReference || value.quantity.unit == null
-      ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
-    const translatedUnit = getPrimitiveTranslation(
-      (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit,
+    const unitElement = (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+    const translatedUnit = unitElement && getPrimitiveTranslation(unitElement,
+      resolveSigLocalization(options?.locale, options?.i18n)?.locale ??
       options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+    const unitIdentity = a.target || a.siteReference || value.quantity.unit == null || translatedUnit?.trim()
+      ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
     result.dose={value:value.quantity.value,
       unit:translatedUnit?.trim() ? translatedUnit : value.quantity.unit ?? unitIdentity,unitIdentity};
     if (base?.dose?.defaulted) {

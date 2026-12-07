@@ -143,3 +143,40 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
     expect(options).toStrictEqual(optionsBefore); expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("FULL621511 supplied complete Time and qualified anchor ownership", () => {
+  it.each([
+    ["bare", "breakfast", "อาหารเช้า", false],
+    ["qualified", "breakfast at home", "อาหารเช้าที่บ้าน", false],
+    ["complete-leading", "15 minutes before breakfast", "15 นาทีก่อนอาหารเช้า", true],
+    ["complete-following", "breakfast minus 15 minutes", "อาหารเช้าลบ 15 นาที", true]
+  ] as const)("keeps the complete supplied Time or composes the proved event anchor: %s", (_id, en, th, complete) => {
+    const time = { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM",
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [
+      buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!
+    ] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      expect(administration.amounts).toBeUndefined(); expect(administration.schedule).toBeUndefined();
+      expect(administration.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/prescribed quantity per administration is missing/);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
