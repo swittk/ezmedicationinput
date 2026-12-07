@@ -2405,7 +2405,12 @@ export interface CanonicalSigClause {
   prn?: CanonicalPrnExpr;
   clinicalAdjuncts?: CanonicalClinicalAdjuncts;
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
-  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange; condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument }>;
+  instructionScopes?: Array<{
+    kind: AdviceRelation; span: TextRange; target: TextRange;
+    condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument;
+    /** Complete selected medication targets, copied from the governing HPSG condition. */
+    boundWithholdingTargets?: TextRange[];
+  }>;
   patientInstruction?: string;
   /** Explicit wording supplied on the FHIR patientInstruction primitive. */
   patientInstructionI18n?: Record<string, string>;

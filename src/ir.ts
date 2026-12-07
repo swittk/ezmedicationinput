@@ -315,6 +315,7 @@ export function shiftCanonicalSigClauses(
     for (const scope of clause.instructionScopes ?? []) {
       shiftSpan(scope.span);
       shiftSpan(scope.target);
+      for (const target of scope.boundWithholdingTargets ?? []) shiftSpan(target);
       shiftInstructionConditionSpans(scope.condition);
       shiftSpan(scope.conditionTiming?.span);
     }

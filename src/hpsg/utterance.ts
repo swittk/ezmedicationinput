@@ -1203,7 +1203,8 @@ function conditionalTargetDaughter(
     for (const value of values) if (selectFrame(value.frame)) retained.push(value);
     return retained;
   };
-  const scope = <T extends { frames: readonly AdviceFrame[]; targetStart: number; targetEnd: number }>(value: T): T | undefined => {
+  const scope = <T extends { frames: readonly AdviceFrame[]; targetStart: number; targetEnd: number;
+    boundWithholdingActions?: readonly AdviceFrame[] }>(value: T): T | undefined => {
     const frames: AdviceFrame[] = [], targetRanges: AdviceFrame["span"][] = [];
     let changed = false, targetStart = Infinity, targetEnd = -Infinity;
     for (const original of value.frames) {
@@ -1216,7 +1217,8 @@ function conditionalTargetDaughter(
       if (frame.span.end > targetEnd) targetEnd = frame.span.end;
     }
     if (!frames.length) return undefined;
-    return changed ? { ...value, frames, targetStart, targetEnd, targetRanges } : value;
+    return changed ? { ...value, frames, targetStart, targetEnd, targetRanges,
+      ...(value.boundWithholdingActions ? { boundWithholdingActions: boundFrames(value.boundWithholdingActions) } : {}) } : value;
   };
   const instructions: HpsgSynsem["valence"]["instructions"] = adjunct.valence.instructions ? [] : undefined;
   if (instructions) for (const instruction of adjunct.valence.instructions!) {

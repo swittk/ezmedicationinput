@@ -638,6 +638,8 @@ function conditionRelationsFromHpsgScopes(
         kind: scope.kind,
         toActionIndex: target,
         text,
+        ...(scope.boundWithholdingTargets?.some(bound =>
+          bound.start === action.span.start && bound.end === action.span.end) ? { targetBindingComplete: true } : {}),
         ...(scope.condition ? { condition: scope.condition } : {}),
         ...(scope.conditionTiming ? { conditionTiming: scope.conditionTiming } : {}),
         span: { ...scope.span }

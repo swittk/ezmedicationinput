@@ -550,6 +550,8 @@ export function projectHpsgSignToState(
     const scopes = state.primaryClause.instructionScopes ?? (state.primaryClause.instructionScopes = []);
     const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
     for (const target of targets) {
+      const boundWithholdingTargets = condition.boundWithholdingActions?.filter(action =>
+        target.start <= action.span.start && action.span.end <= target.end).map(action => ({ ...action.span }));
       if (!scopes.some(scope => scope.kind === condition.relation &&
           scope.span.start === condition.sourceStart && scope.span.end === sourceEnd &&
           scope.target.start === target.start && scope.target.end === target.end)) {
@@ -557,6 +559,7 @@ export function projectHpsgSignToState(
           kind: condition.relation,
           span: { start: condition.sourceStart, end: sourceEnd },
           target,
+          ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
           ...(condition.predicate ? { condition: condition.predicate } : {}),
           ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
         });

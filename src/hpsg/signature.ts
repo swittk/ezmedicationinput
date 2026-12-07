@@ -462,6 +462,8 @@ export interface HpsgConditionFeature {
   targetRanges?: TextRange[];
   safety: boolean;
   frames: AdviceFrame[];
+  /** Actual withholding targets whose complete nominal was selected at scope closure. */
+  boundWithholdingActions?: readonly AdviceFrame[];
 }
 
 /**

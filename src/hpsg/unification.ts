@@ -1457,6 +1457,7 @@ function scopeSynsem(
 ): HpsgSynsem | undefined {
   let condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
+  let boundWithholdingActions: readonly AdviceFrame[] | undefined;
   let target = targetSign.synsem;
   if (target.valence.instructionActions?.length) target = { ...target, valence: { ...target.valence,
     instructionActions: target.valence.instructionActions.map(action => condition!.frames.find(frame =>
@@ -1621,6 +1622,7 @@ function scopeSynsem(
               selectedActionOrigin(selectedFrame) === selectedActionOrigin(frame))))
         )) return undefined;
       }
+      boundWithholdingActions = selected.map(member => member.frame);
       condition = { ...condition, frames: condition.frames.map(frame => selected.find(member =>
         selectedActionOrigin(member.frame) === selectedActionOrigin(frame))?.frame ?? frame) };
       target = { ...target, valence: { ...target.valence, instructionActions: target.valence.instructionActions?.map(action =>
@@ -1663,6 +1665,9 @@ function scopeSynsem(
   const frames = condition.frames.map(frame => instructionActions.find(action =>
     selectedActionOrigin(action) === selectedActionOrigin(frame)) ?? frame);
   if (frames.some((frame, index) => frame !== condition!.frames[index])) condition = { ...condition, frames };
+  if (boundWithholdingActions) condition = { ...condition,
+    boundWithholdingActions: frames.filter(frame => boundWithholdingActions!.some(bound =>
+      selectedActionOrigin(bound) === selectedActionOrigin(frame))) };
   const localPause = target.cont.clinicalAdjunct?.treatmentPause &&
     target.cont.clinicalAdjunct.localRanges.some(range =>
       condition!.targetStart <= range.start && range.end <= condition!.targetEnd)
