@@ -1,5 +1,6 @@
 import { equalStructuredValues } from "../stable-structure";
 import { argumentEventTiming } from "../instruction-graph-ownership";
+import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
@@ -1986,6 +1987,61 @@ function fuseFollowingProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A selected measured hydration nominal can accompany the preceding dose.
+ * Its own Time remains an independent administration; only the complete,
+ * untimed nominal licenses the procedural Amount at this actual boundary. */
+function fuseSupplementalHydrationAdvice(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, primary = a.head.dose, amount = b.head.dose;
+  const binding = amount?.actionBinding, method = b.head.method;
+  const actions = b.valence.instructionActions, frame = actions?.length === 1 ? actions[0] : undefined;
+  const nominal = binding?.nominal;
+  if (!primary?.actionBinding || primary.defaulted || primary.attachmentClass === "procedure" ||
+      !binding || binding.preparation || binding.administration || !method || !frame || !nominal ||
+      link.kind !== "independent" || !link.implicit || !equalStructuredValues(left.choice, right.choice) ||
+      right.allowance || b.head.schedule || b.valence.prn || b.valence.site || b.cont.clinicalAdjunct ||
+      b.cont.guard || b.cont.scopedAdministrations?.length || b.cont.eventSelections?.length ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
+      selectedActionOrigin(frame) !== selectedActionOrigin(binding.frame) ||
+      !selectedActionOwnsMethod(frame, method) || frame.args.length !== 2 ||
+      frame.args.indexOf(binding.argument) < 0 || frame.args.indexOf(nominal) < 0 ||
+      !isSupplementalHydrationInstruction(frame, true)) return undefined;
+  const owner = primary.actionBinding.administration ?? primary.actionBinding.frame;
+  if (!a.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(owner)) ||
+      !a.head.method || !selectedActionOwnsMethod(owner, a.head.method) ||
+      isSupplementalHydrationInstruction(owner, true)) return undefined;
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      !closed(first) || !closed(second)) return undefined;
+  const procedural = { ...amount!, attachmentClass: "procedure" as const };
+  const scopedMethod = { ...method, headClass: "procedure" as const };
+  const scoped = changedMember(right, { ...b,
+    head: { ...b.head, dose: undefined, method: scopedMethod,
+      route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
+    valence: { ...b.valence, instructionAmounts: (b.valence.instructionAmounts ?? [{ dose: amount! }]).map(item =>
+      item.dose.actionBinding?.argument === binding.argument &&
+      selectedActionOrigin(item.dose.actionBinding.frame) === selectedActionOrigin(frame)
+        ? { ...item, dose: procedural, method: scopedMethod } : item) }
+  });
+  const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps,
+    "hpsg.cx.utterance.marked-hydration-advice");
+  const selected = marked && combineSigns(first, marked, context.deps,
+    "hpsg.cx.utterance.hydration-advice");
+  if (!selected || !closed(selected) || selected.synsem.head.dose !== primary ||
+      !selected.synsem.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === selectedActionOrigin(frame) &&
+        frame.args.every(argument => action.args.indexOf(argument) >= 0)) ||
+      !selected.synsem.valence.instructionAmounts?.some(item =>
+        item.dose === procedural && item.dose.actionBinding?.argument === binding.argument &&
+        item.dose.actionBinding.nominal === nominal)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** Complete medication reference advice qualifies the selected Amount.
  * Retain its actual Object, manner and generic meal qualifier. */
 function fuseMedicationReferenceAdvice(
@@ -2229,6 +2285,7 @@ function composeUtteranceDaughters(
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseFollowingProcedureMembers(members[members.length - 1], current, link, context) ??
+        (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
