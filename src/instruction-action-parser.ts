@@ -2173,13 +2173,18 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   // Exact provider and typed nominals stay authoritative. The shared quantity
   // owner separates an otherwise opaque measured noun from its Amount once.
-  if (c.definition.semanticClass === "ingest" && object?.role === AdviceArgumentRole.Object &&
-      !object.conceptId && !object.coding?.code) {
-    if (c.amount?.quantity) object = quantifiedEntityArgument(
-      parts, argumentStart, objectEnd, input, offset, object.role, options, object) ?? object;
+  if ((c.definition.semanticClass === "ingest" || c.definition.applicationVerb && c.amount?.quantity) &&
+      object?.role === AdviceArgumentRole.Object && !object.conceptId && !object.coding?.code) {
+    if (c.amount?.quantity) {
+      const amount = c.amount;
+      const selectedAmount = amount.span && offset + parts[argumentStart].sourceStart <= amount.span.start &&
+        amount.span.end <= offset + parts[objectEnd - 1].sourceEnd ? amount : undefined;
+      object = quantifiedEntityArgument(
+        parts, argumentStart, objectEnd, input, offset, object.role, options, object, selectedAmount) ?? object;
+    }
     // Ingest advice already admits qualified fluid nominals. Reuse that
     // lexical owner without inventing a dose unit for an authored container.
-    if (!object.conceptId) {
+    if (c.definition.semanticClass === "ingest" && !object.conceptId) {
       // A single qualified fluid nominal can retain an authored container
       // measure. An unresolved coordination cannot borrow one member's material
       // identity as proof of its complete meaning.
@@ -2695,10 +2700,11 @@ function quantifiedEntityArgument(
   offset: number,
   role: AdviceArgumentRole,
   options?: ParseOptions,
-  selectedNominal?: AdviceArgument
+  selectedNominal?: AdviceArgument,
+  selectedQuantity?: AdviceArgument
 ): AdviceArgument | undefined {
   if (end <= start) return undefined;
-  const quantity = parseQuantityArgument(parts, start, end, input, offset, options);
+  const quantity = selectedQuantity ?? parseQuantityArgument(parts, start, end, input, offset, options);
   let entity: AdviceArgument | undefined;
   if (quantity?.span) {
     const quantityStart = partIndexForAbsoluteSourceStart(parts, quantity.span.start, offset);
