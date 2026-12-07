@@ -5295,7 +5295,7 @@ function isUnregisteredGovernedActivity(
     explicitDoseLexicalEnd(parts, index, options) === undefined;
 }
 
-function actionActivityForm(
+export function actionActivityForm(
   parts: Lexeme[], start: number, end: number, definition: ActionDefinition | undefined,
   options: ParseOptions | undefined
 ): "nonfinite" | "dual-use" | undefined {

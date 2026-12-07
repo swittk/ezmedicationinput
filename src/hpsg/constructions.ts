@@ -15,7 +15,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
-import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
+import { actionActivityForm, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
@@ -1503,14 +1503,19 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           break;
         }
       }
-      while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
-        ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
-        coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
-      const end = context.tokens[boundary].sourceStart;
-      ends.add(end);
-      // An overt affirmative imperative starts the consequent. Its complete
-      // action cannot also extend the preceding opaque predicate.
-      if (explicitConsequent) break;
+      // A declared nonfinite Activity belongs to this predicate unless an
+      // actual directive prefix licenses it as a consequent head.
+      if (boundary !== cursor || actionActivityForm(context.tokens, cursor,
+          cursor + action.length, action.definition, context.options) !== "nonfinite") {
+        while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
+          ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
+          coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
+        const end = context.tokens[boundary].sourceStart;
+        ends.add(end);
+        // An overt affirmative imperative starts the consequent. Its complete
+        // action cannot also extend the preceding opaque predicate.
+        if (explicitConsequent) break;
+      }
     }
     if (cursor === context.limit - 1) ends.add(token.sourceEnd);
   }
