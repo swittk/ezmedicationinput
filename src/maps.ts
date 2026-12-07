@@ -93,7 +93,16 @@ export function routeDisplayForFormat(
   if (code) {
     if (route.text !== undefined) return route.text;
     const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
-    return codingDisplay !== undefined ? { codingDisplay } : undefined;
+    if (codingDisplay !== undefined) return { codingDisplay };
+    // Only a complete stock label is covered by the coded route's native wording.
+    // Keep any supplied qualifier on its display carrier without changing the code.
+    const label = coding?.display;
+    const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
+    const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
+    return label && key && key !== ROUTE_TEXT[code]?.toLowerCase() &&
+      key !== ROUTE_SNOMED[code].display.toLowerCase() &&
+      !(registered && registered.code === code && registered.text === ROUTE_TEXT[code])
+      ? { codingDisplay: label } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
