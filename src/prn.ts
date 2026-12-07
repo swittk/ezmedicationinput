@@ -145,8 +145,6 @@ export function getLocalizedCanonicalPrnReasonText(
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;
     const display = item.coding?.display?.trim();
-    if (display && inferMedicationLocale(display, "en") === targetLocale && prnReasonCodingCoversText(item))
-      return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     const complete = resolveCompletePrnWording(item);
     if (complete && !complete.site) {
       const translated = localizedValue(complete.symptom.i18n, locale);

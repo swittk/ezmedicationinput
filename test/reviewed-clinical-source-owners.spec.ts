@@ -257,6 +257,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(member.schedule).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/left eye only/);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ตาซ้าย");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เฉพาะ(?:บริเวณ)?ตาซ้าย|ตาซ้าย(?:เท่านั้น|เฉพาะ)/u);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }

@@ -32,7 +32,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
     ["evening meal", "อาหารเย็น", false],
     ["The Evening Meal", "อาหารเย็น", false],
     ["15 minutes before the evening meal", "15 นาทีก่อนอาหารเย็น", true],
-    ["the evening meal at home", "อาหารเย็นที่บ้าน", true]
+    ["the evening meal at home", "อาหารเย็นที่บ้าน", false]
   ] as const)("retains complete measured Time for the supplied event label %s", (en, th, complete) => {
     const row = clockOrEventRow("CV", en, th);
     for (const input of wireViews(row)) {
@@ -134,6 +134,8 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
           : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(en).toContain(day);
         for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(th).toContain(day);
         expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
+        expect(en).toContain("except Saturday and Sunday");
+        expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
       }
       expect(input).toStrictEqual(before);
     }

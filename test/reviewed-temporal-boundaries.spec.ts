@@ -224,6 +224,8 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(en).not.toMatch(/^Apply 10 mL/u);
       expect(en).toContain("rinse 10 mL");
       expect(th).not.toContain("ทาครั้งละ 10");
+      expect(th).toMatch(/ล้าง[^.;]*10\s*มิลลิลิตร/u);
+      expect(th.match(/10\s*มิลลิลิตร/gu)).toHaveLength(1);
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toThrow();
       expect(JSON.stringify(input)).toBe(before);
