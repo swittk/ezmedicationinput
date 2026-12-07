@@ -87,7 +87,8 @@ import {
   lexicalRule,
   normalizeTokenLower,
   rangeFromTokens,
-  tokensAvailable
+  tokensAvailable,
+  startsMedicationGuard
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
@@ -1405,6 +1406,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A declared coordinator and lexical action head remain separate daughters.
       // Generic advice cannot turn that typed coordinator into opaque wording.
       if (actionMatchAt(context.tokens, cursor + 1, context.options)) return [];
+      // A complete registered guard keeps its whole marker beside the
+      // coordinator; free advice cannot consume only the marker's prefix.
+      if (startsMedicationGuard(context, cursor + 1)) return [];
     }
     if (
       consumed.length > 0 &&

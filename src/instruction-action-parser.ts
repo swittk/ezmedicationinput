@@ -3665,6 +3665,11 @@ function buildActionFrame(
         const markerStart = startSource + lead.index;
         while (semanticEnd > argumentStart && parts[semanticEnd - 1].sourceStart >= markerStart) semanticEnd--;
       }
+      // This newly closed condition boundary leaves a preceding coordinator
+      // with its own chart daughter, as the ordinary lexical boundary does.
+      while (semanticEnd > argumentStart &&
+          (ACTION_COORDINATION_CONNECTORS.has(key(parts[semanticEnd - 1])) ||
+           /^[,;:]$/u.test(key(parts[semanticEnd - 1])))) semanticEnd--;
       break;
     }
   }
