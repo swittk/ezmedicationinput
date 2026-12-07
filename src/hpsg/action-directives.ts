@@ -67,6 +67,7 @@ export function temporalArgument(argument: AdviceArgument, frame: AdviceFrame): 
  * coordination and governed complements keep their own constituent. */
 function opaqueDirectiveTerminal(frame: AdviceFrame, head: HpsgInstructionDirective,
   tokens: HpsgSign["tokens"]): boolean {
+  if (head.unresolvedCoordinationTail?.closed) return true;
   return frame.args.some(argument => {
     if (!argument.span || argument.relation || argument.coding || argument.codings?.length ||
         argument.conceptId || argument.components?.length ||

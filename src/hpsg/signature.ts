@@ -333,6 +333,12 @@ export interface HpsgInstructionDirective {
     argument: AdviceArgument; left: AdviceArgument; right: AdviceArgument;
     coordination: "conjunction" | "disjunction"; sourceRange: TextRange;
   }[];
+  /** A registered coordinator and complete uncoded nominal remain beside the
+   * bare head. Only their actual phrase construction closes this opaque tail. */
+  unresolvedCoordinationTail?: {
+    argument: AdviceArgument; coordination: "conjunction" | "disjunction";
+    sourceRange: TextRange; closed?: true;
+  };
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected
    * administration mother closes one; the procedural nominal remains intact. */
   accompanimentAmounts?: readonly {

@@ -93,8 +93,9 @@ import {
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
+import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
+const OPAQUE_COORDINATION_RULE = connectorLexicalRule();
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const MODAL_METHOD_HEAD_RULE = methodLexicalRule();
 const DOSE_COMPLEMENT_RULE = doseLexicalRule();
@@ -308,6 +309,58 @@ function appendSelectedScheduleDaughterToken(
     span: { start: token.index, end: token.index + 1 },
     sourceRange: { start: token.sourceStart, end: token.sourceEnd },
     tokenIndices: [token.index]
+  };
+}
+
+/** The known head, registered coordinator and unresolved nominal are actual
+ * daughters. Keep the nominal opaque while closing only this local list tail. */
+function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): HpsgSign | undefined {
+  const actions = head.synsem.valence.instructionActions;
+  if (actions?.length !== 1 || actions[0].args.length) return undefined;
+  const directive = head.synsem.valence.instructionDirectives?.find(value => value.frame === actions[0]);
+  const tail = directive?.unresolvedCoordinationTail, argument = tail?.argument;
+  if (!directive || !tail || tail.closed || !argument?.span ||
+      head.tokens[head.tokens.length - 1].sourceEnd !== directive.head.end) return undefined;
+  const marker = OPAQUE_COORDINATION_RULE.match(context, head.span.end).find(sign =>
+    sign.synsem.cont.coordinationMarker?.coordination === tail.coordination &&
+    sign.tokens[0].sourceStart === tail.sourceRange.start &&
+    sign.tokens[sign.tokens.length - 1].sourceEnd <= argument.span!.start);
+  if (!marker) return undefined;
+  const tokens = context.tokens.slice(marker.span.end).filter(token => token.index < context.limit &&
+    token.sourceStart >= argument.span!.start && token.sourceEnd <= argument.span!.end);
+  if (!tokens.length || tokens[0].index !== marker.span.end ||
+      tokens[0].sourceStart !== argument.span.start || tokens[tokens.length - 1].sourceEnd !== argument.span.end ||
+      tokens.some(token => context.state.consumed.has(token.index))) return undefined;
+  const sourceRange = { ...tail.sourceRange, text: context.state.input.slice(tail.sourceRange.start, tail.sourceRange.end) };
+  const instruction: CanonicalAdditionalInstructionExpr = {
+    text: sourceRange.text, frames: [], attachment: "administration",
+    evidence: [{ rule: "hpsg.lex.instruction.opaque-coordinate", lexicalCategory: "instruction",
+      clinicalKind: "unresolved", spans: [sourceRange] }]
+  };
+  const nominal = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction.opaque-coordinate", tokens,
+    synsem: { head: {}, valence: { nominalArgument: argument },
+      cont: { clauseKind: "administration" } } });
+  const markedSynsem = { ...head.synsem, cont: { ...head.synsem.cont,
+    coordinationMarker: marker.synsem.cont.coordinationMarker } };
+  const markedFs = combineSignFeatureStructures(head.fs, marker.fs, "head-marker-phrase", "left", markedSynsem);
+  if (!markedFs) return undefined;
+  const synsem: HpsgSynsem = { ...head.synsem, valence: { ...head.synsem.valence,
+    instructionDirectives: head.synsem.valence.instructionDirectives?.map(value => value === directive
+      ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true } } : value),
+    instructions: [...(head.synsem.valence.instructions ?? []), instruction]
+  } };
+  const fs = combineSignFeatureStructures(markedFs, nominal.fs, "coordination-phrase", "left", synsem);
+  if (!fs) return undefined;
+  return { ...head, type: "coordination-phrase", fs, synsem,
+    tokens: [...head.tokens, ...marker.tokens, ...tokens],
+    consumedTokenIndices: [...head.consumedTokenIndices, ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices],
+    span: { start: head.span.start, end: nominal.span.end },
+    evidence: [...head.evidence, ...marker.evidence, ...nominal.evidence,
+      { rule: "hpsg.cx.action.opaque-coordinate", tokenIndices: [...head.consumedTokenIndices,
+        ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices] }],
+    score: head.score + marker.score + nominal.score,
+    construction: { kind: "coordination", operation: "coordinate-actions", headSide: "left",
+      leftType: "head-marker-phrase", rightType: nominal.type }
   };
 }
 
@@ -750,6 +803,11 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         };
       }
       signs.push(sign);
+    }
+    const heads = signs.slice();
+    for (const head of heads) {
+      const coordinated = opaqueCoordinationTail(context, head);
+      if (coordinated) signs.push(coordinated);
     }
     return signs;
   });

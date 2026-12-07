@@ -103,6 +103,13 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       SOURCE_START: featureAtom(nominal.sourceRange.start, "number"),
       SOURCE_END: featureAtom(nominal.sourceRange.end, "number")
     }));
+    const tail = directive.unresolvedCoordinationTail;
+    if (tail) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("unresolved-coordination-tail", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(tail.argument), COORDINATION: featureAtom(tail.coordination, "string"),
+      SOURCE_START: featureAtom(tail.sourceRange.start, "number"), SOURCE_END: featureAtom(tail.sourceRange.end, "number"),
+      ...(tail.closed ? { CLOSED: featureAtom(true, "boolean") } : {})
+    }));
     for (const candidate of directive.accompanimentAmounts ?? []) members.push(featureNode("instruction-complement-feature", {
       KIND: featureAtom("accompaniment-amount", "string"), OWNER: selectedActionFeature(directive.frame),
       ARGUMENT: selectedActionArgumentFeature(candidate.amount),

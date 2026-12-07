@@ -5387,11 +5387,12 @@ export function instructionActionLexicalCandidates(
     // of its words also names an action. Its complete provider meaning wins.
     const wholeNominal = argumentStart < end
       ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) : undefined;
-    // A coordinator cannot begin an unregistered nominal with no left member.
-    // A complete configured nominal keeps the whole lexical alternative above.
-    if (!wholeNominal && argumentStart < end &&
-        ACTION_COORDINATION_CONNECTORS.has(key(parts[argumentStart]))) end = argumentStart;
-    const primaryAmount = !wholeNominal && definitionCanRepresentPrimaryAdministration(definition)
+    // A coordinator cannot begin an unregistered direct nominal with no left
+    // member. Retain its separate opaque-tail alternative before closing the
+    // bare head below; a complete configured nominal keeps its own precedence.
+    const leadingCoordination = !wholeNominal && argumentStart < end
+      ? coordinationConnectorKind(key(parts[argumentStart])) : "unknown";
+    const primaryAmount = !wholeNominal && leadingCoordination === "unknown" && definitionCanRepresentPrimaryAdministration(definition)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
@@ -5413,7 +5414,7 @@ export function instructionActionLexicalCandidates(
         // The same head may select a complete governed MIX nominal containing
         // this bare word. Keep that actual argument alternative as well as the
         // truncated head and every independent action candidate.
-        if (definition.argumentParser === "mix-substance") {
+        if (leadingCoordination === "unknown" && definition.argumentParser === "mix-substance") {
           const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           let ownsHeads = Boolean(complete);
@@ -5458,7 +5459,7 @@ export function instructionActionLexicalCandidates(
       }
       const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
       if (cadenceEnd === undefined) continue;
-      if (prefix?.polarity !== AdvicePolarity.Negate &&
+      if (leadingCoordination === "unknown" && prefix?.polarity !== AdvicePolarity.Negate &&
           (definition.argumentParser === "amount-duration" ||
            definition.argumentParser === "site-relation" && definition.acceptsAmount)) {
         const selected = elapsedAfterCadence(parts, actionStart, argumentStart, index, sourceText, 0, options);
@@ -5477,6 +5478,16 @@ export function instructionActionLexicalCandidates(
         (ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1])) ||
          actionArgumentRelation(key(parts[end - 1])) ||
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
+    let unresolvedCoordinationTail: HpsgInstructionDirective["unresolvedCoordinationTail"];
+    if (leadingCoordination !== "unknown") {
+      const argument = argumentStart + 1 < end
+        ? argumentFromParts(parts, argumentStart + 1, end, sourceText, undefined, options) : undefined;
+      if (argument?.role === AdviceArgumentRole.Object && !argument.relation && !hasAdviceArgumentFacts(argument))
+        unresolvedCoordinationTail = { argument: { ...argument, span: rangeFor(parts, argumentStart + 1, end, 0) },
+          coordination: leadingCoordination, sourceRange: rangeFor(parts, argumentStart, end, 0) };
+      // The coordinator and its nominal never become this head's direct Object.
+      end = argumentStart;
+    }
     const built = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
@@ -5556,6 +5567,7 @@ export function instructionActionLexicalCandidates(
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
         ...(frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
+        ...(frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
       frames.push(frame);
