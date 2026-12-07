@@ -934,7 +934,7 @@ export function selectCoordinatedAdministrationComplements(
       ...dose, actionBinding: { ...value, frame: prepared, administration }
     };
   };
-  const primaryDose = selectDose(first.head.dose);
+  const primaryDose = selectDose(firstSelected.head.dose);
   const selectedDose = (dose: HpsgDoseFeature | undefined) =>
     dose === first.head.dose ? primaryDose : selectDose(dose);
   const withSelectedOwner = (synsem: HpsgSynsem): HpsgSynsem => {
