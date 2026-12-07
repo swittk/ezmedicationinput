@@ -353,9 +353,14 @@ export interface CanonicalCourse {
 export function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
   if (course.provenance?.sourceTextAgreed === true) return false;
   for (const stage of course.stages) for (const administration of stage.administrations) {
-    const graph = administration.syntax?.instructionGraph;
+    const syntax = administration.syntax, graph = syntax?.instructionGraph;
     if (administration.text === selectedHeader ||
         graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
+    if (syntax?.rawText === selectedHeader && syntax.raw.text === selectedHeader &&
+        syntax.raw.start === 0 && syntax.raw.end === selectedHeader.length &&
+        graph?.sourceText === selectedHeader && syntax.leftovers.every(leftover =>
+          graph.opaqueSpans?.some(opaque => opaque.start === leftover.start &&
+            opaque.end === leftover.end && opaque.text === leftover.text))) return false;
   }
   return true;
 }

@@ -48,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, courseNeedsAuthoredHeader, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -2667,7 +2667,7 @@ function projectCourseToR6(
   if (drafts || result.extension?.length) retainDraftSteps(result, drafts, synthesizedStarts);
   if (course.instruction !== undefined) result.renderedInstruction = course.instruction;
   if (course.instruction !== undefined &&
-      (freshlyCompiled || !courseNeedsAuthoredHeader(course, course.instruction)) &&
+      (freshlyCompiled || course.provenance?.sourceTextAgreed === true) &&
       !dosageHasAgreedSourceText({ text: course.instruction, extension: result.extension })) {
     // Header coverage is independent of component coverage. A fresh external
     // header never acquires agreement merely because its members have amounts.

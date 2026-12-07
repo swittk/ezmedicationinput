@@ -641,10 +641,10 @@ function buildWholeCourseResult(
       knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
     }
   }
-  // This newly compiled course owns the actual whole parsed source, including
-  // coordination between members. An independent native header never enters
-  // this producer; any unconsumed source keeps its separate header obligation.
-  if (consumedTokens.length && !leftovers.length)
+  // Ordinary regenerated courses own the actual whole parsed source, including
+  // coordination between members. Rich source-authoritative courses and any
+  // unconsumed source keep their separate header obligation.
+  if (consumedTokens.length && !leftovers.length && !prefersSourceInstruction(canonical))
     canonical.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
   const fhirNext = projectFreshlyCompiledCourseToR6(canonical, {
     bodySitePostcoordination: options?.bodySitePostcoordination,

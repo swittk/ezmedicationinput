@@ -362,6 +362,18 @@ function withholdingSiteAt(
   return undefined;
 }
 
+/** A calendar-advice target must be the complete selected weekday nominal. */
+function isCompleteWithholdingWeekdayArgument(
+  context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Time) return false;
+  const span = actionArgumentSpan(context.state.input, frame, argument);
+  const tokens = span ? context.tokens.filter(token =>
+    span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
+  const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
+  return Boolean(calendar && !calendar.alternative && calendar.end === tokens.length);
+}
+
 /**
  * A conditional withhold action contributes the inverse administration
  * guard, not a positive permission to administer when the HOLD predicate is
@@ -371,7 +383,8 @@ function withholdingSiteAt(
  */
 function withholdsMedicationAdministration(
   context: HpsgClauseContext,
-  frame: AdviceFrame
+  frame: AdviceFrame,
+  calendarAdvice = false
 ): boolean {
   const action = frameActionDefinition(frame, context.options);
   // Absence of a requirement does not prohibit the selected dose.
@@ -406,7 +419,12 @@ function withholdsMedicationAdministration(
     const relation = argument.relation;
     if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
     const eventTiming = argumentEventTiming(argument);
-    if (!eventTiming) return false;
+    if (!eventTiming) {
+      // The calendar owner may retain a directional weekday as local advice.
+      // Conditional dose targeting still requires the complete event relation.
+      if (calendarAdvice && isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
+      return false;
+    }
     // A selected measured event already carries both its complete anchor and
     // quantity. Its source includes that measurement before the governor.
     if (argument.quantity && eventTiming && MEAL_TIMING_BY_RELATION.get(relation)?.get(eventTiming)) continue;
@@ -429,14 +447,8 @@ function withholdsMedicationAdministration(
     // A complete calendar can select the already authored medication amount
     // for an elliptical avoidance head. No physical or unresolved nominal,
     // standalone calendar, or independent clause supplies that proof.
-    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument => {
-      if (argument.role !== AdviceArgumentRole.Time) return false;
-      const span = actionArgumentSpan(context.state.input, frame, argument);
-      const tokens = span ? context.tokens.filter(token =>
-        span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
-      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
-      return calendar && !calendar.alternative && calendar.end === tokens.length;
-    })) {
+    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument =>
+      isCompleteWithholdingWeekdayArgument(context, frame, argument))) {
       const head = context.tokens.findIndex(token => token.sourceStart === frame.span.start);
       if (head > 0 && hasPrecedingMedicationAmount({ tokens: context.tokens, options: context.options, limit: head }, head))
         return true;
@@ -980,7 +992,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     return nominal && !nominal.alternative ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
   };
   for (const frame of getProceduralFrames(context)) {
-    if (!withholdsMedicationAdministration(context, frame)) continue;
+    if (!withholdsMedicationAdministration(context, frame, true)) continue;
     if (frame.span.start === lead.sourceStart) {
       // The very same registered activity-day constituent can modify a
       // withholding head. Its inverse belongs to administration, with the

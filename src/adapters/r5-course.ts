@@ -371,7 +371,8 @@ export function projectNativeR5Course(
     else delete header.extension;
   }
   const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false &&
-    (course.instruction === undefined || !courseNeedsAuthoredHeader(course, course.instruction));
+    (course.provenance?.sourceTextVerified === true || course.instruction === undefined ||
+      !courseNeedsAuthoredHeader(course, course.instruction));
   let rowSources: Array<DosageSourceTextBaseline | undefined> | undefined;
   const hasHeader = Object.keys(header).length > 0;
   let hasAdministrations = false, hasSourceText = false;

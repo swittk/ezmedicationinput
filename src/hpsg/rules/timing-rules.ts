@@ -4041,11 +4041,12 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const sourceText = context.state.input.slice(lead.sourceStart, end);
   if (!definition) {
     if (!event) return unresolvedRelativeCourseEndSign(context, start, endIndex);
-    // A separately selected clock qualifies the event beyond its registered
-    // nominal. Preserve that complete boundary without assigning the base
-    // Activity's code to it. A registered whole nominal remains coded.
-    const activity = event.hasEventPhase || clock || trailingClock ? undefined : event.activity;
-    return eventCourseBoundarySign(context, start, endIndex, "End", activity);
+    const activity = event.hasEventPhase ? undefined : event.activity;
+    // A clock qualifies the complete event text, not its selected concept.
+    // Head labels stay with the coding; they cannot replace the full nominal.
+    const qualifiedActivity = clock || trailingClock
+      ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(lead.sourceEnd, end).trim()) : activity;
+    return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
   }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;

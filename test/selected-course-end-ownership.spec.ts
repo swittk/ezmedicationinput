@@ -92,8 +92,14 @@ describe("selected course-end nominal ownership", () => {
     const parsed = assertDailyBoundary("Take 1 tablet daily " + boundary, boundary);
     for (const input of views(parsed)) {
       const selectedBoundary = importCanonicalCourse(input).stages[0].administrations[0].phaseEnd;
-      expect(selectedBoundary?.anchor).toBe("unresolved");
-      expect(selectedBoundary?.contextCode).toBeUndefined();
+      expect(selectedBoundary).toMatchObject({
+        anchor: "coded-event", description: boundary,
+        contextCode: { text: "physiotherapy at 10 am", coding: [{
+          system: "https://example.test/procedures", code: "physiotherapy",
+          display: "physiotherapy", i18n: { en: "physiotherapy", th: "กายภาพบำบัด" }
+        }] }
+      });
+      expect(selectedBoundary?.contextCode?.i18n).toBeUndefined();
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain(boundary);
       expect(en).not.toContain("10:00");
