@@ -450,8 +450,8 @@ function makeMother(
     value = closeAlternativeCadence(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
-    value = closeTreatmentPauseTransitions(value, context);
     value = closeCalendarTransitions(value, context);
+    value = closeTreatmentPauseTransitions(value, context);
     value = closeContinuationTime(value, context);
     value = closeDelayedRecipientTransitions(value, context);
     value = closeOrderedAdministrationPoints(value, context);
@@ -763,12 +763,27 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
     let lastDate = "", timeSource: HpsgUtteranceMember | undefined, commonTime = true;
     const evidence: HpsgSign["evidence"] = [];
     for (const item of phase) {
-      const schedule = item.synsem.head.schedule!;
-      for (const event of schedule.calendarEvents!) if (event.isoDate > lastDate) lastDate = event.isoDate;
+      const schedule = item.synsem.head.schedule!, source = memberSigns.get(item)!;
+      let through = "";
+      for (const event of schedule.calendarEvents!) if (event.isoDate > through) through = event.isoDate;
+      const pause = selectedTreatmentPause(item);
+      if (pause) {
+        const end = new Date(through + "T00:00:00Z");
+        if (!Number.isFinite(end.getTime())) { lastDate = ""; break; }
+        end.setUTCDate(end.getUTCDate() + pause.durationDays);
+        through = end.toISOString().slice(0, 10);
+      }
+      if (through > lastDate) lastDate = through;
       if (!timeSource) timeSource = item;
       else if (TIME.some(key => !equalStructuredValues(schedule[key], timeSource!.synsem.head.schedule?.[key])))
         commonTime = false;
-      evidence.push(...memberSigns.get(item)!.evidence.filter(proof => proof.scheduleFields?.some(field => field === "calendarEvents")));
+      evidence.push(...source.evidence.filter(proof => proof.scheduleFields?.some(field => field === "calendarEvents")));
+      if (pause) evidence.push({
+        rule: "hpsg.cx.utterance.calendar-pause-completion",
+        tokenIndices: source.tokens.filter(token => pause.range.start <= token.sourceStart &&
+          token.sourceEnd <= pause.range.end).map(token => token.index),
+        scheduleFields: ["boundsStart"]
+      });
     }
     const date = new Date(lastDate + "T00:00:00Z");
     if (!Number.isFinite(date.getTime())) continue;
