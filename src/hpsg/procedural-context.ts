@@ -461,11 +461,17 @@ function elapsedProcedureConditionOwner(
   const reasonEnd = knownPrnNominalEndBefore(context, index, context.state.input.length);
   if (reasonEnd === undefined) return undefined;
   const next = program.frames.find(candidate => candidate.span.start >= reasonEnd);
-  // A separate clause, condition or prohibition cannot take this complete
-  // indication from the measured procedure.
-  if (next && (next.polarity === AdvicePolarity.Negate ||
-      context.state.input.slice(reasonEnd, next.span.start).includes(",") ||
-      hasConditionalAdviceBoundary(context, reasonEnd, next.span.start))) return "procedure-prn";
+  // A comma with an explicit sequence marker closes this indication before
+  // the next directive. A comma alone leaves that directive's condition open.
+  if (next) {
+    let boundary = index + 1;
+    while (boundary < context.limit && context.tokens[boundary].sourceStart < reasonEnd) boundary++;
+    const sequence = boundary + 1 < context.limit && context.tokens[boundary]?.original === ","
+      ? context.tokens[boundary + 1] : undefined;
+    if (next.polarity === AdvicePolarity.Negate ||
+        sequence && sequence.sourceEnd <= next.span.start && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequence)) ||
+        hasConditionalAdviceBoundary(context, reasonEnd, next.span.start)) return "procedure-prn";
+  }
   // An explicit conditional antecedent or overt licensed directive can own
   // this symptom; punctuation alone does not select that conditional owner.
   // An expel step completes the measured oral procedure.
