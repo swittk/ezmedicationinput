@@ -2841,14 +2841,17 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
   return body || undefined;
 }
 
-/** Typed weekday daughters cover only their exact authored occurrences.
- * Selected head/relation surfaces and retained connectors may discharge the
- * remaining grammatical gaps; any other wording remains independently owned. */
-function withholdingWeekdayWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
+/** Selected withholding daughters cover only their exact authored occurrences.
+ * Weekday wording must denote that complete selected calendar value. Head/relation
+ * surfaces and retained connectors cover grammar, not independent directions. */
+function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
   if (!frame.sourceText) return true;
   if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
   const covered: TextRange[] = [];
   for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Time &&
+        localizedWeekdayArgument(adviceRelationBody(argument.text, AdviceRelation.On) ?? "",
+          graph.sourceLocale, day => day) !== argument.normalized) return false;
     const local = argument.span ? undefined : instructionSourceRange(frame, argument.text);
     const span = argument.span ?? (local && {
       start: frame.span.start + local.start, end: frame.span.start + local.end
@@ -2930,7 +2933,7 @@ function canonicalWithholdingOccurrence(
         (argument.relation === undefined || argument.relation === AdviceRelation.On) &&
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
       days.every(day => frame.args.some(argument => argument.normalized === day)) &&
-      withholdingWeekdayWordingCovered(graph, frame)) return [];
+      withholdingFrameWordingCovered(graph, frame)) return [];
   return undefined;
 }
 
@@ -2952,14 +2955,14 @@ function selectedConditionCoversRelationSource(
   relation: CanonicalInstructionRelation, sourceLocale?: string
 ): boolean {
   const selected = relation.condition;
-  if (!selected?.text || !selected.span) return false;
-  if (relation.span && (selected.span.start < relation.span.start || selected.span.end > relation.span.end))
+  if (!selected?.text) return false;
+  if (selected.span && relation.span && (selected.span.start < relation.span.start || selected.span.end > relation.span.end))
     return false;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   if (!body) return false;
   if (selectedConditionCoversBody(selected, body, sourceLocale)) return true;
   const timing = relation.conditionTiming, span = relation.span, text = relation.text!;
-  if (!timing?.text || !timing.span || !span || selected.span.end > timing.span.start ||
+  if (!selected.span || !timing?.text || !timing.span || !span || selected.span.end > timing.span.start ||
       timing.span.end > span.end || span.end - span.start !== text.length ||
       trimSemanticText(text.slice(timing.span.end - span.start))) return false;
   const timingSource = text.slice(timing.span.start - span.start, timing.span.end - span.start);
@@ -3071,9 +3074,10 @@ function primaryConditionOwnsSource(
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
-    // Independent withholding needs a selected threshold; the primary source
-    // description already identifies its own live medication condition.
-    (!requireSelectedMeasurement || condition.kind !== "measurement" || selected !== undefined) &&
+    // An independent withholding description cannot stand in for the selected
+    // threshold or coded finding. Uncoded source predicates still compare text.
+    (!requireSelectedMeasurement || selected !== undefined ||
+      condition.kind !== "measurement" && !(condition.kind === "state" && condition.finding)) &&
     (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
 }
 
@@ -4045,7 +4049,7 @@ function realizeInstructionGraphInternal(
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
     const withholding = options?.omitCanonicalAdministration?.clinicalAdjuncts
       ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
-    if (withholding) {
+    if (withholding && withholdingFrameWordingCovered(graph, sourceFrame)) {
       // The guard represents the selected withholding decision, not extra
       // clinician wording supplied on an independently authored row.
       let withholdingRanges: TextRange[] | undefined;
@@ -4220,9 +4224,11 @@ function realizeInstructionGraphInternal(
       return localized !== undefined && localized !== argument.text && localized !== argument.normalized && !measuredLabel;
     });
     const authoredWithholding = frame.predicate.semanticClass === "withhold-administration" &&
-      frame.args.length > 0 && frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
-        (argument.relation ?? frame.relation) === AdviceRelation.On) &&
-      !withholdingWeekdayWordingCovered(graph, frame);
+      (!frame.args.length || frame.args.length === 1 && !frame.args[0].relation &&
+        (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme) ||
+        frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
+          (argument.relation ?? frame.relation) === AdviceRelation.On)) &&
+      !withholdingFrameWordingCovered(graph, frame);
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
       options?.preferSourceText || secondarySource || authoredWithholding ||
       frame.polarity === AdvicePolarity.Negate

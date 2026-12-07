@@ -85,8 +85,8 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
 export function primaryAdministrationAmount(administration: CanonicalAdministration): CanonicalAmount | undefined {
   if (administration.amounts?.length !== 1) return undefined;
   const amount = administration.amounts[0], role = amount.role;
-  return !hasAmountRole(role) || role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered")
-    ? amount : undefined;
+  return !hasAmountRole(role) || role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered") &&
+    (!amount.quantity || amount.quantity.value !== undefined) ? amount : undefined;
 }
 /** One clinical quantity limit retains its scope, independent value choice,
  * period and source identity. Unlike R5's three maximum fields, this list can

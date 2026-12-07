@@ -290,6 +290,8 @@ describe("fresh graph wording ownership", () => {
           expect(th).toContain("wound cleaning");
           expect(th).toContain("การทำความสะอาด");
         } else {
+          expect(en).toContain("after wound cleaning");
+          expect(th).toContain("หลังการทำความสะอาดแผล");
           expect(th).toContain("การทำความสะอาดแผล");
           expect(th.match(/การทำความสะอาดแผล/gu)).toHaveLength(1);
         }
@@ -1419,6 +1421,198 @@ describe("FULL621954 typed graph adjunct and occurrence ownership", () => {
         }
       }
       expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(original);
+  });
+});
+
+type Q223Api = typeof import("../src/index");
+type Q223Fixture = {
+  id: string; family: "weekday" | "guard" | "frame" | "boolean" | "amount";
+  row: FhirDosage; graph?: CanonicalInstructionGraph;
+  predicate?: import("../src").MedicationCondition; days?: import("../src").FhirDayOfWeek[];
+  independent?: boolean; qualified?: boolean; operator?: "any" | "all"; value?: number; role?: string;
+  conditionKey?: string;
+};
+export function q223Fixtures(M: Q223Api): Q223Fixture[] {
+  const { AdviceArgumentRole: A, AdviceRelation: L, AdviceForce: F, FhirPeriodUnit: U } = M;
+  const result: Q223Fixture[] = [];
+  const row = (graph?: CanonicalInstructionGraph): FhirDosage => ({
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: U.Day, timeOfDay: ["08:00:00"] } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    ...(graph ? { extension: [M.buildInstructionGraphExtension(graph)!] } : {})
+  });
+  for (const mode of ["plain", "qualified", "qualified-spanless"] as const) {
+    const qualified = mode !== "plain", body = "Mondays" + (qualified ? " and on the day of your blood test" : "");
+    const source = "Skip on " + body;
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en", actions: [{
+        force: F.Instruction, predicate: { lemma: "skip", display: "Skip", semanticClass: "withhold-administration" },
+        sourceText: source, span: { start: 0, end: source.length }, args: [{
+          role: A.Time, text: body, normalized: "mon", relation: L.On,
+          ...(mode === "qualified-spanless" ? {} : { span: { start: 8, end: source.length } })
+        }]
+      }]
+    };
+    const input = row(graph); M.setDosageExcludedWeekdays(input, [M.FhirDayOfWeek.Monday]);
+    result.push({ id: "weekday-" + mode, family: "weekday", row: input, graph,
+      days: [M.FhirDayOfWeek.Monday], qualified });
+  }
+  const system = "http://snomed.info/sct";
+  const left = { system, code: "22253000:363698007=1290031003", display: "left eye pain" };
+  const right = { system, code: "22253000:363698007=1290032005", display: "right eye pain" };
+  for (const mode of ["untyped-coded", "typed-same", "typed-other", "uncoded"] as const) {
+    const source = "If eye pain, skip this dose", start = source.indexOf("skip");
+    const selectedCoding = mode === "typed-same" ? left : mode === "typed-other" ? right : undefined;
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en", actions: [{
+        force: F.Instruction, predicate: { lemma: "skip", display: "Skip", semanticClass: "withhold-administration" },
+        sourceText: "skip this dose", span: { start, end: source.length },
+        args: [{ role: A.Object, text: "this dose", span: { start: start + 5, end: source.length } }]
+      }], relations: [{
+        kind: L.If, toActionIndex: 0, text: "If eye pain", span: { start: 0, end: 11 }, targetBindingComplete: true,
+        ...(selectedCoding ? { condition: { role: A.Condition, text: "eye pain", coding: selectedCoding,
+          i18n: { en: selectedCoding.display }, span: { start: 3, end: 11 } } } : {})
+      }]
+    };
+    const predicate: import("../src").MedicationCondition = { kind: "not", condition: { kind: "state",
+      name: "eye pain", text: "eye pain", expected: true, ...(mode === "uncoded" ? {} : { finding: left }) } };
+    const input = row(graph); M.setDosageCondition(input, predicate);
+    result.push({ id: "guard-" + mode, family: "guard", row: input, graph, predicate,
+      independent: mode === "untyped-coded" || mode === "typed-other", conditionKey: "eye pain" });
+  }
+  for (const extra of [false, true]) {
+    const action = "Skip this dose" + (extra ? " and sit down" : ""), source = "If dizzy, " + action, start = 10;
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en", actions: [{
+        force: F.Instruction, predicate: { lemma: "skip", display: "Skip", semanticClass: "withhold-administration" },
+        sourceText: action, span: { start, end: source.length },
+        args: [{ role: A.Object, text: "this dose", span: { start: start + 5, end: start + 14 } }]
+      }], relations: [{ kind: L.If, toActionIndex: 0, text: "If dizzy", span: { start: 0, end: 8 },
+        targetBindingComplete: true }]
+    };
+    const predicate: import("../src").MedicationCondition = { kind: "not",
+      condition: { kind: "state", name: "dizzy", text: "dizzy", expected: true } };
+    const input = row(graph); M.setDosageCondition(input, predicate);
+    result.push({ id: "frame-" + (extra ? "extra-direction" : "plain-hold"), family: "frame",
+      row: input, graph, predicate, independent: extra, conditionKey: "dizzy" });
+  }
+  for (const operator of ["any", "all"] as const) for (const qualified of [false, true]) {
+    const join = operator === "any" ? " or " : " and ";
+    const body = "dizziness" + (qualified ? " while standing" : "") + join + "nausea";
+    const relationText = "If " + body, source = relationText + ", call the clinic";
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en", actions: [{
+        force: F.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication", i18n: { th: "โทรหา" } },
+        args: [{ role: A.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+        sourceText: "call the clinic", span: { start: relationText.length + 2, end: source.length }
+      }], relations: [{ kind: L.If, toActionIndex: 0, text: relationText, span: { start: 0, end: relationText.length },
+        condition: { operator, text: "dizziness" + join + "nausea", operands: [
+          { role: A.Condition, text: "dizziness", coding: { system, code: "404640003", display: "Dizziness" },
+            i18n: { en: "dizziness", th: "เวียนศีรษะ" }, span: { start: 3, end: 12 } },
+          { role: A.Condition, text: "nausea", coding: { system, code: "422587007", display: "Nausea" },
+            i18n: { en: "nausea", th: "คลื่นไส้" }, span: { start: source.indexOf("nausea"), end: relationText.length } }
+        ] }
+      }]
+    };
+    result.push({ id: "boolean-" + operator + (qualified ? "-qualified" : "-complete"),
+      family: "boolean", row: row(graph), graph, qualified, operator });
+  }
+  for (const [role, value, id] of [
+    ["ordered", undefined, "ordered-incomplete"], ["ordered", 0, "ordered-zero"],
+    ["ordered", 2, "ordered-numeric"], ["calculated", undefined, "calculated-incomplete"]
+  ] as const) {
+    const input = row();
+    input.doseAndRate = [{ type: { coding: [{
+      system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: role
+    }] }, doseQuantity: { ...(value === undefined ? {} : { value }), unit: "mg" } }];
+    result.push({ id, family: "amount", row: input, value, role });
+  }
+  return result;
+}
+export function q223Native(f: Q223Fixture): import("../src").CanonicalCourse {
+  const repeat = f.row.timing!.repeat!, source = f.graph?.sourceText ?? "";
+  return { kind: "course", stages: [{ administrations: [{
+    kind: "administration",
+    amounts: f.row.doseAndRate!.map(amount => ({ quantity: structuredClone(amount.doseQuantity),
+      ...(amount.type ? { role: structuredClone(amount.type) } : {}) })),
+    schedule: { recurrence: { frequency: repeat.frequency, period: repeat.period,
+      periodUnit: repeat.periodUnit, clocks: structuredClone(repeat.timeOfDay) } },
+    ...(f.predicate ? { predicate: structuredClone(f.predicate) } : {}),
+    ...(f.days ? { excludedWeekdays: [...f.days] } : {}),
+    ...(f.graph ? { syntax: { kind: "administration" as const, rawText: source,
+      raw: { text: source, start: 0, end: source.length }, leftovers: [], evidence: [], confidence: 1,
+      instructionGraph: structuredClone(f.graph) } } : {})
+  }] }] };
+}
+export function q223Views(M: Q223Api, f: Q223Fixture) {
+  const native = q223Native(f), projection = M.projectCanonicalCourse(native);
+  const fresh = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+  return [
+    { form: "native", input: native },
+    { form: "directR5", input: fresh([f.row]) },
+    { form: "directR6", input: fresh({ step: [{ component: [f.row] }] } as FhirR6DosageInstruction) },
+    { form: "projectedR5", input: fresh(M.toFhirR5Dosages(projection.fhirNext)) },
+    { form: "projectedR6", input: fresh(projection.fhirNext) }
+  ];
+}
+
+import * as Q223 from "../src/index";
+describe("FULL622223 complete authored instruction ownership", () => {
+  it.each(q223Fixtures(Q223))("preserves complete selected clinical meaning: $id", fixture => {
+    const original = structuredClone(fixture);
+    for (const { form, input } of q223Views(Q223, fixture)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(member.amounts?.[0].quantity, form).toMatchObject(fixture.row.doseAndRate![0].doseQuantity!);
+      if (fixture.graph) expect(member.syntax?.instructionGraph?.sourceText, form).toBe(fixture.graph.sourceText);
+      if (fixture.predicate) expect(member.predicate, form).toEqual(fixture.predicate);
+      if (fixture.family === "weekday") {
+        expect(member.excludedWeekdays, form).toEqual(fixture.days);
+        if (fixture.qualified) {
+          expect(en.toLowerCase(), form).toContain(fixture.graph!.sourceText!.toLowerCase());
+          expect(th, form).toContain("the day of your blood test");
+          expect(hasUntranslatedText(input, "th"), form).toBe(true);
+        } else {
+          expect(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
+          expect(en.toLowerCase(), form).not.toContain("skip");
+        }
+      } else if (fixture.family === "guard" || fixture.family === "frame") {
+        if (fixture.independent) {
+          expect(en.toLowerCase(), form).toContain("skip this dose");
+          if (fixture.family === "frame") {
+            expect(en.toLowerCase(), form).toContain("skip this dose and sit down");
+            expect(th.toLowerCase(), form).toContain("sit down");
+            expect(hasUntranslatedText(input, "th"), form).toBe(true);
+          } else expect(en.toLowerCase(), form).toContain("eye pain");
+        } else expect(en.toLowerCase(), form).not.toContain("skip");
+        expect(fixture.row.additionalInstruction, form).toBeUndefined();
+      } else if (fixture.family === "boolean") {
+        expect(member.syntax?.instructionGraph?.relations?.[0].condition, form)
+          .toMatchObject({ operator: fixture.operator, operands: [{ text: "dizziness" }, { text: "nausea" }] });
+        if (fixture.qualified) {
+          expect(th, form).toContain(fixture.graph!.relations![0].text);
+          expect(hasUntranslatedText(input, "th"), form).toBe(true);
+        } else {
+          expect(th, form).toContain("เวียนศีรษะ");
+          expect(th, form).toContain("คลื่นไส้");
+          expect(th, form).not.toContain("dizziness");
+          expect(th, form).toContain(fixture.operator === "any" ? "หรือ" : "และ");
+          expect(hasUntranslatedText(input, "th"), form).toBe(false);
+        }
+      } else {
+        expect(member.amounts?.[0].role, form).toEqual(fixture.row.doseAndRate![0].type);
+        if (fixture.value === undefined) {
+          expect(en, form).toContain((fixture.role === "ordered" ? "Ordered" : "Calculated") + " dose: unspecified mg");
+          expect(member.amounts?.[0].quantity?.value, form).toBeUndefined();
+        } else {
+          expect(en, form).toContain("Use " + fixture.value + " mg");
+          expect(en, form).not.toContain("Ordered dose:");
+        }
+      }
+      expect(input, form).toStrictEqual(before);
     }
     expect(fixture).toStrictEqual(original);
   });
