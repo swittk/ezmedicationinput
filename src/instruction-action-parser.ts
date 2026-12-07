@@ -2960,7 +2960,32 @@ function finishMixArguments(
       argument.role === AdviceArgumentRole.Theme && argument.quantity) ? true : undefined };
 }
 
+/** A complete medication Amount and medium leave a separately licensed Course
+ * outside the MIX nominal. The existing local procedure-duration vocabulary
+ * still owns its qualifier; a complete registered nominal keeps precedence. */
+function mixCourseDurationStart(c: ActionArgumentParseContext): number | undefined {
+  const { definition, parts, duration, segmentEnd, input, offset, options, relIndex } = c;
+  const unit = duration?.quantity?.unit;
+  if (!definition.definesDose || c.polarity === AdvicePolarity.Negate ||
+      !duration?.span || duration.relation !== AdviceRelation.For || !unit ||
+      !COURSE_DURATION_UNITS.has(unit) || shortProcedureDurationUnit(unit) ||
+      !doseHeadCoversPrefix(c, relIndex) ||
+      duration.span.end !== offset + parts[segmentEnd - 1]?.sourceEnd) return undefined;
+  const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+  if (start === undefined || start !== c.relationTargetEnd || start <= relIndex + 1) return undefined;
+  const whole = argumentFromParts(parts, relIndex + 1, segmentEnd, input, undefined, options);
+  return whole?.conceptId || whole?.coding?.code || whole?.components?.length ? undefined : start;
+}
+
 const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
+  const courseStart = mixCourseDurationStart(c);
+  const selected = courseStart === undefined ? c : { ...c, segmentEnd: courseStart, duration: undefined };
+  const parsed = mixSubstanceArguments(selected);
+  if (courseStart !== undefined) parsed.semanticEnd = courseStart;
+  return parsed;
+};
+
+function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArguments {
   const { definition, parts, argumentStart, segmentEnd, input, offset, options, relIndex } = c;
   const tailRelation = c.relationTargetEnd < segmentEnd
     ? actionArgumentRelation(key(parts[c.relationTargetEnd])) : undefined;
@@ -3145,7 +3170,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const parsed = finishMixArguments(c, args, materialTailIndex, materialTailEnd, materialTailRelation, temporalTail, nominalTail);
   if (measuredVehicle) parsed.ownsAmount = true;
   return parsed;
-};
+}
 function medicationCourseTargetFromParts(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
 ): AdviceArgument | undefined {
