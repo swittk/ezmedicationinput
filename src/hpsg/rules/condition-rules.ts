@@ -5,7 +5,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
@@ -715,11 +715,9 @@ function withholdingDoseTarget(
           continue;
         }
       }
-      const following = context.tokens[index + 1];
-      const next = following && following.sourceEnd <= span.end ? following : undefined;
-      // Quantity daughters were consumed above; remaining dotted, colon and
-      // meridiem clocks keep their ordinary temporal meaning.
-      const clock = parseClockToken(token, next);
+      // Quantity daughters were consumed above; remaining dotted, colon,
+      // meridiem and registered suffix clocks keep their temporal meaning.
+      const clock = parseClockAt(context.tokens, index, end);
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         if (!selector) selectors.push(selector = {});
