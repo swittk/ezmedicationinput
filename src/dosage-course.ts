@@ -1667,10 +1667,6 @@ export function dosageClinicalProjectionFingerprint(dosage: FhirDosage | EzDosag
 }
 
 export function matchesDosageProjectionFingerprint(dosage: FhirDosage | EzDosage | FhirR6Dosage, expected: string | undefined): boolean {
-  // Reuse only the same immutable row's already verified saved projection.
-  // A cached false may instead reflect source disagreement, so it is not a hash result.
-  if (expected !== undefined && SAVED_PROJECTION_MATCHES.get(dosage) === true &&
-      expected === getDosageSourceProjectionFingerprint(dosage)) return true;
   return expected === (expected?.startsWith("clinical-v2:")
     ? dosageClinicalProjectionFingerprint(dosage) : dosageProjectionFingerprint(dosage));
 }
@@ -1910,31 +1906,21 @@ export function isCompactSourceAgreementMarker(marker: FhirExtension | FhirR6Ext
   return Boolean(fields & 65);
 }
 
-// Submitted rows are immutable by caller contract. A new supplied object
-// receives its own first-read comparison with its persisted source fingerprint.
-const SAVED_PROJECTION_MATCHES = new WeakMap<FhirDosage | EzDosage | FhirR6Dosage, boolean>();
-
-/** Verify each immutable submitted dosage's source clinical authority once.
- * Missing provenance is unknown, not a mismatch. Fresh submissions always
- * compare their current fields with the retained projection fingerprint. */
+/** Compare the submitted dosage with its retained source clinical authority.
+ * Missing provenance is unknown, not a mismatch. */
 export function dosageMatchesSavedProjection(dosage: FhirDosage | EzDosage | FhirR6Dosage): boolean | undefined {
-  const cached = SAVED_PROJECTION_MATCHES.get(dosage);
-  if (cached !== undefined) return cached;
   if (getDosageSourceTextAgreement(dosage, false) === false) {
-    SAVED_PROJECTION_MATCHES.set(dosage, false);
     return false;
   }
   const projection = getDosageSourceProjectionFingerprint(dosage);
   if (projection !== undefined) {
     const matches = matchesDosageProjectionFingerprint(dosage, projection);
-    SAVED_PROJECTION_MATCHES.set(dosage, matches);
     return matches;
   }
   // Older detached clock rows declared primary source ownership without a
   // local clinical baseline. That declaration cannot verify replay against
   // current clocks; retain the source while rendering the submitted fields.
   if (getDosageSourceOwnership(dosage)?.clocks) {
-    SAVED_PROJECTION_MATCHES.set(dosage, false);
     return false;
   }
   return undefined;
