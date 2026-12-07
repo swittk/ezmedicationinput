@@ -604,8 +604,15 @@ function* iterateCoordinatedSegmentStates(
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
       { start: segment.start, end: segment.end }, sourceTokens[index]);
     const member = members[index];
-    if (member.allowance) for (const clause of state.clauses)
+    if (member.allowance) for (const clause of state.clauses) {
       (clause.schedule ??= {}).sharedCount = member.allowance;
+      // One selected view of a shared Clock daughter cannot replay the
+      // complete authored clock list as its individual row's source.
+      if (member.allowance.sameAdministration && selected[index].synsem.valence.temporal?.clocks?.some(clock =>
+        clock.selectedScope === "administration" && clock.values.some(value =>
+          selected[index].synsem.head.schedule?.timeOfDay?.indexOf(value) === -1)))
+        clause.sourceProjectionVerified = false;
+    }
     if (member.authored === false) state.selectedSourceClauses = [];
     else if (member.daughters) {
       state.selectedSourceClauses = [];

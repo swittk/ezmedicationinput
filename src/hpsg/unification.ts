@@ -1819,6 +1819,19 @@ function withholdingCalendarDaughters(
       sourceText: context.sourceText?.(source.start, source.end) ??
         (span.start < action.span.start ? text + " " + action.sourceText : action.sourceText + " " + text) });
     const replace = (value: AdviceFrame) => selectedActionOrigin(value) === selectedActionOrigin(frame) ? frame : value;
+    // The actual preposed calendar has filled this head's Time valence. Its
+    // terminal comma is grammatical provenance, not a remaining Then/AND.
+    const delimiter = calendarSign.span.end === targetSign.span.start && span.end <= action.span.start &&
+      calendarSign.tokens.find(token => token.index === calendarSign.span.end - 1 && token.original === "," &&
+        span.end <= token.sourceStart && token.sourceEnd <= action.span.start);
+    const marker = delimiter && calendar.cont.instructionRelationMarkers?.find(value => value.implicit &&
+      value.kind === AdviceRelation.Then && value.sourceRange.start === delimiter.sourceStart &&
+      value.sourceRange.end === delimiter.sourceEnd);
+    const coordination = calendar.cont.coordinationMarker;
+    const content = marker ? { ...calendar.cont,
+      instructionRelationMarkers: calendar.cont.instructionRelationMarkers!.filter(value => value !== marker),
+      coordinationMarker: coordination?.implicit && coordination.sourceRange?.start === marker.sourceRange.start &&
+        coordination.sourceRange.end === marker.sourceRange.end ? undefined : coordination } : calendar.cont;
     return {
       target: { ...target, valence: { ...target.valence,
         instructionActions: target.valence.instructionActions.map(replace),
@@ -1826,7 +1839,7 @@ function withholdingCalendarDaughters(
           selectedActionOrigin(value.frame) === selectedActionOrigin(frame) ? { ...value, frame } : value),
         instructions: target.valence.instructions?.map(value => value.frames
           ? { ...value, frames: value.frames.map(replace) } : value) } },
-      calendar: { ...calendar, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
+      calendar: { ...calendar, cont: content, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
         constraints: constraints.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
     };
   };
@@ -3324,8 +3337,8 @@ export function combineSigns(
     ? synsem.cont : undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(
-    actionEvent ? { ...left, synsem: selectedLeft } : left,
-    actionEvent ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
+    actionEvent || withholdingCalendar ? { ...left, synsem: selectedLeft } : left,
+    actionEvent || withholdingCalendar ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
   if (!synsem) return undefined;
   synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
