@@ -1664,7 +1664,20 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // genuinely unowned text reaches the free-advice parser below.
       const selectedHead = getProceduralFrames(context).find(frame =>
         frame.span.start === token.sourceStart && isProceduralInstructionFrame(context, frame));
-      if (selectedHead) break;
+      if (selectedHead) {
+        // A registered nonfinite Activity closes its adjacent temporal governor
+        // inside an opaque directive; it is not a new independent command.
+        const directive = intrinsicActionDirective(selectedHead);
+        const governor = bodyTokens[bodyTokens.length - 1];
+        const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
+          FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
+        const nominal = opaqueBody && directive?.activityForm === "nonfinite" && !directive.explicit &&
+          governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal")
+          ? activityEventNominalAt(context, cursor) : undefined;
+        if (!nominal?.activity || !directive || nominal.start !== cursor ||
+            directive.head.start !== selectedHead.span.start || directive.head.end !== selectedHead.span.end ||
+            context.tokens[nominal.end - 1]?.sourceEnd !== selectedHead.span.end) break;
+      }
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
       if (cursor > start) clinicalQuantityAt(context, cursor);
