@@ -8319,7 +8319,13 @@ describe("measured preparatory accompaniments beside an independent dose", () =>
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const member = course.stages[0].administrations[0];
+      const patientInstruction = "Rinse mouth with 15 mL water";
+      expect(member.patientInstruction).toBe(patientInstruction);
+      const projection = projectCanonicalCourse(course);
+      expect(projection.fhir[0].patientInstruction).toBe(patientInstruction);
+      expect(projection.fhirNext.step?.[0]?.component?.[0]?.patientInstruction).toBe(patientInstruction);
+      const graph = member.syntax!.instructionGraph!;
       expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth"]);
       expect(graph.primaryOwnership?.administrationActionIndex).toBeUndefined();
       expect(graph.primaryAdministrationSpan).toEqual({ start: 34, end: 37 });

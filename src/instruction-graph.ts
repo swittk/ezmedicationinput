@@ -1095,12 +1095,13 @@ export function buildInstructionGraph(
       lastEnd = Math.max(lastEnd, opaque.end);
     }
     for (const relation of graph.relations ?? []) {
-      if (!relation.span) continue;
+      if (!relation.span || relation.administrationTarget) continue;
       firstStart = Math.min(firstStart, relation.span.start);
       lastEnd = Math.max(lastEnd, relation.span.end);
     }
-    // Keep the authored action fragments and sequence marker here. The
-    // selected cadence and PRN already have their own administration wording.
+    // Only internal connectors extend these complete authored action fragments.
+    // External administration relations remain in the graph; selected cadence
+    // and PRN already have their own administration wording.
     let represented = scheduleSpans;
     if (clause.prn?.enabled) for (const evidence of clause.prn.evidence ?? []) {
       for (const span of evidence.spans) {
