@@ -3,7 +3,7 @@ import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTarget
 import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirPeriodUnit } from "../types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
@@ -386,6 +386,58 @@ function temporalChoiceSynsem(
       ...(completeHead?.cont.clinicalAdjunct ? { clinicalAdjunct: completeHead.cont.clinicalAdjunct } : {})
     } };
 }
+/** A remaining-day nominal refers to the preceding selected calendar component.
+ * Independent punctuation can separate the reference from its antecedent; an
+ * explicit sequence or choice does not supply an unambiguous calendar domain. */
+function closeWeekdayComplementReferences(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
+  for (let index = 1; index < members.length; index++) {
+    const target = members[index], schedule = target.synsem.head.schedule;
+    if (schedule?.timingReference !== "previous-weekday-complement" ||
+        schedule.dayOfWeek?.length || schedule.attachmentClass === "procedure" || target.choice) continue;
+    const incoming = value.links.find(link => link.to === index);
+    if (!incoming || incoming.kind !== "coordination" && incoming.kind !== "independent") continue;
+    const domain: HpsgUtteranceMember[] = [];
+    let cursor = incoming.from;
+    while (cursor >= 0) {
+      const prior = members[cursor], calendar = prior.synsem.head.schedule;
+      if (prior.choice || !calendar?.dayOfWeek?.length || calendar.attachmentClass === "procedure" ||
+          calendar.timingReference === "previous-weekday-complement") {
+        domain.length = 0;
+        break;
+      }
+      domain.push(prior);
+      const previous = value.links.find(link => link.to === cursor);
+      if (!previous || previous.kind !== "coordination" || previous.phaseBoundary) break;
+      cursor = previous.from;
+    }
+    if (!domain.length) continue;
+    const dayOfWeek = Object.keys(FhirDayOfWeek)
+      .map(key => FhirDayOfWeek[key as keyof typeof FhirDayOfWeek])
+      .filter(day => !domain.some(prior => prior.synsem.head.schedule!.dayOfWeek!.indexOf(day) >= 0));
+    // An empty domain complement must not become an unbounded schedule.
+    if (!dayOfWeek.length) continue;
+    const evidence = domain.reduce<HpsgSign["evidence"]>((proofs, prior) =>
+      proofs.concat(memberSigns.get(prior)!.evidence
+        .filter(proof => (proof.scheduleFields?.indexOf("dayOfWeek") ?? -1) >= 0)), []);
+    const selected: HpsgScheduleFeature = { ...schedule, dayOfWeek,
+      sourceRanges: [...(schedule.sourceRanges ?? []), ...evidenceRanges(evidence, context)] };
+    delete selected.timingReference;
+    const original = memberSigns.get(target)!;
+    const reference = original.evidence.filter(proof => (proof.scheduleFields?.indexOf("timingReference") ?? -1) >= 0);
+    const sign: HpsgSign = { ...original, evidence: [...original.evidence, ...evidence, {
+      rule: "hpsg.cx.utterance.weekday-complement",
+      tokenIndices: [...reference, ...evidence].reduce<number[]>((indices, proof) => indices.concat(proof.tokenIndices), []),
+      scheduleFields: ["dayOfWeek"]
+    }] };
+    if (!changed) { changed = members.slice(); members = changed; }
+    changed[index] = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: selected } }, sign);
+  }
+  return changed ? { ...value, members: changed } : value;
+}
+
 function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
@@ -393,6 +445,7 @@ function makeMother(
   // The complete utterance closes cross-clause temporal valence after every
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
+    value = closeWeekdayComplementReferences(value, context);
     value = closeAlternativeCadence(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
@@ -2285,6 +2338,7 @@ function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
 }
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
   const s = sign.synsem;
+  if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
   if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
     return !hasAnchors(s.head.schedule) ||
     phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule));
