@@ -165,13 +165,21 @@ function typedNextPoint(f: BoundaryFacts): boolean {
       !f.left.complete || !f.left.hasDose || f.left.prn || f.right.prn ||
       singleClockWithoutRecurrence(f.left.clause.schedule) === undefined) return false;
   const schedule = f.right.clause.schedule;
+  // Projection's finite NEXT-day bound describes these same positions; it is
+  // not an independently authored course duration or recurring cadence.
+  // Existing sequence seams retain their licensed continuation construction.
+  const nextDayDuration = f.site.kind === "coordination" &&
+    schedule?.duration === 1 && schedule.durationUnit === FhirPeriodUnit.Day &&
+    !schedule.evidence?.some(item => item.scheduleFields?.some(field =>
+      field === "duration" || field === "durationMax" || field === "durationUnit"));
   return Boolean(schedule?.phaseStartReference === "treatment-day-start" &&
     schedule.treatmentStartOffsetDays === 1 &&
     (schedule.count === 1 || (schedule.timeOfDay?.length ?? 0) > 1 && schedule.count === schedule.timeOfDay!.length) &&
     schedule.countMax === undefined &&
     !f.right.hasRecurringCadence && !f.right.hasOffset && !f.right.hasDates &&
     schedule.frequencyMax === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-    schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
+    schedule.durationMax === undefined &&
+    (schedule.duration === undefined && schedule.durationUnit === undefined || nextDayDuration) &&
     !schedule.boundsStart && !schedule.boundsEnd && !schedule.occurrenceCap &&
     !schedule.clockWindow && !schedule.eventWindow && !schedule.activityTiming?.length &&
     !schedule.repeatCycle && !schedule.cycleDayConstraint && !schedule.dayOfMonth?.length &&
