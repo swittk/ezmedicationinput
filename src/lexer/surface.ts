@@ -1,9 +1,52 @@
+import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { isWhitespaceChar } from "../utils/text";
 import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-types";
 import { splitMedicationScriptRuns } from "./surface-segmenter";
 
 const SEPARATOR_CHARS = new Set([",", ";", "(", ")"]);
 const PUNCTUATION_CHARS = new Set(["\\", "+", "&"]);
+
+const ORDINAL_TOKEN = new RegExp("^[0-9]+(?:" + lexicalVocabulary.compactLexicalFeatures.ordinalSuffixes.join("|") + ")$", "i");
+
+export function classifyLexKind(value: string): {
+  kind: LexKind;
+  value?: number;
+  low?: number;
+  high?: number;
+} {
+  const lower = value.toLowerCase();
+
+  if (/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(lower)) {
+    return { kind: LexKind.Number, value: parseFloat(value) };
+  }
+
+  const rangeMatch = lower.match(/^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))[-–—]((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))$/);
+  if (rangeMatch) {
+    return {
+      kind: LexKind.NumberRange,
+      low: parseFloat(rangeMatch[1]),
+      high: parseFloat(rangeMatch[2])
+    };
+  }
+
+  if (ORDINAL_TOKEN.test(lower)) {
+    return { kind: LexKind.Ordinal };
+  }
+
+  if (/^@?\d{1,2}([:.]\d{2})?$/.test(lower)) {
+    return { kind: LexKind.TimeLike };
+  }
+
+  if (lower === "," || lower === ";" || lower === "." || lower === "!" || lower === "?") {
+    return { kind: LexKind.Separator };
+  }
+
+  if (lower === "@" || lower === "&" || lower === "+") {
+    return { kind: LexKind.Punctuation };
+  }
+
+  return { kind: LexKind.Word };
+}
 
 function pushSingleScriptRun(
   tokens: SurfaceToken[],

@@ -93,6 +93,7 @@
     },
     {
       "relation": "before",
+      "eventOffsetSurfaces": ["minus", "ลบ"],
       "coding": {"system": "http://snomed.info/sct", "code": "421718005", "display": "Before - dosing instruction fragment"},
       "actionSurfaces": [
         "before"
@@ -133,6 +134,7 @@
     },
     {
       "relation": "after",
+      "eventOffsetSurfaces": ["plus", "บวก"],
       "coding": {"system": "http://snomed.info/sct", "code": "255234002", "display": "After"},
       "actionSurfaces": [
         "after"

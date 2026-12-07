@@ -1239,7 +1239,7 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return (arg.role === AdviceArgumentRole.MealState ? arg.text || arg.normalized : arg.normalized || arg.text) || arg.coding?.display || "";
 }
 
-function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   if (arg.authoredPhrase) return arg.text;
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
