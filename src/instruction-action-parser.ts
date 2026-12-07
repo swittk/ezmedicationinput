@@ -23,7 +23,7 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
-import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
+import { explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -5390,6 +5390,15 @@ export function instructionActionLexicalCandidates(
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+      // A registered phase operator after a coordinator closes the withholding
+      // head. Its Amount and timing remain independent chart daughters.
+      if (index > argumentStart &&
+          (definition.semanticClass === "stop" || definition.argumentParserConfig?.medicationConditionEffect === "withhold") &&
+          (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1]))) &&
+          phaseAdjustmentAt(parts, index, end)) {
+        end = index;
+        break;
+      }
       const nextHead = heads[index];
       // A governed nominal keeps its extent; independent heads remain in the chart.
       if (nextHead && nextHead.actionStart > actionStart &&

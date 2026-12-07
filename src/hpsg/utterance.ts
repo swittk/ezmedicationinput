@@ -450,6 +450,7 @@ function makeMother(
     value = closeAlternativeCadence(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
+    value = closeTreatmentPauseTransitions(value, context);
     value = closeCalendarTransitions(value, context);
     value = closeContinuationTime(value, context);
     value = closeDelayedRecipientTransitions(value, context);
@@ -2675,12 +2676,79 @@ function conditionalDaughters(value: HpsgUtterance): HpsgUtterance {
   return { ...value, members, links, adjuncts: value.adjuncts?.map(scope =>
     movedScope(scope, starts[scope.from], ends[scope.to])) };
 }
+/** The finite Pause belongs to the current terminal Stop reached by this
+ * administration's actual Then relation; its source is not a recurrence. */
+function selectedTreatmentPause(member: HpsgUtteranceMember): HpsgClinicalAdjunctFeature["treatmentPause"] {
+  const synsem = member.synsem, pause = synsem.cont.clinicalAdjunct?.treatmentPause;
+  const binding = synsem.head.dose?.actionBinding;
+  if (!pause || !binding) return undefined;
+  const administration = selectedActionOrigin(binding.administration ?? binding.frame);
+  let stopped: AdviceFrame | undefined;
+  for (const action of synsem.valence.instructionActions ?? []) {
+    if (action.span.end > pause.range.end) return undefined;
+    if (action.span.start === pause.range.start && action.span.end === pause.range.end &&
+        action.polarity !== AdvicePolarity.Negate) stopped = action;
+  }
+  if (!stopped) return undefined;
+  const stop = selectedActionOrigin(stopped);
+  for (const relation of synsem.cont.instructionRelations ?? []) {
+    if (relation.kind === AdviceRelation.Then && !relation.implicit &&
+        relation.from.action && relation.to.action &&
+        selectedActionOrigin(relation.from.action) === administration &&
+        selectedActionOrigin(relation.to.action) === stop &&
+        relation.from.action.span.end <= relation.sourceRange.start &&
+        relation.sourceRange.end <= stopped.span.start) return pause;
+  }
+  return undefined;
+}
+/** The actual preceding Pause supplies the absent origin only after all
+ * successor adjuncts have closed. Its duration is relative to phase completion. */
+function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    const predecessor = (members ?? value.members)[link.from], pause = selectedTreatmentPause(predecessor);
+    if (!pause || pause.range.end > link.sourceRange.start) continue;
+    const phase = (members ?? value.members)[link.to].phase;
+    for (let index = 0; index < value.members.length; index++) {
+      const item = (members ?? value.members)[index], schedule = item.synsem.head.schedule;
+      if (item.phase !== phase || !compatibleSequenceBranch(item, predecessor) ||
+          item.synsem.valence.temporal?.independentPhaseOrigin || schedule?.calendarEvents?.length ||
+          schedule?.boundsStart !== undefined || schedule?.phaseStartReference !== undefined ||
+          schedule?.treatmentStartOffsetDays !== undefined) continue;
+      const original = memberSigns.get(item)!;
+      const tokenIndices = context.tokens.filter(token => pause.range.start <= token.sourceStart &&
+        token.sourceEnd <= link.sourceRange.end).map(token => token.index);
+      (members ??= value.members.slice())[index] = changedMember(item, {
+        ...item.synsem, head: { ...item.synsem.head, schedule: { ...schedule,
+          phaseStartReference: "previous-phase-end", treatmentStartOffsetDays: pause.durationDays,
+          sourceRanges: [...(schedule?.sourceRanges ?? []), pause.range]
+        } }
+      }, { ...original, evidence: [...original.evidence, {
+        rule: "hpsg.cx.utterance.pause-phase-origin", tokenIndices,
+        scheduleFields: ["phaseStartReference", "treatmentStartOffsetDays"]
+      }] });
+    }
+  }
+  return members ? { ...value, members } : value;
+}
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
 ): HpsgUtterance | undefined {
   let leftValue = utterance(left);
   const rightValue = utterance(right);
+  const prior = leftValue.members[leftValue.members.length - 1], next = rightValue.members[0];
+  const pause = selectedTreatmentPause(prior), amount = doseSource(memberSigns.get(next)!);
+  const pauseBoundary = Boolean(pause && amount && pause.range.end <= connective.sourceRange.start &&
+    connective.sourceRange.end <= amount.start && (connective.kind === "sequence" ||
+      connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment === "replace"));
+  if (pauseBoundary && connective.kind !== "sequence") {
+    const source = connectiveSigns.get(connective);
+    connective = { ...connective, kind: "sequence" };
+    if (source) connectiveSigns.set(connective, source);
+  }
   if (connective.kind === "sequence" || connective.kind === "independent") {
     const selected = closeCoordinationCadence(leftValue, context);
     if (!selected) return undefined;
@@ -2752,7 +2820,8 @@ function join(
     Boolean(selectedRecipientDelay(predecessor, connective));
   if (eventEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
-  const separate = sequential && !clockSequenceWithinPhase(predecessor, successor) || connective.kind === "independent";
+  const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
+    connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   let rightMembers = b.members.map((item, index) => {
     const selected = index === 0 ? successor : item;
