@@ -1692,6 +1692,51 @@ function fuseFollowingProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A complete untimed medication reference qualifies the selected Amount.
+ * Keep its actual Object and manner; no second administration is authored. */
+function fuseMedicationReferenceAdvice(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, dose = a.head.dose;
+  const reference = b.head.method?.doseReference;
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference?.unit ||
+      dose.unit !== reference.unit || b.head.dose || b.head.schedule || b.valence.prn ||
+      b.cont.clinicalAdjunct || b.cont.guard || b.cont.scopedAdministrations?.length ||
+      !(link.kind === "independent" || link.kind === "coordination" && link.implicit) ||
+      !equalStructuredValues(left.choice, right.choice)) return undefined;
+  const actions = b.valence.instructionActions, frame = actions?.length === 1 ? actions[0] : undefined;
+  if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(reference.frame) ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
+      frame.args.indexOf(reference.argument) < 0 || frame.args.length < 2 ||
+      frame.args.some(argument => argument !== reference.argument &&
+        !(argument.role === AdviceArgumentRole.Manner && !argument.quantity ||
+          argument.relation === AdviceRelation.With &&
+          (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))))
+    return undefined;
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  const amount = dose.actionBinding?.argument.span ??
+    (a.valence.temporal?.doseRanges?.length === 1 ? a.valence.temporal.doseRanges[0] : undefined);
+  if (!amount || left.sourceRange.start > amount.start || amount.end > left.sourceRange.end ||
+      !connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      !closed(first) || !closed(second)) return undefined;
+  // This actual reference construction owns its delimiter as an adjunct
+  // marker. It does not open another coordination or temporal relation.
+  const marked = clauseMother(connector, second, second.synsem,
+    "hpsg.cx.utterance.marked-medication-reference-advice");
+  const selected = marked && combineSigns(first, marked, context.deps,
+    "hpsg.cx.utterance.medication-reference-advice");
+  if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
+      !selected.synsem.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === selectedActionOrigin(frame) &&
+        frame.args.every(argument => action.args.indexOf(argument) >= 0))) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
+
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -1851,6 +1896,7 @@ function composeUtteranceDaughters(
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseFollowingProcedureMembers(members[members.length - 1], current, link, context) ??
+        (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
