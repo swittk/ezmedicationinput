@@ -1771,7 +1771,8 @@ function fuseMedicationReferenceAdvice(
   const reference = b.head.method?.doseReference;
   if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference?.unit ||
       dose.unit !== reference.unit || b.head.dose || b.valence.prn ||
-      b.cont.clinicalAdjunct || b.cont.guard || b.cont.scopedAdministrations?.length ||
+      b.cont.clinicalAdjunct && !equalStructuredValues(a.cont.clinicalAdjunct, b.cont.clinicalAdjunct) ||
+      b.cont.guard || b.cont.scopedAdministrations?.length ||
       !(link.kind === "independent" || link.kind === "coordination" && link.implicit) ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
   const actions = b.valence.instructionActions, frame = actions?.length === 1 ? actions[0] : undefined;
@@ -2713,11 +2714,15 @@ function extend(
     const courseLinks = course && index !== edge ? value.links.filter(link =>
       index <= link.from && link.to <= edge &&
       members[link.from].phase === phase && members[link.to].phase === phase) : [];
-    const source = courseLinks.length ? { ...selected, evidence: [...selected.evidence, {
+    // The whole predicate owns its external source as an utterance adjunct.
+    // Other recipients retain their actual clause extent for later composition.
+    const recipient = entirePhrase && index !== edge && adjunct.synsem.valence.instructionCondition?.predicate
+      ? { ...original, evidence: selected.evidence } : selected;
+    const source = courseLinks.length ? { ...recipient, evidence: [...recipient.evidence, {
       rule: "hpsg.cx.coordination.trailing-shared-course-duration",
       tokenIndices: context.tokens.filter(token => courseLinks.some(link =>
         link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end)).map(token => token.index)
-    }] } : selected;
+    }] } : recipient;
     members[index] = changedMember(prior, synsem, source);
     if (prior.daughters) {
       const daughters = prior.daughters.map(daughter => {

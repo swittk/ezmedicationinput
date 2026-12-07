@@ -774,6 +774,12 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
       schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length);
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
       frames.length && !selectedActionOwnsMethod(selectedActionOrigin(frames[0]), method)) return false;
+  // The selected medication-reference head remains an administration target;
+  // its actual Object is still owned by that same positive head.
+  const reference = method.doseReference;
+  if (method.headClass === "administration" && reference && frames.length === 1 &&
+      selectedActionOrigin(frames[0]) === selectedActionOrigin(reference.frame) &&
+      frames[0].args.indexOf(reference.argument) >= 0) return true;
   const localAccompaniment = frames.some(frame => frame.args.some(argument =>
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material) && argument.relation === "with"));
