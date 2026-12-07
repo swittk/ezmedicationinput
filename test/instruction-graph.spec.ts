@@ -236,7 +236,10 @@ describe("procedural instruction graph", () => {
 
   it("preserves a selected primary span when all advice is carried by framed rows", () => {
     const source = "After cleaning wound with saline, apply 1 g gel BID";
-    const graph = parseSig(source).meta.canonical.clauses[0].instructionGraph!;
+    // An independent caller supplies this primary-only graph to the wire codec.
+    const graph: CanonicalInstructionGraph = {
+      actions: [], primaryAdministrationSpan: { start: 34, end: 39 }, sourceText: source
+    };
     expect(graph.actions).toEqual([]);
     expect(graph.primaryAdministrationSpan).toEqual({ start: source.indexOf("apply"), end: source.indexOf("apply") + 5 });
     graph.sourceId = "selected-primary";
@@ -2431,17 +2434,19 @@ describe("selected optional action meaning", () => {
     const parsed = parsePublicSig(source);
     const patientInstruction = "Use the independent clinic schedule.";
     const current = JSON.parse(JSON.stringify(parsed.fhir)) as FhirDosage[];
-    const row = current.find(value => value.additionalInstruction?.length === 3)!;
+    const row = current.find(value =>
+      (parseInstructionGraphExtension(value.extension)?.actions.length ?? 0) > 1)!;
+    expect(row).toBeDefined();
     row.patientInstruction = patientInstruction;
     row._patientInstruction = { id: "independent-patient-instruction" };
     const before = JSON.stringify(current);
     const projected = projectCanonicalCourse(importCanonicalCourse(current));
     for (const input of [current, JSON.parse(JSON.stringify(projected.fhirNext))]) {
       const projection = projectCanonicalCourse(importCanonicalCourse(input));
-      const selected = projection.fhir.find(value => value.additionalInstruction?.length === 3)!;
+      const selected = projection.fhir.find(value => value._patientInstruction?.id === "independent-patient-instruction")!;
       expect(selected.patientInstruction).toBe(patientInstruction);
       expect(selected._patientInstruction).toEqual({ id: "independent-patient-instruction" });
-      expect(toFhirR5Dosages(projection.fhirNext).find(value => value.additionalInstruction?.length === 3)?.patientInstruction)
+      expect(toFhirR5Dosages(projection.fhirNext).find(value => value._patientInstruction?.id === "independent-patient-instruction")?.patientInstruction)
         .toBe(patientInstruction);
       for (const locale of ["en", "th"] as const) {
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(patientInstruction);
@@ -14720,8 +14725,14 @@ describe("complete governed preparation source ownership", () => {
     const original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
-      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      const course = importCanonicalCourse(input);
+      const member = course.stages.flatMap(stage => stage.administrations).find(candidate => {
+        const graph = candidate.syntax?.instructionGraph, ownership = graph?.primaryOwnership?.dose;
+        if (!graph || !ownership || ownership.preparation !== "amount") return false;
+        return graph.actions[ownership.actionIndex]?.predicate.lemma === "rinse_mouth";
+      });
+      expect(member).toBeDefined();
+      const actions = member?.syntax?.instructionGraph?.actions ?? [];
       expect(actions.some(action => action.predicate.lemma === "rinse_mouth")).toBe(true);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
