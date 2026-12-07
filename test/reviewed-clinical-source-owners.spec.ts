@@ -285,6 +285,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
 });
 
 
+import { FhirPeriodUnit } from "../src";
+
 describe("FULL621511 actual pairs after exclusive timing projection", () => {
   it("keeps a later both-doses hold unresolved for one position per exclusive option", () => {
     const source = "Take 1 tablet before or after breakfast. Hold the before-breakfast dose if dizzy. Hold both doses if nauseated.";
@@ -308,7 +310,7 @@ describe("FULL621511 actual pairs after exclusive timing projection", () => {
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, { dizzy: false, nauseated: true }) };
         expect(nextDueDoses(input, options)).toHaveLength(2);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 1, unit: "tab" });
       }
       expect(input).toStrictEqual(before);
@@ -343,7 +345,7 @@ describe("FULL621511 actual targets after registered calendar partition", () => 
         const expected = [1, 2, 3, 4, 5, 6, 7].filter(day => index === 0 || day !== 4)
           .map(day => `2027-01-0${day}T${index === 0 ? "07:30" : "09:00"}:00+00:00`);
         expect(nextDueDoses(input, options)).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: total, unit: "tab" });
       }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
