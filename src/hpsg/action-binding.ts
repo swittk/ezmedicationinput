@@ -569,6 +569,28 @@ export function selectPreparedDoseAdministration(
   return dose;
 }
 
+/** An Amount may wait for its intrinsic head. Once that actual head occurrence
+ * is selected, a competing lexical reading cannot supply its Action. */
+export function selectedAmountActionsCompatible(
+  amounts: readonly HpsgInstructionAmount[] | undefined,
+  actions: readonly AdviceFrame[] | undefined
+): boolean {
+  if (!amounts?.length || !actions?.length) return true;
+  for (const amount of amounts) {
+    const binding = amount.dose.actionBinding;
+    if (!binding) continue;
+    const origin = selectedActionOrigin(binding.frame);
+    const head = intrinsicActionDirective(origin)?.head;
+    if (!head) continue;
+    for (const action of actions) {
+      if (selectedActionOrigin(action) === origin) continue;
+      const selectedHead = intrinsicActionDirective(action)?.head;
+      if (selectedHead?.start === head.start && selectedHead.end === head.end) return false;
+    }
+  }
+  return true;
+}
+
 /** A dose daughter can discharge only the head named by its selected valence.
  * A preparation records its consuming head explicitly at construction time. */
 export function doseBindingAcceptsMethod(
