@@ -1,4 +1,4 @@
-import { extendMealPattern } from "./meal-pattern";
+import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { equalStructuredValues } from "../stable-structure";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -3409,10 +3409,18 @@ function extend(
   let value = phrase.synsem.cont.utterance ??
     (adjunct.type === "utterance-adjunct-phrase" && administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
-  if (value.mealPattern) return extendMealPattern(value, adjunct, headSide, context);
+  const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
+  // A preceding administration head can select the compound as its actual
+  // complement. Every completed member must close that head's full authored
+  // valence below; an unrelated open directive remains an inadmissible adjunct.
+  const patternHead = Boolean(value.mealPattern && !value.pending && headSide === "right" &&
+    adjunct.type === "method-sign" && method?.headClass === "administration" &&
+    closure.heads.length === 1 && closure.heads[0].frame.force === AdviceForce.Sequence &&
+    !closure.heads[0].frame.polarity && !closure.heads[0].frame.modality &&
+    selectedActionOwnsMethod(closure.heads[0].frame, method));
   // An external adjunct carries its actual head only after that head owns its
   // authored complements, including beside an administration with an omitted head.
-  if (!selectedDirectiveClosure(adjunct).closed) return undefined;
+  if (!closure.closed && !patternHead) return undefined;
   if (value.pending && headSide === "right") return undefined;
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
@@ -3457,7 +3465,13 @@ function extend(
   const edge = headSide === "left" ? value.members.length - 1 : 0;
   const phase = value.members[edge].phase;
   const course = continuationCourseAdjunct(adjunct);
-  const distribute = course || sharedAdjunct(adjunct, value, phase);
+  const mealRelation = value.mealPattern && !anatomical && !targets && !conditional && scheduleAdjunct(adjunct)
+    ? mealPatternRelation(adjunct.synsem.head.schedule?.when) : undefined;
+  if (mealRelation && value.mealPattern?.relation && mealRelation !== value.mealPattern.relation) return undefined;
+  // The numeric compound gives its actual lexical Route and broad Meal relation
+  // shared scope. Targeted clinical daughters retain the ordinary recipient logic.
+  const patternRoute = Boolean(value.mealPattern && adjunct.type === "route-sign" && adjunct.synsem.head.route);
+  const distribute = patternHead || patternRoute || Boolean(mealRelation) || course || sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
@@ -3511,8 +3525,9 @@ function extend(
     const original = memberSigns.get(members[index])!;
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
+      : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
-    if (!selected || !closed(selected)) return undefined;
+    if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     // Whole-phrase scope and inherited recipients do not own a local qualifier.
     // Otherwise the actual adjacent recipient retains its authored local range.
     let scoped = distribute && (entirePhrase || index !== edge) &&
@@ -3649,7 +3664,8 @@ function extend(
     utteranceAdjunctSigns.set(scope, adjunct);
     adjuncts = [...(adjuncts ?? []), scope];
   }
-  return { ...value, members, ...(adjuncts ? { adjuncts } : {}) };
+  return { ...value, members, ...(mealRelation ? { mealPattern: { ...value.mealPattern!, relation: mealRelation } } : {}),
+    ...(adjuncts ? { adjuncts } : {}) };
 }
 
 /** The selected terminal delimiter closes the last authored constituent's source. */

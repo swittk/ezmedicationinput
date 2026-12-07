@@ -90,7 +90,7 @@ export function mealPatternSign(
   return result;
 }
 
-function mealRelation(when: readonly EventTiming[] | undefined): HpsgMealPattern["relation"] {
+export function mealPatternRelation(when: readonly EventTiming[] | undefined): HpsgMealPattern["relation"] {
   if (when?.length !== 1) return undefined;
   return when[0] === EventTiming["Before Meal"] ? "before"
     : when[0] === EventTiming["After Meal"] ? "after" : when[0] === EventTiming.Meal ? "with" : undefined;
@@ -101,7 +101,10 @@ function refinedMealSynsem(
   original: HpsgSign, adjunct: HpsgSign, pattern: HpsgMealPattern,
   relation: NonNullable<HpsgMealPattern["relation"]>, context: HpsgClauseContext, headSide: "left" | "right"
 ): HpsgSynsem | undefined {
-  const positions = pattern.slots.filter(slot => slot.value > 0 && slot.value === original.synsem.head.dose?.value);
+  const selectedWhen = original.synsem.head.schedule?.when;
+  const positions = pattern.slots.filter(slot => slot.value > 0 && slot.value === original.synsem.head.dose?.value &&
+    selectedWhen?.some(event => event === slot.event || pattern.relation &&
+      event === mealTimingForRelation(pattern.relation, slot.event)));
   const when = positions.map(slot => slot.event === EventTiming["Before Sleep"]
     ? slot.event : mealTimingForRelation(relation, slot.event)!);
   if (!when.length || when.some(value => !value)) return undefined;
@@ -133,24 +136,13 @@ function refinedMealSynsem(
   return headSide === "left" ? unifySynsem(head, modifier, context.deps) : unifySynsem(modifier, head, context.deps);
 }
 
-export function extendMealPattern(
-  value: HpsgUtterance, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
-): HpsgUtterance | undefined {
-  const pattern = value.mealPattern!;
-  const relation = mealRelation(adjunct.synsem.head.schedule?.when);
-  if (relation && pattern.relation && relation !== pattern.relation) return undefined;
-  const members: HpsgUtteranceMember[] = [];
-  for (const member of value.members) {
-    const original = memberSigns.get(member)!;
-    const left = headSide === "left" ? original : adjunct, right = headSide === "left" ? adjunct : original;
-    const synsem = relation && refinedMealSynsem(original, adjunct, pattern, relation, context, headSide);
-    const selected = relation ? synsem && patternMother(left, right, synsem, "hpsg.cx.meal-pattern.meal-relation", headSide)
-      : combineSigns(left, right, context.deps, "hpsg.cx.meal-pattern.shared-adjunct");
-    if (!selected) return undefined;
-    const retained: HpsgUtteranceMember = { ...member, synsem: selected.synsem, sourceRange: {
-      start: Math.min(member.sourceRange.start, adjunct.tokens[0].sourceStart),
-      end: Math.max(member.sourceRange.end, adjunct.tokens[adjunct.tokens.length - 1].sourceEnd) } };
-    memberSigns.set(retained, selected); members.push(retained);
-  }
-  return { ...value, members, mealPattern: relation ? { ...pattern, relation } : pattern };
+/** Refine only the member selected by the ordinary utterance scope construction. */
+export function refineMealPatternMember(
+  original: HpsgSign, adjunct: HpsgSign, pattern: HpsgMealPattern,
+  relation: NonNullable<HpsgMealPattern["relation"]>, context: HpsgClauseContext, headSide: "left" | "right"
+): HpsgSign | undefined {
+  const synsem = refinedMealSynsem(original, adjunct, pattern, relation, context, headSide);
+  if (!synsem) return undefined;
+  const left = headSide === "left" ? original : adjunct, right = headSide === "left" ? adjunct : original;
+  return patternMother(left, right, synsem, "hpsg.cx.meal-pattern.meal-relation", headSide);
 }
