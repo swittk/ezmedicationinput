@@ -442,6 +442,16 @@ function registeredRelationInstruction(context: HpsgClauseContext, selection: Hp
       }, action) : undefined;
   return instruction?.frames.length === 0 ? { ...instruction, attachment: "administration" as const } : undefined;
 }
+/** A completed registered Activity keeps its actual local Time daughters. */
+function selectedActivityTimeArguments(
+  context: HpsgClauseContext, nominal: HpsgEventNominal
+): readonly AdviceArgument[] | undefined {
+  const action = nominal.actionSynsem?.valence.instructionActions?.[0];
+  return !nominal.action && nominal.argument?.span && action?.args.length &&
+    action.args.every(argument => argument.role === AdviceArgumentRole.Time) &&
+    nominal.argument.span.end < sourceRange(context, nominal.start, nominal.end).end
+    ? action.args : undefined;
+}
 function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEventSelection): AdviceArgument[] | undefined {
   const daughters = selection.daughters;
   const single = daughters.length === 1 ? daughters[0] : undefined;
@@ -461,13 +471,15 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     // argument identities when the governing action selects local timing.
     const measureStart = quantity.next <= single.nominal.start ? single.start : single.nominal.end;
     const measureEnd = quantity.next;
+    const localTimes = selectedActivityTimeArguments(context, single.nominal);
     return [{ role: AdviceArgumentRole.Duration, text: source(context, measureStart, measureEnd),
       quantity: { value: quantity.value, unit: quantity.unit,
         ...(quantity.comparator ? { comparator: quantity.comparator } : {}) },
       normalized: `${quantity.value} ${quantity.unit}`, relation: single.relation as AdviceRelation,
       span: sourceRange(context, measureStart, measureEnd) },
       { ...single.nominal.argument, relation: single.relation as AdviceRelation,
-        span: sourceRange(context, single.nominal.start, single.nominal.end) }];
+        span: localTimes ? single.nominal.argument.span : sourceRange(context, single.nominal.start, single.nominal.end) },
+      ...(localTimes ?? [])];
   }
   if (daughters.some(daughter => daughter.unresolved || daughter.cadence && !selectedTiming(daughter) || daughter.quantity ||
       (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
@@ -489,14 +501,11 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
   }
   if (daughters.length === 1) {
     const daughter = daughters[0], nominal = daughter.nominal;
-    const action = nominal.actionSynsem?.valence.instructionActions?.[0];
-    // A completed Activity head keeps its selected Time arguments separate.
-    // They came from this Action daughter, not from the enclosing procedure.
-    if (!nominal.action && nominal.argument?.span && action?.args.length &&
-        action.args.every(argument => argument.role === AdviceArgumentRole.Time) &&
-        nominal.argument.span.end < sourceRange(context, nominal.start, nominal.end).end)
-      return [{ ...nominal.argument, relation: daughter.relation as AdviceRelation | undefined },
-        ...action.args];
+    // These are the same completed Action's selected Time arguments.
+    const localTimes = selectedActivityTimeArguments(context, nominal);
+    if (localTimes)
+      return [{ ...nominal.argument!, relation: daughter.relation as AdviceRelation | undefined },
+        ...localTimes];
     return [{ ...daughter.nominal.argument!, relation: daughter.relation as AdviceRelation | undefined ??
       daughter.nominalRelation ?? daughter.nominal.argument!.relation,
       span: sourceRange(context, daughter.nominal.start, daughter.nominal.end) }];
@@ -596,6 +605,7 @@ function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivit
   const quantity = daughter.quantity;
   if (!activity || daughter.unresolved || quantity && quantity.minutes === undefined ||
       daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length ||
+      daughter.nominal.actionSynsem?.valence.instructionActions?.some(action => action.args.length) ||
       relation !== "before" && relation !== "after") return undefined;
   return { relation, activity, ...(quantity ? quantity.bound === "minimum"
     ? { offsetMin: quantity.minutes } : quantity.bound === "maximum"
@@ -1000,11 +1010,14 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           ? { ...argumentFromConceptDefinition(concept,
               context.state.input.slice(lexicalHead.start, lexicalHead.end)), span: lexicalHead }
           : { role: AdviceArgumentRole.Activity, text, span: range };
-        // A complete registered Activity head keeps the same temporal concept
-        // when selected through its Action daughter. Extra arguments still
-        // belong to the completed Activity and cannot inherit a bare schedule.
+        // A registered head retains its identity with complete selected Time
+        // daughters. Those arguments remain advice, not a bare Activity schedule.
+        const completeLocalTimes = lexicalHead && args.length &&
+          args.every(argument => argument.role === AdviceArgumentRole.Time) &&
+          right.tokens.every(token => token.sourceEnd <= lexicalHead.end || args.some(argument =>
+            argument.span && argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end));
         const temporalActivity = concept?.role === AdviceArgumentRole.Activity &&
-          lexicalHead?.end === range.end && !args.length
+          (lexicalHead?.end === range.end && !args.length || completeLocalTimes)
           ? { text: concept.display, i18n: concept.i18n,
               coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
           : undefined;
