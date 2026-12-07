@@ -348,6 +348,24 @@ export interface CanonicalCourse {
     /** The producer established coverage of this exact header, independently of clinical replay. */
     sourceTextAgreed?: boolean };
 }
+/** Exact selected source ownership distinguishes generated course wording from
+ * independently authored header directions across realization and interchange. */
+export function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
+  if (course.provenance?.sourceTextAgreed === true ||
+      course.provenance?.format === "syntax" && course.instruction === selectedHeader) return false;
+  for (const stage of course.stages) for (const administration of stage.administrations) {
+    const syntax = administration.syntax, graph = syntax?.instructionGraph;
+    if (administration.text === selectedHeader ||
+        graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
+    if (syntax?.rawText === selectedHeader && syntax.raw.text === selectedHeader &&
+        syntax.raw.start === 0 && syntax.raw.end === selectedHeader.length &&
+        graph?.sourceText === selectedHeader && syntax.leftovers.every(leftover =>
+          graph.opaqueSpans?.some(opaque => opaque.start === leftover.start &&
+            opaque.end === leftover.end && opaque.text === leftover.text))) return false;
+  }
+  return true;
+}
+
 export type CanonicalScheduleInput =
   | CanonicalCourse
   | CanonicalAdministration

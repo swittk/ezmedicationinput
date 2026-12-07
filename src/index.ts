@@ -515,6 +515,32 @@ function buildWholeCourseResult(
     if (regimenGraph.repeatCount !== undefined)
       canonical.cycleCount = regimenGraph.repeatCount;
   }
+  const warnings = new Set<string>();
+  const consumedTokens: string[] = [];
+  const leftovers: string[] = [];
+  const knownLeftovers=new Set<string>();
+  let retainedSource = true;
+  for (const item of results) {
+    for (const warning of item.warnings) warnings.add(warning);
+    consumedTokens.push(...item.meta.consumedTokens);
+    if (item.meta.leftoverText) {
+      if (!knownLeftovers.has(item.meta.leftoverText)) {
+        knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
+      }
+      if (!item.meta.canonical.clauses.every(clause => clause.leftovers.every(leftover =>
+        clause.instructionGraph?.opaqueSpans?.some(opaque =>
+          opaque.start === leftover.start && opaque.end === leftover.end &&
+          opaque.text === leftover.text)))) retainedSource = false;
+    }
+  }
+  // The parsed batch owns its selected source and exact retained opaque spans.
+  // Local origin does not assert that another representation can regenerate a
+  // rich source-authoritative header without its original directions.
+  if (consumedTokens.length && retainedSource) {
+    canonical.provenance = { format: "syntax", data: {} };
+    if (!leftovers.length && !prefersSourceInstruction(canonical))
+      canonical.provenance.sourceTextAgreed = true;
+  }
   const fhirNext = projectFreshlyCompiledCourseToR6(canonical, {
     bodySitePostcoordination: options?.bodySitePostcoordination,
     includeTranslationExtensions: Boolean(options?.locale || options?.i18n)
@@ -538,17 +564,6 @@ function buildWholeCourseResult(
   // independent member wording, as in the fresh native R6 projection above.
   const fhir = withDosageEditProvenance(normalizeEmittedSemanticMarkers(projectedFhir), input,
     sourceAgreement, undefined, !sourceAgreement);
-  const warnings = new Set<string>();
-  const consumedTokens: string[] = [];
-  const leftovers: string[] = [];
-  const knownLeftovers=new Set<string>();
-  for (const item of results) {
-    for (const warning of item.warnings) warnings.add(warning);
-    consumedTokens.push(...item.meta.consumedTokens);
-    if (item.meta.leftoverText && !knownLeftovers.has(item.meta.leftoverText)) {
-      knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
-    }
-  }
   // Realize ordinary multi-clause courses afresh. Rich R6 courses prefer the
   // exact source wording when available, while their structured data remains primary.
   // This parser-owned display policy calls the native renderer directly; the

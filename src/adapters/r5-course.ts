@@ -18,7 +18,7 @@ import type {
   CanonicalSigClause,
 } from "../types";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalMeasure } from "../canonical/course";
-import { administrationHasAmountFacts } from "../canonical/course";
+import { administrationHasAmountFacts, courseNeedsAuthoredHeader } from "../canonical/course";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   administrationToR5,
@@ -358,7 +358,8 @@ export function projectNativeR5Course(
     cycleMembers = new Set();
     for (const cycle of course.trackCycles) for (const member of cycle.members) cycleMembers.add(member);
   }
-  const headerCovered = course.instruction !== undefined && course.provenance?.sourceTextAgreed === true;
+  const headerCovered = course.instruction !== undefined &&
+    (course.provenance?.sourceTextAgreed === true || course.provenance?.format === "syntax");
   if (headerCovered && header.extension?.length && course.stages.some(stage => stage.administrations.length)) {
     // The existing instruction baseline owns header coverage in R5. Do not
     // duplicate its compact native proof in retained shared-course metadata.
@@ -370,7 +371,10 @@ export function projectNativeR5Course(
     if (kept.length) header.extension = kept;
     else delete header.extension;
   }
-  const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false;
+  const sourceAgreement = course.provenance?.format !== "r6" &&
+    course.provenance?.sourceTextVerified !== false &&
+    (course.provenance?.sourceTextVerified === true || course.instruction === undefined ||
+      !courseNeedsAuthoredHeader(course, course.instruction));
   let rowSources: Array<DosageSourceTextBaseline | undefined> | undefined;
   const hasHeader = Object.keys(header).length > 0;
   let hasAdministrations = false, hasSourceText = false;

@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, administrationOwnsSourceDirections } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
 import { registeredMethodManner } from "./format";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -459,10 +459,7 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
   // Independent imported headers are rendered beside structured directions,
   // including the single-administration path. A dose does not cover that text.
-  const sourceReplayAllowed = course.provenance?.format !== "r6" &&
-    course.provenance?.sourceTextVerified !== false;
-  if (untranslatedHeader && !sourceReplayAllowed) return true;
-  let hasAdministration = false;
+  if (untranslatedHeader) return true;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;
@@ -470,9 +467,6 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||
         untranslatedSafety(stage.safety, stage.provenance?.safety, target)) return true;
     for (const administration of stage.administrations) {
-      hasAdministration = true;
-      if (untranslatedHeader && !administrationOwnsSourceDirections(administration,
-          administration.syntax?.instructionGraph, course.instruction)) return true;
       if (untranslatedAdministration(administration, target)) return true;
       if (batchLeftover)
         batchSourceCompatible = (batchSourceCompatible ?? true) &&
@@ -480,5 +474,5 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     }
   }
   // Every source owner must agree; absent and mixed source evidence remain unknown.
-  return untranslatedHeader && !hasAdministration || Boolean(batchLeftover && !batchSourceCompatible);
+  return Boolean(batchLeftover && !batchSourceCompatible);
 }

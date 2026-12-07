@@ -280,13 +280,18 @@ describe("registered imported wording and rendered header audit", () => {
     }
   });
 
-  it("does not audit a native header omitted by normalized source-replay policy", () => {
+  it("retains and audits independently supplied native header directions", () => {
     const course: CanonicalCourse = { kind: "course", instruction: "Use the blue bottle", stages: [{
       administrations: [{ kind: "administration", amounts: [{ quantity: { value: 500, unit: "mg" } }] }]
     }] };
     const before = JSON.stringify(course);
-    for (const text of previews(course, "th")) expect(text).not.toContain("Use the blue bottle");
-    expect(hasUntranslatedText(course, "th")).toBe(false);
+    for (const input of nativeViews(course)) {
+      for (const text of previews(input, "th")) {
+        expect(text).toContain("Use the blue bottle");
+        expect(text).toContain("500");
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
     expect(JSON.stringify(course)).toBe(before);
   });
 });

@@ -1966,7 +1966,7 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
 ): T[] {
   if (!dosages.length) return [];
   const children: FhirExtension[] = instruction !== undefined ? [{ url: "instruction", valueString: instruction }] : [];
-  if (!sourceAgreement || rowSources) children.push({ url: "sourceAgreement", valueBoolean: sourceAgreement });
+  if (!sourceAgreement || rowSources || headerCovered) children.push({ url: "sourceAgreement", valueBoolean: sourceAgreement });
   if (headerCovered) children.push({ url: "sourceTextAgreed", valueBoolean: true });
   const result: T[] = new Array(dosages.length);
   const placeMarker = (row: T, marker: FhirExtension | undefined, baseline: FhirExtension[],
