@@ -89,6 +89,13 @@ function sameOptionalText(left: string | undefined, right: string | undefined): 
   return (left ?? "") === (right ?? "");
 }
 
+/** Retain the first actual source owner for each span, in daughter order. */
+function appendMethodSourceRange(ranges: TextRange[], range: TextRange): void {
+  for (const existing of ranges)
+    if (existing.start === range.start && existing.end === range.end) return;
+  ranges.push(range);
+}
+
 function mergeMethod(
   left: HpsgMethodFeature | undefined,
   right: HpsgMethodFeature | undefined
@@ -113,10 +120,11 @@ function mergeMethod(
   }
   const preferred = (right.text?.length ?? 0) > (left.text?.length ?? 0) ? right : left;
   const other = preferred === left ? right : left;
-  const sourceRanges = [...(left.sourceRanges ?? (left.sourceRange ? [left.sourceRange] : [])),
-    ...(right.sourceRanges ?? (right.sourceRange ? [right.sourceRange] : []))]
-    .filter((range, index, ranges) => ranges.findIndex(candidate =>
-      candidate.start === range.start && candidate.end === range.end) === index);
+  const sourceRanges: TextRange[] = [];
+  if (left.sourceRanges) for (const range of left.sourceRanges) appendMethodSourceRange(sourceRanges, range);
+  else if (left.sourceRange) sourceRanges.push(left.sourceRange);
+  if (right.sourceRanges) for (const range of right.sourceRanges) appendMethodSourceRange(sourceRanges, range);
+  else if (right.sourceRange) appendMethodSourceRange(sourceRanges, right.sourceRange);
   return {
     verb: left.verb,
     productFormKey: preferred.productFormKey ?? other.productFormKey,
