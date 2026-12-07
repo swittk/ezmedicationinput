@@ -2030,6 +2030,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let finalManner = selectedManner?.argument;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
+  // An adjacent selected Duration closes its own nominal. Its quantity cannot
+  // turn the preceding complete Time into part of an opaque direct Object.
+  const localDurationStart = duration?.span && !duration.relation &&
+    parts[objectEnd - 1]?.sourceEnd === duration.span.end - offset
+      ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
   for (let index = argumentStart; index < objectEnd; index += 1) {
@@ -2086,10 +2091,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         ? internalArgument(canonicalTokenRange(parts, index, objectEnd),
             trimSemanticText(sourceFor(parts, index, objectEnd, input)), options)
         : undefined;
+      const timeEnd = localDurationStart !== undefined && index < localDurationStart
+        ? localDurationStart : objectEnd;
       const times = referenceTime?.role === AdviceArgumentRole.Time
         ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
-        : timeArgumentsFromParts(parts, index, objectEnd, input, offset,
-            undefined, objectEnd, options, true, true);
+        : timeArgumentsFromParts(parts, index, timeEnd, input, offset,
+            undefined, timeEnd, options, true, true);
       if (!times) continue;
       typedLocalTimes = times;
       objectEnd = index;

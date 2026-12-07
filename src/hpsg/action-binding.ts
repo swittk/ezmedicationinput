@@ -414,6 +414,25 @@ export function preparationUseDaughters(
     argument.quantity.unit === course.durationUnit && argument.quantity.comparator === course.durationComparator &&
     rightSynsem.valence.temporal?.durations?.some(duration => duration.kind === "duration" && !duration.selectedScope &&
       duration.sourceRange.start === argument.span!.start && duration.sourceRange.end === argument.span!.end);
+  // The same selected measured Activity can close a provisional Duration
+  // before preparation binding selects its instruction representation.
+  const activityDuration = (argument: AdviceArgument): boolean => {
+    if (!use || argument.role !== AdviceArgumentRole.Duration || !argument.span || !argument.quantity) return false;
+    const origin = selectedActionOrigin(use);
+    for (const event of rightSynsem.cont.eventSelections ?? []) {
+      if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
+      for (const daughter of event.daughters) {
+        if (!daughter.quantity || !daughter.nominal.temporalActivity) continue;
+        for (const selected of event.timing?.arguments ?? []) {
+          if (selected.role === AdviceArgumentRole.Duration && selected.relation === daughter.relation &&
+              (!argument.relation || argument.relation === selected.relation) &&
+              selected.span?.start === argument.span.start && selected.span.end === argument.span.end &&
+              sameArgumentQuantity(argument, selected)) return true;
+        }
+      }
+    }
+    return false;
+  };
   if (!use || use.polarity === "negate" || use.modality || preparation.span.end > use.span.start ||
       rightSynsem.valence.instructionActions?.some(action => {
         const origin = selectedActionOrigin(action);
@@ -421,7 +440,7 @@ export function preparationUseDaughters(
           origin.span.end <= use.span.start && !continuesPreparation(action);
       }) || use.args.some(argument => argument.role !== "time" && argument.role !== "meal_state" &&
         argument.role !== "manner" && argument.role !== "site" && argument.role !== "activity" &&
-        !courseDuration(argument) &&
+        !courseDuration(argument) && !activityDuration(argument) &&
         !(argument.role === "duration" && use.args.some(activity => activity.role === "activity" &&
           activity.relation === argument.relation)) &&
         !((argument.role === "substance" || argument.role === "material") &&
@@ -496,6 +515,23 @@ export function selectPreparedUseTimeDaughters(
   });
   return changed || selectedActions !== actions
     ? { anchors: changed ? selected : anchors, actions: selectedActions } : undefined;
+}
+
+/** Publish the already selected consuming Action through its prepared Dose.
+ * The preparation frame and Amount retain their original ownership. */
+export function selectPreparedDoseAdministration(
+  dose: HpsgDoseFeature | undefined, actions: readonly AdviceFrame[] | undefined
+): HpsgDoseFeature | undefined {
+  const binding = dose?.actionBinding, administration = binding?.administration;
+  if (!dose || !binding?.preparation || !administration || !actions?.length) return dose;
+  const origin = selectedActionOrigin(administration);
+  for (const action of actions) {
+    if (selectedActionOrigin(action) !== origin) continue;
+    return action === administration ? dose : {
+      ...dose, actionBinding: { ...binding, administration: action }
+    };
+  }
+  return dose;
 }
 
 /** A dose daughter can discharge only the head named by its selected valence.
