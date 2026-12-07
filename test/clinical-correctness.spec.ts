@@ -2740,6 +2740,22 @@ describe("disjunctive administration methods are alternatives, not overwritten c
   });
 });
 
+/** Execution uses the selected course-local IDs returned by the public getter. */
+function expectSelectedAlternativePair(dosages: Parameters<typeof getDosageAlternativeChoice>[0][]) {
+  expect(dosages).toHaveLength(2);
+  const choices = dosages.map(getDosageAlternativeChoice);
+  expect(choices[0]).toBeDefined();
+  expect(choices[1]).toBeDefined();
+  const first = choices[0]!, second = choices[1]!;
+  expect(first.groupId).toBeTruthy();
+  expect(first.branchId).toBeTruthy();
+  expect(first.selectionBehavior).toBe("exactly-one");
+  expect(second).toMatchObject({ groupId: first.groupId, selectionBehavior: "exactly-one" });
+  expect(second.branchId).toBeTruthy();
+  expect(second.branchId).not.toBe(first.branchId);
+  return [first, second] as const;
+}
+
 describe("typed exactly-one medication alternatives through projection and execution", () => {
   const source = "Take 1 tablet daily or take 2 tablets daily";
   const clock = { from: "2026-10-24T00:00:00+07:00", orderedAt: "2026-10-24T00:00:00+07:00",
@@ -2749,11 +2765,11 @@ describe("typed exactly-one medication alternatives through projection and execu
     const parsed = parseSig(source);
     const asyncParsed = await parseSigAsync(source);
     const linted = lintSig(source);
+    const selected = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
     for (const results of [parsed.items, asyncParsed.items, linted.items.map(item => item.result)]) {
       expect(results).toHaveLength(2);
-      const choices = results.map(item => getDosageAlternativeChoice(item.fhir));
-      expect(choices[0]).toMatchObject({ groupId: "choice-1", branchId: "branch-1", selectionBehavior: "exactly-one" });
-      expect(choices[1]).toMatchObject({ groupId: "choice-1", branchId: "branch-2", selectionBehavior: "exactly-one" });
+      const choices = expectSelectedAlternativePair(results.map(item => item.fhir));
+      expect(choices).toEqual(selected);
       expect(results.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
     }
     const strictR5 = toFhirR5Dosages(parsed.fhirNext);
@@ -2774,8 +2790,9 @@ describe("typed exactly-one medication alternatives through projection and execu
     expect(() => nextDueDoses(parsed, clock)).toThrow(/alternativeChoices/u);
     expect(() => calculateTotalUnits({ ...clock, dosage: parsed, durationValue: 3, durationUnit: "d" }))
       .toThrow(/alternativeChoices/u);
-    for (const [branchId, quantity] of [["branch-1", 3], ["branch-2", 6]] as const) {
-      const selected = { ...clock, alternativeChoices: { "choice-1": branchId } };
+    const choices = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
+    for (const [choice, quantity] of [[choices[0], 3], [choices[1], 6]] as const) {
+      const selected = { ...clock, alternativeChoices: { [choice.groupId]: choice.branchId } };
       expect(nextDueDoses(parsed, selected)).toHaveLength(3);
       expect(calculateTotalUnits({ ...selected, dosage: parsed, durationValue: 3, durationUnit: "d" }))
         .toMatchObject({ totalUnits: quantity, unit: "tab" });
@@ -2786,14 +2803,15 @@ describe("typed exactly-one medication alternatives through projection and execu
     expect(parsed.items).toHaveLength(2);
     expect(parsed.fhirNext.step[0].component).toHaveLength(2);
     expect(parsed.items.every(item => getDosageAlternativeChoice(item.fhir))).toBe(true);
-    expect(() => nextDueDoses(parsed, { ...clock, alternativeChoices: { "choice-1": "missing" } }))
+    expect(() => nextDueDoses(parsed, { ...clock, alternativeChoices: { [choices[0].groupId]: "missing" } }))
       .toThrow(/branch/u);
   });
 
   it("keeps branch identities after array reordering and never invents choices for conjunctions", () => {
     const parsed = parseSig(source);
     const native = parsed.items.map(item => item.fhir).reverse();
-    const opts = { ...clock, alternativeChoices: { "choice-1": "branch-1" } };
+    const [first] = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
+    const opts = { ...clock, alternativeChoices: { [first.groupId]: first.branchId } };
     expect(calculateTotalUnits({ ...opts, dosage: native, durationValue: 3, durationUnit: "d" }).totalUnits).toBe(3);
     const together = parseSig("Take 1 tablet at 08:00 and 2 tablets at 20:00");
     expect(together.items.every(item => getDosageAlternativeChoice(item.fhir) === undefined)).toBe(true);
@@ -2826,9 +2844,9 @@ describe("event-relative alternatives retain offset and Boolean scope", () => {
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([5, 5]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.when)).toEqual([["AC"], ["PC"]]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.offset)).toEqual([15, 0]);
-    expect(parsed.items.map(item => getDosageAlternativeChoice(item.fhir)?.groupId)).toEqual(["choice-1", "choice-1"]);
-    const first = { ...clocks, alternativeChoices: { "choice-1": "branch-1" } };
-    const second = { ...clocks, alternativeChoices: { "choice-1": "branch-2" } };
+    const choices = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
+    const first = { ...clocks, alternativeChoices: { [choices[0].groupId]: choices[0].branchId } };
+    const second = { ...clocks, alternativeChoices: { [choices[1].groupId]: choices[1].branchId } };
     expect(nextDueDoses(parsed, first).map(value => value.slice(11, 16))).toEqual(["07:45", "11:45", "17:45"]);
     expect(nextDueDoses(parsed, second).map(value => value.slice(11, 16))).toEqual(["08:00", "12:00", "18:00"]);
     const strict = toFhirR5Dosages(toDosageDetails(toFhirR5Dosages(parsed.fhirNext)));
@@ -2841,8 +2859,9 @@ describe("event-relative alternatives retain offset and Boolean scope", () => {
     const parsed = parseSig("Inject 5 units 15 minutes before breakfast or immediately after lunch");
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.when)).toEqual([["ACM"], ["PCD"]]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.offset)).toEqual([15, 0]);
+    const [, second] = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
     expect(nextDueDoses(parsed, { ...clocks, limit: 1,
-      alternativeChoices: { "choice-1": "branch-2" } })[0]?.slice(11,16)).toBe("12:00");
+      alternativeChoices: { [second.groupId]: second.branchId } })[0]?.slice(11,16)).toBe("12:00");
   });
   it("uses both conjunctive administrations but keeps their offsets local", () => {
     const parsed = parseSig("Inject 5 units 15 minutes before breakfast and immediately after lunch");
@@ -2940,7 +2959,7 @@ describe("device noun complements do not erase an alternative administration", (
     const parsed = parseSig(source);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([2, 2.5]);
-    expect(parsed.items.map(item => getDosageAlternativeChoice(item.fhir)?.groupId)).toEqual(["choice-1", "choice-1"]);
+    expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
     expect(parsed.items[0]?.fhir.method?.text?.toLowerCase()).toContain("inhale");
     expect(parsed.items[1]?.fhir.method?.text?.toLowerCase()).toContain("nebulize");
     expect(parsed.longText.toLowerCase()).toContain("inhaler");
@@ -3004,7 +3023,7 @@ describe("Boolean condition constituents own their internal coordination boundar
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.timeOfDay)).toEqual([["08:00:00"], ["20:00:00"]]);
-    expect(parsed.items.every(item => getDosageAlternativeChoice(item.fhir)?.groupId === "choice-1")).toBe(true);
+    expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
   });
 });
 
