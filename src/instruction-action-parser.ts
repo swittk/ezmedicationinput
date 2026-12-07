@@ -5380,6 +5380,10 @@ export function instructionActionLexicalCandidates(
     // of its words also names an action. Its complete provider meaning wins.
     const wholeNominal = argumentStart < end
       ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) : undefined;
+    // A coordinator cannot begin an unregistered nominal with no left member.
+    // A complete configured nominal keeps the whole lexical alternative above.
+    if (!wholeNominal && argumentStart < end &&
+        ACTION_COORDINATION_CONNECTORS.has(key(parts[argumentStart]))) end = argumentStart;
     const primaryAmount = !wholeNominal && definitionCanRepresentPrimaryAdministration(definition)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;

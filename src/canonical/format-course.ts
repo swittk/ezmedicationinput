@@ -949,19 +949,6 @@ export function sourceOnlyAdministrationText(a: CanonicalAdministration): string
   return a.text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? a.text : undefined;
 }
 
-/** A selected primary and separate, fully retained opaque advice can own
- * default wording without interpreting the unknown advice as a clinical fact. */
-function administrationRetainsOpaqueAdvice(
-  administration: CanonicalAdministration,
-  graph: CanonicalSigClause["instructionGraph"]
-): boolean {
-  const primaryIndex = graph?.primaryOwnership?.administrationActionIndex;
-  const primary = primaryIndex === undefined ? undefined : graph?.actions[primaryIndex];
-  const primaryEnd = primary?.span?.end;
-  if (primaryEnd === undefined || !graph?.opaqueSpans?.length) return false;
-  return graph.opaqueSpans.every(span => span.start >= primaryEnd &&
-    administration.additionalInstructions?.some(instruction => instruction.text === span.text));
-}
 /** Current amount owners and a graph with retained source content can own their
  * wording; a head or ancillary advice cannot supply a missing dose. */
 export function administrationOwnsSourceDirections(
@@ -977,11 +964,11 @@ export function administrationOwnsSourceDirections(
     recurrence?.occurrenceDurationRange?.low?.value !== undefined ||
     recurrence?.occurrenceDurationRange?.high?.value !== undefined;
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
-  // A just-compiled doseless member can own its source without a graph.
+  // The producer owns its default doseless wording, including retained opaque
+  // spans. Semantic completeness does not establish an independent text owner.
   // An undurationed rate still requires its authored infusion directions.
   if (sourceText !== undefined && sourceText === administration.text &&
       administration.provenance?.sourceTextAgreed === true &&
-      (!graph || graph.coverage?.complete === true || administrationRetainsOpaqueAdvice(administration, graph)) &&
       !administrationHasAmountFacts(administration)) return true;
   if (!graph?.actions.length) return false;
   if (graph.primaryOwnership?.dose !== undefined) return true;
