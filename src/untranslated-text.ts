@@ -143,6 +143,10 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   const text = (measure?.unit ?? measure?.code)?.trim();
   if (!text || suppliedTranslation(locale,
       (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit)) return false;
+  return untranslatedVerbatimUnitLabel(text, locale);
+}
+
+function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
   const labels = resolveSigLocalization(locale)?.doseUnitLabels;
@@ -170,7 +174,9 @@ function untranslatedDurationEndpoint(measure: CanonicalMeasure | undefined, loc
     if (label === words.timeUnit(unit, measure?.value) ||
         label === words.timeUnit(unit, 1) || label === words.timeUnit(unit, 2)) return false;
   }
-  return untranslatedVerbatimMeasure(measure, locale);
+  const primitive = (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+  if (compatibleLocale(getPrimitiveLanguage(primitive), locale)) return false;
+  return untranslatedVerbatimUnitLabel(label.trim(), locale);
 }
 
 function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {

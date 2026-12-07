@@ -8,7 +8,7 @@ import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hps
 import { planBoundaries } from "../src/regimen/planner";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
-import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { getPrimitiveTranslation, getPrimitiveLanguage, withPrimitiveLanguage } from "../src/fhir-translations";
 import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
@@ -1756,4 +1756,49 @@ describe("FULL621954 complete locale wording and audit", () => {
       expect(input).toStrictEqual(before);
     }
   });
+});
+
+
+describe("FULL621954 retained duration primitive metadata", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["minutes", "en", "th", "นาที"],
+    ["นาที", "th", "en", "minutes"],
+    ["clinic minutes", "en", "th", "นาทีคลินิก"],
+    ["นาทีคลินิก", "th", "en", "clinic minutes"]
+  ] as const)("audits the displayed duration label %s without borrowing its unused translation",
+    (unit, sourceLocale, targetLocale, translation) => {
+      const primitive = withPrimitiveLanguage(withPrimitiveTranslation({
+        id: "duration-unit", extension: [{ url: "urn:clinic:unit-note", valueString: "retained" }]
+      }, targetLocale, translation), sourceLocale);
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 5, unit: "mg" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          extension: [{ url: "urn:ezmedicationinput:StructureDefinition:timing-administration-duration",
+            valueRange: { id: "duration-range", low: {
+              value: 30, unit, code: "min", system: "http://unitsofmeasure.org", id: "duration-low", _unit: primitive
+            }, high: {
+              value: 60, unit, code: "min", system: "http://unitsofmeasure.org", id: "duration-high", _unit: primitive
+            } } }] } }
+      }] }] };
+      const savedSource = structuredClone(source);
+      for (const input of [importCanonicalCourse(fresh(source)), fresh(toFhirR5Dosages(source)), fresh(source)]) {
+        const before = structuredClone(input);
+        expect(formatSig(input, "short", { locale: targetLocale })).toContain("30" + unit + "-60" + unit);
+        expect(hasUntranslatedText(input, targetLocale)).toBe(true);
+        expect(hasUntranslatedText(input, sourceLocale)).toBe(false);
+        const course = importCanonicalCourse(input);
+        const range = course.stages[0].administrations[0].schedule!.recurrence!.occurrenceDurationRange!;
+        expect(range).toMatchObject({ id: "duration-range",
+          low: { value: 30, unit, code: "min", id: "duration-low", _unit: primitive },
+          high: { value: 60, unit, code: "min", id: "duration-high", _unit: primitive } });
+        const low = range.low as typeof range.low & { _unit: typeof primitive };
+        expect(getPrimitiveLanguage(low._unit)).toBe(sourceLocale);
+        expect(getPrimitiveTranslation(low._unit, targetLocale)).toBe(translation);
+        expect(importCanonicalCourse(projectCanonicalCourse(course).fhirNext)
+          .stages[0].administrations[0].schedule!.recurrence!.occurrenceDurationRange).toEqual(range);
+        expect(input).toStrictEqual(before);
+      }
+      expect(source).toStrictEqual(savedSource);
+    });
 });
