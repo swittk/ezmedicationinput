@@ -469,9 +469,9 @@ export function selectPreparedUseTimeDaughters(
       value.span?.start === anchor.sourceRange.start && value.span.end === anchor.sourceRange.end);
     if (!argument) return anchor;
     let owner = anchor.owner;
-    // The actual direct event daughter is bare even when a lexical frame's
-    // provisional relation had spread from its preceding governed meal.
-    if (anchor.bare && !anchor.relation && argument.relation && selectedActions) {
+    // The actual direct Immediate daughter has no temporal governor even when
+    // the lexical frame inherited a relation from its preceding governed meal.
+    if (!anchor.relation && argument.relation && selectedActions) {
       const index = selectedActions.findIndex(action => selectedActionOrigin(action) === origin);
       if (index >= 0) {
         owner = selectActionArgument(selectedActions[index], { ...argument, relation: undefined });

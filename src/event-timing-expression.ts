@@ -25,7 +25,9 @@ for (const relation of ["before", "after"] as const)
 export function eventTimingNominalFacts(event: EventTiming): {
   bare?: true; relation?: "before" | "after"; nominalEvent: EventTiming
 } {
-  return EVENT_RELATION_NOMINALS.get(event) ?? { bare: true, nominalEvent: event };
+  // An Immediate point is complete and has no elided temporal governor.
+  return EVENT_RELATION_NOMINALS.get(event) ??
+    (event === EventTiming.Immediate ? { nominalEvent: event } : { bare: true, nominalEvent: event });
 }
 
 export interface MedicationDoseSlotEventSelection {
