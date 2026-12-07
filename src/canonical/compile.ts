@@ -315,7 +315,10 @@ export function administrationFromClause(
   // Only the producer can identify its default output. A partial graph may
   // retain opaque advice separately, but cannot own custom formatter wording.
   // Recognized maxima already own their full text through typed safety.
+  // A selected child whose authored projection differs receives regenerated
+  // default text; that text is owned even when the member has measured amounts.
   if (text !== undefined && (unresolvedLimits !== undefined ||
+      nativeDefaultText && clause.sourceProjectionVerified === false ||
       (clause.instructionGraph?.actions.length ||
         nativeDefaultText && !clause.instructionGraph && !clause.leftovers.length) &&
       !administrationHasAmountFacts(administration)))
