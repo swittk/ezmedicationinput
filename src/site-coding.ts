@@ -84,6 +84,7 @@ function runSiteCodingResolutionSync(
 
   if (resolution) {
     applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }
@@ -161,6 +162,7 @@ async function runSiteCodingResolutionAsync(
 
   if (resolution) {
     applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }

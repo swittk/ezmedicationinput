@@ -1597,10 +1597,11 @@ export function serializeCanonicalContext(
   if (clause.site?.text || clause.site?.coding?.code || clause.site?.spatialRelation ||
       clause.site?.restrictions?.length) {
     const siteCoding = selectCanonicalSiteCoding(clause.site, options);
-    // A selected whole Site nominal owns its supplied wording independently of
-    // its coding. Preserve that meaning through the existing primitive path;
-    // optional Coding display translations remain a separate owner.
-    const siteTextElement = options?.includeTranslationExtensions || clause.site?.i18n
+    // Explicit provider wording and typed coordination/uncoded Sites own their
+    // complete labels. Stock coded anatomy keeps optional translation export.
+    const siteTextElement = options?.includeTranslationExtensions ||
+      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
+        clause.site.source === "selection" || clause.site.source === "resolver"))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount =
