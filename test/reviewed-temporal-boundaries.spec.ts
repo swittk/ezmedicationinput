@@ -346,3 +346,92 @@ describe("FULL621116 surviving Activity offset", () => {
       expect(JSON.stringify(row)).toBe(seed);
     });
 });
+
+
+import { parseInstructionActions as qParseInstructionActions, hasUntranslatedText as qHasUntranslatedText } from "../src";
+
+describe("FULL621511 complete measured Time and Until endpoint ownership", () => {
+  it.each([
+    { phrase: "15 minutes before bedtime", relation: AdviceRelation.Before, measured: true },
+    { phrase: "15 minutes after bedtime", relation: AdviceRelation.After, measured: true },
+    { phrase: "before bedtime", relation: AdviceRelation.Before, measured: false }
+  ])("retains the complete registered event in $phrase", ({ phrase, relation, measured }) => {
+    const source = "Reinsert the ring " + phrase;
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    const direct = qParseInstructionActions(source);
+    const selected = [direct, ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))];
+    for (const actions of selected) {
+      const action = actions.find(frame => frame.predicate.lemma === "reinsert")!;
+      expect(action).toBeDefined();
+      expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object))
+        .toMatchObject({ text: "the ring" });
+      const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ conceptId: "bedtime", relation });
+      expect(times[0].quantity).toEqual(measured ? { value: 15, unit: "min" } : undefined);
+      if (measured) {
+        expect(times[0].text).toBe(phrase);
+        expect(times[0].span).toEqual({ start: source.indexOf("15"), end: source.length });
+      }
+      expect(action.args.some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
+    }
+    for (const input of views(parsed)) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain(measured ? "15 minutes " + relation + " bedtime" : "before bedtime");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(source);
+      expect(qHasUntranslatedText(input, "th")).toBe(true);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    { endpoint: "morning stiffness resolves", role: AdviceArgumentRole.Result },
+    { endpoint: "morning", role: AdviceArgumentRole.Time }
+  ])("retains the whole Until endpoint $endpoint", ({ endpoint, role }) => {
+    const immediateSource = "Take 1 tablet until " + endpoint;
+    const immediate = qParseInstructionActions(immediateSource)[0];
+    expect(immediate.args.filter(argument => argument.relation === AdviceRelation.Until))
+      .toEqual([expect.objectContaining({ role, text: endpoint })]);
+    const source = "Take 1 tablet daily until " + endpoint;
+    const followed = qParseInstructionActions(source + "; then call your doctor.");
+    const first = followed.find(action => action.predicate.lemma === "take")!;
+    const call = followed.find(action => action.predicate.lemma === "call")!;
+    expect(first.args.filter(argument => argument.relation === AdviceRelation.Until))
+      .toEqual([expect.objectContaining({ role, text: endpoint })]);
+    expect(first.span.end).toBe(source.length);
+    expect(call).toBeDefined();
+    expect(call.args.some(argument => argument.relation === AdviceRelation.Until)).toBe(false);
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    const selected = [qParseInstructionActions(source), ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))];
+    for (const actions of selected) {
+      const take = actions.find(action => action.predicate.lemma === "take")!;
+      expect(take).toBeDefined();
+      const until = take.args.filter(argument => argument.relation === AdviceRelation.Until);
+      expect(until).toHaveLength(1);
+      expect(until[0]).toMatchObject({ role, text: endpoint });
+      if (role === AdviceArgumentRole.Result)
+        expect(take.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === "MORN")).toBe(false);
+    }
+    for (const input of views(parsed)) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      const wording = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (role === AdviceArgumentRole.Time) expect(wording).toMatch(/until (?:the )?morning/i);
+      else expect(wording).toContain("until " + endpoint);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

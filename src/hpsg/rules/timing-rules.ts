@@ -1393,7 +1393,13 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
-      if (isEndBoundDaypartAt(context.tokens, start) ||
+      const preceding = context.tokens[start - 1];
+      const governor = preceding && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(preceding))
+        ? context.tokens[start - 2] : preceding;
+      // A registered end governor owns its named event; the endpoint cannot
+      // also contribute a recurring administration anchor.
+      if (governor && RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(governor)) ||
+          isEndBoundDaypartAt(context.tokens, start) ||
           isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input) ||
           qualifiedEventAdviceAt(context, start)) return [];
       // The same immediate lexeme cannot simultaneously schedule the whole
@@ -1483,6 +1489,7 @@ interface QualifiedEventAdvice {
   frame?: AdviceFrame;
   alternative?: true;
   measuredAlternative?: { left: EventTiming[]; right: EventTiming[]; quantity: EventOffsetQuantity };
+  eventAlternatives?: NonNullable<HpsgScheduleFeature["eventAlternatives"]>;
   registeredInstruction?: CanonicalAdditionalInstructionExpr;
 }
 
@@ -1654,6 +1661,11 @@ function qualifiedEventAdviceForwardAt(
             evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
               spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
           } };
+        // On a complete unqualified nominal, the same two selected relations
+        // supply ordinary event alternatives when no registered advice owns it.
+        if (!registered && eventAlternative)
+          return { start: index, end: end!, alternative: true,
+            eventAlternatives: eventAlternative.map(when => ({ when: [when] })) };
       }
     }
   }
@@ -2610,10 +2622,11 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       // measured relation. Both own the same complete event daughter.
       const alternative = qualified.start === start ? qualified.measuredAlternative : undefined;
       const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
-      return alternative && right && sourceRangeAttachmentClass(
+      const choices = qualified.start === start ? qualified.eventAlternatives ??
+        (alternative && right ? [{ when: alternative.left }, right] : undefined) : undefined;
+      return choices && sourceRangeAttachmentClass(
         context, first.sourceStart, context.tokens[qualified.end - 1].sourceEnd
-      ) !== "procedure" ? [eventOffsetAlternativeSign(context, start, qualified.end,
-        [{ when: alternative.left }, right])] : [];
+      ) !== "procedure" ? [eventOffsetAlternativeSign(context, start, qualified.end, choices)] : [];
     }
     const offsetRelation = mealRelationFromToken(firstLower);
     // An opaque ranged offset still owns its complete event constituent.

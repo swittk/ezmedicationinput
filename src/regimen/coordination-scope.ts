@@ -1954,8 +1954,9 @@ export function scopeMedicationConditionTargets(
       const connectedTarget = explicitTarget || calendarTarget;
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
-      let opportunities = 0, administrations = 0, consistentOpportunities = true;
-      let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"], Map<number | undefined, number>> | undefined;
+      let opportunities = 0, administrations = 0, consistentOpportunities = true, consistentAdministrations = true;
+      let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"],
+        Map<number | undefined, { opportunities: number; administrations: number }>> | undefined;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!connectedTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
@@ -1965,11 +1966,13 @@ export function scopeMedicationConditionTargets(
         const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;
         if (!matchesConditionTarget(clause, member)) continue;
+        const administrationCount = unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
           const anchors = selectedConditionAnchors(clause, member);
           const count = anchors.times.length + anchors.events.length;
           if (!count) continue;
           opportunities += count;
+          administrations += administrationCount;
         } else {
           const schedule = clause.schedule;
           const independent = (schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0);
@@ -1991,24 +1994,35 @@ export function scopeMedicationConditionTargets(
             const groups = projectedOpportunities ??= new Map();
             let branches = groups.get(projection.source);
             if (!branches) groups.set(projection.source, branches = new Map());
-            branches.set(projection.alternativeIndex, (branches.get(projection.alternativeIndex) ?? 0) + count);
-          } else opportunities += count;
+            const previous = branches.get(projection.alternativeIndex);
+            branches.set(projection.alternativeIndex, {
+              opportunities: (previous?.opportunities ?? 0) + count,
+              administrations: (previous?.administrations ?? 0) + administrationCount
+            });
+          } else {
+            opportunities += count;
+            administrations += administrationCount;
+          }
         }
-        administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         selected.push(index);
       }
       // Earlier selective holds can partition one alternative into several
       // daughters. Independent positions accompany every real branch; they
       // are not another exclusive option.
       if (projectedOpportunities) for (const branches of projectedOpportunities.values()) {
-        const independent = branches.get(undefined) ?? 0;
-        let positions: number | undefined;
+        const independent = branches.get(undefined);
+        let positions: number | undefined, targets: number | undefined;
         for (const [alternative, count] of branches) {
           if (alternative === undefined) continue;
-          if (positions !== undefined && positions !== count) consistentOpportunities = false;
-          positions ??= count;
+          if (positions !== undefined && positions !== count.opportunities) consistentOpportunities = false;
+          if (targets !== undefined && targets !== count.administrations) consistentAdministrations = false;
+          positions ??= count.opportunities;
+          targets ??= count.administrations;
         }
-        opportunities += independent + (positions ?? 0);
+        opportunities += (independent?.opportunities ?? 0) + (positions ?? 0);
+        // The fallback counts actual targets in one selected option too. Two
+        // exclusive projection rows do not create a second administration.
+        administrations += (independent?.administrations ?? 0) + (targets ?? 0);
       }
       // Selection is complete across the related regimen. A missing dose or
       // site target is unresolved just like a missing named clock.
@@ -2018,7 +2032,8 @@ export function scopeMedicationConditionTargets(
         unresolved = true;
         continue;
       }
-      if (member.quantifier === 'both' && (!consistentOpportunities || opportunities !== 2) && administrations !== 2) {
+      if (member.quantifier === 'both' && (!consistentOpportunities || opportunities !== 2) &&
+          (!consistentAdministrations || administrations !== 2)) {
         unresolved = true;
         // A source-named pair may retain its one unambiguous match while the
         // other named slot is missing. Outer groups and excessive selections

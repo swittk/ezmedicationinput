@@ -1093,9 +1093,13 @@ function guardPredicateConstituent(
     if (!last) return atom(start, end);
     clauses.push(last);
     while (clauseJoins.length) if (!reduce(clauses, clauseJoins)) return atom(start, end);
-    return clauses[0];
   }
-  return nodes.length === 1 ? nodes[0] : atom(start, end);
+  const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
+  const guard = result?.synsem.cont.guard;
+  if (!result || !guard?.expression) return result;
+  const expression = shareGuardClosingAspect(guard.expression);
+  return expression === guard.expression ? result : { ...result,
+    synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
 
 type InstructionConditionLeaf = Extract<CanonicalInstructionCondition, { text: string }>;
@@ -1202,26 +1206,44 @@ interface InstructionConditionProjection extends InstructionConditionSelection {
   condition: CanonicalInstructionCondition;
 }
 
+/** A closing qualifier scopes over the trailing bare nominal daughters of a
+ * complete Boolean constituent, before medication and procedure projections. */
+function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpression {
+  if (expression.kind === "negation") {
+    const operand = shareGuardClosingAspect(expression.operand);
+    return operand === expression.operand ? expression : { ...expression, operand };
+  }
+  if (expression.kind !== "coordination") return expression;
+  const parts = expression.parts.map(shareGuardClosingAspect);
+  let changed = parts.some((part, index) => part !== expression.parts[index]);
+  let trailingNominalStart = 0;
+  for (let index = 0; index < parts.length; index++) {
+    const member = parts[index];
+    const selection = member.kind === "predicate" &&
+      !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
+    if (index === parts.length - 1 && selection?.closingAspect) {
+      for (let prior = trailingNominalStart; prior < index; prior++) {
+        const nominal = parts[prior];
+        if (nominal.kind !== "predicate" || !nominal.instruction) continue;
+        parts[prior] = { ...nominal, instruction: { ...nominal.instruction,
+          condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
+        changed = true;
+      }
+    }
+    if (!selection?.bareNominal) trailingNominalStart = index + 1;
+  }
+  return changed ? { ...expression, parts } : expression;
+}
+
 /** Consume the selected HPSG tree directly, retaining opaque daughters beside
  * known ones. Measurement-head ellipsis has already been bound by coordination. */
 function instructionConditionValue(expression: HpsgGuardExpression,
   evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
   if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
-    let trailingNominalStart = 0;
-    for (let index = 0; index < expression.parts.length; index++) {
-      const member = instructionConditionValue(expression.parts[index], evidence);
+    for (const part of expression.parts) {
+      const member = instructionConditionValue(part, evidence);
       if (!member) return undefined;
-      if (index === expression.parts.length - 1 && member.closingAspect) {
-        for (let prior = trailingNominalStart; prior < operands.length; prior++) {
-          const nominal = operands[prior];
-          if (!("operator" in nominal))
-            operands[prior] = withInstructionConditionAspect(nominal, member.closingAspect);
-        }
-      }
-      // A complete predicate ends the preceding nominal group; a closing
-      // aspect can still govern the bare nominal daughters that follow it.
-      if (!member.bareNominal) trailingNominalStart = operands.length + 1;
       operands.push(member.condition);
     }
     return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;

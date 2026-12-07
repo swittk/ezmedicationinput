@@ -1992,6 +1992,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let objectEnd = separableParticleIndex !== undefined
     ? separableParticleIndex
     : relIndex >= 0 ? relIndex : segmentEnd;
+  const cadenceStart = c.interleavedCadence
+    ? partIndexForAbsoluteSourceStart(parts, c.interleavedCadence.start, offset) : undefined;
+  if (cadenceStart !== undefined) objectEnd = Math.min(objectEnd, cadenceStart);
   // A bare adjacent measure belongs to the selected relative Time/Activity.
   // An explicit elapsed-duration governor keeps its independent complement.
   let measuredEventOffset = false;
@@ -2757,16 +2760,20 @@ function trailingTimeArgument(
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options);
-  if (time && !time.argument.quantity && !time.argument.conceptId && c.duration?.quantity && c.duration.span &&
+  if (time && !time.argument.quantity && c.duration?.quantity && c.duration.span &&
       c.relIndex > c.argumentStart && c.relIndex < time.start &&
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset) === c.relIndex) {
     const clock = parseClockAt(c.parts, time.start, c.segmentEnd);
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
-    if (clock && time.start + clock.tokens.length === c.segmentEnd && start !== undefined && start >= c.argumentStart) {
-      // The selected Duration immediately precedes this clock's governor.
+    if ((time.argument.conceptId || clock && time.start + clock.tokens.length === c.segmentEnd) &&
+        start !== undefined && start >= c.argumentStart) {
+      // The selected Duration immediately precedes this Time's governor.
       // It belongs to the Time, not to the preceding Object nominal.
+      const event = time.argument.conceptId && timeArgumentFromParts(
+        c.parts, time.start, c.segmentEnd, c.input, true, c.options);
       time = { start, argument: { ...time.argument, relation: c.relation, quantity: c.duration.quantity,
+        ...(event ? { normalized: event.normalized } : {}),
         text: sourceFor(c.parts, start, c.segmentEnd, c.input),
         span: rangeFor(c.parts, start, c.segmentEnd, c.offset) } };
     }
@@ -3476,7 +3483,8 @@ function buildActionFrame(
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
   authoredBoundStart?: number,
-  selectedElapsed?: SelectedElapsedArguments
+  selectedElapsed?: SelectedElapsedArguments,
+  selectedCadence?: TextRange
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -3575,7 +3583,7 @@ function buildActionFrame(
   const relationTimes = selectedTemporalAdjunct ? [selectedTemporalAdjunct] : (directObjectValence || nominalAccompanimentValence) &&
     relIndex >= 0 && !conditionalTail && relationHasGrammarFeature(relation, "timeComplement")
     ? timeArgumentsFromParts(parts, relIndex + 1, semanticEnd, input, offset, relation, relationTargetEnd, options,
-        definition.argumentParser === "site-relation") : undefined;
+        definition.argumentParser === "site-relation", relation === AdviceRelation.Until) : undefined;
   const accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
     ? nominalAccompanimentArgument(parts, relIndex + 1, relationTargetEnd, input, offset, relation, options, duration)
     : undefined;
@@ -3634,7 +3642,7 @@ function buildActionFrame(
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
-    interleavedCadence: selectedElapsed?.cadence,
+    interleavedCadence: selectedElapsed?.cadence ?? selectedCadence,
     firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&
       firstAdministrationTime.span.end <= offset + parts[semanticEnd - 1].sourceEnd ? firstAdministrationTime : undefined,
     separableParticleIndex: actionMatch.separableParticleIndex
@@ -5263,6 +5271,7 @@ export function parseInstructionActionProgram(
       startingMatch?.definition.argumentParser === "site-relation" && startingMatch.definition.acceptsAmount) &&
       !negative && !scopedWithout && !activeWithout;
     let interleaved: ReturnType<typeof elapsedAfterCadence>;
+    let untilCadence: TextRange | undefined;
     let selectedElapsed: SelectedElapsedArguments | undefined;
     let authoredBoundStart: number | undefined;
     let followingActionStart: number | undefined;
@@ -5463,6 +5472,25 @@ export function parseInstructionActionProgram(
             argumentStart = cadenceEnd;
             index = cadenceEnd - 1;
             continue;
+          }
+        }
+        // An independently selected cadence can intervene between a complete
+        // medication Amount and its Until endpoint. The default valence still
+        // requires the complete endpoint before selecting Time versus Result.
+        if (!untilCadence && !negative && !scopedWithout && !activeWithout &&
+            definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
+            (!startingMatch?.definition.argumentParser || startingMatch.definition.argumentParser === "default") &&
+            !actionHasLocalRelationBefore(parts, actionStart, index) &&
+            explicitDoseLexicalEnd(parts, argumentStart, options, index) === index) {
+          const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
+          if (cadenceEnd !== undefined && actionArgumentRelation(key(parts[cadenceEnd])) === AdviceRelation.Until) {
+            let endpointStart = cadenceEnd + 1;
+            while (EVENT_ARTICLE_TOKENS.has(key(parts[endpointStart]))) endpointStart++;
+            if (eventTimingExpressionAt(parts, endpointStart)) {
+              untilCadence = rangeFor(parts, index, cadenceEnd, baseOffset);
+              index = cadenceEnd - 1;
+              continue;
+            }
           }
         }
         // A complete independent cadence may precede a short Duration under
@@ -5684,7 +5712,7 @@ export function parseInstructionActionProgram(
       : registered?.frames.length === 1 && registered.frames[0].args.length
         ? { ...registered.frames[0], sequenceIndex }
         : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
-            firstAdministrationTime, authoredBoundStart, interleaved ?? selectedElapsed);
+            firstAdministrationTime, authoredBoundStart, interleaved ?? selectedElapsed, untilCadence);
     if (opaqueDirective || opaqueNominal || registeredLiteral) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd

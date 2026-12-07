@@ -283,3 +283,74 @@ describe("complete clinical owners after measured and selected nominals", () => 
     }
   });
 });
+
+
+describe("FULL621511 actual pairs after exclusive timing projection", () => {
+  it("keeps a later both-doses hold unresolved for one position per exclusive option", () => {
+    const source = "Take 1 tablet before or after breakfast. Hold the before-breakfast dose if dizzy. Hold both doses if nauseated.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    // The later authored warning is opaque, so no typed target warning is
+    // invented. Its complete wording and lack of suppression are asserted below.
+    for (const input of views(parsed)) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+      expect(members[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+      expect(members[1].predicate).toBeUndefined();
+      expect(members.every(member => member.amounts?.[0].quantity?.value === 1)).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/hold both doses[^.]*if[^.]*nauseated/iu);
+      for (const member of members) {
+        const choice = member.choice!;
+        expect(choice).toBeDefined();
+        const options = { ...query, limit: 2, alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy: false, nauseated: true }) };
+        expect(nextDueDoses(input, options)).toHaveLength(2);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
+
+
+describe("FULL621511 actual targets after registered calendar partition", () => {
+  it("keeps one selected position distinct from two exclusive calendar rows", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. " +
+      "Skip the after-breakfast dose on Mondays. Hold both doses on Fridays.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members.map(member => member.schedule?.recurrence?.dayOfWeek)).toEqual([
+        undefined, ["tue", "wed", "thu", "fri", "sat", "sun"]
+      ]);
+      expect(members.every(member => member.predicate === undefined)).toBe(true);
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const choice = member.choice!, total = index === 0 ? 7 : 6;
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00" }, limit: total,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = [1, 2, 3, 4, 5, 6, 7].filter(day => index === 0 || day !== 4)
+          .map(day => `2027-01-0${day}T${index === 0 ? "07:30" : "09:00"}:00+00:00`);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: total, unit: "tab" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/hold both doses[^.]*on Fridays/iu);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

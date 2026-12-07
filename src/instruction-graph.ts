@@ -279,6 +279,8 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   if (!definitionCanRepresentPrimaryAdministration(definition) ||
       !frameOverlapsPrimaryMethod(frame, clause)) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
+  if (frame.args.some(argument => argument.relation === AdviceRelation.Until &&
+      (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Result))) return true;
   // A governed activity is part of this administration, even when its
   // method and coded manner are already represented by the canonical clause.
   if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {

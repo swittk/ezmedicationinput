@@ -140,3 +140,45 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
     expect(JSON.stringify(sourceDose)).toBe(saved);
   });
 });
+
+
+describe("FULL621511 shared typed medication guard qualifiers", () => {
+  it.each([
+    { body: "rash or itching persists", keys: ["rash", "itching persists"], aspects: ["persists", "persists"] },
+    { body: "rash or itching worsens", keys: ["rash", "itching worsens"], aspects: ["worsens", "worsens"] },
+    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"] },
+    { body: "rash or itching", keys: ["rash", "itching"], aspects: [undefined, undefined] }
+  ])("retains qualifier scope in the shared guard for $body", ({ body, keys, aspects }) => {
+    const source = "Take 1 tablet daily only when " + body;
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      const predicate = member.predicate;
+      expect(predicate).toMatchObject({ kind: "any" });
+      if (predicate?.kind !== "any") throw new Error("Expected selected medication disjunction");
+      expect(predicate.conditions).toHaveLength(2);
+      expect(predicate.conditions.map(condition => condition.kind === "state" ? condition.wording?.aspect : undefined)).toEqual(aspects);
+      for (const condition of predicate.conditions) expect(condition).toMatchObject({ kind: "state", expected: true });
+      expect(predicate.conditions.map(condition => condition.kind === "state" ? condition.name : undefined)).toEqual(keys);
+      for (const left of [false, true]) for (const right of [false, true]) {
+        const state = { [keys[0]]: left, [keys[1]]: right };
+        const options = { ...query,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, state) };
+        expect(nextDueDoses(input, options)).toEqual(left || right ? [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: left || right ? 2 : 0, unit: "tab" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("rash");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBeTruthy();
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
