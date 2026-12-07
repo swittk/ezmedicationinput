@@ -124,6 +124,7 @@ reviews:
     # Include the newly changed locale-architecture clinical controls.
     # Unchanged SIG-derived menstrual cases remain in complete local qualification.
     - "!test/obgyn-menstrual-events.spec.ts"
+    - "!test/selected-course-end-ownership.spec.ts"
     - "!test/localized-clinical-meaning.spec.ts"
     # The newly changed PRN coding owner also stays in the full review.
     # Keep all production below 100 paths; this inventory suite remains local.
