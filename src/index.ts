@@ -597,7 +597,11 @@ function* iterateCoordinatedSegmentStates(
   for (const token of whole.tokens) {
     while (owner + 1 < authored.length && segments[authored[owner + 1]].start <= token.sourceStart) owner++;
     const index = authored[owner];
-    if (token.sourceEnd <= segments[index].end || !consumed.has(token.index)) sourceTokens[index].push(token);
+    // Whole-utterance connectors and other members are already represented by their selected owners.
+    // Retain this member's selected tokens, including any unresolved clinical source.
+    const local = token.sourceEnd <= segments[index].end &&
+      selected[index].consumedTokenIndices.indexOf(token.index) >= 0;
+    if (local || !consumed.has(token.index)) sourceTokens[index].push(token);
   }
   for (let index = 0; index < selected.length; index++) {
     const segment = segments[index];
