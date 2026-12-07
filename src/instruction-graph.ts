@@ -50,6 +50,7 @@ import {
   resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
 import {
+  ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
@@ -2866,11 +2867,13 @@ function withholdingWeekdayWordingCovered(graph: CanonicalInstructionGraph, fram
       range.start - frame.span.start, range.end - frame.span.start));
     if (!gap) return true;
     if (range.start !== frame.span.start) return relations.indexOf(gap) >= 0;
-    return heads.some(head => {
-      const selected = normalizedInstructionSurface(head);
-      return gap === selected || relations.some(relation =>
-        gap === normalizedInstructionSurface(joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
-    });
+    const coversHead = (head: string) => gap === normalizedInstructionSurface(head) ||
+      relations.some(relation => gap === normalizedInstructionSurface(
+        joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
+    return heads.some(head => coversHead(head) || frame.polarity === AdvicePolarity.Negate &&
+      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.polarity === frame.polarity &&
+        prefix.modality === frame.modality &&
+        coversHead(joinLocalizedTokens(graph.sourceLocale ?? "en", [...prefix.parts, head]))));
   });
 }
 
@@ -2890,7 +2893,7 @@ function canonicalWithholdingOccurrence(
   const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
     (frame.predicate.semanticClass === "administration" || frame.predicate.semanticClass === "ingest") &&
     (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
-  if (prohibitedAdministration && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
+  if (prohibitedAdministration && clause.method && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
       frame.predicate.semanticClass !== "withhold-administration")) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
