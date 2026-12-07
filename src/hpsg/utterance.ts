@@ -15,7 +15,7 @@ import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, temporalArgu
 import { selectEventDaughters, selectedMethodScope } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
-import { hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
+import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
@@ -252,7 +252,11 @@ function markedClauseAdjunct(
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
-  const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
+  const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  const markers = anatomical && left.synsem.cont.instructionRelationMarkers;
+  const boundary = markers && markers.length === 1 ? markers[0] : undefined;
+  const synsem = boundary ? { ...right.synsem, cont: { ...right.synsem.cont,
+    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct!, programBoundary: boundary } } } : right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
@@ -1299,12 +1303,43 @@ function composeAdjunct(
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false
 ): HpsgSign | undefined {
   const conditional = pendingConditionalTarget(adjunct.synsem);
-  const targetDaughter = conditional
+  let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible) : adjunct.synsem;
+  const actions = targetDaughter.valence.instructionActions;
+  const previous = head.synsem.valence.patientInstruction;
+  let composingProgramBoundary = false;
+  // The actual source-owning calendar program preserves its authored body.
+  // Other recipients inherit only its clinical restriction through their own rule.
+  if (!conditional && anatomicalCalendarTargets(adjunct)?.length &&
+      actions?.length && (!previous || previous.sourceRange)) {
+    const range = sourceRange(adjunct);
+    if (actions.every(action => range.start <= action.span.start && action.span.end <= range.end)) {
+      let start = previous?.sourceRange?.start ?? Infinity;
+      let end = previous?.sourceRange?.end ?? -Infinity;
+      for (const action of actions) {
+        start = Math.min(start, action.span.start);
+        end = Math.max(end, action.span.end);
+      }
+      targetDaughter = { ...targetDaughter, valence: { ...targetDaughter.valence,
+        patientInstruction: { text: context.state.input.slice(start, end), sourceRange: { start, end } } } };
+      const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
+      if (headSide === "left" && previous?.sourceRange && boundary &&
+          previous.sourceRange.end <= boundary.sourceRange.start) {
+        targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont,
+          instructionRelationMarkers: [...(targetDaughter.cont.instructionRelationMarkers ?? []), boundary] } };
+        composingProgramBoundary = true;
+      }
+    }
+  }
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
-  const unified = adjunct.type === "utterance-adjunct-phrase"
+  let unified = adjunct.type === "utterance-adjunct-phrase"
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
       headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
+  if (unified && composingProgramBoundary) {
+    const selectedAdjunct = { ...adjunct, synsem: targetDaughter };
+    unified = composeInstructionRelations(headSide === "left" ? head : selectedAdjunct,
+      headSide === "left" ? selectedAdjunct : head, unified, unified.cont);
+  }
   const selected = adjunct.type === "utterance-adjunct-phrase"
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");

@@ -656,6 +656,10 @@ function mergePatientInstruction(
 ): HpsgPatientInstructionFeature | undefined {
   if (!left) return right;
   if (!right) return left;
+  if (left.sourceRange && right.sourceRange) {
+    if (left.sourceRange.start <= right.sourceRange.start && right.sourceRange.end <= left.sourceRange.end) return left;
+    if (right.sourceRange.start <= left.sourceRange.start && left.sourceRange.end <= right.sourceRange.end) return right;
+  }
   if (left.text === right.text) return left;
   return { text: `${left.text}; ${right.text}` };
 }

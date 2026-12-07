@@ -410,6 +410,8 @@ export interface HpsgInstructionManner {
 
 export interface HpsgPatientInstructionFeature {
   text: string;
+  /** Actual selected authored program extent; text is its unchanged source slice. */
+  sourceRange?: TextRange;
 }
 
 /** A selected predicate daughter has no action target until its mother closes scope. */
@@ -534,6 +536,8 @@ export interface HpsgClinicalAdjunctFeature {
   conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
   excludedDates?: string[];
   excludedWeekdays?: FhirDayOfWeek[];
+  /** Actual connector daughter between adjacent authored instruction programs. */
+  programBoundary?: HpsgInstructionRelationMarker;
   /** Recognized adjunct boundary whose payload remains intentionally editable. */
   unresolved?: true;
   localRanges: TextRange[];
