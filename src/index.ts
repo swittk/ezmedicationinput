@@ -1360,16 +1360,7 @@ export function formatSig(
     }
     const clause = canonicalFromFhir(dosage, options);
     const localization = resolveSigLocalization(options?.locale, options?.i18n);
-    let displayed = provisionalFhirDisplay(dosage, clause, style, localization, options, false);
-    if (displayCondition && style !== "long") {
-      displayed = appendMedicationConditionText(displayed, displayCondition, options);
-    }
-    if (style !== "long" && displayExcludedDates.length) {
-      displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-    }
-    if (style !== "long" && displayExcludedWeekdays.length) {
-      displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-    }
+    const displayed = provisionalFhirDisplay(dosage, clause, style, localization, options, false);
     return appendSourceLessRateRanges(displayed, dosage,
       resolveCourseLanguage(options?.locale,options?.i18n,localization),
       localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
@@ -1622,7 +1613,15 @@ function provisionalFhirDisplay(
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
     const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words, locale }) : "";
-    const body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
+    let body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
+    if (target === "short") {
+      const adjuncts = clause.clinicalAdjuncts;
+      if (adjuncts?.condition) body = appendMedicationConditionText(body, adjuncts.condition, options);
+      if (adjuncts?.excludedDates?.length)
+        body = appendMedicationExcludedDatesText(body, adjuncts.excludedDates, options);
+      if (adjuncts?.excludedWeekdays?.length)
+        body = appendMedicationExcludedWeekdaysText(body, adjuncts.excludedWeekdays, options);
+    }
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
   };
@@ -1693,14 +1692,11 @@ function fromFhirDosageInternal(
     const condition = getDosageCondition(dosage);
     const exclusions = getDosageExcludedDates(dosage);
     const excludedWeekdays = getDosageExcludedWeekdays(dosage);
-    if (condition) {
-      shortText = appendMedicationConditionText(shortText, condition, options);
-    }
-    if (exclusions.length) {
-      shortText = appendMedicationExcludedDatesText(shortText, exclusions, options);
-    }
-    if (excludedWeekdays.length) {
-      shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
+    if (!suppressMaximumDisplay) {
+      if (condition) shortText = appendMedicationConditionText(shortText, condition, options);
+      if (exclusions.length) shortText = appendMedicationExcludedDatesText(shortText, exclusions, options);
+      if (excludedWeekdays.length)
+        shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
     }
     const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
     shortText = appendSourceLessRateRanges(shortText, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");

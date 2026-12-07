@@ -5,6 +5,7 @@ import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
+import { normalizeUnit } from "../../unit-lexicon";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
@@ -343,8 +344,13 @@ export function englishDoseUnitPlural(unit: string): string | undefined {
     case "finger length":
     case "finger lengths":
       return "finger lengths";
-    default:
-      return undefined;
+    default: {
+      // The registry establishes the unit; English inflection establishes the
+      // retained alias's language. Other registered-language aliases stay explicit.
+      const singular = normalizeUnit(unit);
+      return singular && (unit === singular + "s" || unit === singular + "es" ||
+        singular.endsWith("y") && unit === singular.slice(0, -1) + "ies") ? unit : undefined;
+    }
   }
 }
 

@@ -21,12 +21,13 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, FhirPeriodUnit, type ParseOptions, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
 import {
   getAdviceLocaleAdapter,
+  hasUntranslatedText,
   importCanonicalCourse,
   parseSig,
   parseSigAsync,
@@ -1478,6 +1479,9 @@ describe("FULL621621 retained locale and anatomical scope", () => {
     expect(calls.length).toBeGreaterThan(0);
     for (const input of parsedViews(parsed))
       for (const text of wording(input, { locale: "en" })) expect(text).toContain("left eye");
+    for (const input of parsedViews(parsed))
+      expect(importCanonicalCourse(input).stages[0].administrations[0].target?.coding)
+        .toContainEqual(expect.objectContaining({ system: "http://snomed.info/sct", code: "81745001" }));
     expect(resolution).toStrictEqual(saved);
   });
   it.each([
@@ -1567,6 +1571,10 @@ describe("FULL621755 complete Site locale and fresh boundary ownership", () => {
         description: "until postoperative physiotherapy" });
       expect(end?.contextCode?.text).toBe("postoperative physiotherapy");
       expect(end?.contextCode?.coding?.some(value => value.code)).toBe(coded || undefined);
+      if (coded) expect(end?.contextCode?.coding).toContainEqual(expect.objectContaining({
+        system: "urn:clinic:activity", code: "postoperative-physiotherapy"
+      }));
+      else expect(end?.contextCode?.coding).toBeUndefined();
       expect(course.stages[0].administrations[0].amounts?.[0].quantity.value).toBe(1);
       expect(input).toStrictEqual(saved);
     }
@@ -1584,5 +1592,168 @@ describe("FULL621755 complete Site locale and fresh boundary ownership", () => {
       .toEqual({ short: "selected-tab", long: "selected tablet" });
     expect(config).toStrictEqual(before);
     expect(resolveSigLocalization(locale)?.doseUnitLabels).toBe(labels);
+  });
+});
+
+
+describe("FULL621954 complete locale wording and audit", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const wireViews = (row: FhirDosage) => [
+    importCanonicalCourse(fresh([row])), fresh([row]), fresh(toDosageDetails([fresh(row)]))
+  ];
+  const base = (): FhirDosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  });
+  const weekdayRow = (): FhirDosage => ({
+    ...base(), maxDosePerAdministration: { value: 2, unit: "tab" },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"],
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday] } },
+    extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+      extension: [{ url: "day", valueCode: "sat" }, { url: "day", valueCode: "sun" }] }],
+    modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-conditional-dose",
+      extension: [{ url: "predicate", extension: [
+        { url: "kind", valueCode: "measurement" }, { url: "name", valueString: "sbp" },
+        { url: "operation", valueCode: "gt" }, { url: "value", valueDecimal: 100 },
+        { url: "text", valueString: "SBP > 100" }
+      ] }] }]
+  });
+
+  it.each(["en", "th"] as const)("provides complete weekday and cap defaults inside a long callback in %s", locale => {
+    for (const input of wireViews(weekdayRow())) {
+      const before = structuredClone(input);
+      const plainShort = formatSig(input, "short", { locale, realizationMode: "roundtrip" });
+      const plainLong = formatSig(input, "long", { locale, realizationMode: "roundtrip" });
+      let calls = 0, selected: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0] | undefined;
+      const actual = formatSig(input, "long", { locale, realizationMode: "roundtrip",
+        i18n: { formatLong(context) {
+          calls++; selected = context;
+          expect(context.defaultText).toBe(plainLong);
+          expect(context.formatDefault("long")).toBe(plainLong);
+          const short = context.formatDefault("short");
+          expect(context.formatDefault("short")).toBe(short);
+          expect(short).toContain(locale === "th" ? "ยกเว้น" : "except");
+          expect(short).toContain(locale === "th" ? "เสาร์" : "Saturday");
+          expect(short).toContain(locale === "th" ? "อาทิตย์" : "Sunday");
+          expect(short).toContain("100"); expect(short).toContain("2");
+          expect(short).toBe(plainShort);
+          return short;
+        } } });
+      expect(calls).toBe(1);
+      expect(actual).toBe(selected!.formatDefault("short"));
+      expect(selected!.clause.dose?.value).toBe(1);
+      expect(selected!.clause.clinicalAdjuncts?.excludedWeekdays).toEqual(["sat", "sun"]);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.frequency).toBe(1);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["", "Clinic-selected complete instruction."])("leaves the weekday callback's complete return unchanged: %j", output => {
+    for (const input of wireViews(weekdayRow())) {
+      const before = structuredClone(input);
+      for (const style of ["short", "long"] as const) {
+        let calls = 0;
+        const callback = (context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0] |
+          Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatShort"]>>[0]) => {
+          calls++;
+          expect(context.formatDefault("short")).toContain("except Saturday and Sunday");
+          expect(context.formatDefault("long")).toContain("except Saturday and Sunday");
+          return output;
+        };
+        const options: FormatOptions = { locale: "en", realizationMode: "roundtrip",
+          i18n: style === "short" ? { formatShort: callback } : { formatLong: callback } };
+        expect(formatSig(input, style, options)).toBe(output); expect(calls).toBe(1);
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["label-only", "translated-label", "whole-text", "stock-alias"] as const)(
+    "keeps route Coding wording separate from the complete concept: %s", mode => {
+      const route = { ...(mode === "whole-text" ? { text: "Clinic-selected oral instruction" } : {}),
+        coding: [{ system: "http://snomed.info/sct", code: "26643006",
+          display: mode === "stock-alias" ? "oral" : "Voie orale",
+          ...(mode === "translated-label" ? { _display: withPrimitiveTranslation({ id: "route-label" }, "en", "Oral route using the supplied syringe") } : {}),
+          extension: [{ url: "urn:clinic:route-proof", valueString: "retain route metadata" }] }] };
+      for (const input of wireViews({ ...base(), route })) {
+        const before = structuredClone(input);
+        const short = formatSig(input, "short", { locale: "en" });
+        const long = formatSig(input, "long", { locale: "en" });
+        if (mode === "whole-text") {
+          expect(short).toContain(route.text); expect(long).toContain(route.text);
+        } else {
+          expect(short).toContain("PO"); expect(long).toContain("orally");
+          if (mode === "label-only") { expect(short).toContain("Voie orale"); expect(long).toContain("Voie orale"); }
+          if (mode === "translated-label") {
+            expect(short).toContain("Oral route using the supplied syringe");
+            expect(long).toContain("Oral route using the supplied syringe");
+          }
+        }
+        expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(route);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].route).toEqual(route);
+        expect(input).toStrictEqual(before);
+      }
+    });
+
+  it.each([
+    ["lozenges", false], ["pessaries", false], ["lozenge", false], ["tablets", false],
+    ["เม็ด", true], ["clinic-unit", true]
+  ] as const)("audits the retained English dose-unit inflection %s", (unit, expected) => {
+    for (const input of wireViews({ ...base(), doseAndRate: [{ doseQuantity: { value: 2, unit } }] })) {
+      const before = structuredClone(input);
+      expect(hasUntranslatedText(input, "en")).toBe(expected);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts![0].quantity)
+        .toMatchObject({ value: 2, unit });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["vocabulary", "selection", "resolver", "async resolver"] as const)(
+    "keeps complete wound itching ahead of a generic Coding translation from %s", async provider => {
+      const resolution = { text: "Wound itching",
+        coding: { system: "http://snomed.info/sct", code: "418363000", display: "Itching of skin",
+          i18n: { en: "itching", th: "อาการคันตามคำของคลินิก" } } };
+      const saved = structuredClone(resolution), calls: unknown[] = [];
+      const resolver = (request: unknown) => { calls.push(request); return resolution; };
+      const options: ParseOptions = { ...(provider === "vocabulary" ? { prnReasonMap: { "wound itching": resolution } }
+        : provider === "selection" ? { prnReasonSelections: { text: "wound itching", resolution } }
+        : { prnReasonResolvers: provider === "async resolver" ? async request => resolver(request) : resolver }) };
+      const parsed = provider === "async resolver"
+        ? await parseSigAsync("1 tab PO daily prn wound itching", options)
+        : parseSig("1 tab PO daily prn wound itching", options);
+      if (provider.includes("resolver")) expect(calls.length).toBeGreaterThan(0);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        for (const style of ["short", "long"] as const) {
+          expect(formatSig(input, style, { locale: "th" })).toContain("คันแผล");
+          expect(formatSig(input, style, { locale: "th" })).not.toContain("อาการคันตามคำของคลินิก");
+        }
+        const reason = importCanonicalCourse(input).stages[0].administrations[0].syntax!.prn!.reasons![0];
+        expect(reason.coding).toMatchObject({ system: "http://snomed.info/sct", code: "418363000" });
+        expect(input).toStrictEqual(before);
+      }
+      expect(resolution).toStrictEqual(saved);
+    });
+
+  it.each([
+    ["minutes", true, false], ["min", false, false], ["นาที", false, true]
+  ] as const)("audits the retained occurrence-duration endpoint label %s", (unit, thaiAudit, englishAudit) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 5, unit: "mg" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        extension: [{ url: "urn:ezmedicationinput:StructureDefinition:timing-administration-duration",
+          valueRange: { low: { value: 30, unit, code: "min", system: "http://unitsofmeasure.org", id: "duration-low" },
+            high: { value: 60, unit, code: "min", system: "http://unitsofmeasure.org", id: "duration-high" } } }] } }
+    }] }] };
+    for (const input of [importCanonicalCourse(fresh(source)), fresh(toFhirR5Dosages(source)), fresh(source)]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "short", { locale: "th" })).toContain("30" + unit + "-60" + unit);
+      expect(hasUntranslatedText(input, "th")).toBe(thaiAudit);
+      expect(hasUntranslatedText(input, "en")).toBe(englishAudit);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.occurrenceDurationRange)
+        .toMatchObject({ low: { value: 30, unit, code: "min", id: "duration-low" },
+          high: { value: 60, unit, code: "min", id: "duration-high" } });
+      expect(input).toStrictEqual(before);
+    }
   });
 });

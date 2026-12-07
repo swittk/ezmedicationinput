@@ -159,6 +159,20 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   })?.system !== "http://unitsofmeasure.org";
 }
 
+/** Short occurrence-duration ranges retain their endpoint labels verbatim. */
+function untranslatedDurationEndpoint(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  const label = measure?.unit ?? measure?.code;
+  if (!label) return false;
+  const unit = getQuantityDurationUnit(measure);
+  if (unit) {
+    if (label === unit) return false;
+    const words = resolveCourseLanguage(locale);
+    if (label === words.timeUnit(unit, measure?.value) ||
+        label === words.timeUnit(unit, 1) || label === words.timeUnit(unit, 2)) return false;
+  }
+  return untranslatedVerbatimMeasure(measure, locale);
+}
+
 function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   return Boolean(measure && untranslatedUnit(measure.unit, locale,
     (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit));
@@ -441,6 +455,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (!stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
+  const occurrenceDuration = a.schedule?.recurrence?.occurrenceDurationRange;
+  if (untranslatedDurationEndpoint(occurrenceDuration?.low, locale) ||
+      untranslatedDurationEndpoint(occurrenceDuration?.high, locale)) return true;
   for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },

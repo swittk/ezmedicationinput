@@ -103,7 +103,8 @@ export function routeDisplayForFormat(
     const registered = display && DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(display)];
     // Exact stock aliases are already expressed by the code. A complete
     // authored qualifier or technique keeps the existing route-label owner.
-    return registered && registered.text === ROUTE_TEXT[registered.code] ? undefined : display;
+    return registered && registered.text === ROUTE_TEXT[registered.code] ? undefined
+      : display === undefined ? undefined : { codingDisplay: display };
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;

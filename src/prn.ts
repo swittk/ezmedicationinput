@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, findSymptomDefinitionByCoding, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -100,8 +100,12 @@ function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
   if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
     return true;
   const definition = resolveWholePrnSymptom(text);
+  const system = codingSystemWithSnomedDefault(coding);
+  const focus = system && coding.code && findSymptomDefinitionByCoding(system, coding.code);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
-    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
+    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding) &&
+    focus && normalizeSymptomKey(definition.text ?? definition.coding.display ?? "") ===
+      normalizeSymptomKey(focus.text ?? focus.coding?.display ?? ""));
 }
 
 export function getPrnReasonTextFallbackI18n(
@@ -109,9 +113,11 @@ export function getPrnReasonTextFallbackI18n(
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
   if (i18n && prnReasonCodingCoversText(reason)) return i18n;
-  if (!reason.coding?.code && reason.text) {
+  if (reason.text) {
     const registered = resolveWholePrnSymptom(reason.text);
-    if (registered?.i18n) return {
+    if (registered?.i18n && (!reason.coding?.code ||
+        registered.coding?.code === reason.coding.code &&
+        codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(reason.coding))) return {
       ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text
     };
   }

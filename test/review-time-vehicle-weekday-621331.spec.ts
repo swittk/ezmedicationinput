@@ -136,6 +136,14 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
         expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
         expect(en).toContain("except Saturday and Sunday");
         expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
+        if (frequency === 5) {
+          expect(en).toContain(style === "short" ? "5x/1wk" : "5 times weekly");
+          expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
+          expect(th).toMatch(/สัปดาห์ละ\s*5\s*ครั้ง/u);
+          expect(th).toContain("08:00");
+          expect(en).not.toMatch(/(?:5|five) (?:times|doses) (?:daily|(?:each|per) day)|5x\/d/iu);
+          expect(th).not.toMatch(/วันละ\s*5\s*ครั้ง/u);
+        }
       }
       expect(input).toStrictEqual(before);
     }
