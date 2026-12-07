@@ -1955,7 +1955,8 @@ function composeUtteranceDaughters(
   const members: HpsgUtteranceMember[] = [], mapping: number[] = [];
   let changed = false, refined = false;
   for (let index = 0; index < value.members.length; index++) {
-    const current = value.members[index], link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
+    let current = value.members[index];
+    const link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
     // A later authored Time may complete the right daughter after its first
     // join. Refine the same selected complements once all source is present;
     // the early OR refinement still precedes inherited alternative Time.
@@ -1964,9 +1965,10 @@ function composeUtteranceDaughters(
       const predecessor = members[members.length - 1], first = memberSigns.get(predecessor)!, second = memberSigns.get(current)!;
       const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
       if (selected) {
-        members[members.length - 1] = changedMember(predecessor, selected, { ...first,
+        members[members.length - 1] = changedMember(predecessor, selected.left, { ...first,
           evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
             tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+        current = changedMember(current, selected.right);
         refined = true;
       }
     }
@@ -2404,9 +2406,12 @@ function join(
   if (connector && !condition) {
     const first = memberSigns.get(predecessor)!, second = memberSigns.get(successor)!;
     const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
-    if (selected) predecessor = changedMember(predecessor, selected, { ...first,
-      evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
-        tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+    if (selected) {
+      predecessor = changedMember(predecessor, selected.left, { ...first,
+        evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
+          tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+      successor = changedMember(successor, selected.right);
+    }
   }
   if (connective.kind === "alternative" && pendingActivityTime(memberSigns.get(successor)!)) {
     successor = shareAlternativeTime(inheritHead(successor, predecessor, true), predecessor, context);

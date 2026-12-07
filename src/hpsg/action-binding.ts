@@ -632,7 +632,7 @@ export function bindSelectedDoseArgument(
 export function selectCoordinatedAdministrationComplements(
   left: HpsgSign, right: HpsgSign, connective: HpsgSign,
   sourceText?: (start: number, end: number) => string
-): HpsgSynsem | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const first = left.synsem, second = right.synsem, method = first.head.method;
   const binding = first.head.dose?.actionBinding, actions = first.valence.instructionActions;
   if (!binding || !method?.sourceRange || method.headClass === "procedure" || !actions?.length ||
@@ -640,23 +640,31 @@ export function selectCoordinatedAdministrationComplements(
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
   const index = actions.findIndex(action => selectedActionOrigin(action) === origin);
   if (index < 0 || actions[index].polarity === AdvicePolarity.Negate) return undefined;
-  const owner = actions[index], link = connective.synsem.cont.coordinationMarker.sourceRange;
+  const originalOwner = actions[index], link = connective.synsem.cont.coordinationMarker.sourceRange;
+  let owner = originalOwner;
   if (!link || !selectedActionOwnsMethod(owner, method)) return undefined;
   const clocks = first.valence.temporal?.clocks?.filter(clock => clock.sourceRange.end <= link.start &&
     clock.selectedScope === "administration" && (!clock.owner || selectedActionOrigin(clock.owner) === origin)) ?? [];
   const events = first.cont.eventSelections?.filter(event => event.timing && event.source.end <= link.start &&
     event.representation === "schedule" && event.owner && selectedActionOrigin(event.owner) === origin) ?? [];
-  const actualTime = clocks.reduce((arguments_, clock) => arguments_.concat(clock.arguments ?? []), [] as AdviceArgument[]);
-  for (const event of events) actualTime.push(...event.timing!.arguments);
+  const actualTime: AdviceArgument[] = [];
+  for (const clock of clocks) for (const argument of clock.arguments ?? []) actualTime.push(argument);
+  for (const event of events) for (const argument of event.timing!.arguments) actualTime.push(argument);
   if (!actualTime.length) return undefined;
-  const rightTime = second.valence.temporal?.clocks?.reduce((arguments_, clock) =>
-    arguments_.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
+  const rightTime: AdviceArgument[] = [];
+  for (const clock of second.valence.temporal?.clocks ?? [])
+    for (const argument of clock.arguments ?? []) rightTime.push(argument);
   // The right Activity may still await this OR mother's inherited head.
   // Its complete timing daughter supplies source coverage; join closes ownership.
   const rightEvents = second.cont.eventSelections?.filter(event => event.timing &&
     (event.representation === "schedule" || !event.owner)) ?? [];
   for (const event of rightEvents) rightTime.push(...event.timing!.arguments);
-  const rightAmount = second.head.dose?.actionBinding?.argument.span;
+  const rightBinding = second.head.dose?.actionBinding;
+  const sameHead = second.head.method === method && !second.valence.instructionActions?.length &&
+    rightBinding && rightBinding.argument === binding.argument &&
+    selectedActionOrigin(rightBinding.administration ?? rightBinding.frame) === origin;
+  // The shared Amount is this head's antecedent, not authored right coverage.
+  const rightAmount = sameHead ? undefined : rightBinding?.argument.span;
   const rightRanges: TextRange[] = [
     ...(rightAmount ? [rightAmount] : second.valence.temporal?.doseRanges ?? []),
     ...(second.valence.temporal?.clocks?.map(clock => clock.sourceRange) ?? []),
@@ -664,6 +672,24 @@ export function selectCoordinatedAdministrationComplements(
     ...rightTime.map(argument => argument.span).filter((range): range is TextRange => Boolean(range))
   ];
   if (!rightRanges.length || rightRanges.some(range => range.start < link.end)) return undefined;
+  // The actual inherited-head Event selects this exact Immediate occurrence as
+  // its zero-offset modifier. It has no governor of its own; the meal retains
+  // its selected Before/After relation and the lexical head remains the origin.
+  if (sameHead && owner.args.indexOf(binding.argument) >= 0) {
+    for (const event of rightEvents) {
+      if (event.representation !== "schedule") continue;
+      for (const daughter of event.daughters) {
+        const immediate = daughter.immediateSource;
+        if (!immediate || !daughter.nominal.event || daughter.quantity?.minutes !== 0) continue;
+        for (const argument of owner.args) {
+          if (argument.role !== AdviceArgumentRole.Time || !argument.relation ||
+              argument.span?.start !== immediate.start || argument.span.end !== immediate.end ||
+              argument.conceptId !== "immediacy" && argumentEventTiming(argument) !== EventTiming.Immediate) continue;
+          owner = selectActionArgument(owner, { ...argument, relation: undefined });
+        }
+      }
+    }
+  }
   // Only an authored, closed Site can cover a nominal token. An inherited
   // target or an open lateral complement has not selected that occurrence.
   const siteRange = (sign: HpsgSign, expectedOwner?: AdviceFrame): TextRange | undefined => {
@@ -720,24 +746,72 @@ export function selectCoordinatedAdministrationComplements(
     return actualTime.some(time => time.span && overlaps(time.span, span) &&
       (!argument.relation || time.relation === argument.relation)) && covered(span, ranges);
   });
-  if (!discharged.length) return undefined;
-  const refined = selectActionArguments(owner, owner.args.filter(argument => discharged.indexOf(argument) >= 0 ||
-    argument.span && rightRanges.some(range => range.start === argument.span!.start && range.end === argument.span!.end)));
-  const args = refined.args.slice();
-  for (const argument of actualTime) if (!args.some(value => value.role === argument.role &&
-      value.span?.start === argument.span?.start && value.span?.end === argument.span?.end)) args.push(argument);
-  const end = args.reduce((end, argument) => Math.max(end, argument.span?.end ?? end), method.sourceRange.end);
-  const span = { start: owner.span.start, end };
-  const frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
-    ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
+  if (!discharged.length && owner === originalOwner) return undefined;
+  let frame = owner;
+  if (discharged.length) {
+    const refined = selectActionArguments(owner, owner.args.filter(argument => discharged.indexOf(argument) >= 0 ||
+      argument.span && rightRanges.some(range => range.start === argument.span!.start && range.end === argument.span!.end)));
+    const args = refined.args.slice();
+    for (const argument of actualTime) if (!args.some(value => value.role === argument.role &&
+        value.span?.start === argument.span?.start && value.span?.end === argument.span?.end)) args.push(argument);
+    let end = method.sourceRange.end;
+    for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
+    const span = { start: owner.span.start, end };
+    frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
+      ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
+  }
   const selected = actions.slice();
   selected[index] = frame;
-  return { ...first, cont: events.length ? { ...first.cont,
+  const firstSelected: HpsgSynsem = { ...first, cont: events.length ? { ...first.cont,
     eventSelections: first.cont.eventSelections!.map(event => events.indexOf(event) >= 0 ? { ...event, owner: frame } : event)
   } : first.cont, valence: { ...first.valence, instructionActions: selected,
     ...(first.valence.temporal?.clocks ? { temporal: { ...first.valence.temporal,
       clocks: first.valence.temporal.clocks.map(clock =>
         clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock) } } : {}) } };
+  if (owner === originalOwner) return { left: firstSelected, right: second };
+  // Publish the selected reading through the actual Amount/head references.
+  // Original lexical daughters remain reachable as derivation provenance.
+  const selectDose = (dose: HpsgDoseFeature | undefined): HpsgDoseFeature | undefined => {
+    const value = dose?.actionBinding;
+    if (!dose || !value) return dose;
+    const prepared = selectedActionOrigin(value.frame) === origin ? frame : value.frame;
+    const administration = value.administration && selectedActionOrigin(value.administration) === origin
+      ? frame : value.administration;
+    return prepared === value.frame && administration === value.administration ? dose : {
+      ...dose, actionBinding: { ...value, frame: prepared, administration }
+    };
+  };
+  const primaryDose = selectDose(first.head.dose);
+  const selectedDose = (dose: HpsgDoseFeature | undefined) =>
+    dose === first.head.dose ? primaryDose : selectDose(dose);
+  const withSelectedOwner = (synsem: HpsgSynsem): HpsgSynsem => {
+    const dose = selectedDose(synsem.head.dose);
+    let amounts: HpsgInstructionAmount[] | undefined;
+    const previousAmounts = synsem.valence.instructionAmounts;
+    if (previousAmounts) for (let index = 0; index < previousAmounts.length; index++) {
+      const member = previousAmounts[index], selected = selectedDose(member.dose)!;
+      if (selected !== member.dose) {
+        amounts ??= previousAmounts.slice();
+        amounts[index] = { ...member, dose: selected };
+      }
+    }
+    let directives: HpsgInstructionDirective[] | undefined;
+    const previousDirectives = synsem.valence.instructionDirectives;
+    if (previousDirectives) for (let index = 0; index < previousDirectives.length; index++) {
+      const directive = previousDirectives[index];
+      if (directive.frame !== frame && selectedActionOrigin(directive.frame) === origin) {
+        directives ??= previousDirectives.slice();
+        directives[index] = { ...directive, frame };
+      }
+    }
+    return dose === synsem.head.dose && !amounts && !directives ? synsem : {
+      ...synsem, head: dose === synsem.head.dose ? synsem.head : { ...synsem.head, dose },
+      valence: !amounts && !directives ? synsem.valence : { ...synsem.valence,
+        ...(amounts ? { instructionAmounts: amounts } : {}),
+        ...(directives ? { instructionDirectives: directives } : {}) }
+    };
+  };
+  return { left: withSelectedOwner(firstSelected), right: withSelectedOwner(second) };
 }
 
 /** An actual closed event completes the exact opaque instruction constituent
