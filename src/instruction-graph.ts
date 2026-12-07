@@ -2871,7 +2871,8 @@ function canonicalWithholdingOccurrence(
       currentCondition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope") ||
-        relationHasSemanticClass(relation.kind, "concessive")) return false;
+        !(relationHasSemanticClass(relation.kind, "conditional") ||
+          relation.kind === AdviceRelation.When && relation.condition)) return false;
     return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
@@ -3019,6 +3020,7 @@ function primaryConditionOwnsSource(
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
+    (condition.kind !== "measurement" || selected !== undefined) &&
     (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
 }
 
@@ -3133,6 +3135,12 @@ function localizeConditionRelationText(
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
+  // An unavailable target aspect realizer must retain the complete selected
+  // source condition, including its relation, Boolean structure and timing.
+  if (relation.condition && sourceLanguage !== targetLanguage) {
+    const sourceText = localizeConditionRelationText(relation, sourceLocale, sourceLocale);
+    if (sourceText) return sourceText;
+  }
   const rawBody = conditionRelationBody(text, relation.kind);
   if (!rawBody) return undefined;
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
@@ -3212,6 +3220,36 @@ interface InlineInstructionConditionGroup {
   authoredBody?: string;
 }
 
+/** A selected Boolean edge can own typed-only inline daughters without authored
+ * spans. Account for each occurrence once; the edge keeps its selected topology. */
+function selectedConditionCoversInlineGroup(
+  condition: CanonicalInstructionCondition, group: readonly AdviceArgument[]
+): boolean {
+  if (!("operator" in condition)) return false;
+  const matched = new Set<number>();
+  const covers = (node: CanonicalInstructionCondition): boolean => {
+    if ("operator" in node) return node.operands.length > 0 && node.operands.every(covers);
+    for (let index = 0; index < group.length; index++) {
+      if (matched.has(index)) continue;
+      const argument = group[index];
+      if (normalizedInstructionSurface(argument.text) !== normalizedInstructionSurface(node.text)) continue;
+      let agrees = true;
+      for (const key of ["relation", "normalized", "conceptId", "coding", "codings",
+        "administrationTargetCount", "components", "quantity", "i18n"] as const) {
+        if (argument[key] !== undefined && !equalStructuredValues(argument[key], node[key])) {
+          agrees = false;
+          break;
+        }
+      }
+      if (!agrees) continue;
+      matched.add(index);
+      return true;
+    }
+    return false;
+  };
+  return covers(condition) && matched.size === group.length;
+}
+
 /** The selected inline occurrence groups are shared by realization and audit. */
 function inlineInstructionConditionGroups(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
@@ -3239,9 +3277,10 @@ function inlineInstructionConditionGroups(
     if (actionIndex !== undefined && relations?.some(relation =>
         relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
         (group.length === 1 ? inlineConditionRelationCoversArgument(relation, group[0], kind)
-          : authoredBody !== undefined && relation.kind === kind &&
-            normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
-              normalizedInstructionSurface(authoredBody)))) continue;
+          : relation.kind === kind && (authoredBody !== undefined
+            ? normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
+                normalizedInstructionSurface(authoredBody)
+            : relation.condition !== undefined && selectedConditionCoversInlineGroup(relation.condition, group))))) continue;
     groups.push({ kind, arguments: group, ...(authoredBody === undefined ? {} : { authoredBody }) });
   }
   return groups.length ? groups : undefined;

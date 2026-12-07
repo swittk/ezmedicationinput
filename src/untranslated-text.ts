@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
 import { registeredMethodManner } from "./format";
-import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -230,6 +230,10 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
 function untranslatedGraphCondition(condition: CanonicalInstructionCondition, locale: string, sourceLocale?: string): boolean {
   if ("operator" in condition)
     return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
+  // A translated symptom label cannot translate an unavailable aspect realizer.
+  if (!condition.measurement && !condition.quantity && condition.aspect === "worsens" &&
+      !compatibleLocale(sourceLocale, locale) && !getInstructionActionLocaleAdapter(locale).renderConditionWorsening)
+    return true;
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.measurement) return untranslatedCondition(condition.measurement, locale, sourceLocale);
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);

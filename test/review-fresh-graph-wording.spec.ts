@@ -9,6 +9,8 @@ import {
   type FhirR6DosageInstruction, type FhirExtension
 } from "../src/index";
 
+import { setDosageCondition, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
+
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const translation = (locale: string, text: string) => ({
   extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
@@ -617,6 +619,157 @@ describe("FULL621331 shared quantity and warning coordination", () => {
       }
       expect(JSON.stringify(value)).toBe(before);
     }
+    expect(JSON.stringify(fixture.input)).toBe(original);
+  });
+});
+
+type Review621511Case = {
+  id: string;
+  family: "withholding" | "measurement" | "boolean" | "worsening";
+  input: FhirDosage[];
+  retainWarning?: boolean;
+  relationWord?: string;
+  operator?: "all" | "any";
+  omitWorsening?: boolean;
+};
+function review621511WarningGraph(kind: AdviceRelation, body: string,
+  condition?: NonNullable<CanonicalInstructionGraph["relations"]>[number]["condition"]): CanonicalInstructionGraph {
+  const text = kind + " " + body;
+  return {
+    sourceText: "Hold " + text, sourceLocale: "en",
+    actions: [{ force: AdviceForce.Warning,
+      predicate: { lemma: "hold", semanticClass: "withhold-administration", display: "Hold" },
+      args: [], span: { start: 0, end: 4 }, sourceText: "Hold" }],
+    relations: [{ kind, toActionIndex: 0, text, span: { start: 5, end: 5 + text.length },
+      ...(condition === undefined ? {} : { condition }) }]
+  };
+}
+function review621511Cases(): Review621511Case[] {
+  const result: Review621511Case[] = [];
+  for (const [kind, selected, retainWarning] of [
+    [AdviceRelation.Before, true, true], [AdviceRelation.After, true, true],
+    [AdviceRelation.Until, true, true], [AdviceRelation.While, true, true],
+    [AdviceRelation.If, true, false], [AdviceRelation.When, true, false],
+    [AdviceRelation.When, false, true]
+  ] as const) {
+    const condition = selected ? { role: AdviceArgumentRole.Condition, text: "vomiting",
+      normalized: "vomiting", i18n: { en: "vomiting", th: "อาเจียน" } } : undefined;
+    const row = doseRow(review621511WarningGraph(kind, "vomiting", condition));
+    setDosageCondition(row, { kind: "not", condition: {
+      kind: "state", name: "vomiting", text: "vomiting", expected: true
+    } });
+    result.push({ id: "withholding/" + kind + "/" + selected, family: "withholding",
+      input: [row], retainWarning, relationWord: kind });
+  }
+  for (const selection of ["qualitative", "identical", "different"] as const) {
+    const measurement = { kind: "measurement" as const, name: "sbp", operation: "lt" as const,
+      value: 90, unit: "mmHg", text: "low blood pressure" };
+    const condition = selection === "qualitative" ? undefined : {
+      role: AdviceArgumentRole.Condition, text: "low blood pressure",
+      measurement: { ...measurement, value: selection === "identical" ? 90 : 80 }
+    };
+    const row = doseRow(review621511WarningGraph(AdviceRelation.If, "low blood pressure", condition));
+    setDosageCondition(row, { kind: "not", condition: measurement });
+    result.push({ id: "measurement/" + selection, family: "measurement",
+      input: [row], retainWarning: selection !== "identical" });
+  }
+  for (const operator of ["any", "all"] as const) {
+    const operands = [
+      { role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: "rash",
+        i18n: { en: "rash", th: "ผื่น" } },
+      { role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: "swelling",
+        i18n: { en: "swelling", th: "บวม" } }
+    ];
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "", sourceLocale: "en",
+      actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+        predicate: { lemma: "take", semanticClass: "administration", display: "Take",
+          i18n: { th: "รับประทาน" } },
+        span: { start: 0, end: 14 }, sourceText: "Do not take it",
+        args: [{ role: AdviceArgumentRole.Object, text: "it", i18n: { th: "ยานี้" } },
+          ...operands, { role: AdviceArgumentRole.Condition, relation: AdviceRelation.Unless,
+            text: "your clinician clears you", i18n: { th: "แพทย์อนุญาตให้ใช้ยา" } }] }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { operator, operands } }]
+    };
+    result.push({ id: "boolean/" + operator, family: "boolean", operator, input: [doseRow(graph)] });
+  }
+  for (const omitWorsening of [false, true]) {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "", sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction,
+        predicate: { lemma: "contact", semanticClass: "communication", display: "Contact",
+          realizer: "object-duration", i18n: { th: "ติดต่อ" } },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+        span: { start: 0, end: 18 }, sourceText: "Contact the clinic" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { role: AdviceArgumentRole.Condition, text: "dizziness",
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { en: "dizziness", th: "เวียนศีรษะ" }, aspect: "worsens" } }]
+    };
+    result.push({ id: "worsening/" + omitWorsening, family: "worsening", omitWorsening, input: [doseRow(graph)] });
+  }
+  return result;
+}
+
+describe("FULL621511 graph condition semantics", () => {
+  it.each(review621511Cases())("preserves the selected clinical relation: $id", fixture => {
+    const original = JSON.stringify(fixture.input);
+    const adapter = getInstructionActionLocaleAdapter("th");
+    if (fixture.omitWorsening)
+      registerInstructionActionLocaleAdapter({ ...adapter, renderConditionWorsening: undefined });
+    try {
+      for (const { value } of independentViews(fixture.input)) {
+        const before = JSON.stringify(value), course = importCanonicalCourse(value);
+        const member = course.stages[0].administrations[0];
+        const graph = member.syntax!.instructionGraph!;
+        expect(graph.relations).toHaveLength(1);
+        const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+        if (fixture.family === "withholding") {
+          expect(member.predicate).toMatchObject({ kind: "not",
+            condition: { kind: "state", name: "vomiting", expected: true } });
+          expect(graph.relations![0].kind).toBe(fixture.relationWord);
+          if (fixture.retainWarning) {
+            expect(en.toLowerCase()).toContain(fixture.relationWord + " vomiting");
+            expect(en).toMatch(/\bhold\b/iu);
+          } else {
+            expect(en.match(/vomiting/giu)).toHaveLength(1);
+            expect(en).not.toMatch(/\bhold\b/iu);
+          }
+        } else if (fixture.family === "measurement") {
+          expect(member.predicate).toMatchObject({ kind: "not", condition: {
+            kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mmHg"
+          } });
+          if (fixture.retainWarning) {
+            expect(en).toMatch(/\bhold\b/iu);
+            expect(en.toLowerCase()).toContain("if low blood pressure");
+          } else expect(en).not.toMatch(/\bhold\b/iu);
+        } else if (fixture.family === "boolean") {
+          expect(graph.relations![0].condition).toMatchObject({ operator: fixture.operator });
+          expect(en.toLowerCase()).toContain("if rash " + (fixture.operator === "any" ? "or" : "and") + " swelling");
+          expect(en.match(/\brash\b/giu)).toHaveLength(1);
+          expect(en.match(/\bswelling\b/giu)).toHaveLength(1);
+          if (fixture.operator === "any") expect(en.toLowerCase()).not.toContain("rash and swelling");
+          expect(en.toLowerCase()).toContain("unless your clinician clears you");
+          expect(th).toContain(fixture.operator === "any" ? "หรือ" : "และ");
+          expect(th.match(/ผื่น/gu)).toHaveLength(1);
+          expect(th.match(/บวม/gu)).toHaveLength(1);
+          expect(th).toContain("เว้นแต่");
+        } else {
+          expect(graph.relations![0].condition).toMatchObject({ text: "dizziness", aspect: "worsens" });
+          expect(en.toLowerCase()).toContain("if dizziness worsens");
+          if (fixture.omitWorsening) {
+            expect(th.toLowerCase()).toContain("if dizziness worsens");
+            expect(hasUntranslatedText(value, "th")).toBe(true);
+          } else {
+            expect(th).toContain("เวียนศีรษะ");
+            expect(th).toContain("มากขึ้น");
+          }
+        }
+        expect(JSON.stringify(value)).toBe(before);
+      }
+    } finally { registerInstructionActionLocaleAdapter(adapter); }
     expect(JSON.stringify(fixture.input)).toBe(original);
   });
 });
