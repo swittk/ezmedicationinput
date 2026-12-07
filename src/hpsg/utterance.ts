@@ -1692,8 +1692,8 @@ function fuseFollowingProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
-/** A complete untimed medication reference qualifies the selected Amount.
- * Keep its actual Object and manner; no second administration is authored. */
+/** Complete medication reference advice qualifies the selected Amount.
+ * Retain its actual Object, manner and generic meal qualifier. */
 function fuseMedicationReferenceAdvice(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   context: HpsgClauseContext
@@ -1701,17 +1701,27 @@ function fuseMedicationReferenceAdvice(
   const a = left.synsem, b = right.synsem, dose = a.head.dose;
   const reference = b.head.method?.doseReference;
   if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference?.unit ||
-      dose.unit !== reference.unit || b.head.dose || b.head.schedule || b.valence.prn ||
+      dose.unit !== reference.unit || b.head.dose || b.valence.prn ||
       b.cont.clinicalAdjunct || b.cont.guard || b.cont.scopedAdministrations?.length ||
       !(link.kind === "independent" || link.kind === "coordination" && link.implicit) ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
   const actions = b.valence.instructionActions, frame = actions?.length === 1 ? actions[0] : undefined;
-  if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(reference.frame) ||
+  const event = b.cont.eventSelections?.length === 1 ? b.cont.eventSelections[0] : undefined;
+  const meal = event?.kind === "complement" && event.owner === frame &&
+    !event.coordination && !event.alternativeDaughters && event.daughters.length === 1 &&
+    !event.daughters[0].quantity && event.daughters[0].relation === AdviceRelation.With &&
+    event.daughters[0].nominal.event?.timing === EventTiming.Meal &&
+    event.timing?.schedule.when?.length === 1 && event.timing.schedule.when[0] === EventTiming.Meal &&
+    equalStructuredValues(b.head.schedule, { ...event.timing.schedule, attachmentClass: "administration" })
+    ? event.timing : undefined;
+  if (!frame || b.head.schedule && !meal ||
+      selectedActionOrigin(frame) !== selectedActionOrigin(reference.frame) ||
       frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
       frame.args.indexOf(reference.argument) < 0 || frame.args.length < 2 ||
       frame.args.some(argument => argument !== reference.argument &&
         !(argument.role === AdviceArgumentRole.Manner && !argument.quantity ||
+          argument.role === AdviceArgumentRole.Time && meal?.arguments.some(value => equalStructuredValues(value, argument)) ||
           argument.relation === AdviceRelation.With &&
           (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))))
     return undefined;
