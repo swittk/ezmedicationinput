@@ -417,7 +417,22 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
       SITE_RESTRICTION: { valueType: "site-restriction-feature" }
     }
   },
+  { name: "meal-pattern-feature", parents: ["top"], features: {
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    SLOTS: { valueType: "meal-pattern-slot-list", required: true }, RELATION: { valueType: "string" }
+  } },
+  { name: "meal-pattern-slot-list", parents: ["top"] },
+  { name: "meal-pattern-slot-list-end", parents: ["meal-pattern-slot-list"] },
+  { name: "meal-pattern-slot-list-cell", parents: ["meal-pattern-slot-list"], features: {
+    FIRST: { valueType: "meal-pattern-slot-feature", required: true },
+    REST: { valueType: "meal-pattern-slot-list", required: true }
+  } },
+  { name: "meal-pattern-slot-feature", parents: ["top"], features: {
+    VALUE: { valueType: "number", required: true }, EVENT: { valueType: "string", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true }
+  } },
   { name: "utterance-feature", parents: ["top"], features: {
+    MEAL_PATTERN: { valueType: "meal-pattern-feature" },
     KIND: { valueType: "string" },
     MEMBERS: { valueType: "utterance-member-list", required: true },
     LINKS: { valueType: "utterance-link-list", required: true },

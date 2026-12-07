@@ -1,5 +1,5 @@
 import type { CanonicalChoice } from "../canonical/course";
-import type { CanonicalScheduleExpr, TextRange } from "../types";
+import type { CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
 import type { HpsgInstructionConditionDaughter, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
@@ -42,7 +42,15 @@ export interface HpsgUtteranceAdjunct {
   boundaryPending?: true;
 }
 export const utteranceAdjunctSigns = new WeakMap<HpsgUtteranceAdjunct, HpsgSign>();
+/** The authored numeric compound owns its ordered meal slots, including zero doses. */
+export interface HpsgMealPattern {
+  sourceRange: TextRange;
+  slots: readonly { value: number; event: EventTiming; sourceRange: TextRange }[];
+  relation?: "before" | "after" | "with";
+}
 export interface HpsgUtterance {
+  /** Shared adjunct scope licensed by one actual meal-pattern lexical daughter. */
+  mealPattern?: HpsgMealPattern;
   kind?: HpsgUtteranceLink["kind"];
   members: readonly HpsgUtteranceMember[];
   links: readonly HpsgUtteranceLink[];

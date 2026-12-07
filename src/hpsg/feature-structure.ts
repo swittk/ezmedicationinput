@@ -480,6 +480,20 @@ function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]
   return result;
 }
 
+function mealPatternFeature(value: NonNullable<NonNullable<HpsgSynsem["cont"]["utterance"]>["mealPattern"]>): HpsgFeatureNode {
+  let slots = featureNode("meal-pattern-slot-list-end");
+  for (let index = value.slots.length - 1; index >= 0; index--) {
+    const slot = value.slots[index];
+    slots = featureNode("meal-pattern-slot-list-cell", { FIRST: featureNode("meal-pattern-slot-feature", {
+      VALUE: featureAtom(slot.value, "number"), EVENT: featureAtom(slot.event, "string"),
+      SOURCE_START: featureAtom(slot.sourceRange.start, "number"), SOURCE_END: featureAtom(slot.sourceRange.end, "number")
+    }), REST: slots });
+  }
+  return featureNode("meal-pattern-feature", { SLOTS: slots,
+    SOURCE_START: featureAtom(value.sourceRange.start, "number"), SOURCE_END: featureAtom(value.sourceRange.end, "number"),
+    ...(value.relation ? { RELATION: featureAtom(value.relation, "string") } : {}) });
+}
+
 function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): HpsgFeatureNode {
   const choiceFeature = (choice: NonNullable<typeof value.members[number]["choice"]>): HpsgFeatureNode =>
     featureNode("utterance-choice-feature", { GROUP: featureAtom(choice.groupId, "string"),
@@ -540,6 +554,7 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
     }), REST: adjuncts });
   }
   return featureNode("utterance-feature", { MEMBERS: members, LINKS: links,
+    ...(value.mealPattern ? { MEAL_PATTERN: mealPatternFeature(value.mealPattern) } : {}),
     ...(value.adjuncts?.length ? { ADJUNCTS: adjuncts } : {}),
     ...(value.kind ? { KIND: featureAtom(value.kind, "string") } : {}),
     ...(value.pending ? { PENDING: linkFeature(value.pending) } : {}) });

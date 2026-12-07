@@ -1,3 +1,4 @@
+import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
@@ -1413,6 +1414,20 @@ export function selectedDoseArgumentBinding(
       ...(dose.comparator ? { comparator: dose.comparator } : {}) }
   };
   return { ...dose, actionBinding: { frame: action.frame, argument } };
+}
+
+/** This optional compound is a lexical Amount/Time construction in the main chart. */
+export function mealPatternLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return { id: "hpsg.lex.dose.meal-pattern", type: "utterance-phrase", match(context, start) {
+    if (!context.options?.enableMealDashSyntax) return [];
+    const tokens = tokensAvailable(context, start, 1), token = tokens?.[0];
+    if (!token || sourceRangeOverlapsContextDate(context, token.sourceStart, token.sourceEnd)) return [];
+    const values = mealPatternValues(token.original);
+    if (!values) return [];
+    const unit = unitAfter(context, start + 1);
+    const sign = mealPatternSign(context, unit ? [token, ...unit.tokens] : [token], values, unit?.unit);
+    return sign ? [sign] : [];
+  } };
 }
 
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

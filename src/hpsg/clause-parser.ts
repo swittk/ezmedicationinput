@@ -59,6 +59,7 @@ import {
   directiveMarkerLexicalRule,
   phaseAdjustmentLexicalRule,
   doseLexicalRule,
+  mealPatternLexicalRule,
   perTargetCountDoseRule,
   fillerLexicalRule,
   methodLexicalRule,
@@ -203,6 +204,7 @@ const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const BOUND_WEEKDAY_COMPLEMENT_RULE = withLexicalArguments(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
 const ROUTE_RULE = routeLexicalRule();
+const MEAL_PATTERN_RULE = mealPatternLexicalRule();
 const LEXICAL_RULES = [
   directiveMarkerLexicalRule(),
   phaseAdjustmentLexicalRule(),
@@ -289,10 +291,12 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   prepareInstructionCandidates(context);
-  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement)
+  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
+      !context.options?.enableMealDashSyntax)
     return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
   const lexicalRules = [CONDITION_RULE];
+  if (context.options?.enableMealDashSyntax) lexicalRules.push(MEAL_PATTERN_RULE);
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
   if (hasWeekdayComplement) lexicalRules.push(BOUND_WEEKDAY_COMPLEMENT_RULE);

@@ -1,3 +1,4 @@
+import { extendMealPattern } from "./meal-pattern";
 import { equalStructuredValues } from "../stable-structure";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -3408,6 +3409,7 @@ function extend(
   let value = phrase.synsem.cont.utterance ??
     (adjunct.type === "utterance-adjunct-phrase" && administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  if (value.mealPattern) return extendMealPattern(value, adjunct, headSide, context);
   // An external adjunct carries its actual head only after that head owns its
   // authored complements, including beside an administration with an omitted head.
   if (!selectedDirectiveClosure(adjunct).closed) return undefined;
