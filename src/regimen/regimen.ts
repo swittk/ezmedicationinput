@@ -886,6 +886,7 @@ export function scopeSequentialPhaseSemantics(
           eventWindow: hasLocalAnchor ? undefined : shared?.eventWindow,
           activityTiming: hasLocalAnchor ? undefined : shared?.activityTiming
         } : anchors;
+        let inheritedRecurrence = false;
         if (recurrence) for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
           const inherited = recurrence[key];
           if (schedule[key] === undefined && inherited !== undefined) {
@@ -902,13 +903,14 @@ export function scopeSequentialPhaseSemantics(
               (schedule as Record<string, unknown>)[key] = key === "timeOfDay"
                 ? [...recurrence.timeOfDay!] : cloneStructuredValue(inherited);
             }
+            inheritedRecurrence = true;
             if (!inheritsReference) fields.push(key);
           }
         }
         if (inheritsReference) {
           // A selected recurrence supersedes the unowned single-dose default.
           // A count with its own source daughter remains an independent bound.
-          if (hasImplicitSingleCount(clause)) delete schedule.count;
+          if (inheritedRecurrence && hasImplicitSingleCount(clause)) delete schedule.count;
           if (!hasLocalAnchor && schedule.timingReference === "previous" &&
               (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
                schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {

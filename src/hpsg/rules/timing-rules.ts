@@ -942,6 +942,11 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   // A complete registered event nominal precedes a shorter interval spelling.
   const alternate = alternateEventCadenceAt(context, start);
+  const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
+  if (qualifiedEnd !== undefined) {
+    for (let index = start + 1; index < qualifiedEnd; index++) if (!quantityTokenAvailable(context, index)) return undefined;
+    return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
+  }
   const interval = alternate && "unresolved" in alternate
     ? alternate : separatedIntervalAt(context, start) ?? alternate;
   if (interval) {
@@ -956,11 +961,6 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
       ...interval, end: event.end,
       schedule: { ...interval.schedule, when: [event.when] }
     } : interval;
-  }
-  const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
-  if (qualifiedEnd !== undefined) {
-    for (let index = start + 1; index < qualifiedEnd; index++) if (!quantityTokenAvailable(context, index)) return undefined;
-    return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
   }
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
@@ -1623,9 +1623,9 @@ function qualifiedEventAdviceForwardAt(
               context.tokens, start, context.options, context.state.input);
             return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
           };
-          const left = relatedEventSpanAt(context, followingIndex + 1, relation, relation !== "with", 1, undefined, qualifiedEndAt);
+          const left = relatedEventSpanAt(context, followingIndex + 1, relation, relation !== "with", 1, undefined, qualifiedEndAt, true);
           const right = followingRelation === "before" || followingRelation === "after"
-            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true, 1, undefined, qualifiedEndAt)
+            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true, 1, undefined, qualifiedEndAt, true)
             : undefined;
           const shared = left && right && left.next === right.next;
           const executable = shared && !left.hasQualifiedNominal && !right.hasQualifiedNominal;
@@ -1964,7 +1964,8 @@ function relatedEventSpanAt(
   measuredOffset: boolean,
   minimumEvents: 1 | 2 = 1,
   unqualifiedHead?: EventTimingExpression,
-  qualifiedNominalEndAt?: (start: number) => number | undefined
+  qualifiedNominalEndAt?: (start: number) => number | undefined,
+  sharedGovernor = false
 ): RelatedEventSpan | undefined {
   const firstQualifiedEnd = qualifiedNominalEndAt?.(start);
   const firstParts = unqualifiedHead || firstQualifiedEnd !== undefined
@@ -2016,6 +2017,9 @@ function relatedEventSpanAt(
     // relation inherits from the nearest source head (before breakfast,
     // after lunch and dinner), never from the first phrase unconditionally.
     const overtRelation = mealRelationFromToken(tailExpression.parts[0] ?? "");
+    // Alternative offsets share an omitted governor, not a following overt
+    // relation whose event is an independent administration position.
+    if (sharedGovernor && overtRelation) break;
     const tailRelation = overtRelation ?? inheritedRelation;
     // WITH owns the event itself; it cannot inherit a measured BEFORE/AFTER
     // displacement from the preceding conjunct. The ordinary list keeps it.
@@ -2485,7 +2489,7 @@ function measuredEventOffsetSign(
     const end = qualifiedMealStateNominalEnd(context.tokens, start, context.options, context.state.input);
     return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
   };
-  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt);
+  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt, Boolean(sharedQuantity));
   if (!events) return undefined;
   if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
     "hpsg.lex.instruction.eventOffset.qualifiedNominal");
@@ -4037,12 +4041,11 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const sourceText = context.state.input.slice(lead.sourceStart, end);
   if (!definition) {
     if (!event) return unresolvedRelativeCourseEndSign(context, start, endIndex);
-    const activity = event.hasEventPhase ? undefined : event.activity;
-    // A clock qualifies the complete event text, not its selected concept.
-    // Head labels stay with the coding; they cannot replace the full nominal.
-    const qualifiedActivity = clock || trailingClock
-      ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(lead.sourceEnd, end).trim()) : activity;
-    return eventCourseBoundarySign(context, start, endIndex, "End", qualifiedActivity);
+    // A separately selected clock qualifies the event beyond its registered
+    // nominal. Preserve that complete boundary without assigning the base
+    // Activity's code to it. A registered whole nominal remains coded.
+    const activity = event.hasEventPhase || clock || trailingClock ? undefined : event.activity;
+    return eventCourseBoundarySign(context, start, endIndex, "End", activity);
   }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;

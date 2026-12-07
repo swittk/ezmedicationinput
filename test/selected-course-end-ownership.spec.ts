@@ -91,6 +91,9 @@ describe("selected course-end nominal ownership", () => {
     const boundary = "until physiotherapy at 10 am";
     const parsed = assertDailyBoundary("Take 1 tablet daily " + boundary, boundary);
     for (const input of views(parsed)) {
+      const selectedBoundary = importCanonicalCourse(input).stages[0].administrations[0].phaseEnd;
+      expect(selectedBoundary?.anchor).toBe("unresolved");
+      expect(selectedBoundary?.contextCode).toBeUndefined();
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain(boundary);
       expect(en).not.toContain("10:00");
@@ -163,4 +166,25 @@ describe("selected course-end nominal ownership", () => {
         .toContain("จนถึงกายภาพบำบัด");
     }
   });
+
+  it("keeps a complete configured clock-qualified event as its own coded boundary", () => {
+    const nominal = "physiotherapy at 10 am";
+    const configured: ParseOptions = { instructionConceptMap: {
+      ...options.instructionConceptMap,
+      [nominal]: { role: AdviceArgumentRole.Activity, display: nominal,
+        coding: { system: "https://example.test/procedures", code: "physiotherapy-10" },
+        i18n: { en: nominal, th: "กายภาพบำบัดเวลา 10 นาฬิกา" } }
+    } };
+    const parsed = parseSig("Take 1 tablet daily until " + nominal, configured);
+    for (const input of views(parsed)) {
+      const saved = JSON.stringify(input), administration = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(administration.phaseEnd).toMatchObject({ anchor: "coded-event", contextCode: {
+        coding: [{ system: "https://example.test/procedures", code: "physiotherapy-10" }]
+      } });
+      expect(administration.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(administration.phaseEnd?.description).toBe("until " + nominal);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
 });
