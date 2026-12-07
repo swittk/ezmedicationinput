@@ -673,7 +673,9 @@ function mergeCoordinationMarker(
 ): HpsgSynsem["cont"]["coordinationMarker"] | undefined {
   if (!left) return right;
   if (!right) return left;
-  return left.coordination === right.coordination ? left : undefined;
+  // Distinct unresolved connectives remain distinct daughters, even when
+  // both are AND. Their own composition must discharge each occurrence.
+  return equalStructuredValues(left, right) ? left : undefined;
 }
 
 function mergeStructuredFeature<T>(left: T | undefined, right: T | undefined): T | undefined {
@@ -2301,12 +2303,19 @@ export function unifySynsem(
       leftDays.every(value => value.sourceRange.end <= calendarJoin.start) &&
       rightDays.every(value => calendarJoin.end <= value.sourceRange.start)) {
     const owner = leftDays[0].owner, scope = leftDays[0].selectedScope;
+    const calendarDays = [...leftDays, ...rightDays];
     // A coordinated calendar is one complement. Its selected daughters cannot
     // split between an already governed procedure and an unbound schedule.
-    if ([...leftDays, ...rightDays].some(value => value.selectedScope !== scope ||
+    if (calendarDays.some(value => value.selectedScope !== scope ||
         (value.owner ? selectedActionOrigin(value.owner) : undefined) !==
           (owner ? selectedActionOrigin(owner) : undefined))) return undefined;
-    coordinationMarker = undefined;
+    // An intervening selected Amount belongs to an administration conjunct,
+    // not this nominal list. Keep its actual connector open for that mother.
+    const interveningAmount = dose && dose.attachmentClass !== "procedure" &&
+      temporalContext?.doseRanges?.some(range =>
+        calendarDays.some(day => day.sourceRange.end <= range.start) &&
+        calendarDays.some(day => range.end <= day.sourceRange.start));
+    if (!interveningAmount) coordinationMarker = undefined;
   }
   const siteRelativeMarker = left.cont.siteRelativeMarker || right.cont.siteRelativeMarker
     ? mergeStructuredFeature(left.cont.siteRelativeMarker, right.cont.siteRelativeMarker)
