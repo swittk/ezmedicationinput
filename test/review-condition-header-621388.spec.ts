@@ -398,6 +398,14 @@ describe("FULL621755 value-equivalent targets and leading measured choices", () 
       });
       expect(preview(input, "en")).toContain("30 minutes");
       expect(preview(input, "th")).toContain("30 นาที");
+      const enPreview = preview(input, "en"), thPreview = preview(input, "th");
+      const measuredBefore = offsets[0] === 30;
+      expect(enPreview).toContain(measuredBefore ? "30 minutes before breakfast" : "30 minutes after breakfast");
+      expect(enPreview).not.toContain(measuredBefore ? "30 minutes after breakfast" : "30 minutes before breakfast");
+      expect(enPreview).toContain(measuredBefore ? "after breakfast" : "before breakfast");
+      expect(thPreview).toContain(measuredBefore ? "ก่อนอาหารเช้า 30 นาที" : "หลังอาหารเช้า 30 นาที");
+      expect(thPreview).not.toContain(measuredBefore ? "หลังอาหารเช้า 30 นาที" : "ก่อนอาหารเช้า 30 นาที");
+      expect(thPreview).toContain(measuredBefore ? "หลังอาหารเช้า" : "ก่อนอาหารเช้า");
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
@@ -416,5 +424,39 @@ describe("FULL621755 value-equivalent targets and leading measured choices", () 
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }
+  });
+});
+
+describe("FULL621954 strict measured withholding target", () => {
+  it.each([
+    { wording: "more than 30 minutes", withheld: [false, true] },
+    { wording: "at least 30 minutes", withheld: [true, true] },
+    { wording: "less than 1 hour", withheld: [true, false] },
+    { wording: "at most 1 hour", withheld: [true, true] }
+  ])("keeps the exact boundary of $wording before breakfast", ({ wording, withheld }) => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before breakfast. Hold the dose " +
+      wording + " before breakfast if dizzy.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .filter(member => member.choice);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 1]);
+      for (const [index, member] of members.entries()) for (const dizzy of [false, true]) {
+        const choice = member.choice!;
+        const options = { ...query, eventClock: { CM: "08:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy }) };
+        const expected = dizzy && withheld[index] ? [] : [1, 2].map(day =>
+          "2027-01-0" + day + "T" + (index === 0 ? "07:30" : "07:00") + ":00+00:00");
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
   });
 });

@@ -1506,17 +1506,18 @@ function selectedConditionAnchors(
   const measured = target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined;
   const concreteOffset = schedule?.offset;
   const sameOffset = !measured || target.offset === concreteOffset &&
-    target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax ||
+    target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax &&
+    !target.offsetMinExclusive && !target.offsetMaxExclusive ||
     target.offset === undefined && concreteOffset !== undefined &&
     schedule?.offsetMin === undefined && schedule?.offsetMax === undefined &&
-    (target.offsetMin === undefined || concreteOffset >= target.offsetMin) &&
-    (target.offsetMax === undefined || concreteOffset <= target.offsetMax) ||
+    (target.offsetMin === undefined || (target.offsetMinExclusive ? concreteOffset > target.offsetMin : concreteOffset >= target.offsetMin)) &&
+    (target.offsetMax === undefined || (target.offsetMaxExclusive ? concreteOffset < target.offsetMax : concreteOffset <= target.offsetMax)) ||
     target.offset === undefined && target.offsetMax === undefined && target.offsetMin !== undefined &&
     concreteOffset === undefined && schedule?.offsetMax === undefined && schedule?.offsetMin !== undefined &&
-    schedule.offsetMin >= target.offsetMin ||
+    (target.offsetMinExclusive ? schedule.offsetMin > target.offsetMin : schedule.offsetMin >= target.offsetMin) ||
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax !== undefined &&
     concreteOffset === undefined && schedule?.offsetMin === undefined && schedule?.offsetMax !== undefined &&
-    schedule.offsetMax <= target.offsetMax;
+    (target.offsetMaxExclusive ? schedule.offsetMax < target.offsetMax : schedule.offsetMax <= target.offsetMax);
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
   return { times, events };

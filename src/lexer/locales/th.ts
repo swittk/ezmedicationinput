@@ -124,6 +124,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "สิบสอง": "twelve",
 
   // cadence / event timing
+  "ลบ": "minus",
+  "บวก": "plus",
   "ครั้ง": "times",
   "จำนวน": "total",
   "เช้า": "morning",

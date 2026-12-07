@@ -19,7 +19,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -575,15 +575,16 @@ function timeArgumentFromParts(
     ? eventRelativeTimeAt({ tokens: parts, options, limit: endExclusive }, start) : undefined;
   if (relative && (governingRelation === undefined || governingRelation === relative.relation)) {
     const { duration } = relative, range = duration.range;
-    // Advice quantities have one unit. An admitted unrepresentable range keeps
-    // its complete source fallback, without re-entering the contained-event path.
-    if (range && range.low?.unit !== range.high?.unit) return undefined;
+    const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+    const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(text, "en");
+    // The complete constituent still owns Time when its endpoint units cannot
+    // fit one advice quantity. Keep that wording without a partial scalar/event.
+    if (range && range.low?.unit !== range.high?.unit)
+      return { role: AdviceArgumentRole.Time, relation: relative.relation, text, i18n: { [sourceLocale]: text } };
     const quantity: AdviceArgument["quantity"] = range
       ? { range: { low: range.low?.value, high: range.high?.value }, unit: duration.unit }
       : { value: duration.value, unit: duration.unit,
           ...(duration.comparator ? { comparator: duration.comparator } : {}) };
-    const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
-    const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(text, "en");
     return { role: AdviceArgumentRole.Time, text, normalized: relative.timing,
       relation: relative.relation, quantity, i18n: { [sourceLocale]: text } };
   }
@@ -2541,7 +2542,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       relIndex > durationIndex && !c.conditionalTail) {
     const measured = eventOffsetQuantityAt({ tokens: parts, options, limit: relIndex }, durationIndex);
     const durationEnd = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
-    if (measured?.minutes !== undefined && measured.next === relIndex && durationEnd === relIndex) {
+    // Strict comparisons name a dose target rather than an executable offset.
+    // Reuse their selected complete duration without weakening its boundary.
+    const measuredMinutes = measured?.minutes ?? (measured && !duration.quantity.range &&
+      (measured.comparator === ">" || measured.comparator === "<")
+        ? eventOffsetMinutes(measured.value, measured.unit) : undefined);
+    if (measured && measuredMinutes !== undefined && measured.next === relIndex && durationEnd === relIndex) {
       const text = sourceFor(parts, argumentStart, segmentEnd, input);
       const complete = resolveMedicationInstructionConcept(text, options) ??
         resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, segmentEnd), options);

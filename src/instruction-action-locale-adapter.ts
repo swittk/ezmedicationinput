@@ -600,7 +600,8 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
     const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
     const duration = clinicalDurationAt(context, 0, true);
-    if (duration && resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
+    if (duration && duration.end < context.limit &&
+        resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
       const anchorStart = duration.end + 1;
       const event = eventTimingExpressionAt(context.tokens, anchorStart);
       const clock = event ? undefined : parseClockAt(context.tokens, anchorStart);
@@ -608,6 +609,11 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
         if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
         return wording;
       }
+    }
+    const relative = eventRelativeTimeAt(context, 0);
+    if (relative?.relation === relation) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return wording;
     }
   }
   if (selected?.quantity && selected.normalized &&

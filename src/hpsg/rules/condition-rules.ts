@@ -548,7 +548,8 @@ function withholdingDoseTarget(
   let selectors: typeof target[] = [];
   const nominalSpans: Array<AdviceFrame["span"] & {
     allowsSite: boolean; selectedNominal: boolean;
-    measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax">;
+    measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax" |
+      "offsetMinExclusive" | "offsetMaxExclusive">;
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
@@ -584,10 +585,14 @@ function withholdingDoseTarget(
         const minutes = unit && quantity.value !== undefined && !quantity.range
           ? eventOffsetMinutes(quantity.value, unit) : undefined;
         if (when && minutes !== undefined &&
-            (quantity.comparator === undefined || quantity.comparator === ">=" || quantity.comparator === "<=")) {
+            (quantity.comparator === undefined || quantity.comparator === ">=" || quantity.comparator === "<=" ||
+              quantity.comparator === ">" || quantity.comparator === "<")) {
           measuredEvent = { when: [when],
-            ...(quantity.comparator === ">=" ? { offsetMin: minutes }
-              : quantity.comparator === "<=" ? { offsetMax: minutes } : { offset: minutes }) };
+            ...(quantity.comparator === ">=" || quantity.comparator === ">"
+              ? { offsetMin: minutes, ...(quantity.comparator === ">" ? { offsetMinExclusive: true as const } : {}) }
+              : quantity.comparator === "<=" || quantity.comparator === "<"
+                ? { offsetMax: minutes, ...(quantity.comparator === "<" ? { offsetMaxExclusive: true as const } : {}) }
+                : { offset: minutes }) };
         }
       }
       nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,

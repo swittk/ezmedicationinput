@@ -2378,6 +2378,9 @@ export interface CanonicalClinicalAdjuncts {
     offset?: number;
     offsetMin?: number;
     offsetMax?: number;
+    /** Strict authored boundaries on this selected relative-event target. */
+    offsetMinExclusive?: true;
+    offsetMaxExclusive?: true;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */

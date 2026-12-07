@@ -605,3 +605,48 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
     }
   });
 });
+
+describe("FULL621954 complete event choices and selective successor clocks", () => {
+  it("keeps the complete authored event list when the two relations accept different extents", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and bedtime";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("30 minutes before or 1 hour after breakfast and bedtime");
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([false, true])("retains remaining event alternatives after replacing only the clock, choices %s", choices => {
+    const source = "Take 1 tablet " +
+      (choices ? "30 minutes before or 60 minutes after breakfast at " : "at ") +
+      "20:00 for 7 days, then increase only the 20:00 dose to 2 tablets for 7 days.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const branchMembers = course.stages[0].administrations.filter(member => member.choice);
+      expect(Boolean(branchMembers.length)).toBe(choices);
+      const branches = choices ? branchMembers : [undefined];
+      for (const [index, member] of branches.entries()) {
+        const choice = member?.choice;
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", eventClock: { CM: "08:00" },
+          ...(choice ? { alternativeChoices: { [choice.groupId]: choice.branchId } } : {}) };
+        for (const [day, clockAmount] of [[1, 1], [8, 2]] as const) {
+          const due = nextDueDosesDetailed(input, { ...options, from: "2027-01-0" + day + "T00:00:00Z", limit: 6 })
+            .filter(value => value.time.startsWith("2027-01-0" + day));
+          expect(due.map(value => ({ clock: value.time.slice(11, 16), amount: value.administration.amounts[0].quantity?.value })))
+            .toEqual([...(choices ? [{ clock: index === 0 ? "07:30" : "09:00", amount: 1 }] : []),
+              { clock: "20:00", amount: clockAmount }]);
+        }
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: choices ? 35 : 21, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

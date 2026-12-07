@@ -1106,10 +1106,10 @@ export function expandRegimenAdjustmentPhases(
             const oldClocks = schedule.timeOfDay ?? [];
             if (oldClocks.indexOf(replacedClock) >= 0) {
               const remaining = oldClocks.filter(clock => clock !== replacedClock);
-              if (!remaining.length && !schedule.when?.length) continue;
+              if (!remaining.length && !schedule.when?.length && !schedule.eventAlternatives?.length) continue;
               schedule.timeOfDay = remaining;
-              if (schedule.frequency === oldClocks.length && schedule.period === 1 &&
-                  schedule.periodUnit === 'd') {
+              if (!schedule.when?.length && !schedule.eventAlternatives?.length &&
+                  schedule.frequency === oldClocks.length && schedule.period === 1 && schedule.periodUnit === 'd') {
                 schedule.frequency = remaining.length;
                 // The surviving partition has its own cadence; the donor's
                 // coded frequency no longer describes this administration.

@@ -1640,7 +1640,7 @@ function qualifiedEventAdviceForwardAt(
           : undefined;
         const shared = left && right && left.next === right.next;
         const executable = shared && !left.hasQualifiedNominal && !right.hasQualifiedNominal;
-        const completeEnd = shared ? right.next : end!;
+        const completeEnd = Math.max(end!, left?.next ?? end!, right?.next ?? end!);
         if (followingQuantity) {
           return { start: index, end: completeEnd, alternative: true,
             ...(executable ? { measuredAlternative: {

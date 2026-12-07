@@ -263,6 +263,12 @@ describe("shared qualified event displacement", () => {
         member.syntax?.instructionGraph?.actions ?? []));
       expect(actions.flatMap(frame => frame.args).some(arg =>
         arg.role === AdviceArgumentRole.Time && arg.normalized === "CM")).toBe(false);
+      const mixedTimes = actions.flatMap(frame => frame.args).filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(mixedTimes).not.toHaveLength(0);
+      for (const time of mixedTimes) {
+        expect(time.text).toContain("15 minutes to 1 hour");
+        expect(time.quantity).toBeUndefined();
+      }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(source);
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
@@ -427,6 +433,98 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
       expect(hasUntranslatedText(input, "th")).toBe(true);
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack, registerMedicationLocaleDetector } from "../src/index";
+
+describe("FULL621954 complete Time and provider displacement ownership", () => {
+  it.each([AdviceRelation.Before, AdviceRelation.After])("keeps a duration-only authored Time under %s", relation => {
+    const time = { role: AdviceArgumentRole.Time, text: "15 minutes", relation };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" }, span: { start: 0, end: 0 }, sourceText: "",
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }, time] };
+    const row: FhirDosage = { extension: [
+      buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!
+    ] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(member.syntax!.instructionGraph!.actions[0].args[1].quantity).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic " + relation + " 15 minutes.");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([false, true])("retains the fractional clock and measured offset, complete label %s", complete => {
+    const point = "08:00:00.5";
+    const time = { role: AdviceArgumentRole.Time, text: point, normalized: point,
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" },
+      i18n: { en: complete ? "15 minutes before " + point : point,
+        th: complete ? "15 นาทีก่อน" + point : point } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" }, span: { start: 0, end: 0 }, sourceText: "",
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }, time] };
+    const row: FhirDosage = { extension: [
+      buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!
+    ] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic 15 minutes before " + point + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + point + ".");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    { provider: "declined", operator: "ลบ", relation: AdviceRelation.Before, recognized: false },
+    { provider: "declined", operator: "บวก", relation: AdviceRelation.After, recognized: false },
+    { provider: "explicit", operator: "clinicminus", relation: AdviceRelation.Before, recognized: true },
+    { provider: "explicit", operator: "clinicplus", relation: AdviceRelation.After, recognized: true },
+    { provider: "stock", operator: "ลบ", relation: AdviceRelation.Before, recognized: true },
+    { provider: "stock", operator: "บวก", relation: AdviceRelation.After, recognized: true }
+  ])("keeps $operator recognition with the $provider lexer provider", ({ provider, operator, relation, recognized }) => {
+    const english = getMedicationLexerLocalePack("en")!;
+    const locale = provider === "stock" ? "th" : "qrelative";
+    if (provider !== "stock") registerMedicationLexerLocalePack({ ...english, locale,
+      apply: (tokens, input) => english.apply(tokens.map(token =>
+        provider === "explicit" && token.original === operator
+          ? { ...token, canonical: relation === AdviceRelation.Before ? "minus" : "plus" } : token), input) });
+    const source = "Reinsert the ring breakfast with juice " + operator + " 15 minutes";
+    // Input detection precedes the formatting-locale fallback. Select the
+    // external provider explicitly for these two Thai-surface controls.
+    if (provider === "declined") registerMedicationLocaleDetector({
+      locale, priority: 200, test: text => text === source
+    });
+    try {
+    const parsed = parseSig(source, { locale }), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const times = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions.flatMap(frame => frame.args.filter(arg =>
+          arg.role === AdviceArgumentRole.Time)) ?? []));
+      expect(times.some(time => time.normalized === "CM" && time.relation === relation &&
+        time.quantity?.value === 15 && time.quantity.unit === "min")).toBe(recognized);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("breakfast with juice " + operator + " 15 minutes");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed).toStrictEqual(saved);
+    } finally {
+      if (provider === "declined") registerMedicationLocaleDetector({ locale, priority: 200, test: () => false });
     }
   });
 });
