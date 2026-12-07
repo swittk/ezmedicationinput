@@ -379,7 +379,9 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
       ? actionValence.frame : undefined;
     const referenceArgument = selectedAction && !selectedAction.args.some(argument =>
-      argument.quantity || argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount)
+      argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount ||
+      argument.quantity && !(argument.relation === AdviceRelation.With &&
+        (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material)))
       ? selectedAction.args.find(argument => !argument.relation &&
           (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
