@@ -1710,8 +1710,10 @@ function scopeSynsem(
 /** A pending lexical target becomes withholding only under the actual negative
  * selected action and after its complete nominal daughter has composed. */
 function selectWithholdingTarget(
-  member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined
+  member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined,
+  calendarAdvice = false
 ): HpsgInstructionWithholdingDaughter | undefined {
+  if (member.adviceOnly || member.calendarAdviceOnly && !calendarAdvice) return undefined;
   const selected = actions?.find(action => selectedActionOrigin(action) === selectedActionOrigin(member.frame));
   if (!selected) return undefined;
   if (member.requiresNegation && (!member.targetComplete ||
@@ -1751,7 +1753,7 @@ function selectedWithholdingCalendar(
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   const frames: AdviceFrame[] = [];
   for (const candidate of members ?? []) {
-    const member = selectWithholdingTarget(candidate, actions);
+    const member = selectWithholdingTarget(candidate, actions, true);
     if (!member) continue;
     const selected = constraints?.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
       constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === selectedActionOrigin(member.frame));
@@ -1796,7 +1798,7 @@ function withholdingCalendarDaughters(
         !(targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
       return undefined;
     const members = target.valence.instructionWithholding?.map(member =>
-      selectWithholdingTarget(member, target.valence.instructionActions))
+      selectWithholdingTarget(member, target.valence.instructionActions, true))
       .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
     if (members?.length !== 1 || target.valence.instructionActions?.length !== 1) return undefined;
     const member = members[0], action = target.valence.instructionActions[0];

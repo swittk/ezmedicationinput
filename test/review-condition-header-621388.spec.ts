@@ -47,4 +47,34 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
     }
     expect(JSON.stringify(sourceDose)).toBe(saved);
   });
+
+  it.each([
+    { tail: "in the evening after 8 PM", scheduled: "every evening at 8 PM", withheld: false },
+    { tail: "in the evening at 8 PM", scheduled: "every evening at 8 PM", withheld: true },
+    { tail: "after dinner", scheduled: "after dinner", withheld: true }
+  ])("keeps $tail at its actual medication-target scope", ({ tail, scheduled, withheld }) => {
+    const source = "Take 1 tablet " + scheduled + ". If dizzy, do not take it " + tail;
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(Boolean(member.predicate)).toBe(withheld);
+      if (withheld) expect(member.predicate).toMatchObject({
+        kind: "not", condition: { kind: "state", finding: { code: "404640003" } }
+      });
+      if (tail === "in the evening after 8 PM") {
+        expect(member.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+        expect(preview(input, "en")).toMatch(/do not take it[^.]*after (?:8 PM|20:00)/iu);
+        const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy: true }) };
+        expect(nextDueDoses(input, options)).toEqual([
+          "2027-01-01T20:00:00+00:00", "2027-01-02T20:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
 });

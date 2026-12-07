@@ -681,7 +681,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "instruction-withholding-daughter-feature", parents: ["top"], features: {
     OWNER: { valueType: "selected-action-feature", required: true }, TARGET: { valueType: "json", required: true },
     NEGATIVE_REQUIRED: { valueType: "boolean" }, TARGET_SOURCE: { valueType: "json" },
-    TARGET_COMPLETE: { valueType: "boolean" }
+    TARGET_COMPLETE: { valueType: "boolean" }, CALENDAR_ADVICE_ONLY: { valueType: "boolean" },
+    ADVICE_ONLY: { valueType: "boolean" }
   } },
   { name: "condition-feature", parents: ["top"], features: {
     PREDICATE_DAUGHTER: { valueType: "instruction-condition-daughter-feature" }

@@ -427,6 +427,10 @@ export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
 export interface HpsgInstructionWithholdingDaughter {
   frame: AdviceFrame;
   target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
+  /** A complete directional weekday licenses local calendar advice, not a conditional dose target. */
+  calendarAdviceOnly?: true;
+  /** Retain the actual medication Action/Time without licensing any executable target. */
+  adviceOnly?: true;
   /** A positive lexical head supplies only a possible medication target. */
   requiresNegation?: true;
   /** Exact intrinsic target tokens must be selected at the governing mother. */

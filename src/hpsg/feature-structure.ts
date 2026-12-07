@@ -454,6 +454,8 @@ function instructionWithholdingFeature(values: NonNullable<HpsgSynsem["valence"]
   for (let index = values.length - 1; index >= 0; index--) result = featureNode("instruction-withholding-list-cell", {
     FIRST: featureNode("instruction-withholding-daughter-feature", {
       OWNER: selectedActionFeature(values[index].frame), TARGET: featureAtom(values[index].target, "json"),
+      ...(values[index].calendarAdviceOnly ? { CALENDAR_ADVICE_ONLY: featureAtom(true, "boolean") } : {}),
+      ...(values[index].adviceOnly ? { ADVICE_ONLY: featureAtom(true, "boolean") } : {}),
       ...(values[index].requiresNegation ? { NEGATIVE_REQUIRED: featureAtom(true, "boolean") } : {}),
       ...(values[index].targetSource ? { TARGET_SOURCE: featureAtom(values[index].targetSource, "json") } : {}),
       ...(values[index].targetComplete ? { TARGET_COMPLETE: featureAtom(true, "boolean") } : {})

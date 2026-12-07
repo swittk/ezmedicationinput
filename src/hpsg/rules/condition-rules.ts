@@ -385,6 +385,47 @@ function withholdingSiteAt(
   return undefined;
 }
 
+/** A calendar-advice target must be the complete selected weekday nominal. */
+function isCompleteWithholdingWeekdayArgument(
+  context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Time) return false;
+  const span = actionArgumentSpan(context.state.input, frame, argument);
+  const tokens = span ? context.tokens.filter(token =>
+    span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
+  const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
+  return Boolean(calendar && !calendar.alternative && calendar.end === tokens.length);
+}
+
+/** Direction belongs to the complete selected Time, never to its bare clock. */
+function withholdingDirectionalTargetScope(
+  context: HpsgClauseContext, frame: AdviceFrame
+): "medication-target" | "calendar-advice" | "advice" {
+  let calendarAdviceOnly = false;
+  for (const argument of frame.args) {
+    const relation = argument.relation;
+    if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
+    const eventTiming = argumentEventTiming(argument);
+    if (!eventTiming) {
+      if (isCompleteWithholdingWeekdayArgument(context, frame, argument)) {
+        calendarAdviceOnly = true;
+        continue;
+      }
+      return "advice";
+    }
+    // A measured Event already owns its complete anchor and directional offset.
+    if (argument.quantity && MEAL_TIMING_BY_RELATION.get(relation)?.get(eventTiming)) continue;
+    const span = actionArgumentSpan(context.state.input, frame, argument);
+    if (!span) return "advice";
+    const parts = context.tokens.filter(token =>
+      span.start <= token.sourceStart && token.sourceEnd <= span.end).map(normalizeTokenLower);
+    if (resolveActionRelationSurface(parts[0] ?? "") === relation) parts.shift();
+    const event = relatedEventTimingExpression(parts, relation);
+    if (!event || event.length !== parts.length) return "advice";
+  }
+  return calendarAdviceOnly ? "calendar-advice" : "medication-target";
+}
+
 /**
  * A conditional withhold action contributes the inverse administration
  * guard, not a positive permission to administer when the HOLD predicate is
@@ -433,14 +474,8 @@ function selectMedicationWithholdingFrame(
     // A complete calendar can select the already authored medication amount
     // for an elliptical avoidance head. No physical or unresolved nominal,
     // standalone calendar, or independent clause supplies that proof.
-    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument => {
-      if (argument.role !== AdviceArgumentRole.Time) return false;
-      const span = actionArgumentSpan(context.state.input, frame, argument);
-      const tokens = span ? context.tokens.filter(token =>
-        span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
-      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
-      return calendar && !calendar.alternative && calendar.end === tokens.length;
-    })) {
+    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument =>
+      isCompleteWithholdingWeekdayArgument(context, frame, argument))) {
       return frame;
     }
     return effect === "withhold" && (!prohibitedAdministration ||
@@ -572,13 +607,9 @@ function withholdingDoseTarget(
         argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    if (span && argument.role === AdviceArgumentRole.Time) {
-      const tokens = context.tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
-      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
-      // A complete lexical weekday complement is not a medication-target noun.
-      // Its actual schedule daughter must still select this head at composition.
-      if (calendar && !calendar.alternative && calendar.end === tokens.length) continue;
-    }
+    // A complete lexical weekday complement is not a medication-target noun.
+    // Its actual schedule daughter must still select this head at composition.
+    if (isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
     if (span) {
       let measuredEvent: typeof nominalSpans[number]["measuredEvent"];
       if (argument.role === AdviceArgumentRole.Time && argument.quantity &&
@@ -825,10 +856,13 @@ export function selectedWithholdingDaughter(
     { ...frame, polarity: AdvicePolarity.Negate }) : frame;
   const selected = selectMedicationWithholdingFrame(context, reading);
   if (!selected) return undefined;
+  const targetScope = withholdingDirectionalTargetScope(context, selected);
   const candidate = preserveSelectedActionOrigin(frame, { ...selected,
     polarity: frame.polarity, predicate: { ...selected.predicate } });
   if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
   return { frame: candidate, target: withholdingDoseTarget(context, selected),
+    ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
+      : targetScope === "advice" ? { adviceOnly: true as const } : {}),
     ...(pendingNegation ? { requiresNegation: true as const,
       targetSource: context.tokens.filter(token =>
         frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end)
