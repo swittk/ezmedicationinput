@@ -9,9 +9,10 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters, selectedMethodScope } from "./action-scope";
+import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -117,7 +118,8 @@ function cadenceFragment(sign: HpsgSign): boolean {
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
-  return hasAnchors(synsem.head.schedule) || Boolean(synsem.cont.eventSelections?.some(event =>
+  return hasAnchors(synsem.head.schedule) || hasRecurringSchedule(synsem.head.schedule, false) ||
+    Boolean(synsem.cont.eventSelections?.some(event =>
     event.timing || event.daughters.some(daughter =>
       daughter.relation === "before" || daughter.relation === "after" ||
       daughter.nominal.event || daughter.nominal.temporalActivity ||
@@ -1015,6 +1017,35 @@ function shareAlternativeTime(
     "hpsg.cx.utterance.shared-alternative-time");
   return selected ? changedMember(target, synsem, selected) : target;
 }
+/** A reused prepared consumer retains its actual local Immediate argument.
+ * The same occurrence cannot also execute as the sibling's stat or zero Time. */
+function preparedUseEventEllipsisCompatible(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, connector: HpsgSign
+): boolean {
+  const first = left.synsem, second = right.synsem, method = first.head.method;
+  const binding = first.head.dose?.actionBinding, marker = connector.synsem.cont.coordinationMarker;
+  const link = marker?.sourceRange;
+  if (!binding?.preparation || !binding.administration || !method ||
+      second.head.dose !== first.head.dose || second.head.method !== method ||
+      second.valence.instructionActions?.length || marker?.coordination !== "conjunction" ||
+      marker.implicit || !link) return true;
+  const origin = selectedActionOrigin(binding.administration);
+  const owner = first.valence.instructionActions?.find(action => selectedActionOrigin(action) === origin);
+  if (!owner || !selectedActionOwnsMethod(owner, method)) return true;
+  const local = (source: TextRange, selectedOwner?: AdviceFrame): boolean =>
+    source.start >= link.end &&
+    (!selectedOwner || selectedActionOrigin(selectedOwner) === origin) &&
+    Boolean(selectedPreparedUseImmediateArgument(first.head.dose, owner, source,
+      Boolean(first.valence.prn?.enabled || second.valence.prn?.enabled),
+      first.head.schedule, second.head.schedule));
+  if (second.cont.eventSelections?.some(event => event.representation === "schedule" &&
+      event.daughters.some(daughter => daughter.quantity?.minutes === 0 && daughter.immediateSource &&
+        local(daughter.immediateSource, event.owner)))) return false;
+  return !second.valence.temporal?.eventAnchors?.some(anchor =>
+    anchor.event === EventTiming.Immediate && anchor.selectedScope !== "procedure" &&
+    local(anchor.sourceRange, anchor.owner));
+}
+
 /** These actual conjunctive Event daughters share one selected measured head.
  * Each current Action keeps its own Time; the lexical head remains the origin. */
 function completeConjunctiveEventHeads(
@@ -2939,6 +2970,7 @@ function join(
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
   }
   if (eventEllipsis && connective.kind === "coordination" && connector) {
+    if (!preparedUseEventEllipsisCompatible(predecessor, rightMembers[0], connector)) return undefined;
     const completed = completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
     if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }

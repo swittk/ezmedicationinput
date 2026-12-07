@@ -474,6 +474,20 @@ function hasPreparedUseTrigger(schedule: HpsgScheduleFeature | undefined): boole
     schedule.period !== undefined || schedule.calendarEvents?.length || schedule.dayOfWeek?.length ||
     schedule.eventWindow));
 }
+/** Return the actual local Immediate argument selected by a prepared consumer. */
+export function selectedPreparedUseImmediateArgument(
+  dose: HpsgDoseFeature | undefined, owner: AdviceFrame | undefined, source: TextRange,
+  asNeeded: boolean, left?: HpsgScheduleFeature, right?: HpsgScheduleFeature
+): AdviceArgument | undefined {
+  const binding = dose?.actionBinding, use = binding?.administration;
+  if (!binding?.preparation || !use || !owner ||
+      !asNeeded && !hasPreparedUseTrigger(left) && !hasPreparedUseTrigger(right) ||
+      selectedActionOrigin(owner) !== selectedActionOrigin(use)) return undefined;
+  return owner.args.find(value => value.role === AdviceArgumentRole.Time &&
+    (value.conceptId === "immediacy" || argumentEventTiming(value) === EventTiming.Immediate) &&
+    value.span?.start === source.start && value.span.end === source.end);
+}
+
 type PreparedUseEventAnchor = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number];
 
 /** The actual consuming head selects the scope of its Immediate daughter.
@@ -492,9 +506,8 @@ export function selectPreparedUseTimeDaughters(
   const selected = anchors.map(anchor => {
     if (anchor.event !== EventTiming.Immediate || !anchor.owner ||
         selectedActionOrigin(anchor.owner) !== origin) return anchor;
-    const argument = anchor.owner.args.find(value => value.role === AdviceArgumentRole.Time &&
-      (value.conceptId === "immediacy" || argumentEventTiming(value) === EventTiming.Immediate) &&
-      value.span?.start === anchor.sourceRange.start && value.span.end === anchor.sourceRange.end);
+    const argument = selectedPreparedUseImmediateArgument(dose, anchor.owner, anchor.sourceRange,
+      asNeeded, left, right);
     if (!argument) return anchor;
     let owner = anchor.owner;
     // The actual direct Immediate daughter has no temporal governor even when
