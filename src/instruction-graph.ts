@@ -3151,7 +3151,7 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
       getQuantityDurationUnit(timing.quantity) &&
       (timing.relation === AdviceRelation.Before || timing.relation === AdviceRelation.After)) {
     return joinLocalizedTokens(locale, [
-      translatedArgument(timing, locale),
+      translatedQuantity(timing.quantity, locale) || translatedArgument(timing, locale),
       localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
       translatedArgumentConcept(timing, locale)
     ]);

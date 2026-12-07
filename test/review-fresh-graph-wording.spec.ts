@@ -1182,3 +1182,42 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
     expect(input).toStrictEqual(original);
   });
 });
+
+
+describe("FULL621755 selected Activity concept offset followthrough", () => {
+  it.each(["separate", "contained"] as const)("keeps a selected Activity concept separate from its measured offset: %s", kind => {
+    const source = "If dizzy 30 minutes after cleaning, call the clinic.";
+    const timingStart = source.indexOf("30"), callStart = source.indexOf("call");
+    const timing = { role: AdviceArgumentRole.Activity, conceptId: "cleaning", text: "cleaning", normalized: "cleaning",
+      relation: AdviceRelation.After, quantity: { value: 30, unit: "min" },
+      i18n: { en: "cleaning", th: "ทำความสะอาด" },
+      span: { start: timingStart, end: source.indexOf(",") } };
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }],
+        span: { start: callStart, end: source.length - 1 }, sourceText: "call the clinic" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        span: { start: 0, end: kind === "contained" ? source.indexOf(",") : "If dizzy".length },
+        condition: { role: AdviceArgumentRole.Condition, text: "dizzy", normalized: "dizzy",
+          i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: 3, end: 8 } },
+        conditionTiming: timing }]
+    };
+    const input = [doseRow(graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const before = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
+      expect(en.match(/\b30\b/gu)).toHaveLength(1);
+      expect(th.match(/\b30\b/gu)).toHaveLength(1);
+      expect(en.match(/\bcleaning\b/gu)).toHaveLength(1);
+      expect(th.match(/ทำความสะอาด/gu)).toHaveLength(1);
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(value).toStrictEqual(before);
+    }
+    expect(input).toStrictEqual(original);
+  });
+});
