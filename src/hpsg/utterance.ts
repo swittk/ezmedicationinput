@@ -2668,6 +2668,38 @@ function extend(
   if (anatomical) value = refineAnatomicalMembers(value, adjunct);
   if (targets && (!conditionalTargets || conditionalTargets.some(target => target.quantifier !== "both")))
     value = refineEventCalendarMembers(value, targets);
+  let completedCourseEdge: HpsgSign | undefined, preparedCourse = false;
+  // Close the actual consuming daughter before a shared Course gives the
+  // preparation a noncontiguous span across that still-open complement.
+  if (headSide === "left" && !value.pending && scheduleAdjunct(adjunct) &&
+      adjunct.synsem.head.schedule?.duration !== undefined &&
+      adjunct.synsem.valence.temporal?.durations?.some(duration => duration.kind === "duration" && !duration.selectedScope)) {
+    const edge = value.members.length - 1, prior = value.members[edge - 1], last = value.members[edge];
+    const binding = prior?.synsem.head.dose?.actionBinding;
+    const link = value.links.find(link => link.from === edge - 1 && link.to === edge);
+    if (binding?.preparation && !binding.administration && !last.synsem.head.dose &&
+        last.synsem.head.method?.sourceRange && prior.phase === last.phase && link && !link.phaseBoundary &&
+        sharedAdjunct(adjunct, value, last.phase)) {
+      completedCourseEdge = composeAdjunct(memberSigns.get(last)!, adjunct, context, headSide);
+      if (!completedCourseEdge || !closed(completedCourseEdge)) return undefined;
+      const completed = { ...changedMember(last, completedCourseEdge.synsem, completedCourseEdge), sourceRange: {
+        start: Math.min(last.sourceRange.start, sourceRange(adjunct).start),
+        end: Math.max(last.sourceRange.end, sourceRange(adjunct).end)
+      } };
+      memberSigns.set(completed, completedCourseEdge);
+      const fused = fuseReferencedMembers(prior, completed, link, context);
+      if (fused) {
+        const position = (index: number) => index === edge ? edge - 1 : index;
+        const links = value.links.filter(link => position(link.from) !== position(link.to))
+          .map(link => movedLink(link, position(link.from), position(link.to),
+            link.cadenceDonor === undefined ? undefined : position(link.cadenceDonor)));
+        const adjuncts = value.adjuncts?.map(scope => movedScope(scope, position(scope.from), position(scope.to)));
+        value = { ...value, members: [...value.members.slice(0, edge - 1), fused], links,
+          ...(adjuncts ? { adjuncts } : {}) };
+        preparedCourse = true;
+      }
+    }
+  }
   const edge = headSide === "left" ? value.members.length - 1 : 0;
   const phase = value.members[edge].phase;
   const course = continuationCourseAdjunct(adjunct);
@@ -2709,8 +2741,10 @@ function extend(
     const unresolved = index === edge && Boolean(unresolvedTargets?.length);
     if (unresolved) selectedTargets = [...(selectedTargets ?? []),
       ...unresolvedTargets!.map(target => ({ ...target, allocationUnresolved: true as const }))];
+    if (preparedCourse && index === edge) { changed = true; continue; }
     const original = memberSigns.get(members[index])!;
-    const selected = composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
+    const selected = index === edge && completedCourseEdge ? completedCourseEdge
+      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     if (!selected || !closed(selected)) return undefined;
     // This actual adjunct selects the whole coordinated phrase. Its source
     // remains in evidence, while no one clause claims it as a local qualifier.

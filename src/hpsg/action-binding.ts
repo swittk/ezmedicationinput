@@ -406,6 +406,14 @@ export function preparationUseDaughters(
     const origin = selectedActionOrigin(action);
     return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
   });
+  const course = rightSynsem.head.schedule;
+  // The complete consuming daughter may own a medication course. Its actual
+  // Duration must remain distinct from an elapsed Activity/administration.
+  const courseDuration = (argument: AdviceArgument) => argument.role === AdviceArgumentRole.Duration &&
+    argument.span && course?.duration !== undefined && argument.quantity?.value === course.duration &&
+    argument.quantity.unit === course.durationUnit && argument.quantity.comparator === course.durationComparator &&
+    rightSynsem.valence.temporal?.durations?.some(duration => duration.kind === "duration" && !duration.selectedScope &&
+      duration.sourceRange.start === argument.span!.start && duration.sourceRange.end === argument.span!.end);
   if (!use || use.polarity === "negate" || use.modality || preparation.span.end > use.span.start ||
       rightSynsem.valence.instructionActions?.some(action => {
         const origin = selectedActionOrigin(action);
@@ -413,6 +421,7 @@ export function preparationUseDaughters(
           origin.span.end <= use.span.start && !continuesPreparation(action);
       }) || use.args.some(argument => argument.role !== "time" && argument.role !== "meal_state" &&
         argument.role !== "manner" && argument.role !== "site" && argument.role !== "activity" &&
+        !courseDuration(argument) &&
         !(argument.role === "duration" && use.args.some(activity => activity.role === "activity" &&
           activity.relation === argument.relation)) &&
         !((argument.role === "substance" || argument.role === "material") &&
