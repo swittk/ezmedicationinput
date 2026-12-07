@@ -597,6 +597,48 @@ function cadenceProof(links: readonly HpsgUtteranceLink[], context: HpsgClauseCo
     tokenIndices: context.tokens.filter(token => links.some(link =>
       link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end)).map(token => token.index) };
 }
+/** A local allowance selects only the other meanings of the shared modifier.
+ * Keep its complete typed valence; limit-only evidence remains with its donor. */
+function adjunctOutsideLocalAllowance(adjunct: HpsgSign, context: HpsgClauseContext): HpsgSign {
+  const source = adjunct.synsem, schedule = source.head.schedule!;
+  const isLimit = (key: string) => LIMITS.some(field => field === key);
+  const evidence: HpsgSign["evidence"] = [], limitEvidence: HpsgSign["evidence"] = [];
+  for (const proof of adjunct.evidence) {
+    if (!proof.scheduleFields?.some(isLimit)) { evidence.push(proof); continue; }
+    const scheduleFields = proof.scheduleFields.filter(field => !isLimit(field));
+    if (scheduleFields.length) evidence.push({ ...proof, scheduleFields });
+    else limitEvidence.push(proof);
+  }
+  const excluded = evidenceRanges(limitEvidence, context);
+  const retained = evidenceRanges(evidence.filter(proof => proof.scheduleFields?.length), context);
+  const selected: HpsgScheduleFeature = { ...schedule };
+  for (const key of LIMITS) delete selected[key];
+  const temporal = source.valence.temporal;
+  const constraints: NonNullable<typeof temporal>["constraints"] = [];
+  for (const constraint of temporal?.constraints ?? []) {
+    if (!LIMITS.some(key => constraint.value[key] !== undefined)) {
+      constraints.push(constraint); retained.push(constraint.sourceRange); continue;
+    }
+    const value = constraint.value === schedule ? selected : { ...constraint.value };
+    for (const key of LIMITS) delete value[key];
+    if (Object.keys(value).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
+        (value as Record<string, unknown>)[key] !== undefined)) {
+      constraints.push({ ...constraint, value }); retained.push(constraint.sourceRange);
+    } else excluded.push(constraint.sourceRange);
+  }
+  if (selected.sourceRanges) selected.sourceRanges = selected.sourceRanges.filter(range =>
+    !excluded.some(part => part.start === range.start && part.end === range.end) ||
+    retained.some(part => part.start === range.start && part.end === range.end));
+  const selectedTemporal = temporal && { ...temporal };
+  if (selectedTemporal?.constraints) {
+    if (constraints.length) selectedTemporal.constraints = constraints;
+    else delete selectedTemporal.constraints;
+  }
+  const synsem: HpsgSynsem = { ...source, head: { ...source.head, schedule: selected },
+    valence: selectedTemporal ? { ...source.valence, temporal: selectedTemporal } : source.valence };
+  return { ...adjunct, synsem, evidence,
+    fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+}
 /** The intact selected modifier closes its original clause and retained daughters. */
 function composeBoundarySchedule(
   member: HpsgUtteranceMember, adjunct: HpsgSign, proof: HpsgSign["evidence"][number], context: HpsgClauseContext
@@ -604,7 +646,10 @@ function composeBoundarySchedule(
   // A deferred whole modifier still has to fit the target's local anchor slot.
   if (hasAnchors(adjunct.synsem.head.schedule) && hasAnchors(member.synsem.head.schedule)) return undefined;
   const original = memberSigns.get(member)!;
-  const selected = composeAdjunct(original, adjunct, context);
+  const contribution = ownsLocalAllowance(member) &&
+    LIMITS.some(key => adjunct.synsem.head.schedule?.[key] !== undefined)
+    ? adjunctOutsideLocalAllowance(adjunct, context) : adjunct;
+  const selected = composeAdjunct(original, contribution, context);
   if (!selected || !closed(selected)) return undefined;
   const evidence = hasScheduleKeys(member.synsem.head.schedule, CADENCE)
     ? selected.evidence : [...selected.evidence, proof];
@@ -638,13 +683,8 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
       const licenses = value.links.filter(link => link.from === index && link.cadenceDonor !== undefined &&
         scope.from <= link.cadenceDonor && link.cadenceDonor <= scope.to);
       if (!licenses.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
-      // An authored local allowance closes that modifier domain. The actual
-      // coordination still licenses its donor's separate cadence contribution.
       const proof = cadenceProof(licenses, context);
-      const selected = ownsLocalAllowance(members[index]) &&
-        LIMITS.some(key => adjunct.synsem.head.schedule?.[key] !== undefined)
-        ? shareSchedule(members[index], donor, CADENCE, context, proof)
-        : composeBoundarySchedule(members[index], adjunct, proof, context);
+      const selected = composeBoundarySchedule(members[index], adjunct, proof, context);
       if (!selected) return undefined;
       members[index] = selected;
     }
@@ -2952,12 +2992,29 @@ function extend(
       if (members[index].administrationGroup === group) members[index] = selectAllowance(members[index], members[edge], allowance);
   }
   let adjuncts = value.adjuncts;
+  if (value.pending && headSide === "left" && distribute && scheduleAdjunct(adjunct)) {
+    const index = adjuncts?.findIndex(scope => scope.boundaryPending && scope.to === edge &&
+      utteranceAdjunctSigns.get(scope)!.span.end === adjunct.span.start) ?? -1;
+    if (index >= 0) {
+      const scope = adjuncts![index], source = utteranceAdjunctSigns.get(scope)!;
+      const selected = source.synsem === scope.synsem ? source : { ...source, synsem: scope.synsem,
+        fs: { ...source.fs, features: { ...source.fs.features, SYNSEM: synsemFeatureStructure(scope.synsem) } } };
+      const combined = composeAdjunct(selected, adjunct, context);
+      if (combined && closed(combined)) {
+        const complete = { ...scope, synsem: combined.synsem, sourceRange: sourceRange(combined) };
+        utteranceAdjunctSigns.set(complete, combined);
+        adjuncts = adjuncts!.map((prior, at) => at === index ? complete : prior);
+      }
+    }
+  }
   if (deferredSchedule) {
-    const from = value.members.findIndex(member => member.phase === phase);
-    const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),
-      from, to: edge, boundaryPending: true };
-    utteranceAdjunctSigns.set(scope, adjunct);
-    adjuncts = [...(adjuncts ?? []), scope];
+    if (adjuncts === value.adjuncts) {
+      const from = value.members.findIndex(member => member.phase === phase);
+      const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),
+        from, to: edge, boundaryPending: true };
+      utteranceAdjunctSigns.set(scope, adjunct);
+      adjuncts = [...(adjuncts ?? []), scope];
+    }
   } else if (entirePhrase) {
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: sourceRange(adjunct),
       from: domainStart, to: domainEnd };

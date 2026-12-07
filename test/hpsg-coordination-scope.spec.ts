@@ -8406,3 +8406,62 @@ describe("isolated anatomical HOLD has no selected medication target", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("local allowance compound modifier preservation", () => {
+  it.each([
+    { name: "selected Course beside local event anchors",
+      source: "Inject 5 units 15 minutes before breakfast maximum 5 units per dose and immediately after lunch daily for 3 days maximum 10 units per 24 hours",
+      clock: false, units: 30 },
+    { name: "selected Clock and Course",
+      source: "Inject 5 units maximum 5 units per dose and 10 units daily at 08:00 for 3 days maximum 10 units per 24 hours",
+      clock: true, units: 45 }
+  ])("retains every non-limit field in $name", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    const original = structuredClone(parsed), first = parsed.meta.canonical.clauses[0];
+    expect(first.schedule?.maxDosePerPeriod).toBeUndefined();
+    expect(first.evidence.some(item => item.scheduleFields?.includes("maxDosePerPeriod"))).toBe(false);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts[0].quantity.value)).toEqual([5, fixture.clock ? 10 : 5]);
+      expect(members[0].limits).toEqual([expect.objectContaining({
+        scope: "administration", amount: expect.objectContaining({ value: 5, unit: "U" })
+      })]);
+      expect(members[1].limits).toEqual([expect.objectContaining({
+        scope: "period", amount: expect.objectContaining({ value: 10, unit: "U" }),
+        period: expect.objectContaining({ value: 24, unit: "h" })
+      })]);
+      for (const member of members) {
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 3 }
+        });
+        const length = member.schedule?.recurrence?.courseLength;
+        expect(length?.code ?? length?.unit).toBe("d");
+        if (fixture.clock) expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      }
+      if (!fixture.clock) {
+        expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCD"]]);
+        expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([15, 0]);
+      }
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", eventClock: { CM: "08:00", CD: "12:00" }, limit: 12 };
+      const due = nextDueDoses(input, query);
+      if (fixture.clock) {
+        expect(due).toEqual(expect.arrayContaining([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"
+        ]));
+        expect(due.every(value => value.endsWith("T08:00:00+00:00"))).toBe(true);
+      } else expect(due).toEqual([
+        "2027-01-01T07:45:00+00:00", "2027-01-01T12:00:00+00:00",
+        "2027-01-02T07:45:00+00:00", "2027-01-02T12:00:00+00:00",
+        "2027-01-03T07:45:00+00:00", "2027-01-03T12:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.units, unit: "[iU]" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});
