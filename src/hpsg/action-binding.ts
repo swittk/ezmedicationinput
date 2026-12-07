@@ -664,23 +664,61 @@ export function selectCoordinatedAdministrationComplements(
     ...rightTime.map(argument => argument.span).filter((range): range is TextRange => Boolean(range))
   ];
   if (!rightRanges.length || rightRanges.some(range => range.start < link.end)) return undefined;
-  const ranges = [...clocks.map(clock => clock.sourceRange), ...events.map(event => event.source), link, ...rightRanges];
+  // Only an authored, closed Site can cover a nominal token. An inherited
+  // target or an open lateral complement has not selected that occurrence.
+  const siteRange = (sign: HpsgSign, expectedOwner?: AdviceFrame): TextRange | undefined => {
+    const site = sign.synsem.valence.site, source = site?.range;
+    const boundOwner = site?.administrationOwner ?? site?.actionOwner;
+    if (!site || !source || site.lateralComplement || site.lateralComplementRequired ||
+        site.attachmentClass === "procedure" || expectedOwner && boundOwner &&
+        selectedActionOrigin(boundOwner) !== selectedActionOrigin(expectedOwner) ||
+        !sign.tokens.some(token => token.sourceStart === source.start) ||
+        !sign.tokens.some(token => token.sourceEnd === source.end)) return undefined;
+    return source;
+  };
+  const ownSite = siteRange(left, owner), ownAmount = binding.argument.span;
+  const rightSite = siteRange(right);
+  const rightAnchors = second.valence.temporal?.eventAnchors?.filter(anchor =>
+    anchor.selectedScope === "administration" && anchor.sourceRange.start >= link.end &&
+    right.tokens.some(token => token.sourceStart === anchor.sourceRange.start) &&
+    right.tokens.some(token => token.sourceEnd === anchor.sourceRange.end)) ?? [];
+  const ranges = [...clocks.map(clock => clock.sourceRange), ...events.map(event => event.source), link,
+    ...rightRanges, ...(rightSite && rightSite.start >= link.end ? [rightSite] : []),
+    ...rightAnchors.map(anchor => anchor.sourceRange)];
   const tokens = [...left.tokens, ...connective.tokens, ...right.tokens];
+  const covered = (span: TextRange, owners: readonly TextRange[]) => {
+    const source = tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
+    return source.length > 0 && source[0].sourceStart === span.start && source[source.length - 1].sourceEnd === span.end &&
+      source.every(token => owners.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
+  };
   const discharged = owner.args.filter(argument => {
     const span = argument.span;
     const disjunctiveTime = argument.role === AdviceArgumentRole.Time &&
       connective.synsem.cont.coordinationMarker!.coordination === "disjunction" &&
       span && span.start < link.start && link.end < span.end;
-    if (!span || (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme && !disjunctiveTime) ||
+    // A selected registered Event can close a provisional Activity at this
+    // same governor/nominal occurrence. Its remaining source must belong to
+    // the actual coordinated daughters, never an unknown Activity residue.
+    const coordinatedActivity = argument.role === AdviceArgumentRole.Activity && span &&
+      span.start < link.start && link.end < span.end &&
+      (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) &&
+      events.some(event => event.daughters.length === 1 && event.daughters[0].nominal.kind === "event" &&
+        event.daughters[0].relation === argument.relation && event.timing!.arguments.some(time =>
+          time.span?.start === span.start && time.span.end <= link.start && time.relation === argument.relation));
+    const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
+    if (!span || (!nominal && !disjunctiveTime && !coordinatedActivity) ||
         argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
         argument.quantity || argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
         argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
-        argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length ||
-        !actualTime.some(time => time.span && overlaps(time.span, span) &&
-          (!argument.relation || time.relation === argument.relation))) return false;
-    const source = tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
-    return source.length > 0 && source[0].sourceStart === span.start && source[source.length - 1].sourceEnd === span.end &&
-      source.every(token => ranges.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
+        argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length)
+      return false;
+    // These two actual complements exhaust the same provisional direct nominal.
+    // Its authored Site and Amount remain in their selected typed daughters.
+    if (nominal && !argument.relation && ownSite && ownAmount &&
+        span.start <= ownSite.start && ownSite.end <= span.end &&
+        span.start <= ownAmount.start && ownAmount.end <= span.end && covered(span, [ownSite, ownAmount])) return true;
+    return actualTime.some(time => time.span && overlaps(time.span, span) &&
+      (!argument.relation || time.relation === argument.relation)) && covered(span, ranges);
   });
   if (!discharged.length) return undefined;
   const refined = selectActionArguments(owner, owner.args.filter(argument => discharged.indexOf(argument) >= 0 ||

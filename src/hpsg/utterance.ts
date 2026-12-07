@@ -1504,9 +1504,23 @@ function composeUtteranceDaughters(
   }
   if (value.pending || value.members.length < 2) return value;
   const members: HpsgUtteranceMember[] = [], mapping: number[] = [];
-  let changed = false;
+  let changed = false, refined = false;
   for (let index = 0; index < value.members.length; index++) {
     const current = value.members[index], link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
+    // A later authored Time may complete the right daughter after its first
+    // join. Refine the same selected complements once all source is present;
+    // the early OR refinement still precedes inherited alternative Time.
+    const connector = completeSource && link?.kind === "coordination" ? connectiveSigns.get(link) : undefined;
+    if (connector && members.length) {
+      const predecessor = members[members.length - 1], first = memberSigns.get(predecessor)!, second = memberSigns.get(current)!;
+      const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
+      if (selected) {
+        members[members.length - 1] = changedMember(predecessor, selected, { ...first,
+          evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
+            tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+        refined = true;
+      }
+    }
     const fused = members.length && link
       ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
@@ -1518,7 +1532,7 @@ function composeUtteranceDaughters(
     else members.push(current);
     mapping[index] = members.length - 1;
   }
-  if (!changed) return value;
+  if (!changed) return refined ? { ...value, members } : value;
   const links = value.links.filter(edge => mapping[edge.from] !== mapping[edge.to])
     .map(edge => movedLink(edge, mapping[edge.from], mapping[edge.to],
       edge.cadenceDonor === undefined ? undefined : mapping[edge.cadenceDonor]));
