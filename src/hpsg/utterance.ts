@@ -2129,11 +2129,23 @@ function sameFields(left: object | undefined, right: object | undefined, ignored
   return true;
 }
 const AMOUNT_SOURCE = new Set(["actionBinding", "defaulted", "defaultedUnit"]);
+const METHOD_SOURCE = new Set(["sourceRange", "sourceRanges"]);
+const ROUTE_SOURCE = new Set(["sourceRange", "sourceRanges", "attachmentClass"]);
 const ANCHOR_SOURCE = new Set(["when", "timeOfDay", "sourceRanges", "attachmentClass"]);
 function fuseTimedMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem;
+  const method = a.head.method ?? b.head.method;
+  const omitted = a.head.method ? b : a, headed = a.head.method ? a : b;
+  const omittedBinding = omitted.head.dose?.actionBinding;
+  // An omitted head uses the same actual administration compatibility as
+  // ordinary ellipsis; an independently owned Amount keeps its own head.
+  const compatibleMethod = a.head.method && b.head.method
+    ? sameFields(a.head.method, b.head.method, METHOD_SOURCE)
+    : !method || method.headClass !== "procedure" && administrationHeadCompatible(omitted, headed) &&
+      (!omittedBinding || selectedActionOwnsMethod(
+        selectedActionOrigin(omittedBinding.administration ?? omittedBinding.frame), method));
   const from = doseSource(memberSigns.get(left)!), to = doseSource(memberSigns.get(right)!);
   // A selected conditional branch retains its authored administrations.
   // An actual shared Amount can still govern multiple coordinated Times.
@@ -2141,8 +2153,9 @@ function fuseTimedMembers(
   if (link.kind !== "coordination" || left.phase !== right.phase || !a.head.dose || !b.head.dose ||
       (left.choice || right.choice) && !sharedAmount ||
       !sameFields(a.head.dose, b.head.dose, AMOUNT_SOURCE) ||
-      !equalStructuredValues(a.head.method, b.head.method) ||
-      !equalStructuredValues(a.head.route, b.head.route) ||
+      !compatibleMethod ||
+      !sameFields(a.head.route, b.head.route, ROUTE_SOURCE) ||
+      (a.head.route?.attachmentClass ?? "administration") !== (b.head.route?.attachmentClass ?? "administration") ||
       !equalStructuredValues(a.valence.site, b.valence.site) ||
       !equalStructuredValues(a.valence.prn, b.valence.prn) ||
       !equalStructuredValues(a.cont.clinicalAdjunct, b.cont.clinicalAdjunct) ||

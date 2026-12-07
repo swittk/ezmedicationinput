@@ -1856,7 +1856,11 @@ function buildParseResult(
       leftoverText: leftoverParts.length ? leftoverParts.join(" ") : undefined,
       normalized: buildNormalizedMetaFromClause(clause, fhir, options),
       canonical: {
-        clauses: state.selectedSourceClauses ?? canonicalClauses,
+        // The selected mother is the primary clinical clause. Remaining
+        // authored daughters retain their local source diagnostics.
+        clauses: state.selectedSourceClauses?.length
+          ? [...canonicalClauses, ...state.selectedSourceClauses.slice(1)]
+          : state.selectedSourceClauses ?? canonicalClauses,
         administration
       },
       siteLookups,

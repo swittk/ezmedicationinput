@@ -769,7 +769,8 @@ export function primaryActionCoveredByCanonicalClause(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
   selectedOwner: AdviceFrame | null | undefined,
-  sourceFrame: AdviceFrame = frame
+  sourceFrame: AdviceFrame = frame,
+  selectedClockArguments?: readonly AdviceArgument[]
 ): boolean {
   // Coverage requires the selected action; graph order cannot supply one.
   if (!selectedOwner || sourceFrame !== selectedOwner || !actionMatchesCanonicalMethod(frame, clause)) return false;
@@ -785,6 +786,7 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     timeArgumentCoveredBySchedule(frame, arg, clause) ||
+    (selectedClockArguments?.indexOf(arg) ?? -1) >= 0 ||
     mannerCoveredBySelectedInstruction(arg, sourceFrame, clause) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)

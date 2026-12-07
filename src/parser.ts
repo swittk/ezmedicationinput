@@ -340,7 +340,8 @@ function finalizeClause(
       administrationHeadSpan: state.selectedAdministrationHeadRange,
       dose: state.selectedInstructionDoseBinding,
       relations: state.selectedInstructionRelations,
-      administrationSpans: state.selectedAdministrationHeadRanges
+      administrationSpans: state.selectedAdministrationHeadRanges,
+      clocks: state.temporalValence?.clocks
     }
   );
 }

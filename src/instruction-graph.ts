@@ -1,4 +1,4 @@
-import type { HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
+import type { HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { rememberDisplayedWarning } from "./instruction-occurrence";
@@ -825,6 +825,7 @@ export function buildInstructionGraph(
     /** Actual selected administration head, distinct from a dose-only source span. */
     administrationHeadSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
+    clocks?: readonly HpsgClockDaughter[];
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
   }
@@ -971,13 +972,29 @@ export function buildInstructionGraph(
         frameActionDefinition(candidate, options)?.procedural
       )
     );
+    // Only the actual current Action's selected Clock daughter can cover a
+    // retained Time occurrence. Graph copies keep the original arguments.
+    const currentFrame = program.frames[fullInputFrames.indexOf(actions[index])];
+    const selectedClockArguments: AdviceArgument[] = [];
+    if (currentFrame) for (const clock of selection.clocks ?? []) {
+      if (clock.owner !== currentFrame || clock.selectedScope !== "administration") continue;
+      for (const argument of actions[index].args) {
+        if (argument.role !== AdviceArgumentRole.Time || !argument.span ||
+            currentFrame.args.indexOf(argument) < 0 ||
+            argument.span.start < clock.sourceRange.start || clock.sourceRange.end < argument.span.end ||
+            !clock.arguments?.some(value => sameAdviceArgumentMeaning(value, argument))) continue;
+        const time = scheduledClockForTimeArgument(actions[index], argument, clause);
+        if (time !== undefined && clock.values.indexOf(time) >= 0) selectedClockArguments.push(argument);
+      }
+    }
     const redundantCanonicalAdministration = Boolean(
       definitionCanRepresentPrimaryAdministration(definition) &&
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
       primaryActionCoveredByCanonicalClause(actions[index], clause,
         selection.administrationSpans?.some(span => actions[index].span.start <= span.start &&
-          span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction)
+          span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction,
+        actions[index], selectedClockArguments)
     );
     if (
       !consumesSelectedPreparation(actions[index]) && !ownsTemporalEdge(actions[index]) && (
