@@ -724,7 +724,13 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
   for (const link of pending) {
     const target = members[link.from], donor = members[link.cadenceDonor!];
     if (target.phase !== donor.phase || !sharedCadenceHead(target, donor)) continue;
-    members[link.from] = shareSchedule(target, donor, CADENCE, context, cadenceProof([link], context));
+    const proof = cadenceProof([link], context);
+    // A late compound Time adjunct retains the same shared Course as a
+    // completed right conjunct; each member's authored Time and Course stay local.
+    const course = shareSchedule(target, donor, COURSE, context, {
+      ...proof, rule: "hpsg.cx.coordination.trailing-shared-course-duration"
+    });
+    members[link.from] = shareSchedule(course, donor, CADENCE, context, proof);
   }
   const links = value.links.map(link => link.cadenceDonor === undefined ||
     !cadenceDomainClosed(members[link.cadenceDonor]) ? link : movedLink(link, link.from, link.to, null));
@@ -1155,8 +1161,8 @@ function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule:
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score: left.score + right.score + 1 };
 }
-/** Scope only the selected withholding Actions; independent directions keep
- * their existing daughter ownership and a bounded target stays as advice. */
+/** Clinical target selection keeps its binding distinct from the actual
+ * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
   adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false
 ): HpsgSynsem {
@@ -1193,11 +1199,20 @@ function conditionalTargetDaughter(
       if (selectedActionOrigin(value) === origin) return undefined;
     return frame;
   };
-  const boundFrames = (values: readonly AdviceFrame[] | undefined): AdviceFrame[] | undefined => {
+  const independent = new Set<AdviceFrame>();
+  for (const scope of adjunct.cont.scopedAdministrations ?? []) {
+    for (const instruction of scope.instructions ?? []) {
+      if (instruction.attachment !== "independent") continue;
+      for (const frame of instruction.frames ?? []) independent.add(selectedActionOrigin(frame));
+    }
+  }
+  const selectAdviceFrame = (frame: AdviceFrame): AdviceFrame | undefined =>
+    selectFrame(frame) ?? (independent.has(selectedActionOrigin(frame)) ? frame : undefined);
+  const boundFrames = (values: readonly AdviceFrame[] | undefined, advice = false): AdviceFrame[] | undefined => {
     if (!values) return undefined;
     const frames: AdviceFrame[] = [];
     for (const frame of values) {
-      const selected = selectFrame(frame);
+      const selected = advice ? selectAdviceFrame(frame) : selectFrame(frame);
       if (selected) frames.push(selected);
     }
     return frames;
@@ -1213,7 +1228,7 @@ function conditionalTargetDaughter(
     const frames: AdviceFrame[] = [], targetRanges: AdviceFrame["span"][] = [];
     let changed = false, targetStart = Infinity, targetEnd = -Infinity;
     for (const original of value.frames) {
-      const frame = selectFrame(original);
+      const frame = selectAdviceFrame(original);
       if (!frame) { changed = true; continue; }
       frames.push(frame);
       targetRanges.push(frame.span);
@@ -1222,8 +1237,11 @@ function conditionalTargetDaughter(
       if (frame.span.end > targetEnd) targetEnd = frame.span.end;
     }
     if (!frames.length) return undefined;
+    const boundWithholdingActions = boundFrames(value.boundWithholdingActions);
+    if (value.boundWithholdingActions && (boundWithholdingActions!.length !== value.boundWithholdingActions.length ||
+        boundWithholdingActions!.some((frame, index) => frame !== value.boundWithholdingActions![index]))) changed = true;
     return changed ? { ...value, frames, targetStart, targetEnd, targetRanges,
-      ...(value.boundWithholdingActions ? { boundWithholdingActions: boundFrames(value.boundWithholdingActions) } : {}) } : value;
+      ...(boundWithholdingActions ? { boundWithholdingActions } : {}) } : value;
   };
   const instructions: HpsgSynsem["valence"]["instructions"] = adjunct.valence.instructions ? [] : undefined;
   if (instructions) for (const instruction of adjunct.valence.instructions!) {
@@ -1231,7 +1249,7 @@ function conditionalTargetDaughter(
     const frames: AdviceFrame[] = [];
     let changed = false;
     for (const original of instruction.frames) {
-      const frame = selectFrame(original);
+      const frame = selectAdviceFrame(original);
       if (!frame) { changed = true; continue; }
       frames.push(frame);
       if (frame !== original) changed = true;
@@ -1267,8 +1285,8 @@ function conditionalTargetDaughter(
   const instructionRelations: NonNullable<HpsgSynsem["cont"]["instructionRelations"]>[number][] | undefined =
     adjunct.cont.instructionRelations ? [] : undefined;
   if (instructionRelations) for (const relation of adjunct.cont.instructionRelations!) {
-    if ((!relation.from.action || selectFrame(relation.from.action)) &&
-        (!relation.to.action || selectFrame(relation.to.action))) instructionRelations.push(relation);
+    if ((!relation.from.action || selectAdviceFrame(relation.from.action)) &&
+        (!relation.to.action || selectAdviceFrame(relation.to.action))) instructionRelations.push(relation);
   }
   const eventSelections: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number][] | undefined =
     adjunct.cont.eventSelections ? [] : undefined;
@@ -1276,7 +1294,7 @@ function conditionalTargetDaughter(
     if (!event.owner || selectFrame(event.owner)) eventSelections.push(event);
   }
   return { ...adjunct, valence: { ...adjunct.valence,
-    instructionActions: boundFrames(adjunct.valence.instructionActions),
+    instructionActions: boundFrames(adjunct.valence.instructionActions, true),
     instructionDirectives: keepOwned(adjunct.valence.instructionDirectives),
     instructionWithholding: keepOwned(adjunct.valence.instructionWithholding),
     instructionConditionAntecedents, instructions,

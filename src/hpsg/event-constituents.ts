@@ -1038,6 +1038,45 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });
       }
     }
+    // A neutral temporal governor selects the actual weekday Calendar. Keep
+    // the Calendar SYNSEM; the complete daughter then fills an Action's Time.
+    const calendar = right.synsem, calendarConstraints = calendar.valence.temporal?.constraints;
+    if (l?.kind === "head" && l.heads.length === 1 && !r &&
+        l.heads[0].argumentRelation === AdviceRelation.On && !l.heads[0].relation &&
+        !l.heads[0].quantity && !l.heads[0].cadence && !l.heads[0].recurring &&
+        !l.heads[0].nominalRelation && !l.heads[0].unresolved &&
+        calendarConstraints?.length && calendarConstraints.every(value =>
+          !value.owner && value.value.dayOfWeek?.length) &&
+        !calendar.head.method && !calendar.head.dose && !calendar.head.route &&
+        !calendar.valence.site && !calendar.valence.prn &&
+        !calendar.valence.instructions?.length && !calendar.valence.instructionActions?.length &&
+        !calendar.valence.instructionCondition && !calendar.cont.condition &&
+        !calendar.cont.coordinationMarker && !calendar.cont.utterance &&
+        !calendar.nonlocal?.scopeRequirements?.length &&
+        new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
+      // The governed Calendar owns the actual On daughter, while its weekday
+      // value retains the original nominal source. Later Time completion reads
+      // this selected phrase extent rather than only the noun's extent.
+      const first = context.tokens[right.span.start].sourceStart;
+      const synsem: HpsgSynsem = { ...calendar, valence: { ...calendar.valence,
+        temporal: { ...calendar.valence.temporal, constraints: calendarConstraints.map(value =>
+          value.sourceRange.start === first ? { ...value, sourceRange: {
+            start: context.tokens[left.span.start].sourceStart, end: value.sourceRange.end
+          } } : value) } } };
+      const type = "head-marker-phrase";
+      const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
+      if (!fs) return undefined;
+      const consumedTokenIndices = Array.from(new Set([
+        ...left.consumedTokenIndices, ...right.consumedTokenIndices
+      ]));
+      return { ...right, type, fs, synsem, tokens: left.tokens.concat(right.tokens),
+        span: { start: left.span.start, end: right.span.end },
+        construction: { kind: "head-marker", operation: "unify", headSide: "right",
+          leftType: left.type, rightType: right.type }, consumedTokenIndices,
+        evidence: [...left.evidence, ...right.evidence, {
+          rule: "hpsg.cx.calendar.governor", tokenIndices: consumedTokenIndices
+        }], score: left.score + right.score + 1 };
+    }
     if (!l || !r) return undefined;
     // A registered Activity noun selects a complete registered product nominal.
     // The noun daughter owns internal anatomy/route words before the temporal

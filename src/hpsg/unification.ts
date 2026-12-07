@@ -1814,7 +1814,8 @@ function selectedWithholdingCalendar(
     // but only a bare/On/In calendar selects recurring excluded weekdays.
     const recurring = selected.filter(constraint => complete.some(argument =>
       (!argument.relation || argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In) &&
-      argument.span!.start <= constraint.sourceRange.start && constraint.sourceRange.end <= argument.span!.end));
+      (constraint.value.sourceRanges?.length ? constraint.value.sourceRanges : [constraint.sourceRange])
+        .every(range => argument.span!.start <= range.start && range.end <= argument.span!.end)));
     if (!recurring.length) continue;
     const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
       (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
@@ -1851,20 +1852,36 @@ function withholdingCalendarDaughters(
         !(action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end))) return undefined;
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
-    const first = tokens[0], last = tokens[tokens.length - 1];
-    const span = { start: first.sourceStart, end: last.sourceEnd };
-    const text = context.sourceText?.(span.start, span.end) ?? tokens.map(token => token.original).join(" ");
+    // The selected Calendar constraint owns its governor; an empty connector
+    // outside that constraint cannot extend the Action's authored envelope.
+    // The Time argument retains the weekday nominal's narrower source.
+    let calendarStart = Infinity, calendarEnd = -Infinity, nominalStart = Infinity, nominalEnd = -Infinity;
+    for (const constraint of constraints) {
+      calendarStart = Math.min(calendarStart, constraint.sourceRange.start);
+      calendarEnd = Math.max(calendarEnd, constraint.sourceRange.end);
+      for (const range of constraint.value.sourceRanges ?? [constraint.sourceRange]) {
+        nominalStart = Math.min(nominalStart, range.start);
+        nominalEnd = Math.max(nominalEnd, range.end);
+      }
+    }
+    const span = { start: nominalStart, end: nominalEnd };
+    const text = context.sourceText?.(span.start, span.end) ??
+      tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ");
     const existing = action.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
       argument.span.start < span.end && span.start < argument.span.end);
     // A partial weekday cannot discharge a longer authored Time complement.
     // The complete selected calendar reuses that exact argument identity.
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
     const argument = existing[0] ?? { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text, span };
-    const source = { start: Math.min(action.span.start, span.start), end: Math.max(action.span.end, span.end) };
+    const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
+    const calendarText = tokens.filter(token => calendarStart <= token.sourceStart && token.sourceEnd <= calendarEnd)
+      .map(token => token.original).join(" ");
     const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member.frame.predicate,
       args: existing.length ? action.args : [...action.args, argument], span: source,
       sourceText: context.sourceText?.(source.start, source.end) ??
-        (span.start < action.span.start ? text + " " + action.sourceText : action.sourceText + " " + text) });
+        (calendarStart < action.span.start
+          ? calendarText + " " + action.sourceText
+          : action.sourceText + " " + calendarText) });
     const replace = (value: AdviceFrame) => selectedActionOrigin(value) === selectedActionOrigin(frame) ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
     // terminal comma is grammatical provenance, not a remaining Then/AND.
