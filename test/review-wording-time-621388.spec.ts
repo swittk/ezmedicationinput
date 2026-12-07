@@ -355,6 +355,15 @@ describe("FULL621755 complete measured Time labels", () => {
     { id: "selected-nonzero-seconds", normalized: "08:00:30", en: "08:00", th: "08:00",
       quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
       expectedTh: "15 นาทีก่อน08:00:30" },
+    { id: "selected-meridiem-seconds", normalized: "08:00:30", en: "at 8 a.m.", th: "08:00",
+      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
+      expectedTh: "15 นาทีก่อน08:00:30" },
+    { id: "selected-compact-meridiem-seconds", normalized: "08:00:30", en: "8am", th: "08:00",
+      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
+      expectedTh: "15 นาทีก่อน08:00:30" },
+    { id: "selected-hour-unit-seconds", normalized: "08:00:30", en: "08:00", th: "8 นาฬิกา",
+      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
+      expectedTh: "15 นาทีก่อน08:00:30" },
     { id: "explicit-dot-clock-seconds", normalized: "08:00:30", en: "08.00:00.5", th: "08.00:00.5",
       quantity: { value: 15, unit: "min" }, expectedEn: "08.00:00.5", expectedTh: "08.00:00.5" }
   ])("retains the complete selected offset and anchor: $id", item => {

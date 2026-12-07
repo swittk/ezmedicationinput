@@ -1158,7 +1158,7 @@ function pad2(value: number): string {
 export function parseClockToken<T extends LexToken>(
   token: T | undefined,
   meridiemToken?: T | undefined
-): { value: string; tokens: T[] } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
   if (!token) {
     return undefined;
   }
@@ -1192,7 +1192,8 @@ export function parseClockToken<T extends LexToken>(
     }
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
-      tokens: [token]
+      tokens: [token],
+      secondsSpecified: compactMeridiem[3] !== undefined
     };
   }
   const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
@@ -1223,7 +1224,8 @@ export function parseClockToken<T extends LexToken>(
     }
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
-      tokens: [token, meridiemToken as T]
+      tokens: [token, meridiemToken as T],
+      secondsSpecified: clock?.[3] !== undefined
     };
   }
   if (hour < 0 || hour > 23) {
@@ -1231,14 +1233,15 @@ export function parseClockToken<T extends LexToken>(
   }
   return {
     value: `${pad2(hour)}:${pad2(minute)}:${second}`,
-    tokens: [token]
+    tokens: [token],
+    secondsSpecified: clock?.[3] !== undefined
   };
 }
 
 /** The existing clock grammar together with its registered unit suffix. */
 export function parseClockAt<T extends LexToken>(
   tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
-): { value: string; tokens: T[] } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
   if (start >= limit) return undefined;
   const token = tokens[start];
   let clock = parseClockToken(token, start + 1 < limit ? tokens[start + 1] : undefined);
@@ -1255,7 +1258,7 @@ export function parseClockAt<T extends LexToken>(
       const wholeHour = token.value;
       if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
           !/^\p{Nd}{1,2}$/u.test(normalizeTokenLower(token))) return undefined;
-      clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token] };
+      clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
     }
     for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
     break;

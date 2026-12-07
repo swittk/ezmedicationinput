@@ -514,10 +514,8 @@ function suppliedTimeAnchor(
   // A lower-precision label does not discard nonzero seconds of its selected
   // clock. Distinct complete clock labels keep their existing source authority.
   const actual = clock.value.split(":");
-  // The existing clock grammar accepts a dot between hour and minute, so a
-  // delimiter count does not establish whether supplied seconds are absent.
-  const minuteOnly = /^@?[0-9]{1,2}[:.][0-9]{2}$/.test(tokens[start].original);
-  return minuteOnly && Number(actual[2] ?? 0) === 0 && expected.length > 2 &&
+  // The existing clock reader owns precision across its licensed spellings.
+  return !clock.secondsSpecified && Number(actual[2] ?? 0) === 0 && expected.length > 2 &&
     Number(actual[0]) === Number(expected[0]) && Number(actual[1]) === Number(expected[1])
     ? normalized : undefined;
 }
