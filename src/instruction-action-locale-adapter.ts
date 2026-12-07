@@ -2,7 +2,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { scanSurfaceTokens } from "./lexer/surface";
@@ -504,6 +504,20 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
   frame?: AdviceFrame;
 };
 
+/** A complete duration daughter can cover the selected measure in either unit. */
+function suppliedTimeDurationMatches(
+  duration: NonNullable<ReturnType<typeof clinicalDurationAt>>, quantity: NonNullable<AdviceArgument["quantity"]>
+): boolean {
+  const unit = getQuantityDurationUnit(quantity);
+  const lower = quantity.range ? quantity.range.low : quantity.value;
+  const upper = quantity.range?.high;
+  return unit !== undefined && duration.comparator === quantity.comparator &&
+    Boolean(duration.range) === Boolean(quantity.range) &&
+    lower === elapsedDurationInUnit(duration.value, duration.unit, unit) &&
+    (upper === undefined ? duration.maximum === undefined : duration.maximum !== undefined &&
+      upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
+}
+
 /** Retained source wording is shared by measured-Time realization and audit. */
 export function retainedTimeArgumentWording(
   selected: AdviceArgument, locale: string, time: string, relation = selected.relation
@@ -523,7 +537,27 @@ export function retainedTimeArgumentWording(
   const context = suppliedTimeContext(source, sourceLocale);
   // The complete duration daughter is already represented by the selected
   // quantity; it cannot replace the independently selected event and relation.
-  if (clinicalDurationAt(context, 0, true)?.end === context.limit) return undefined;
+  const duration = clinicalDurationAt(context, 0, true);
+  if (duration?.end === context.limit) return undefined;
+  // An unqualified registered anchor or complete typed offset adds no source
+  // qualifier. Preserve its established target-locale event/clock realization.
+  if (CLOCK_ARGUMENT.test(selected.normalized) &&
+      suppliedTimeAnchor(source, selected.normalized, sourceLocale) !== undefined) return undefined;
+  const event = eventTimingExpressionAt(context.tokens, 0);
+  if (event?.timing === selected.normalized && event.length === context.limit) return undefined;
+  if (duration && suppliedTimeDurationMatches(duration, selected.quantity) &&
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
+    const target = eventTimingExpressionAt(context.tokens, duration.end + 1);
+    if (target?.timing === selected.normalized && duration.end + 1 + target.length === context.limit)
+      return undefined;
+    if (CLOCK_ARGUMENT.test(selected.normalized) && duration.end + 1 < context.limit &&
+        suppliedTimeAnchor(source.slice(context.tokens[duration.end + 1].sourceStart),
+          selected.normalized, sourceLocale) !== undefined) return undefined;
+  }
+  const relative = eventRelativeTimeAt(context, 0);
+  if (relative?.timing === selected.normalized && relative.relation === relation &&
+      relative.anchorEnd === relative.eventEnd && suppliedTimeDurationMatches(relative.duration, selected.quantity))
+    return undefined;
   return source;
 }
 
