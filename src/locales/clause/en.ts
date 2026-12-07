@@ -872,6 +872,8 @@ function formatSite(
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
+  const authoredTranslation = localizedValue(clause.site?.i18n, locale) ??
+    localizedValue(clause.site?.coding?.i18n, locale);
   const spatial = clause.site?.spatialRelation;
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);
   const targetText = renderedSpatialSite?.targetText;
@@ -923,7 +925,20 @@ function formatSite(
   const pairedScope = explicitPair && perTargetNoun
     ? pairedSiteDoseScope(clause.site?.administrationTargetCount, resolvedSite, "en") : undefined;
   const compactNoun = pairedScope ? undefined : perTargetNoun;
-  let noun = compactNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
+  // A stock label must not replace an already authored English synonym.
+  const stockTranslation = authoredTranslation && clause.site?.coding &&
+    inferMedicationLocale(normalizedText) === "en" &&
+    authoredTranslation === getBodySiteText(clause.site.coding) &&
+    bodySiteWordingIncludesTarget(normalizedText, clause.site.coding, resolvedSite?.coding);
+  const selectedTranslation = stockTranslation ? undefined : authoredTranslation;
+  let noun = compactNoun ?? selectedTranslation ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
+  // A fresh coded concept may omit optional translations. Keep its unrecognized
+  // authored wording complete while showing the independently selected code label.
+  if (!authoredTranslation && clause.site?.coding && inferMedicationLocale(noun) !== "en" &&
+      !bodySiteWordingIncludesTarget(noun, clause.site.coding, resolvedSite?.coding)) {
+    const label = clause.site.coding.display?.trim() ?? getBodySiteText(clause.site.coding);
+    if (label && inferMedicationLocale(label) === "en") noun += ` (${label})`;
+  }
   if (compactNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   noun += bodySiteTargetScopeSuffix(clause, resolvedSite, Boolean(perTargetNoun), words);
   // A broader authored site and an independent spatial target both contribute
