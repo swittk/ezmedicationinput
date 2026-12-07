@@ -792,6 +792,41 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
   });
   return { ...value, members, links };
 }
+/** A resolved period-total dose retains its denominator as derivation.
+ * Only the selected rate quantity can license a continued rate method. */
+function selectedAdministrationRate(synsem: HpsgSynsem): boolean {
+  const quantity = synsem.head.dose?.clinicalQuantity;
+  return Boolean(quantity && (quantity.representation !== "dose" ||
+    quantity.status !== "resolved" && quantity.dailyTotal &&
+      quantity.denominators.some(term => term.dimension === "time")));
+}
+/** An elliptical head remains licensed as its actual complements compose. */
+function administrationHeadCompatible(target: HpsgSynsem, source: HpsgSynsem): boolean {
+  const sourceRate = selectedAdministrationRate(source), targetRate = selectedAdministrationRate(target);
+  // An authored recipient Route must agree with the antecedent. A continued
+  // rate can supply the antecedent's omitted Route, but an ordinary dose
+  // cannot supply the Method of a new rate.
+  const routeCompatible = !target.head.route || (source.head.route
+    ? source.head.route.code === target.head.route.code : sourceRate && targetRate);
+  return routeCompatible && (!targetRate || sourceRate);
+}
+/** The same actual donated head must agree with a later selected complement.
+ * Explicit recipient heads and independently authored Sites retain their owners. */
+function selectInheritedHeadAtAdjunction(
+  value: HpsgUtterance, index: number, synsem: HpsgSynsem
+): HpsgSynsem {
+  const method = synsem.head.method;
+  if (!method) return synsem;
+  const link = value.links.find(link => link.to === index);
+  if (!link) return synsem;
+  const prior = value.members[index].synsem, source = value.members[link.from].synsem;
+  if (method !== prior.head.method || method !== source.head.method ||
+      administrationHeadCompatible(synsem, source)) return synsem;
+  const site = synsem.valence.site;
+  const donatedSite = site && site === prior.valence.site && site === source.valence.site;
+  return { ...synsem, head: { ...synsem.head, method: undefined },
+    valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
+}
 function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, eventEllipsis = false
 ): HpsgUtteranceMember {
@@ -804,11 +839,13 @@ function inheritHead(
   if (binding && source.head.method && !selectedActionOwnsMethod(
       selectedActionOrigin(binding.administration ?? binding.frame), source.head.method)) return target;
   const amount = targetSynsem.head.dose ?? source.head.dose;
+  const headCompatible = administrationHeadCompatible(targetSynsem, source);
   const synsem: HpsgSynsem = { ...targetSynsem,
-    head: { ...targetSynsem.head, method: source.head.method,
+    head: { ...targetSynsem.head, method: headCompatible ? source.head.method : undefined,
       route: targetSynsem.head.route ?? source.head.route,
       dose: amount?.unit || !source.head.dose?.unit ? amount : { ...amount, unit: source.head.dose.unit } },
-    valence: { ...targetSynsem.valence, site: targetSynsem.valence.site ?? source.valence.site } };
+    valence: { ...targetSynsem.valence,
+      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined) } };
   return changedMember(target, synsem);
 }
 /** A disjunctive Time complement reuses the actual selected head and Amount.
@@ -2317,10 +2354,11 @@ function extend(
     if (!selected || !closed(selected)) return undefined;
     // This actual adjunct selects the whole coordinated phrase. Its source
     // remains in evidence, while no one clause claims it as a local qualifier.
-    const synsem = distribute && selected.synsem.cont.clinicalAdjunct?.localRanges?.length
+    const scoped = distribute && selected.synsem.cont.clinicalAdjunct?.localRanges?.length
       ? { ...selected.synsem, cont: { ...selected.synsem.cont,
         clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct, localRanges: [] } } }
       : selected.synsem;
+    const synsem = selectInheritedHeadAtAdjunction(value, index, scoped);
     const prior = members[index];
     const courseLinks = course && index !== edge ? value.links.filter(link =>
       index <= link.from && link.to <= edge &&
