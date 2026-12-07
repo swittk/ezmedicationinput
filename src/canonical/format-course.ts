@@ -494,18 +494,30 @@ export function formatCourseChoices<T>(
   courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
   sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
   memberFormatOverride = false,
-  localization?: SigLocalization
+  localization?: SigLocalization,
+  preserveMemberPunctuation?: (member: T, text: string) => boolean
 ): string {
-  // Whole-clause overrides own punctuation; only generated members are normalized.
+  // Whole-clause overrides and an actually supplied terminal sentence own
+  // their punctuation. Other generated members retain the normal join.
+  type RenderedText = { text: string; preservePunctuation?: boolean };
   const memberText = (text: string): string => memberFormatOverride ? text : text.trim();
-  const joinMembers = (texts: readonly string[]): string => memberFormatOverride
-    ? texts.join(separator) : joinGeneratedClauses(texts, separator);
+  const joinMembers = (items: readonly RenderedText[]): string => {
+    let result = "";
+    for (let index = 0; index < items.length; index++) {
+      if (index) result += !memberFormatOverride && separator === "; " && items[index - 1].preservePunctuation
+        ? " " : separator;
+      const item = items[index];
+      result += memberFormatOverride || item.preservePunctuation || index === items.length - 1
+        ? item.text : item.text.replace(/\.\s*$/u, "");
+    }
+    return result;
+  };
   if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
-  type RenderedMember = { text: string; sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
+  type RenderedMember = RenderedText & { sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
-  const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): string[] => {
+  const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): RenderedText[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
-    const groups = new Map<string, string[]>();
+    const groups = new Map<string, RenderedMember[]>();
     for (const item of items) {
       if (item.sharedGroup === undefined) {
         slots.push(item);
@@ -516,17 +528,18 @@ export function formatCourseChoices<T>(
         groups.set(item.sharedGroup, group = []);
         slots.push({ group: item.sharedGroup });
       }
-      group.push(item.text);
+      group.push(item);
     }
-    const output: string[] = [];
+    const output: RenderedText[] = [];
     for (const slot of slots) {
-      if ("text" in slot) output.push(slot.text);
+      if ("text" in slot) output.push(slot);
       else {
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
         const shared = !memberFormatOverride && !suppressedGroups?.has(slot.group) ? sharedCounts?.get(slot.group) : undefined;
         const labelled = shared ? formatSharedAdministration(body, shared, localization) : body;
-        output.push(group.length > 1 ? "(" + labelled + ")" : labelled);
+        output.push({ text: group.length > 1 ? "(" + labelled + ")" : labelled,
+          preservePunctuation: group.length === 1 && labelled === body && group[0].preservePunctuation });
       }
     }
     return output;
@@ -559,11 +572,12 @@ export function formatCourseChoices<T>(
       ? unconditionalSharedGroups?.has(sharedGroup) === true || branch.some(item => item.sharedGroup === sharedGroup)
       : displayedSharedGroups?.has(sharedGroup) === true));
     const text = memberText(render(member, sharedCountAlreadyDisplayed));
+    const preservePunctuation = preserveMemberPunctuation?.(member, text);
     if (branch) {
-      if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""),
-        sharedGroup, choice: choice?.nested });
+      if (text) branch.push({ text: memberFormatOverride || preservePunctuation ? text : text.replace(/[.!?]+$/u, ""),
+        preservePunctuation, sharedGroup, choice: choice?.nested });
     } else if (text) {
-      slots.push({ text, sharedGroup });
+      slots.push({ text, preservePunctuation, sharedGroup });
       if (sharedGroup !== undefined) (displayedSharedGroups ??= new Set()).add(sharedGroup);
     }
   }
@@ -595,9 +609,9 @@ export function formatCourseChoices<T>(
         ? formatCourseChoices(branch, item => item.text, item => item.choice, words, separator,
             courseLabels, item => item.sharedGroup !== undefined &&
               !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
-            memberFormatOverride, localization)
-        : (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
-            : branch.map(item => item.text)).join(separator);
+            memberFormatOverride, localization, item => Boolean(item.preservePunctuation))
+        : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
+            : branch);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
@@ -606,7 +620,7 @@ export function formatCourseChoices<T>(
     if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body + (memberFormatOverride ? "" : "."),
       sharedGroup: outerGroup });
   }
-  return joinMembers(hasSharedGroups ? groupMembers(output) : output.map(item => item.text));
+  return joinMembers(hasSharedGroups ? groupMembers(output) : output);
 }
 type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number>;
   sharedGroup?: string; mixedSharedGroups?: boolean }>;
@@ -1780,7 +1794,14 @@ export function formatCanonicalCourse(
         return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
       },
       customFormatter,
-      environment.localization
+      environment.localization,
+      style === "long" ? (member, text) => {
+        // Preserve the literal sentence already emitted from this supplied
+        // patient field; this comparison changes punctuation only.
+        const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
+          environment.locale) ?? member.patientInstruction;
+        return Boolean(patient?.trim() && text.endsWith(patient.trim()));
+      } : undefined
     );
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
