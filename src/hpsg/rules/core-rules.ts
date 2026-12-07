@@ -449,7 +449,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
         const argument = complement.argument;
         return !argument.relation && !argument.quantity && complement.span &&
           (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-            argument.role === AdviceArgumentRole.Substance) &&
+            argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
           // An opaque product label can contain the independently licensed
           // Amount. That measured daughter must remain available to its head.
           (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
