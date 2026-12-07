@@ -248,10 +248,6 @@ function atomicSite(site: HpsgSiteFeature): HpsgAdministrationTargetFeature {
   return target;
 }
 
-function siteTargets(site: HpsgSiteFeature): HpsgAdministrationTargetFeature[] {
-  return site.coordination?.targets.map((target) => ({ ...target })) ?? [atomicSite(site)];
-}
-
 function coordinatedSite(
   left: HpsgSiteFeature,
   right: HpsgSiteFeature,
@@ -274,19 +270,38 @@ function coordinatedSite(
   const prior = left.coordination?.coordination ?? right.coordination?.coordination;
   const coordination = prior && prior !== marker ? "mixed" : prior ?? marker;
   const targets: HpsgAdministrationTargetFeature[] = [];
-  for (const target of [...siteTargets(left), ...siteTargets(right)]) {
-    const duplicate = targets.some((candidate) =>
-      candidate.range?.start === target.range?.start &&
-      candidate.range?.end === target.range?.end &&
-      candidate.text === target.text &&
-      sameCoding(candidate.coding, target.coding)
-    );
-    if (!duplicate) targets.push({ ...target });
+  let routeHint: HpsgAdministrationTargetFeature["routeHint"];
+  let sharedRouteHint = true;
+  for (const site of [left, right]) {
+    const members = site.coordination ? site.coordination.targets : [site];
+    for (const target of members) {
+      let duplicate = false;
+      for (const candidate of targets) {
+        if (candidate.range?.start === target.range?.start &&
+            candidate.range?.end === target.range?.end &&
+            candidate.text === target.text && sameCoding(candidate.coding, target.coding)) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) continue;
+      if (!targets.length) routeHint = target.routeHint;
+      else if (target.routeHint !== routeHint) sharedRouteHint = false;
+      // Copy the selected target once. An atomic Site drops only its outer
+      // coordination slot; an existing target retains all its own fields.
+      targets.push(site.coordination ? { ...target } : atomicSite(site));
+    }
   }
-  const sourceText = context.sourceText?.(range.start, range.end) ??
-    targets.map((target) => target.text).filter(Boolean).join(
-      marker === "disjunction" ? " or " : " and "
-    );
+  let sourceText = context.sourceText?.(range.start, range.end);
+  if (sourceText === undefined || sourceText === null) {
+    sourceText = "";
+    const separator = marker === "disjunction" ? " or " : " and ";
+    for (const target of targets) {
+      if (!target.text) continue;
+      if (sourceText) sourceText += separator;
+      sourceText += target.text;
+    }
+  }
   const connectorKey = marker === "disjunction" ? "or" : "and";
   const connector = { en: connectorKey, ...ACTION_COORDINATION_CONNECTOR_I18N[connectorKey] };
   const memberDisplay = (site: HpsgSiteFeature): Record<string, string> => {
@@ -315,8 +330,7 @@ function coordinatedSite(
     preparationHeads: left.preparationHeads && right.preparationHeads
       ? [...new Set([...left.preparationHeads, ...right.preparationHeads])]
       : left.preparationHeads ?? right.preparationHeads,
-    routeHint: targets.length && targets.every(target => target.routeHint === targets[0].routeHint)
-      ? targets[0].routeHint : undefined
+    routeHint: sharedRouteHint ? routeHint : undefined
   };
 }
 
