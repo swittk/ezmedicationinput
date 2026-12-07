@@ -22,6 +22,10 @@ export function flattenLocaleAliases(aliases: Record<string, string[]> | undefin
 }
 
 export function normalizeLocaleTag(locale: string | undefined): string | undefined {
+  if (typeof locale === "string" && locale.length === 2) {
+    const first = locale.charCodeAt(0), second = locale.charCodeAt(1);
+    if (first >= 97 && first <= 122 && second >= 97 && second <= 122) return locale;
+  }
   const normalized = locale?.trim().toLowerCase().replace(/_/gu, "-");
   return normalized || undefined;
 }

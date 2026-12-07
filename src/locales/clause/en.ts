@@ -353,10 +353,9 @@ function formatPatientInstructionSentence(text: string | undefined, allowImplici
   if (!trimmed) {
     return undefined;
   }
-  const normalized = trimmed.toLowerCase();
   // A graph already owns each selected action or complete opaque fragment.
   // Only the legacy unstructured patient-text path may supply an implicit verb.
-  const instruction = allowImplicitUse && /^(after|before|with)\b/.test(normalized) && !/[,;]/.test(trimmed)
+  const instruction = allowImplicitUse && /^(after|before|with)\b/.test(trimmed.toLowerCase()) && !/[,;]/.test(trimmed)
     ? `Use ${trimmed}`
     : trimmed;
   const sentence = /^[.!?]$/.test(instruction.slice(-1)) ? instruction : `${instruction}.`;
@@ -1497,13 +1496,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   // A source-backed contrast already joins the English post-action.
   const postFlowsFromAdministration = instructionPreview.postFlowsFromAdministration &&
     !instructionGraphPostAdministrationDiscourseConnector(clause.instructionGraph!);
-  // Graph and additional-instruction previews already own complete wording.
-  // Only the separate unstructured patient fallback may add an implicit verb.
-  const patientInstruction = postFlowsFromAdministration
-    ? undefined : formatPatientInstructionSentence(graphInstruction, false);
   const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient, !clause.instructionGraph);
-  const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
-    .filter(Boolean).join(" ").trim() || undefined;
   const hasExplicitMethod = hasExplicitAdministrationMethod(clause);
   if (
     !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
@@ -1524,6 +1517,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
     return parts.join(" ").trim() || `${verb}.`;
   }
+  // Graph and additional-instruction previews already own complete wording.
+  // Only the separate unstructured patient fallback may add an implicit verb.
+  const patientInstruction = postFlowsFromAdministration
+    ? undefined : formatPatientInstructionSentence(graphInstruction, false);
+  const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
+    .filter(Boolean).join(" ").trim() || undefined;
   const leadingInstructionText = preFlowsIntoAdministration
     ? undefined
     : preGraphInstruction
