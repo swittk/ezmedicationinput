@@ -189,11 +189,14 @@ function markedClauseAdjunct(
   const calendar = scheduleAdjunct(right) && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
   const course = continuationCourseAdjunct(right);
   const connective = marker(left);
+  const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || (limit || course) && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course || !closed(right)) return undefined;
+        (conditional || clock || (limit || course) && connective.implicit)) ||
+      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
+  // A comma-marked Clock keeps the utterance-adjunct category: its complete
+  // preceding phrase selects the scope; generic clause unification cannot.
   const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
@@ -210,6 +213,7 @@ function markedClauseAdjunct(
       rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
+        : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
         : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
       tokenIndices: tokens.map(token => token.index)
     }], score };
