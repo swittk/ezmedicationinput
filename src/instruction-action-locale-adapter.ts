@@ -141,7 +141,9 @@ export function localizedMedicationMeasurementName(
   name: string, words?: Pick<CourseLanguage, "measurementName" | "lookupMeasurementName">
 ): string | undefined {
   const key = name.toLowerCase();
-  return words?.lookupMeasurementName ? words.lookupMeasurementName(key) : words?.measurementName(key);
+  const translated = words?.measurementName(key);
+  return translated === key && words?.lookupMeasurementName && words.lookupMeasurementName(key) === undefined
+    ? undefined : translated;
 }
 
 /** A typed measurement supplies its live operator, value and unit. The
