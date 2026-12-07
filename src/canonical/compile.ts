@@ -30,7 +30,7 @@ import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { getPrimitiveTranslation } from "../fhir-translations";
-import { resolveSigLocalization } from "../i18n";
+import { resolveSigWordingLocale } from "../i18n";
 
 const quantity = (
   value: number | undefined,
@@ -688,8 +688,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   if(value?.quantity){
     const unitElement = (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
     const translatedUnit = unitElement && getPrimitiveTranslation(unitElement,
-      resolveSigLocalization(options?.locale, options?.i18n)?.locale ??
-      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+      resolveSigWordingLocale(options?.locale, options?.i18n));
     const unitIdentity = a.target || a.siteReference || value.quantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
     result.dose={value:value.quantity.value,
@@ -797,7 +796,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
     const routeDisplay = routeDisplayForFormat(a.route, routeCode,
-      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+      resolveSigWordingLocale(options?.locale, options?.i18n));
     const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
     const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text&&

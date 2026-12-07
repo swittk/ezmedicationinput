@@ -21,7 +21,7 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, FhirPeriodUnit, type ParseOptions, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
@@ -29,6 +29,8 @@ import {
   getAdviceLocaleAdapter,
   importCanonicalCourse,
   parseSig,
+  parseSigAsync,
+  withPrimitiveTranslation,
   projectCanonicalCourse,
   registerSigLocalization,
   getInstructionActionLocaleAdapter,
@@ -1386,5 +1388,132 @@ describe("registered modal advice wording authority", () => {
       expect(calls).toBeGreaterThan(0);
       expect(JSON.stringify(input)).toBe(before);
     } finally { registerAdviceLocaleAdapter(original); }
+  });
+});
+
+
+describe("FULL621621 retained locale and anatomical scope", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (source: FhirR6DosageInstruction) => [
+    importCanonicalCourse(source), fresh(toFhirR5Dosages(source)), fresh(source)
+  ];
+  const parsedViews = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ];
+  const wording = (input: Parameters<typeof formatSig>[0], options: FormatOptions) =>
+    (["short", "long"] as const).map(style => formatSig(input, style, { ...options, realizationMode: "normalized" }));
+  const unitWire = (): FhirR6DosageInstruction => ({ step: [{ component: [{
+    method: { text: "Apply" },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "patch",
+      _unit: withPrimitiveTranslation(withPrimitiveTranslation(withPrimitiveTranslation(
+        { id: "selected-unit" }, "en-US", "US clinic patch"), "en-GB", "British clinic patch"), "th", "แผ่น") } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  }] }] });
+  const routeWire = (): FhirR6DosageInstruction => ({ step: [{ component: [{
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    route: { text: "ทางปากด้วยกระบอกที่ให้มา",
+      _text: withPrimitiveTranslation(withPrimitiveTranslation(withPrimitiveTranslation(
+        { id: "selected-route" }, "en-US", "Oral route using the supplied US syringe"),
+        "en-GB", "Oral route using the supplied British syringe"), "th", "ทางปากด้วยกระบอกที่ให้มา"),
+      coding: [{ system: "http://snomed.info/sct", code: "26643006", display: "Oral route" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  }] }] });
+  it.each([
+    ["requested regional", { locale: "en-GB" }, "British clinic patch"],
+    ["inherited", { locale: "en", i18n: { inherit: "th" } }, "แผ่น"],
+    ["explicit regional override", { locale: "en", i18n: { inherit: "th", locale: "en-GB" } }, "British clinic patch"]
+  ] as const)("retains the complete selected dose-unit locale: %s", (_name, options, expected) => {
+    const source = unitWire(), sourceBefore = structuredClone(source), optionsBefore = structuredClone(options);
+    for (const input of views(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      for (const text of wording(input, options)) expect(text).toContain(expected);
+      expect(course.stages[0].administrations[0].amounts![0].quantity).toMatchObject({ value: 1, unit: "patch" });
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(source).toStrictEqual(sourceBefore); expect(options).toStrictEqual(optionsBefore);
+  });
+  it.each([
+    ["inherited", { locale: "en", i18n: { inherit: "th" } }, "ทางปากด้วยกระบอกที่ให้มา"],
+    ["explicit regional override", { locale: "en", i18n: { inherit: "th", locale: "en-GB" } }, "Oral route using the supplied British syringe"],
+    ["explicit Thai", { locale: "th" }, "ทางปากด้วยกระบอกที่ให้มา"]
+  ] as const)("retains the complete selected route locale: %s", (_name, options, expected) => {
+    const source = routeWire(), sourceBefore = structuredClone(source), optionsBefore = structuredClone(options);
+    for (const input of views(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      for (const text of wording(input, options)) expect(text).toContain(expected);
+      expect(course.stages[0].administrations[0].route?.coding?.[0].code).toBe("26643006");
+      expect(course.stages[0].administrations[0].amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(source).toStrictEqual(sourceBefore); expect(options).toStrictEqual(optionsBefore);
+  });
+  it.each([
+    ["inherited left", "Instill 1 drop into the left eye daily", "left eye", "eye", "left eye"],
+    ["already complete label", "Instill 1 drop into the left eye daily", "left eye", "left eye", "left eye"],
+    ["unqualified selection", "Instill 1 drop into the eye daily", "eye", "eye", "eye"]
+  ] as const)("retains source laterality with whole provider wording: %s", (_name, source, canonical, label, expected) => {
+    const resolution = { text: "eye", coding: { system: "http://snomed.info/sct", code: "81745001" }, i18n: { en: label } };
+    const options: ParseOptions = { siteCodeSelections: { canonical, resolution } }, before = structuredClone(options);
+    const parsed = parseSig(source, options);
+    for (const input of parsedViews(parsed)) {
+      const saved = structuredClone(input);
+      for (const text of wording(input, { locale: "en" })) {
+        expect(text).toContain(expected);
+        expect(text).not.toContain("left left");
+        if (canonical === "eye") expect(text).not.toMatch(/\bleft\b|\bright\b/iu);
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts![0].quantity)
+        .toMatchObject({ value: 1 });
+      expect(input).toStrictEqual(saved);
+    }
+    expect(options).toStrictEqual(before);
+  });
+  it("retains inherited laterality from an asynchronous Site resolver", async () => {
+    const resolution = { text: "eye", coding: { system: "http://snomed.info/sct", code: "81745001" }, i18n: { en: "eye" } };
+    const saved = structuredClone(resolution), calls: unknown[] = [];
+    const parsed = await parseSigAsync("Instill 1 drop into the left eye daily", {
+      siteCodeResolvers: [async request => { calls.push(structuredClone(request)); return resolution; }]
+    });
+    expect(calls.length).toBeGreaterThan(0);
+    for (const input of parsedViews(parsed))
+      for (const text of wording(input, { locale: "en" })) expect(text).toContain("left eye");
+    expect(resolution).toStrictEqual(saved);
+  });
+  it.each([
+    ["only", "Apply to left knee only", true],
+    ["bare", "Apply to left knee", false]
+  ] as const)("retains the selected anatomical nominal qualifier: %s", (_name, source, qualified) => {
+    const parsed = parseSig(source);
+    for (const input of parsedViews(parsed)) {
+      const before = structuredClone(input);
+      for (const text of wording(input, { locale: "en" })) {
+        expect(text).toContain("left knee");
+        if (qualified) expect(text).toMatch(/\b(?:left knee only|only (?:the )?left knee)\b/iu);
+        else expect(text).not.toMatch(/\bonly\b/iu);
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it("retains a provider's complete qualified Site wording exactly once", () => {
+    const parsed = parseSig("Apply to left knee only", { siteCodeSelections: { canonical: "left knee",
+      resolution: { text: "left knee", coding: { system: "http://snomed.info/sct", code: "82169009" },
+        i18n: { en: "left knee only" } } } });
+    for (const input of parsedViews(parsed))
+      for (const text of wording(input, { locale: "en" })) {
+        expect(text).toContain("left knee only");
+        expect(text.match(/\bonly\b/giu)).toHaveLength(1);
+      }
+  });
+  it("retains only beside an unqualified selected provider translation", () => {
+    const parsed = parseSig("Apply to left knee only", { siteCodeSelections: { canonical: "left knee",
+      resolution: { text: "left knee", coding: { system: "http://snomed.info/sct", code: "82169009" },
+        i18n: { en: "left knee", th: "เข่าซ้าย" } } } });
+    for (const input of parsedViews(parsed)) {
+      const saved = structuredClone(input);
+      for (const text of wording(input, { locale: "en" }))
+        expect(text).toMatch(/\b(?:left knee only|only (?:the )?left knee)\b/iu);
+      expect(input).toStrictEqual(saved);
+    }
   });
 });

@@ -23,7 +23,7 @@ import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstr
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
-import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { composeBodySiteNominalModifiers, resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
@@ -861,7 +861,19 @@ function formatSite(
   directObject = false,
   words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false
 ): RenderedBodySite | undefined {
-  let text = (localizedValue(clause.site?.i18n, locale) ?? clause.site?.text)?.trim();
+  const translated = localizedValue(clause.site?.i18n, locale);
+  const authored = clause.site?.text?.trim();
+  let text = (translated ?? authored)?.trim();
+  if (translated && authored && translated !== authored) {
+    const sourceSite = resolveBodySitePhrase(authored, undefined, { allowTerminalModifierInheritance: true });
+    if (sourceSite?.nominalModifiers?.length && text) {
+      const translatedSite = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
+      if (translatedSite?.resolutionCanonical === sourceSite.resolutionCanonical) {
+        const remaining = sourceSite.nominalModifiers.filter(modifier => (translatedSite.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
+        if (remaining.length) text = composeBodySiteNominalModifiers(text, remaining) ?? authored;
+      }
+    }
+  }
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);

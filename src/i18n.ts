@@ -357,6 +357,13 @@ export function resolveSigLocalization(
   return result;
 }
 
+/** Primitive wording keeps the exact selected locale tag even when its
+ * renderer falls back to a base-language pack. Explicit inheritance owns
+ * that choice unless the call supplies a locale override. */
+export function resolveSigWordingLocale(locale?: string, config?: SigLocalizationConfig): string {
+  return config?.locale ?? config?.inherit ?? locale ?? "en";
+}
+
 // Stock language packs delegate the whole clause to the native renderer.
 // An actual override must receive complete member defaults independently of
 // how earlier callbacks chose to present their shared allowance.

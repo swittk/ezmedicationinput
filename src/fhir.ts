@@ -1,4 +1,4 @@
-import { resolveCourseLanguage, resolveSigLocalization } from "./i18n";
+import { resolveCourseLanguage, resolveSigWordingLocale } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
@@ -2272,7 +2272,7 @@ export function deserializeCanonicalContext(
   clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
   const routeDisplay = routeDisplayForFormat(dosage.route, routeCode,
-    options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+    resolveSigWordingLocale(options?.locale, options?.i18n));
   const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
   const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
   if (routeCode || routeText || codingDisplay) {
@@ -2559,8 +2559,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {
     const comparator = getQuantityComparator(doseAndRate.doseQuantity);
     const translatedUnit = doseAndRate.doseQuantity._unit && getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
-      resolveSigLocalization(options?.locale, options?.i18n)?.locale ??
-      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en");
+      resolveSigWordingLocale(options?.locale, options?.i18n));
     const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
     clause.dose = {
