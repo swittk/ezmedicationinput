@@ -43,6 +43,15 @@ describe("coordinated lateral-site ellipsis", () => {
       expect.soft(nextDueDoses(input, { ...query, limit: 20 })).toEqual([5, 6, 7].flatMap(day => [
         "2026-01-0" + day + "T08:00:00+00:00", "2026-01-0" + day + "T22:00:00+00:00"
       ]));
+      expect.soft(nextDueDosesDetailed(input, { ...query, limit: 20 }).map(dose => ({
+        time: dose.time, target: dose.administration.target?.coding?.[0].code,
+        quantity: dose.administration.amounts[0].quantity
+      }))).toMatchObject([5, 6, 7].flatMap(day => [
+        { time: "2026-01-0" + day + "T08:00:00+00:00",
+          target: "723609004", quantity: { value: 2, unit: "puff" } },
+        { time: "2026-01-0" + day + "T22:00:00+00:00",
+          target: "723608007", quantity: { value: 1, unit: "puff" } }
+      ]));
       expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 9, unit: "puff" });
       for (const style of ["short", "long"] as const) {
@@ -65,6 +74,19 @@ describe("coordinated lateral-site ellipsis", () => {
         expect.soft(en).toMatch(/(?:^|[;\n])(?![^;\n]*right nostril)(?=[^;\n]*(?<![\d.])1\s+puffs?)(?=[^;\n]*left nostril)(?=[^;\n]*(?:bedtime|HS))[^;\n]+/iu);
         expect.soft(th).toMatch(/(?:^|[;\n])(?![^;\n]*รูจมูกซ้าย)(?=[^;\n]*(?<![\d.])2\s*พัฟ)(?=[^;\n]*รูจมูกขวา)(?=[^;\n]*เช้า)[^;\n]+/u);
         expect.soft(th).toMatch(/(?:^|[;\n])(?![^;\n]*รูจมูกขวา)(?=[^;\n]*(?<![\d.])1\s*พัฟ)(?=[^;\n]*รูจมูกซ้าย)(?=[^;\n]*ก่อนนอน)[^;\n]+/u);
+        for (const [text, sides, duration, shared] of [
+          [en, ["right nostril", "left nostril"], /(?:for\s+3\s+days?|x\s*3\s*d(?:ays?)?)(?![a-z])/iu,
+            /^\s*(?:for\s+3\s+days?|x\s*3\s*d(?:ays?)?)\s*[:,]/iu],
+          [th, ["รูจมูกขวา", "รูจมูกซ้าย"], /(?:(?:นาน|เป็นเวลา)?\s*3\s*วัน|x\s*3\s*d(?![a-z]))/iu,
+            /^\s*(?:นาน|เป็นเวลา)\s*3\s*วัน\s*[:,]/u]
+        ] as const) {
+          const directions = text.split(/[;\n]/u);
+          const sharedCourse = shared.test(text) ||
+            (text.includes(sides[0]) && text.includes(sides[1]) &&
+              (text === en ? /both (?:nostrils|directions)[^.]*for\s+3\s+days?/iu : /ทั้งสอง[^.]*3\s*วัน/u).test(text));
+          expect.soft(sharedCourse || sides.every(side =>
+            directions.some(direction => direction.includes(side) && duration.test(direction)))).toBe(true);
+        }
         expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
           .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));
         expect.soft(th.indexOf(reversed ? "รูจมูกซ้าย" : "รูจมูกขวา"))

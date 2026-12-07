@@ -142,7 +142,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(evaluateMedicationCondition(member.predicate!, { dizzy: false, nausea: true })).toBe(false);
       }
       for (const member of members.slice(0, 2)) for (const state of [
-        { nausea: true, dizzy: false }, { nausea: false, dizzy: false }, { nausea: false, dizzy: true }
+        { nausea: true, dizzy: false }, { nausea: false, dizzy: false }, { nausea: false, dizzy: true },
+        { nausea: true, dizzy: true }
       ]) {
         const choice = member.choice!, offset = member.schedule!.recurrence!.offset!;
         const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },

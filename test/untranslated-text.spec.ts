@@ -670,6 +670,8 @@ describe("located PRN wording", () => {
         const course = importCanonicalCourse("items" in input ? input.fhirNext : input);
         const reason = course.stages[0].administrations[0].syntax?.prn?.reason;
         expect(reason?.coding?.code).toBe(code);
+        const direct = importCanonicalCourse(input);
+        expect(direct.stages[0].administrations[0].syntax?.prn?.reason?.coding?.code).toBe(code);
         expect(hasUntranslatedText(input, "en-US")).toBe(false);
         expect(hasUntranslatedText(input, "th-TH")).toBe(false);
       }
@@ -1261,6 +1263,9 @@ describe("review621209 selected unit and route wording obligations", () => {
       if (kind === "translated") for (const style of ["short", "long"] as const)
         expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
           .toContain("ให้ยาทางปากด้วยกระบอกที่ให้มา");
+      if (kind === "qualified") for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("Oral route using the supplied syringe");
       expect(JSON.stringify(input)).toBe(before);
     }
   });

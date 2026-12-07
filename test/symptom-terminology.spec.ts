@@ -165,6 +165,12 @@ describe("registered condition wording preserves the selected symptom", () => {
       expect(th).toContain(thai);
       expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + english, "iu"));
       expect(th).toMatch(new RegExp("(?:เว้นแต่|ห้าม[^.]*ถ้า|ห้าม[^.]*หาก)[^.]*" + thai, "u"));
+      expect(en).toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*(?:Take\\b(?:(?!\\b(?:not|if)\\b)[^.;\\n])*\\bunless\\b|" +
+        "Do not take\\b(?:(?!\\bunless\\b)[^.;\\n])*\\b(?:if|when)\\b)[^.;\\n]*" + english, "iu"));
+      expect(th).toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*(?:รับประทาน(?:(?!ห้าม|ไม่|ถ้า|หาก)[^.;\\n])*เว้นแต่|" +
+        "(?:ห้าม|อย่า|งด|ไม่)รับประทาน(?:(?!เว้นแต่)[^.;\\n])*(?:ถ้า|หาก))[^.;\\n]*" + thai, "u"));
       expect(th).not.toContain("you have");
       expect(th.toLowerCase()).not.toContain(english);
       expect(course.instruction).toBe(source);

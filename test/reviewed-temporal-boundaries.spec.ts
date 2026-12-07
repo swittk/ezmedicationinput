@@ -86,6 +86,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
+        expect(text).toMatch(locale === "en" ? new RegExp("\\bbefore\\s+" + event + "\\b", "iu")
+          : event === "exercise" ? /ก่อน\s*ออกกำลังกาย/u : /ก่อน\s*exercise ends/u);
         expect(text).not.toContain(". Ends");
       }
       expect(nextDueDoses(input, query)).toEqual([]);

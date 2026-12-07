@@ -435,6 +435,10 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
       expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       expect(members[0].schedule?.recurrence?.period).toBeUndefined();
       expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+      if (suffix) expect(members[0].predicate).toMatchObject({
+        kind: "measurement", name: "sbp", operation: "gt", value: 100
+      });
+      else expect(members[0].predicate).toBeUndefined();
       const selected = { ...query, eventClock: { NIGHT: "22:00" },
         evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
           evaluateMedicationCondition(condition, { sbp: 101 }) };
@@ -444,6 +448,8 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.toLowerCase()).toContain("once every night feed");
+        if (suffix) expect(text).toMatch(
+          /(?:if|when|ถ้า|หาก|เมื่อ)[^.]*?(?:systolic\s+(?:BP|blood pressure)|SBP|ความดัน[^.]*ตัวบน)[^.]*?(?:>|over|above|มากกว่า|สูงกว่า)\s*100/iu);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
@@ -507,6 +513,10 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
           .not.toMatch(/(?:30 minutes|1 hour) (?:before|after) dinner/);
         expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
           .not.toMatch(/(?:ก่อน|หลัง)อาหารเย็น (?:30 นาที|1 ชั่วโมง)/);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+          .toMatch(fixture.dinner === "ACV" ? /(?:\bACV\b|\bbefore dinner\b)/iu : /(?:\bPCV\b|\bafter dinner\b)/iu);
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain(fixture.dinner === "ACV" ? "ก่อนอาหารเย็น" : "หลังอาหารเย็น");
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);

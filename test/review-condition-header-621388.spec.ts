@@ -30,6 +30,12 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day
       });
       expect(Boolean(members[0].asNeeded)).toBe(lead === "if");
+      if (lead === "if") {
+        expect(members[0].syntax?.prn?.reason?.coding)
+          .toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
+        expect(preview(input, "en")).toMatch(/\bpain\b/iu);
+        expect(preview(input, "th")).toMatch(/ปวด|pain/iu);
+      }
       if (lead === "unless") {
         expect(members[0].predicate).toMatchObject({
           kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }

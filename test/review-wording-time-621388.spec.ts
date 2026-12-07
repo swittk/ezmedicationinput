@@ -56,6 +56,7 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).not.toContain("the " + english);
+      expect(en).toMatch(/\b(?:both|bilateral)\s+eyes\b/iu);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain(input === parsed.meta.canonical.course ? "ตาทั้งสองข้าง" : "ตาคู่");
       expect(course.instruction).toBe(source);
@@ -107,6 +108,8 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       const before = structuredClone(input);
       expect(formatSig(input, "short", { ...options, realizationMode: "normalized" }))
         .toBe(formatSig(input, "short", { locale: expectedLocale, realizationMode: "normalized" }));
+      expect(formatSig(input, "short", { ...options, realizationMode: "normalized" }))
+        .toContain(expectedLocale === "th" ? "ปวด" : "Pain");
       expect(input).toStrictEqual(before);
     }
     expect(options).toStrictEqual(savedOptions);
@@ -130,6 +133,10 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(member.amounts).toBeUndefined();
       expect(rinse.sourceText).toBe("rinse 10 mL of water");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("น้ำที่คลินิกจัดให้");
+      const rinseText = formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+        .split(/[.;\n]/u).find(direction => direction.includes("น้ำที่คลินิกจัดให้"));
+      expect(rinseText).toBeDefined();
+      expect(rinseText?.match(/(?<![\d.])10\s*มิลลิลิตร/gu) ?? []).toHaveLength(1);
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }

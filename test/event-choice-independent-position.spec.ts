@@ -514,6 +514,17 @@ describe("next-day selected event option counts", () => {
       expect(course.instruction).toBe(fixture.source);
       for (const locale of ["en", "th"])
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      if (fixture === fixtures[0]) for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        // The existing course-window owner can express the next day as day 2.
+        // Both selected branches must still be finite, rather than daily.
+        expect(text).toMatch(locale === "en"
+          ? /(?:the next day|From day 2 onward:)/iu
+          : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|ตั้งแต่วันที่ 2 เป็นต้นไป:)/u);
+        expect(text.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu)?.length)
+          .toBeGreaterThanOrEqual(2);
+        expect(text).not.toMatch(locale === "en" ? /\bdaily\b/iu : /วันละ/u);
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });

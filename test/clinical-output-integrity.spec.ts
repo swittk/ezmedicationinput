@@ -31,6 +31,9 @@ describe("clinical output meaning and wording", () => {
         .toMatchObject({ kind: "measurement", name: "sbp", operation: "lt", value: 100, unit });
       for (const locale of ["en", "th"]) {
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("100 " + unit);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toMatch(new RegExp("(?:<|less than|below|ต่ำกว่า|น้อยกว่า)\\s*100\\s+" +
+            unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
         expect(hasUntranslatedText(input, locale)).toBe(unit === "custom pressure unit");
       }
       expect(JSON.stringify(input)).toBe(saved);
@@ -142,8 +145,15 @@ describe("clinical output meaning and wording", () => {
         const saved = JSON.stringify(input), amount = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0];
         expect(kind === "rateQuantity" ? amount?.rate : kind === "rateRange" ? amount?.rateRange?.low : amount?.rateRatio?.numerator)
           .toMatchObject(q);
+        if (kind === "rateRange") {
+          expect(amount?.rateRange?.low).toMatchObject({ value: 100, unit });
+          expect(amount?.rateRange?.high).toMatchObject({ value: 150, unit });
+        }
         for (const locale of ["en", "th"]) {
           expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(unit);
+          if (kind === "rateRange")
+            expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+              .toContain("100–150 " + unit);
           expect(hasUntranslatedText(input, locale)).toBe(locale === "th" && unit === "milliliters");
         }
         expect(JSON.stringify(input)).toBe(saved);

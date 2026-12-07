@@ -76,6 +76,8 @@ describe("spatial site followed by independently selected cadence", () => {
       expect.soft(members[0].schedule?.recurrence?.courseLength?.value).toBe(3);
       if (id === "en-appositive-measured" || id === "th-appositive-measured")
         expect.soft(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+      if (id === "en-toes-clock-control")
+        expect.soft(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "18:00:00"]);
       expect.soft(nextDueDoses(input, query)).toEqual(expected(interval));
       expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 4, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 6, unit: "g" });

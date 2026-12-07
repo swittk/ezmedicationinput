@@ -606,6 +606,13 @@ describe("FULL621331 shared quantity and warning coordination", () => {
             .toHaveLength(fixture.kind === "independent" ? 1 : 0);
           expect(text).toContain(locale === "en" ? "cream" : "ครีม");
           expect(text).toContain(locale === "en" ? "left knee" : "เข่าซ้าย");
+          if (fixture.kind === "independent") {
+            expect(text).toMatch(locale === "en"
+              ? /\bApply\s+1\s*(?:g(?:rams?)?)(?![a-z])/iu : /ทา\s*1\s*(?:g(?![a-z])|กรัม)/iu);
+            expect(text).toMatch(locale === "en"
+              ? /(?:2\s*g(?:rams?)?\s+cream|cream\s+2\s*g(?:rams?)?)(?![a-z])/iu
+              : /(?:2\s*(?:g(?![a-z])|กรัม)\s*ครีม|ครีม\s*2\s*(?:g(?![a-z])|กรัม))/iu);
+          }
         } else {
           expect(text).toContain(locale === "en" ? "your doctor" : "แพทย์ของคุณ");
           expect(text).toContain(locale === "en" ? "urgent care" : "ห้องฉุกเฉิน");
