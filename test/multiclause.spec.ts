@@ -2319,7 +2319,7 @@ describe("round 28: retained phase origins and clinical meaning", () => {
     const durationStart = source.indexOf("for 5 days");
     // Supply the original typed operator before the real duration daughter
     // enters the chart; recognizing new duration wording is a separate feature.
-    const { plan, states } = observeSelectedRegimen(source, undefined, args => {
+    const { parsed, plan, states } = observeSelectedRegimen(source, undefined, args => {
       const schedule = args.synsem.head.schedule;
       return schedule?.duration === 5 && schedule.durationUnit === FhirPeriodUnit.Day &&
         args.tokens[0].sourceStart >= durationStart &&
@@ -2338,6 +2338,30 @@ describe("round 28: retained phase origins and clinical meaning", () => {
         from: "2026-11-26T00:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
         "2026-11-26T09:00:00+00:00", "2026-11-27T06:00:00+00:00", "2026-11-28T07:00:00+00:00"
       ]);
+    }
+    if (comparator) {
+      // The existing open-predecessor policy keeps its available prefix;
+      // a qualified clipping horizon cannot open either dependent next day.
+      const course = parsed.meta.canonical.course!;
+      const original = JSON.stringify(parsed);
+      const projected = projectCanonicalCourse(course);
+      const query = { orderedAt: "2026-11-21T23:00:00Z",
+        from: "2026-11-26T00:00:00Z", timeZone: "UTC", limit: 3 };
+      expect(course.instruction).toBe(source);
+      for (const input of [course, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhir))),
+        JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(input);
+        expect(importCanonicalCourse(input).stages[0].administrations[0]
+          .schedule?.recurrence?.courseLength?.comparator).toBe(comparator);
+        expect(nextDueDoses(input, query)).toEqual(["2026-11-26T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query,
+          durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({
+          totalUnits: 1, unit: "tab",
+          explanation: "The total includes only the available earlier doses. Later stages were not counted because their start depends on an uncertain course end.",
+        });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
     }
   });
 
