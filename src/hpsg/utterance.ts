@@ -2591,8 +2591,16 @@ function selectedNextCalendarOrigin(
   if (!date) return undefined;
   const next = new Date(date + "T00:00:00Z");
   if (!Number.isFinite(next.getTime())) return undefined;
-  next.setUTCDate(next.getUTCDate() + 1);
-  const evidence = memberSigns.get(prior)!.evidence.filter(proof => proof.scheduleFields?.some(key => key === field));
+  const pause = selectedTreatmentPause(prior);
+  next.setUTCDate(next.getUTCDate() + 1 + (pause?.durationDays ?? 0));
+  const source = memberSigns.get(prior)!;
+  const evidence = source.evidence.filter(proof => proof.scheduleFields?.some(key => key === field));
+  if (pause) evidence.push({
+    rule: "hpsg.cx.utterance.next-day-pause-origin",
+    tokenIndices: source.tokens.filter(token => pause.range.start <= token.sourceStart &&
+      token.sourceEnd <= pause.range.end).map(token => token.index),
+    scheduleFields: ["boundsStart"]
+  });
   return { date: next.toISOString().slice(0, 10), evidence };
 }
 function selectNextDayOrigin(
