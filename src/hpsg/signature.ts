@@ -487,9 +487,25 @@ export type HpsgGuardExpression =
   | { kind: "coordination"; operator: "all" | "any"; parts: HpsgGuardExpression[] }
   | { kind: "negation"; operand: HpsgGuardExpression };
 
+/** Actual lexical operands of a finite administration complement cannot
+ * satisfy a measurement's nominal selection. No clause/program is inferred. */
+export interface HpsgGuardNominalComplement {
+  category: "finite-administration";
+  head: {
+    lexeme: { definition: MedicationInstructionActionDefinition; length: number };
+    tokens: readonly Token[];
+  };
+  amount: {
+    lexeme: { end: number; unit?: string; range?: CanonicalDoseRange; rangeConnectorIndex?: number };
+    tokens: readonly Token[];
+  };
+  marker: TextRange;
+}
+
 /** Internal conditional constituent features, never a second FHIR schema. */
 export interface HpsgGuardFeature {
   expression?: HpsgGuardExpression;
+  nominalComplements?: readonly HpsgGuardNominalComplement[];
   /** Actual selected complement before this guard head applies its eligibility negation. */
   instructionExpression?: HpsgGuardExpression;
   operator?: "all" | "any" | "not";

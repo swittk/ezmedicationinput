@@ -538,6 +538,22 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
     ...(value.pending ? { PENDING: linkFeature(value.pending) } : {}) });
 }
 
+function guardNominalComplementsFeature(
+  values: NonNullable<NonNullable<HpsgSynsem["cont"]["guard"]>["nominalComplements"]>
+): HpsgFeatureNode {
+  let result = featureNode("guard-nominal-list-end");
+  for (let index = values.length - 1; index >= 0; index--) {
+    const value = values[index];
+    result = featureNode("guard-nominal-list-cell", {
+      FIRST: featureNode("guard-nominal-complement-feature", {
+        CATEGORY: featureAtom(value.category, "string"), HEAD: featureAtom(value.head, "json"),
+        AMOUNT: featureAtom(value.amount, "json"), MARKER: featureAtom(value.marker, "json")
+      }), REST: result
+    });
+  }
+  return result;
+}
+
 /** Expand the existing selected AVM only when its feature values are read. */
 function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"] {
   const predicateDaughters: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[] = [];
@@ -553,6 +569,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
     site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
     cont: { ...synsem.cont, utterance: undefined, condition: undefined, scopedAdministrations: undefined,
+      guard: synsem.cont.guard ? { ...synsem.cont.guard, nominalComplements: undefined } : undefined,
       eventSyntax: undefined, eventSelections: undefined,
       instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
   const valence = base.features.VALENCE as HpsgFeatureNode;
@@ -596,6 +613,9 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       }) } : {})
     }) : valence,
     CONT: featureNode("content", { ...content.features,
+      ...(synsem.cont.guard?.nominalComplements?.length ? { GUARD: featureNode("guard-feature", {
+        NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard.nominalComplements)
+      }) } : {}),
       ...(synsem.cont.utterance ? { UTTERANCE: utteranceFeature(synsem.cont.utterance) } : {}),
       ...(synsem.cont.administrationTechnique ? { ADMINISTRATION_TECHNIQUE: featureNode("administration-technique-feature", {
         KIND: featureAtom(synsem.cont.administrationTechnique.kind, "string"),
@@ -627,7 +647,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
-      synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
+      synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
     // Type and shallow appropriateness remain available immediately. Actual
@@ -723,7 +743,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique) {
+      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique || synsem.cont.guard?.nominalComplements?.length) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
     const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
@@ -756,7 +776,7 @@ export function combineSignFeatureStructures(
     hasTemporalDaughters(synsemOverride) || hasInstructionComplements(synsemOverride) ||
     synsemOverride.valence.instructionSiteEllipsis || synsemOverride.valence.site?.actionOwner ||
     synsemOverride.cont.utterance || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length ||
-    synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length || synsemOverride.cont.administrationTechnique));
+    synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length || synsemOverride.cont.administrationTechnique || synsemOverride.cont.guard?.nominalComplements?.length));
   // Source-specific mothers are deliberately uncached. Do not retain empty
   // per-daughter maps or compute a finite-shape key for those candidates.
   let byType: Map<string, HpsgFeatureNode | null> | undefined;

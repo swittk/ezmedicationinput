@@ -689,7 +689,19 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     PREDICATE_DAUGHTER: { valueType: "instruction-condition-daughter-feature" }
   } },
   { name: "clinical-adjunct-feature", parents: ["top"] },
-  { name: "guard-feature", parents: ["top"] },
+  { name: "guard-feature", parents: ["top"], features: {
+    NOMINAL_COMPLEMENTS: { valueType: "guard-nominal-list" }
+  } },
+  { name: "guard-nominal-list", parents: ["top"] },
+  { name: "guard-nominal-list-end", parents: ["guard-nominal-list"] },
+  { name: "guard-nominal-list-cell", parents: ["guard-nominal-list"], features: {
+    FIRST: { valueType: "guard-nominal-complement-feature", required: true },
+    REST: { valueType: "guard-nominal-list", required: true }
+  } },
+  { name: "guard-nominal-complement-feature", parents: ["top"], features: {
+    CATEGORY: { valueType: "string", required: true }, HEAD: { valueType: "json", required: true },
+    AMOUNT: { valueType: "json", required: true }, MARKER: { valueType: "json", required: true }
+  } },
   { name: "scoped-administration-feature", parents: ["top"], features: {
     PREDICATE_DAUGHTERS: { valueType: "instruction-condition-antecedent-list" }
   } },

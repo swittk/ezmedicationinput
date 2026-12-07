@@ -24,7 +24,7 @@ import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
-import { lexicalSign, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
+import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import type {
@@ -741,6 +741,7 @@ const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
     return guardMother(left, right, "guard-negation-phrase", {
       head: {}, valence: {}, cont: { guard: {
         expression: { kind: "negation", operand: predicate.expression },
+        ...(predicate.nominalComplements ? { nominalComplements: predicate.nominalComplements } : {}),
         ...(predicate.licensesBareIf ? { licensesBareIf: true as const } : {})
       } }
     }, this.id, "left");
@@ -758,6 +759,9 @@ function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
   return guardMother(left, right, "guard-predicate-phrase", {
     head: {}, valence: {}, cont: { guard: {
       expression: { kind: "coordination", operator, parts },
+      ...(first.nominalComplements || tail.nominalComplements ? {
+        nominalComplements: [...first.nominalComplements ?? [], ...tail.nominalComplements ?? []]
+      } : {}),
       ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
       ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
     } }
@@ -779,7 +783,7 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.head-predicate",
   combine(context, left, right) {
     const marker = left.synsem.cont.guard?.marker, predicate = right.synsem.cont.guard;
-    if (!marker || !predicate?.expression) return undefined;
+    if (!marker || !predicate?.expression || predicate.nominalComplements?.length) return undefined;
     const positive = guardPredicateValue(predicate.expression,
       left.synsem.cont.guard?.intervalEligibility || context.withholdingConsequent ? context : undefined);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
@@ -833,6 +837,39 @@ export function scopeMedicationGuardSign(guard: ParsedMedicationGuard, scope: Hp
 
 /** Bounded predicate grammar driver. AND closes before OR; actual meanings and
  * ellipsis are contributed only by the typed phrase rules above. */
+/** Classify the same measurement atom's nominal complement from its actual
+ * lexical head/Amount operands. Complete registered names and nonfinite forms
+ * retain nominal priority; this never reads a competing chart administration. */
+function guardMeasurementNominal(
+  context: GuardConstituentContext, members: Token[], from: number, text: string,
+  marker: MedicationGuardLeadLexeme, selected?: HpsgInstructionPredicateSelection
+): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | undefined {
+  const numeric = text.match(context.lexicon.measurement);
+  const nominal = numeric?.[1].trim();
+  if (!nominal || selected) return undefined;
+  const name = nominal.replace(context.lexicon.measurementCopula, "").replace(/\s+/gu, " ").toLowerCase();
+  if (context.lexicon.measurementNameAliases?.[name] !== undefined ||
+      resolveSymptomDefinition(nominal, context.options?.prnReasonMap, context.options?.symptomMap) ||
+      resolveMedicationInstructionConcept(nominal, context.options)) return undefined;
+  const markerStart = from + marker.start;
+  const markerIndex = members.findIndex(token => token.sourceStart === markerStart);
+  if (markerIndex <= 0 || marker.end > numeric![1].length) return undefined;
+  const head = actionMatchAt(members, 0, context.options, false, undefined, false, false, markerIndex);
+  const definition = head?.definition;
+  if (!head || head.separableParticleIndex !== undefined || !definition?.acceptsAmount ||
+      !(definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)) return undefined;
+  const headTokens = members.slice(0, head.length);
+  const surface = headTokens.map(key).join(" ");
+  if ((definition.activityAliases?.indexOf(surface) ?? -1) >= 0) return undefined;
+  const amount = medicationAmountAt({ tokens: members, options: context.options, limit: markerIndex }, head.length);
+  if (!amount?.unit || amount.end > markerIndex) return undefined;
+  const amountTokens = members.slice(head.length, amount.end);
+  if (!amountTokens.length || amountTokens[amountTokens.length - 1].sourceEnd > markerStart) return undefined;
+  return { category: "finite-administration", head: { lexeme: head, tokens: headTokens },
+    amount: { lexeme: amount, tokens: amountTokens },
+    marker: { start: markerStart, end: from + marker.end } };
+}
+
 function guardPredicateConstituent(
   context: GuardConstituentContext, tokens: Token[], start: number, end: number
 ): HpsgSign | undefined {
@@ -874,11 +911,15 @@ function guardPredicateConstituent(
       }
     }
     const guard = medicationConditionAtomLexeme(text, context.lexicon);
-    // A measurement atom owns one nominal variable and comparator. Another
-    // conditional head cannot become part of that variable; coordinated
-    // repeated heads have already composed with their own predicate above.
-    if (guard.expression?.kind === "predicate" && guard.expression.value.kind === "measurement" &&
-        medicationGuardLeadLexeme(text, true, context.lexicon)) return undefined;
+    // A leading conditional head is not part of a measurement variable;
+    // repeated heads compose above. Interior marker-shaped words remain part
+    // of the actual authored nominal.
+    if (guard.expression?.kind === "predicate" && guard.expression.value.kind === "measurement") {
+      const marker = medicationGuardLeadLexeme(text, true, context.lexicon);
+      if (marker?.start === 0) return undefined;
+      const nominal = marker && guardMeasurementNominal(context, members, from, text, marker, selected);
+      if (nominal) guard.nominalComplements = [nominal];
+    }
     // Known predicate coding and aspect are intrinsic lexical facts in both
     // medication guards and procedural conditions. The selected mother owns
     // their scope; neither path needs to reconstruct these facts afterward.
@@ -1270,7 +1311,7 @@ export function instructionConditionDaughter(
     range: { start: marker?.tokens[0]?.sourceStart ?? start, end: predicateEnd },
     marker: marker?.synsem.cont.guard?.marker, proceduralList: true, options };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
-  const expression = sign?.synsem.cont.guard?.expression;
+  const expression = sign?.synsem.cont.guard?.nominalComplements?.length ? undefined : sign?.synsem.cont.guard?.expression;
   const clinicalCondition = expression && guardPredicateValue(expression, context);
   return expression && clinicalCondition ? { sign,
     predicate: instructionConditionFromSign(source, sign!, start, predicateEnd),
