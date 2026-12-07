@@ -1617,3 +1617,102 @@ describe("FULL622223 complete authored instruction ownership", () => {
     expect(fixture).toStrictEqual(original);
   });
 });
+
+
+type Q223MetadataSourceFixture = {
+  id: string; body: string; qualified: boolean;
+  row: FhirDosage; native: import("../src").CanonicalCourse;
+  sourceField: import("../src/types").FhirExtension;
+};
+export function q223MetadataSourceFixtures(M: Q223Api): Q223MetadataSourceFixture[] {
+  return ["qualified", "plain", "code-only"].map(mode => {
+    const body = mode === "qualified" ? "Mondays and on the day of your blood test" : mode === "plain" ? "Mondays" : "";
+    const end = ("Skip on " + body).length;
+    const sourceField: import("../src/types").FhirExtension = { url: "sourceText", _valueString: {
+      id: "withholding-source-value", extension: [
+        { url: "urn:clinic:source-note", valueString: "retain source metadata" }
+      ]
+    } };
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+      force: M.AdviceForce.Instruction,
+      predicate: { lemma: "skip", display: "Skip", semanticClass: "withhold-administration" },
+      sourceText: "", span: { start: 0, end }, sourceExtensions: [structuredClone(sourceField)],
+      args: [{ role: M.AdviceArgumentRole.Time, text: body, normalized: "mon", relation: M.AdviceRelation.On,
+        ...(body ? { span: { start: 8, end } } : {}) }]
+    }] };
+    const argument: import("../src/types").FhirExtension = { url: "argument", extension: [
+      { url: "role", valueCode: "time" }, { url: "normalized", valueString: "mon" },
+      { url: "relation", valueCode: "on" },
+      ...(body ? [{ url: "text", valueString: body }, { url: "spanStart", valueInteger: 8 },
+        { url: "spanEnd", valueInteger: end }] : [])
+    ] };
+    const row: FhirDosage = {
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: M.FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph", extension: [
+          { url: "sourceLocale", valueCode: "en" }, { url: "action", extension: [
+            { url: "force", valueCode: "instruction" }, { url: "predicateLemma", valueString: "skip" },
+            { url: "predicateDisplay", valueString: "Skip" },
+            { url: "semanticClass", valueString: "withhold-administration" },
+            { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: end },
+            structuredClone(sourceField), argument
+          ] }
+        ] },
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+          extension: [{ url: "day", valueCode: "mon" }] }
+      ]
+    };
+    return { id: "weekday-metadata-source-" + mode, body, qualified: mode === "qualified", row, sourceField,
+      native: q223Native({ id: mode, family: "weekday", row, graph, days: [M.FhirDayOfWeek.Monday] }) };
+  });
+}
+
+describe("FULL622223 metadata-only withholding source ownership", () => {
+  it.each(q223MetadataSourceFixtures(Q223).filter(fixture => fixture.body))(
+    "retains the complete typed weekday meaning: $id", fixture => {
+      const original = structuredClone(fixture);
+      const views = [
+        { form: "native", input: fixture.native },
+        { form: "directR5", input: structuredClone([fixture.row]) },
+        { form: "directR6", input: structuredClone({ step: [{ component: [fixture.row] }] } as FhirR6DosageInstruction) }
+      ];
+      for (const { form, input } of views) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+        expect.soft(member.amounts?.[0].quantity, form).toMatchObject({ value: 1, unit: "tab" });
+        expect.soft(member.excludedWeekdays, form).toEqual([Q223.FhirDayOfWeek.Monday]);
+        expect.soft(graph?.actions[0].sourceText, form).toBe("");
+        expect.soft(graph?.actions[0].args[0], form).toMatchObject({
+          role: Q223.AdviceArgumentRole.Time, text: fixture.body, normalized: "mon", relation: Q223.AdviceRelation.On
+        });
+        expect.soft(graph?.actions[0].sourceExtensions, form).toContainEqual(fixture.sourceField);
+        const projected = projectCanonicalCourse(course);
+        const projectedGraph = projected.fhir[0].extension?.find(e =>
+          e.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
+        const projectedSource = projectedGraph?.extension?.find(e => e.url === "action")?.extension?.find(e => e.url === "sourceText");
+        expect.soft(projectedSource?._valueString, form).toStrictEqual(fixture.sourceField._valueString);
+        expect.soft(projectedSource?.valueString, form).toBeUndefined();
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (fixture.qualified) {
+          expect.soft(en.toLowerCase(), form).toContain("skip on mondays and on the day of your blood test");
+          expect.soft(en.toLowerCase(), form).not.toContain("on on mondays");
+          expect.soft(th, form).toContain("Mondays and on the day of your blood test");
+          expect.soft(hasUntranslatedText(input, "th"), form).toBe(true);
+        } else {
+          expect.soft(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
+          expect.soft(en.toLowerCase(), form).not.toContain("skip");
+        }
+        const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 3 };
+        expect.soft(Q223.nextDueDoses(input, options), form).toEqual([
+          "2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00", "2027-01-07T08:00:00+00:00"
+        ]);
+        expect.soft(Q223.calculateTotalUnits({ dosage: input, ...options,
+          durationValue: 7, durationUnit: Q223.FhirPeriodUnit.Day }), form)
+          .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "scheduled" });
+        expect.soft(input, form).toStrictEqual(before);
+      }
+      expect(fixture).toStrictEqual(original);
+    }
+  );
+});

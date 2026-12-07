@@ -2181,6 +2181,12 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
+  if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation === AdviceRelation.On) {
+    const weekday = localizedWeekdayArgument(arg.normalized, locale, day => day);
+    const body = weekday ? adviceRelationBody(arg.text, AdviceRelation.On) : undefined;
+    if (weekday && body && localizedWeekdayArgument(body, locale, day => day) !== weekday)
+      return body;
+  }
   if (arg.role === AdviceArgumentRole.Site) {
     // The provider must see the complete authored anatomy, including a finer
     // spatial target that a retained normalized label or code may not express.
@@ -2845,7 +2851,10 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
  * Weekday wording must denote that complete selected calendar value. Head/relation
  * surfaces and retained connectors cover grammar, not independent directions. */
 function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
-  if (!frame.sourceText) return true;
+  if (!frame.sourceText) return frame.args.every(argument =>
+    argument.role !== AdviceArgumentRole.Time || !argument.text ||
+    localizedWeekdayArgument(adviceRelationBody(argument.text, AdviceRelation.On) ?? "",
+      graph.sourceLocale, day => day) === argument.normalized);
   if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
   const covered: TextRange[] = [];
   for (const argument of frame.args) {

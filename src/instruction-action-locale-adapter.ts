@@ -862,6 +862,8 @@ export function localizedWeekdayArgument(
 /** Existing stock concept and clock meanings supplement each stock adapter's wording. */
 function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | undefined, locale: string): boolean {
   const value = selected?.normalized ?? time;
+  if (selected?.role === AdviceArgumentRole.Time && localizedWeekdayArgument(value, locale) &&
+      !localizedWeekdayArgument(time, locale)) return false;
   return Boolean(selected?.conceptId) || CLOCK_ARGUMENT.test(value) ||
     Boolean(localizedTimeArgument(value, locale)) || Boolean(localizedWeekdayArgument(value, locale)) ||
     !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
