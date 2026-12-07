@@ -136,6 +136,9 @@ reviews:
     - "!test/workflow-composition.spec.ts"
     # Unchanged SIG-input anatomy suite stays in complete local qualification.
     - "!test/registered-site-input.spec.ts"
+    # Unchanged SIG-derived recovery and phase suites remain in full local qualification.
+    - "!test/obgyn-counted-recovery.spec.ts"
+    - "!test/obgyn-gsm-phase.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
