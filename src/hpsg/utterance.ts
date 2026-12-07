@@ -50,9 +50,14 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
   const s = sign.synsem;
   // A withholding head cannot expose an independent clause while its actual
   // target or Time remains outside that constituent.
-  const closure = selectedDirectiveClosure(sign);
-  if (!closure.closed && closure.heads.some(head =>
-      head.frame.predicate.semanticClass === "withhold-administration")) return false;
+  const directives = s.valence.instructionDirectives;
+  if (directives) for (const directive of directives) {
+    if (directive.frame.predicate.semanticClass !== "withhold-administration") continue;
+    const closure = selectedDirectiveClosure(sign);
+    if (!closure.closed) for (const head of closure.heads)
+      if (head.frame.predicate.semanticClass === "withhold-administration") return false;
+    break;
+  }
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
       !(link.implicit && pendingConditionalTarget(s) &&
