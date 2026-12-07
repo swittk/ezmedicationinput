@@ -17,7 +17,7 @@ import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { clockHourInRange, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
+import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -454,6 +454,7 @@ function makeMother(
     value = closeDelayedRecipientTransitions(value, context);
     value = closeOrderedAdministrationPoints(value, context);
     value = closeIncompatibleEventTargets(value);
+    value = closeAmbiguousClockTargets(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
@@ -1140,6 +1141,34 @@ function uniqueTargetClock(target: SelectedCalendarTarget, member: HpsgUtterance
   return selected;
 }
 
+/** A complete coordinated nominal can select one Clock domain of this actual
+ * Amount. Keep its original daughters on the adjunct; do not merge other heads. */
+function selectedClockTargetDomains(
+  value: HpsgUtterance, target: SelectedCalendarTarget
+): readonly SelectedCalendarTarget[] {
+  const selectors = target.members, fallback = selectors ?? [target];
+  if (value.members.length !== 1 || value.members[0].choice || target.quantifier !== "both" ||
+      selectors?.length !== 2 || target.timeOfDay?.length !== 2 ||
+      !target.sourceActionRanges?.length) return fallback;
+  const [first, second] = selectors;
+  const { timeOfDay: firstClock, ...firstMeaning } = first;
+  const { timeOfDay: secondClock, ...secondMeaning } = second;
+  if (firstClock?.length !== 1 || secondClock?.length !== 1 || firstClock[0] === secondClock[0] ||
+      first.members || first.quantifier || first.hasUnconsumedSource || first.durationBounded ||
+      first.allocationUnresolved || first.condition ||
+      !equalStructuredValues(firstMeaning, secondMeaning) ||
+      !equalStructuredValues(first.sourceActionRanges, target.sourceActionRanges) ||
+      !target.timeOfDay.every(clock => firstClock[0] === clock || secondClock[0] === clock)) return fallback;
+  const item = value.members[0], schedule = item.synsem.head.schedule;
+  if (!schedule?.timeOfDay || !target.timeOfDay.every(clock => schedule.timeOfDay!.indexOf(clock) >= 0 &&
+      item.synsem.valence.temporal?.clocks?.some(daughter => daughter.selectedScope === "administration" &&
+        daughter.values.indexOf(clock) >= 0 && daughter.arguments?.some(argument =>
+          argument.role === AdviceArgumentRole.Time && argument.normalized === clock)))) return fallback;
+  const selected = { ...first, timeOfDay: target.timeOfDay };
+  return eventCalendarTargetMatches(selected, item, false, undefined,
+    { ...schedule, timeOfDay: target.timeOfDay }) ? [selected] : fallback;
+}
+
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(value: HpsgUtterance, targets?: readonly SelectedCalendarTarget[]): HpsgUtterance {
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
@@ -1160,10 +1189,15 @@ function refineEventCalendarMembers(value: HpsgUtterance, targets?: readonly Sel
           clock.values.indexOf(value) >= 0 && clock.arguments?.some(argument =>
             argument.role === AdviceArgumentRole.Time && argument.normalized === value)))
       ? schedule!.timeOfDay : undefined;
-    const clockSchedules = clocks?.map(clock => ({ ...schedule, timeOfDay: [clock] }));
-    const splitClocks = clockSchedules && targets?.some(target =>
-      clockSchedules.some(schedule => eventCalendarTargetMatches(target, item, false, undefined, schedule)) &&
-      clockSchedules.some(schedule => !eventCalendarTargetMatches(target, item, false, undefined, schedule)));
+    const clockSchedules: HpsgScheduleFeature[] = [], clockTargets: boolean[][] = [];
+    for (const clock of clocks ?? []) {
+      const selected = { ...schedule, timeOfDay: [clock] };
+      const matching = targets!.map(target => eventCalendarTargetMatches(target, item, false, undefined, selected));
+      const prior = clockTargets.findIndex(values => values.every((value, index) => value === matching[index]));
+      if (prior < 0) { clockTargets.push(matching); clockSchedules.push(selected); }
+      else clockSchedules[prior].timeOfDay!.push(clock);
+    }
+    const splitClocks = clockSchedules.length > 1;
     if (projections || split || splitClocks) {
       changed = true;
       const groupId = event ? "event-choice-" + event.source.start + "-" + event.source.end : undefined;
@@ -1342,6 +1376,62 @@ function closeIncompatibleEventTargets(value: HpsgUtterance): HpsgUtterance {
       if (!prior || !pending?.allocationUnresolved) continue;
       const { allocationUnresolved, condition, ...reference } = pending;
       if (!equalStructuredValues(reference, target) || !equalStructuredValues(condition, clinical.condition)) continue;
+      members ??= value.members.slice();
+      members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
+        clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
+    }
+  }
+  return members ? { ...value, members } : value;
+}
+
+/** The Event names on a broad daypart are its declared Clock-domain family.
+ * An additional Event qualifier or another range is a different target. */
+function singleClockTargetDomain(target: SelectedCalendarTarget): boolean {
+  if (target.clockRanges?.length !== 1) return false;
+  if (!target.when?.length) return true;
+  for (const [event, range] of DOSE_TARGET_DAYPART_CLOCK_RANGES) {
+    if (!equalStructuredValues(range, target.clockRanges[0])) continue;
+    const family = DOSE_TARGET_EVENT_MEMBERS.get(event);
+    if (family ? equalStructuredValues(family, target.when)
+      : target.when.length === 1 && target.when[0] === event) return true;
+  }
+  return false;
+}
+
+/** A singular daypart with several actual Clock candidates remains advice.
+ * Its unresolved reference is not an allocation of this Amount to one of them. */
+function closeAmbiguousClockTargets(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (const scope of value.adjuncts ?? []) {
+    const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
+    if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
+        !singleClockTargetDomain(target) || scope.synsem.cont.eventSelections?.length ||
+        clinical.withholding!.frames.some(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Time)) ||
+        target.timeOfDay?.length || target.members || target.site ||
+        target.dose || target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
+        target.allocationUnresolved || target.condition || target.excludedDates?.length ||
+        target.excludedWeekdays?.length || target.offset !== undefined ||
+        target.offsetMin !== undefined || target.offsetMax !== undefined ||
+        !target.sourceActionRanges?.length || !target.sourceActionRanges.every(range =>
+          clinical.withholding!.frames.some(frame => frame.span.start === range.start && frame.span.end === range.end)))
+      continue;
+    for (let index = scope.from; index <= scope.to; index++) {
+      const item = (members ?? value.members)[index], prior = item.synsem.cont.clinicalAdjunct;
+      const pending = prior?.conditionTarget, schedule = item.synsem.head.schedule;
+      if (!item.synsem.head.dose || item.choice || !prior || !pending?.allocationUnresolved ||
+          !schedule?.timeOfDay?.length) continue;
+      const { allocationUnresolved, condition, ...reference } = pending;
+      if (!equalStructuredValues(reference, target) || !equalStructuredValues(condition, clinical.condition)) continue;
+      const clocks: string[] = [];
+      for (const daughter of item.synsem.valence.temporal?.clocks ?? []) {
+        if (daughter.selectedScope !== "administration") continue;
+        for (const clock of daughter.values) if (targetSelectsClock(target, clock) &&
+            schedule.timeOfDay.indexOf(clock) >= 0 && clocks.indexOf(clock) < 0 &&
+            daughter.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === clock))
+          clocks.push(clock);
+      }
+      if (clocks.length < 2) continue;
       members ??= value.members.slice();
       members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
         clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
@@ -2433,7 +2523,7 @@ function extend(
   if (value.pending && headSide === "right") return undefined;
   const anatomical = anatomicalCalendarTarget(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
-  const conditionalTargets = target && (target.members ?? [target]);
+  const conditionalTargets = target && selectedClockTargetDomains(value, target);
   const targets = conditionalTargets ?? eventTargets;
   if (anatomical) value = refineAnatomicalMembers(value, adjunct);
   if (targets && (!conditionalTargets || conditionalTargets.some(target => target.quantifier !== "both")))
