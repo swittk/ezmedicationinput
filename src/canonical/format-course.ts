@@ -497,11 +497,28 @@ export function formatCourseChoices<T>(
   localization?: SigLocalization,
   preserveMemberPunctuation?: (member: T, text: string) => boolean
 ): string {
+  return renderCourseChoices(members, render, choiceOf, words, separator, courseLabels, sharedCountOf,
+    memberFormatOverride, localization, preserveMemberPunctuation).text;
+}
+
+type RenderedCourseText = { text: string; preservePunctuation?: boolean };
+function renderCourseChoices<T>(
+  members: readonly T[],
+  render: (member: T, sharedCountAlreadyDisplayed?: boolean) => string,
+  choiceOf: (member: T) => CanonicalAdministration["choice"],
+  words: CourseLanguage,
+  separator = "; ",
+  courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
+  memberFormatOverride = false,
+  localization?: SigLocalization,
+  preserveMemberPunctuation?: (member: T, text: string) => boolean
+): RenderedCourseText {
   // Whole-clause overrides and an actually supplied terminal sentence own
   // their punctuation. Other generated members retain the normal join.
-  type RenderedText = { text: string; preservePunctuation?: boolean };
+  type RenderedText = RenderedCourseText;
   const memberText = (text: string): string => memberFormatOverride ? text : text.trim();
-  const joinMembers = (items: readonly RenderedText[]): string => {
+  const joinMembers = (items: readonly RenderedText[]): RenderedText => {
     let result = "";
     for (let index = 0; index < items.length; index++) {
       if (index) result += !memberFormatOverride && separator === "; " && items[index - 1].preservePunctuation
@@ -510,9 +527,12 @@ export function formatCourseChoices<T>(
       result += memberFormatOverride || item.preservePunctuation || index === items.length - 1
         ? item.text : item.text.replace(/\.\s*$/u, "");
     }
-    return result;
+    return { text: result, preservePunctuation: items[items.length - 1]?.preservePunctuation };
   };
-  if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
+  if (members.length === 1 && !choiceOf(members[0])) {
+    const text = memberText(render(members[0]));
+    return { text, preservePunctuation: preserveMemberPunctuation?.(members[0], text) };
+  }
   type RenderedMember = RenderedText & { sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): RenderedText[] => {
@@ -537,9 +557,9 @@ export function formatCourseChoices<T>(
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
         const shared = !memberFormatOverride && !suppressedGroups?.has(slot.group) ? sharedCounts?.get(slot.group) : undefined;
-        const labelled = shared ? formatSharedAdministration(body, shared, localization) : body;
+        const labelled = shared ? formatSharedAdministration(body.text, shared, localization) : body.text;
         output.push({ text: group.length > 1 ? "(" + labelled + ")" : labelled,
-          preservePunctuation: group.length === 1 && labelled === body && group[0].preservePunctuation });
+          preservePunctuation: group.length === 1 && labelled === body.text && body.preservePunctuation });
       }
     }
     return output;
@@ -588,6 +608,7 @@ export function formatCourseChoices<T>(
       continue;
     }
     let body = "";
+    let preservePunctuation: boolean | undefined;
     const labels = courseLabels?.get(slot.group);
     const branches = groups.get(slot.group)!;
     // A choice whose every arm shares an unconditional member's allowance
@@ -605,20 +626,23 @@ export function formatCourseChoices<T>(
     for (const [branchId, branch] of branches) {
       // Reuse the same grouping owner on already rendered members. Whole-clause
       // callbacks still run once, while the event choice stays inside its parent.
-      const text = branch.some(item => item.choice)
-        ? formatCourseChoices(branch, item => item.text, item => item.choice, words, separator,
+      const rendered = branch.some(item => item.choice)
+        ? renderCourseChoices(branch, item => item.text, item => item.choice, words, separator,
             courseLabels, item => item.sharedGroup !== undefined &&
               !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
             memberFormatOverride, localization, item => Boolean(item.preservePunctuation))
         : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
             : branch);
+      const text = rendered.text;
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
       body += labels ? "(" + labels.get(branchId) + ") " + grouped : grouped;
+      preservePunctuation = branch.length === 1 && rendered.preservePunctuation;
     }
-    if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body + (memberFormatOverride ? "" : "."),
-      sharedGroup: outerGroup });
+    if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body +
+        (memberFormatOverride || preservePunctuation ? "" : "."),
+      preservePunctuation, sharedGroup: outerGroup });
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output);
 }
