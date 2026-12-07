@@ -58,7 +58,7 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(en).not.toContain("the " + english);
       expect(en).toMatch(/\b(?:both|bilateral)\s+eyes\b/iu);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain(input === parsed.meta.canonical.course ? "ตาทั้งสองข้าง" : "ตาคู่");
+        .toContain("ตาทั้งสองข้าง");
       expect(course.instruction).toBe(source);
       expect(nextDueDoses(input, query)).toEqual([]); expect(input).toStrictEqual(before);
     }
