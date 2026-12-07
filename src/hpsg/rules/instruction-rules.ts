@@ -1097,8 +1097,9 @@ function administrationWindowInstructionAt(
   if (!definition) return registeredActivityTimingAt(context, start);
   const next = context.tokens[start + definition.parts.length];
   if (definition.activity && next && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(next))) {
-    const complete = registeredActivityTimingAt(context, start);
-    if (complete && complete.tokens.length > definition.parts.length) return complete;
+    // The complete phase owns this decision, including a rejection when
+    // the following procedure selects it. Do not admit its shorter template.
+    return registeredActivityTimingAt(context, start);
   }
   const tokens = context.tokens.slice(start, start + definition.parts.length);
   if (definition.relation && definition.activity) {

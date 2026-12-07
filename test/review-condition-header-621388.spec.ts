@@ -144,11 +144,11 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
 
 describe("FULL621511 shared typed medication guard qualifiers", () => {
   it.each([
-    { body: "rash or itching persists", keys: ["rash", "itching persists"], aspects: ["persists", "persists"] },
-    { body: "rash or itching worsens", keys: ["rash", "itching worsens"], aspects: ["worsens", "worsens"] },
-    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"] },
-    { body: "rash or itching", keys: ["rash", "itching"], aspects: [undefined, undefined] }
-  ])("retains qualifier scope in the shared guard for $body", ({ body, keys, aspects }) => {
+    { body: "rash or itching persists", keys: ["rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
+    { body: "rash or itching worsens", keys: ["rash worsens", "itching worsens"], aspects: ["worsens", "worsens"], thai: "ผื่นมากขึ้น หรือ คันมากขึ้น" },
+    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "มีผื่น หรือ ยังคัน" },
+    { body: "rash or itching", keys: ["rash", "itching"], aspects: [undefined, undefined], thai: "มีผื่น หรือ คัน" }
+  ])("retains qualifier scope in the shared guard for $body", ({ body, keys, aspects, thai }) => {
     const source = "Take 1 tablet daily only when " + body;
     const parsed = parseSig(source), saved = structuredClone(parsed);
     for (const input of views(parsed.meta.canonical.course!)) {
@@ -176,7 +176,160 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
           .toMatchObject({ totalUnits: left || right ? 2 : 0, unit: "tab" });
       }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("rash");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBeTruthy();
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+      if (aspects[0]) {
+        expect(predicate.conditions[0]).toMatchObject({ kind: "state", text: "rash" });
+        const observations = { rash: true, [keys[0]]: false, [keys[1]]: false };
+        expect(evaluateMedicationCondition(predicate, observations)).toBe(false);
+        const options = { ...query,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, observations) };
+        expect(nextDueDoses(input, options)).toEqual([]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 0, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
+
+
+describe("FULL621621 counted events and complete temporal ownership", () => {
+  const eventQuery = { ...query, limit: 4, eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" } };
+  const activityOptions = { instructionConceptMap: { physiotherapy: {
+    role: AdviceArgumentRole.Activity, display: "physiotherapy",
+    coding: { system: "https://example.test/procedures", code: "physiotherapy" },
+    i18n: { en: "physiotherapy", th: "กายภาพบำบัด" }
+  } } };
+  it.each([
+    { end: "physiotherapy", anchor: "coded-event" },
+    { end: "physiotherapy ends", anchor: "unresolved" }
+  ])("keeps an authored $anchor course end beside NEXT meal positions", ({ end, anchor }) => {
+    const source = "Take 1 tablet the next day before meals until " + end;
+    const parsed = parseSig(source, activityOptions), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.anchors).toEqual(["AC"]);
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.phaseEnd).toMatchObject({ anchor, description: "until " + end });
+      expect(course.stages[0].start).toMatchObject({
+        anchor: "treatment-day-start", displacement: { value: 1, unit: "d" }
+      });
+      expect(preview(input, "en")).not.toContain("for 1 day");
+      expect(() => nextDueDoses(input, eventQuery)).toThrow(/requires a treatment-start offset/);
+      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+        durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/requires a treatment-start offset/);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("retains twice every meal as an authored per-event count without a daily interval", () => {
+    const source = "Take 1 tablet twice every meal", parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      for (const locale of ["en", "th"]) expect(preview(input, locale).toLowerCase()).toContain("twice every meal");
+      expect(nextDueDoses(input, eventQuery)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+        durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/no executable frequency/);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("preserves the selected daily interval of a named breakfast count", () => {
+    const parsed = parseSig("Take 1 tablet twice every breakfast");
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, anchors: ["CM"]
+      });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    { events: "breakfast", anchors: [["ACM"], ["PCM"]], clocks: ["08:00"], total: 2 },
+    { events: "breakfast and dinner", anchors: [["ACM", "ACV"], ["PCM", "PCV"]], clocks: ["08:00", "18:00"], total: 4 }
+  ])("keeps the complete $events list in both unmeasured alternatives", ({ events, anchors, clocks, total }) => {
+    const source = "Take 1 tablet before or after " + events, parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual(anchors);
+      expect(members.map(member => [member.amounts[0].quantity?.value, member.amounts[0].quantity?.unit]))
+        .toEqual([[1, "tab"], [1, "tab"]]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      for (const member of members) {
+        const choice = member.choice!;
+        const options = { ...eventQuery, limit: clocks.length * 2,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(input, options)).toEqual([1, 2].flatMap(day =>
+          clocks.map(clock => "2027-01-0" + day + "T" + clock + ":00+00:00")));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: total, unit: "tab" });
+      }
+      for (const locale of ["en", "th"]) {
+        const text = preview(input, locale);
+        expect(text).toContain(locale === "en" ? "before breakfast" : "ก่อนอาหารเช้า");
+        expect(text).toContain(locale === "en" ? "after breakfast" : "หลังอาหารเช้า");
+        if (clocks.length === 2) {
+          expect(text).toContain(locale === "en" ? "before dinner" : "ก่อนอาหารเย็น");
+          expect(text).toContain(locale === "en" ? "after dinner" : "หลังอาหารเย็น");
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("retains a complete configured qualified meal list as one authored alternative", () => {
+    const source = "Take 1 tablet before or after breakfast and dinner with milk";
+    const parsed = parseSig(source, { instructionConceptMap: { "dinner with milk": {
+      role: AdviceArgumentRole.MealState, code: "dinner-with-milk", display: "dinner with milk"
+    } } });
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].choice).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(preview(input, "en").toLowerCase()).toContain("before or after breakfast and dinner with milk");
+      expect(nextDueDoses(input, eventQuery)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+        durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/no executable frequency/);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["exercise ends", "exercise"])("keeps the fronted %s adjunct with Call", event => {
+    const source = "Take 1 tablet daily, before " + event + " call your doctor", parsed = parseSig(source);
+    const saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      const en = preview(input, "en");
+      expect(en).toMatch(new RegExp("before " + event + "[, ]+call your doctor", "iu"));
+      expect(en).not.toMatch(/\. Ends\b/u);
+      expect(nextDueDoses(input, { ...eventQuery, limit: 2 })).toEqual([
+        "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...eventQuery,
+        durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);

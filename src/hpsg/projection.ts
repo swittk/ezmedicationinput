@@ -686,7 +686,9 @@ export function projectHpsgSignToState(
       !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
       !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
       schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
-      !schedule.boundsEnd && sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
+      !schedule.boundsEnd && !sign.synsem.cont.clinicalAdjunct?.courseEnd &&
+      !state.primaryClause.clinicalAdjuncts?.courseEnd &&
+      sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
     // A PRN onset locates eligibility; it does not prescribe one lifetime use.
     if (!state.asNeeded) {
       const alternatives = state.primaryClause.schedule?.eventAlternatives;

@@ -1189,8 +1189,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     if (selectedAspect && body.length > selectedNominal.length && body.startsWith(selectedNominal) &&
         (completeFinding
           ? normalizeMedicationConditionStateText(selectedNominal, lexicon, true) === selectedNominal
-          : authoredSurface === surface))
+          : authoredSurface === surface)) {
       selection.closingAspect = selectedAspect;
+      selection.closingAspectSuffix = body.slice(selectedNominal.length);
+    }
   }
   return aspect ? withInstructionConditionAspect(leaf, aspect) : leaf;
 }
@@ -1225,8 +1227,13 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpr
       for (let prior = trailingNominalStart; prior < index; prior++) {
         const nominal = parts[prior];
         if (nominal.kind !== "predicate" || !nominal.instruction) continue;
-        parts[prior] = { ...nominal, instruction: { ...nominal.instruction,
-          condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
+        // The same selected suffix qualifies the observation operand as well
+        // as its wording. Raw predicate text and source extents stay authored.
+        parts[prior] = { ...nominal,
+          value: nominal.value.kind === "state" ? { ...nominal.value,
+            name: nominal.value.name + selection.closingAspectSuffix! } : nominal.value,
+          instruction: { ...nominal.instruction,
+            condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
         changed = true;
       }
     }

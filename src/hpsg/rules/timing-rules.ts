@@ -964,6 +964,11 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   }
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
+  // A generic meal can have several configured positions per day. The
+  // selected count applies to each meal, not to an invented daily interval.
+  if (event.when === EventTiming.Meal) return {
+    end: event.end, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0
+  };
   return {
     end: event.end, schedule: { period: 1, periodUnit: FhirPeriodUnit.Day, when: [event.when] },
     rule: "hpsg.lex.schedule.eventPhrase.preposition", score: 14 + event.end - start
@@ -1621,51 +1626,51 @@ function qualifiedEventAdviceForwardAt(
         // A measured alternative shares this event nominal with the left
         // relation. Preserve the complete choice without selecting either
         // offset as a definite administration schedule.
+        // Each relation selects the same complete event list, whether its
+        // displacement is measured or unmeasured. A qualified daughter keeps
+        // the whole shared list authored instead of releasing a bare event.
+        const qualifiedEndAt = (start: number): number | undefined => {
+          const end = qualifiedMealStateNominalEnd(
+            context.tokens, start, context.options, context.state.input);
+          return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
+        };
+        const left = relatedEventSpanAt(context, followingIndex + 1, relation, relation !== "with", 1, undefined, qualifiedEndAt, true);
+        const right = !followingQuantity || followingRelation === "before" || followingRelation === "after"
+          ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, followingRelation !== "with", 1, undefined, qualifiedEndAt, true)
+          : undefined;
+        const shared = left && right && left.next === right.next;
+        const executable = shared && !left.hasQualifiedNominal && !right.hasQualifiedNominal;
+        const completeEnd = shared ? right.next : end!;
         if (followingQuantity) {
-          // Each measured relation selects the same complete event list.
-          // Reuse its ordinary conjunctive owner so a second meal cannot
-          // escape the choice as an unrelated bare event.
-          const qualifiedEndAt = (start: number): number | undefined => {
-            const end = qualifiedMealStateNominalEnd(
-              context.tokens, start, context.options, context.state.input);
-            return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
-          };
-          const left = relatedEventSpanAt(context, followingIndex + 1, relation, relation !== "with", 1, undefined, qualifiedEndAt, true);
-          const right = followingRelation === "before" || followingRelation === "after"
-            ? relatedEventSpanAt(context, followingIndex + 1, followingRelation, true, 1, undefined, qualifiedEndAt, true)
-            : undefined;
-          const shared = left && right && left.next === right.next;
-          const executable = shared && !left.hasQualifiedNominal && !right.hasQualifiedNominal;
-          return { start: index, end: shared ? right.next : end!, alternative: true,
+          return { start: index, end: completeEnd, alternative: true,
             ...(executable ? { measuredAlternative: {
               left: left.timings, right: right.timings, quantity: followingQuantity
             } } : {}) };
         }
-        const span = { start: last.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+        const span = { start: last.sourceStart, end: context.tokens[completeEnd - 1].sourceEnd };
         const frame = getProceduralFrames(context).find(candidate =>
           candidate.span.start <= span.start && span.end <= candidate.span.end);
         const action = frame && frameActionDefinition(frame, context.options);
         // Both relations select the same complete event daughter. The advice
         // registry can therefore select the existing alternative meaning
         // without requiring one authored ordering of those relations.
-        const leftEvent = event && relatedEventTimingExpression(expression.parts, relation);
         const eventAlternative: readonly [EventTiming, EventTiming] | undefined =
-          leftEvent && event && leftEvent.length === event.length
-            ? [leftEvent.timing, event.timing] : undefined;
+          executable && left.timings.length === 1 && right.timings.length === 1
+            ? [left.timings[0], right.timings[0]] : undefined;
         const registered = !frame || action
           ? resolveRegisteredAdditionalInstruction(
               context.state.input.slice(span.start, span.end), span, action, eventAlternative) : undefined;
         if (registered?.frames.length === 0)
-          return { start: index, end: end!, alternative: true, registeredInstruction: {
+          return { start: index, end: completeEnd, alternative: true, registeredInstruction: {
             ...registered,
             evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
               spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
           } };
         // On a complete unqualified nominal, the same two selected relations
         // supply ordinary event alternatives when no registered advice owns it.
-        if (!registered && eventAlternative)
-          return { start: index, end: end!, alternative: true,
-            eventAlternatives: eventAlternative.map(when => ({ when: [when] })) };
+        if (!registered && shared)
+          return { start: index, end: completeEnd, alternative: true,
+            ...(executable ? { eventAlternatives: [{ when: left.timings }, { when: right.timings }] } : {}) };
       }
     }
   }
