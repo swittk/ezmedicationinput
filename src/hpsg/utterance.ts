@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { argumentEventTiming } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
@@ -8,7 +9,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters } from "./action-scope";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -984,6 +985,75 @@ function shareAlternativeTime(
   const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem,
     "hpsg.cx.utterance.shared-alternative-time");
   return selected ? changedMember(target, synsem, selected) : target;
+}
+/** These actual conjunctive Event daughters share one selected measured head.
+ * Each current Action keeps its own Time; the lexical head remains the origin. */
+function completeConjunctiveEventHeads(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, connector: HpsgSign,
+  context: HpsgClauseContext
+): { left: HpsgUtteranceMember; right: HpsgUtteranceMember } | undefined {
+  const first = left.synsem, second = right.synsem, method = first.head.method;
+  const binding = first.head.dose?.actionBinding, other = second.head.dose?.actionBinding;
+  const marker = connector.synsem.cont.coordinationMarker, link = marker?.sourceRange;
+  if (!method?.sourceRange || method.doseReference || method.headClass === "procedure" || !binding || binding.preparation ||
+      !other || other.argument !== binding.argument || second.head.method !== method ||
+      second.valence.instructionActions?.length || marker?.coordination !== "conjunction" || marker.implicit || !link)
+    return undefined;
+  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  if (selectedActionOrigin(other.administration ?? other.frame) !== origin) return undefined;
+  const actions = first.valence.instructionActions, index = actions?.findIndex(action => selectedActionOrigin(action) === origin) ?? -1;
+  if (!actions || index < 0 || actions[index].polarity === AdvicePolarity.Negate ||
+      !selectedActionOwnsMethod(actions[index], method)) return undefined;
+  const before = first.cont.eventSelections, after = second.cont.eventSelections;
+  if (before?.length !== 1 || after?.length !== 1 || !before[0].timing || !after[0].timing ||
+      before[0].representation !== "schedule" || after[0].representation !== "schedule" ||
+      before[0].source.end > link.start || after[0].source.start < link.end ||
+      !before[0].owner || selectedActionOrigin(before[0].owner) !== origin ||
+      after[0].owner && selectedActionOrigin(after[0].owner) !== origin ||
+      [...before[0].daughters, ...after[0].daughters].some(daughter => !daughter.nominal.event)) return undefined;
+  const firstSign = memberSigns.get(left)!, secondSign = memberSigns.get(right)!;
+  const tokens = [...firstSign.tokens, ...secondSign.tokens];
+  const ownsTime = (event: HpsgEventSelection, argument: AdviceArgument): boolean => {
+    if (event.timing!.arguments.indexOf(argument) >= 0) return true;
+    const span = argument.span;
+    if (argument.role !== AdviceArgumentRole.Time || !span || argument.conceptId || argument.coding ||
+        argument.codings?.length || argument.i18n || argument.components?.length || argument.quantity ||
+        argument.authoredPhrase || argument.sourceId !== undefined || argument.sourceExtensions?.length ||
+        argument.sourceRelationCoding || argument.relationAlternatives?.length) return false;
+    return event.daughters.some(daughter => {
+      const start = tokens.find(token => token.index === daughter.nominal.start);
+      const end = tokens.find(token => token.index === daughter.nominal.end - 1);
+      return start?.sourceStart === span.start && end?.sourceEnd === span.end &&
+          argumentEventTiming(argument) === daughter.nominal.event!.timing &&
+          (!argument.relation || argument.relation === daughter.relation) ||
+        daughter.quantity?.minutes === 0 && daughter.immediateSource?.start === span.start &&
+          daughter.immediateSource.end === span.end && argumentEventTiming(argument) === EventTiming.Immediate;
+    });
+  };
+  const head = actions[index], owned = head.args.filter(argument => ownsTime(before[0], argument) || ownsTime(after[0], argument));
+  const base = selectActionArguments(head, owned);
+  // Unallocated Time or an unlocated argument cannot license a partition of this head.
+  if (base.args.some(argument => !argument.span || argument.role === AdviceArgumentRole.Time)) return undefined;
+  const complete = (value: HpsgSynsem, event: HpsgEventSelection, inherited: boolean): HpsgSynsem => {
+    const args = base.args.concat(event.timing!.arguments.filter(argument => base.args.indexOf(argument) < 0));
+    const span = { start: head.span.start, end: args.reduce((end, argument) => Math.max(end, argument.span?.end ?? end),
+      method.sourceRange!.end) };
+    const frame = preserveSelectedActionOrigin(base, { ...base, args, span,
+      sourceText: context.deps.sourceText?.(span.start, span.end) ?? head.sourceText });
+    const current = inherited ? { ...value, valence: { ...value.valence,
+      instructionActions: [head],
+      instructionDirectives: first.valence.instructionDirectives?.filter(directive => selectedActionOrigin(directive.frame) === origin),
+      instructionAmounts: first.valence.instructionAmounts?.filter(amount => amount.dose === first.head.dose)
+    } } : value;
+    const selected = inherited ? [frame] : actions.map((action, position) => position === index ? frame : action);
+    const published = publishSelectedAdministrationAction(current, method, frame, selected);
+    return selectEventDaughters(published, published.valence.instructionActions, published.head.dose,
+      published.head.method, undefined, first);
+  };
+  const selectedLeft = complete(first, before[0], false), selectedRight = complete(second, after[0], true);
+  const mother = clauseMother(firstSign, secondSign, selectedRight, "hpsg.cx.utterance.shared-conjunctive-event");
+  if (!mother) return undefined;
+  return { left: changedMember(left, selectedLeft), right: changedMember(right, selectedRight, mother) };
 }
 function independentlyTimed(sign: HpsgSign): boolean {
   const s = sign.synsem.head.schedule;
@@ -2678,6 +2748,10 @@ function join(
     rightMembers[index] = inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
+  }
+  if (eventEllipsis && connective.kind === "coordination" && connector) {
+    const completed = completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
+    if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
