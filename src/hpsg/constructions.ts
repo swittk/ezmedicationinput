@@ -83,11 +83,8 @@ interface ConstructionSchema {
   forbidRight?: readonly SignTrait[];
 }
 
-const SIGN_TRAIT_CACHE = new WeakMap<HpsgSign, number>();
 
 function signTraits(sign: HpsgSign): number {
-  const cached = SIGN_TRAIT_CACHE.get(sign);
-  if (cached !== undefined) return cached;
   let traits = SIGN_TRAIT_BITS.any;
   if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
   if (sign.type === "connector-sign") traits |= SIGN_TRAIT_BITS["marker"];
@@ -146,7 +143,6 @@ function signTraits(sign: HpsgSign): number {
   if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
     traits |= SIGN_TRAIT_BITS["marked"];
   }
-  SIGN_TRAIT_CACHE.set(sign, traits);
   return traits;
 }
 
