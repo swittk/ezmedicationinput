@@ -976,57 +976,126 @@ function conditionalTargetDaughter(
 ): HpsgSynsem {
   const clinical = pendingConditionalTarget(adjunct)!;
   const withheld = clinical.withholding!.frames;
-  const selected = withheld.filter(frame => targets.some(target => target.sourceActionRanges?.some(range =>
-    range.start === frame.span.start && range.end === frame.span.end))).map(frame => {
-      if (!targets.some(target => !target.allocationUnresolved && !target.hasUnconsumedSource &&
-          target.sourceActionRanges?.some(range => range.start === frame.span.start && range.end === frame.span.end)))
-        return frame;
-      let bound = frame;
-      for (const argument of frame.args) if (argument.medicationReferenceI18n)
+  const selected: AdviceFrame[] = [];
+  for (const frame of withheld) {
+    let matched = false, executable = false;
+    for (const target of targets) {
+      for (const range of target.sourceActionRanges ?? []) {
+        if (range.start !== frame.span.start || range.end !== frame.span.end) continue;
+        matched = true;
+        executable = !target.allocationUnresolved && !target.hasUnconsumedSource;
+        break;
+      }
+      if (executable) break;
+    }
+    if (!matched) continue;
+    let bound = frame;
+    if (executable) for (const argument of frame.args) {
+      if (argument.medicationReferenceI18n)
         bound = selectActionArgument(bound, { ...argument,
           i18n: { ...argument.medicationReferenceI18n, ...argument.i18n } });
-      return bound;
-    });
-  const bound = (frame: AdviceFrame) => selected.find(value =>
-    selectedActionOrigin(value) === selectedActionOrigin(frame)) ?? frame;
-  const owns = (frame: AdviceFrame) => !withheld.some(value =>
-    selectedActionOrigin(value) === selectedActionOrigin(frame)) || selected.some(value =>
-      selectedActionOrigin(value) === selectedActionOrigin(frame));
-  const scope = <T extends { frames: readonly AdviceFrame[]; targetStart: number; targetEnd: number }>(value: T): T | undefined => {
-    const frames = value.frames.filter(owns).map(bound);
-    if (!frames.length) return undefined;
-    return frames.length === value.frames.length && frames.every((frame, index) => frame === value.frames[index]) ? value : { ...value, frames,
-      targetStart: Math.min(...frames.map(frame => frame.span.start)),
-      targetEnd: Math.max(...frames.map(frame => frame.span.end)),
-      targetRanges: frames.map(frame => frame.span) };
+    }
+    selected.push(bound);
+  }
+  // The selected owner supplies its bound Action; an unselected withholding
+  // owner is excluded. Other actual Actions retain their own identity.
+  const selectFrame = (frame: AdviceFrame): AdviceFrame | undefined => {
+    const origin = selectedActionOrigin(frame);
+    for (const value of selected)
+      if (selectedActionOrigin(value) === origin) return value;
+    for (const value of withheld)
+      if (selectedActionOrigin(value) === origin) return undefined;
+    return frame;
   };
-  const instructions = adjunct.valence.instructions?.map(instruction => {
-    const frames = instruction.frames?.filter(owns).map(bound);
-    return frames && !frames.length ? undefined : frames && (frames.length !== instruction.frames!.length ||
-      frames.some((frame, index) => frame !== instruction.frames![index]))
-      ? { ...instruction, frames } : instruction;
-  }).filter((value): value is NonNullable<typeof value> => value !== undefined);
-  const scopedAdministrations = adjunct.cont.scopedAdministrations?.map(value => {
+  const boundFrames = (values: readonly AdviceFrame[] | undefined): AdviceFrame[] | undefined => {
+    if (!values) return undefined;
+    const frames: AdviceFrame[] = [];
+    for (const frame of values) {
+      const selected = selectFrame(frame);
+      if (selected) frames.push(selected);
+    }
+    return frames;
+  };
+  const keepOwned = <T extends { frame: AdviceFrame }>(values: readonly T[] | undefined): T[] | undefined => {
+    if (!values) return undefined;
+    const retained: T[] = [];
+    for (const value of values) if (selectFrame(value.frame)) retained.push(value);
+    return retained;
+  };
+  const scope = <T extends { frames: readonly AdviceFrame[]; targetStart: number; targetEnd: number }>(value: T): T | undefined => {
+    const frames: AdviceFrame[] = [], targetRanges: AdviceFrame["span"][] = [];
+    let changed = false, targetStart = Infinity, targetEnd = -Infinity;
+    for (const original of value.frames) {
+      const frame = selectFrame(original);
+      if (!frame) { changed = true; continue; }
+      frames.push(frame);
+      targetRanges.push(frame.span);
+      if (frame !== original) changed = true;
+      if (frame.span.start < targetStart) targetStart = frame.span.start;
+      if (frame.span.end > targetEnd) targetEnd = frame.span.end;
+    }
+    if (!frames.length) return undefined;
+    return changed ? { ...value, frames, targetStart, targetEnd, targetRanges } : value;
+  };
+  const instructions: HpsgSynsem["valence"]["instructions"] = adjunct.valence.instructions ? [] : undefined;
+  if (instructions) for (const instruction of adjunct.valence.instructions!) {
+    if (!instruction.frames) { instructions.push(instruction); continue; }
+    const frames: AdviceFrame[] = [];
+    let changed = false;
+    for (const original of instruction.frames) {
+      const frame = selectFrame(original);
+      if (!frame) { changed = true; continue; }
+      frames.push(frame);
+      if (frame !== original) changed = true;
+    }
+    if (frames.length) instructions.push(changed ? { ...instruction, frames } : instruction);
+  }
+  const scopedAdministrations: HpsgSynsem["cont"]["scopedAdministrations"] =
+    adjunct.cont.scopedAdministrations ? [] : undefined;
+  if (scopedAdministrations) for (const value of adjunct.cont.scopedAdministrations!) {
     const condition = scope(value.condition);
-    return condition ? condition === value.condition ? value : { ...value, condition } : undefined;
-  }).filter((value): value is NonNullable<typeof value> => value !== undefined);
+    if (condition) scopedAdministrations.push(condition === value.condition ? value : { ...value, condition });
+  }
+  const instructionConditionAntecedents:
+    NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number][] | undefined =
+      adjunct.valence.instructionConditionAntecedents ? [] : undefined;
+  if (instructionConditionAntecedents) for (const value of adjunct.valence.instructionConditionAntecedents!) {
+    const condition = scope(value);
+    if (condition) instructionConditionAntecedents.push(condition);
+  }
+  const instructionRelationMarkers:
+    NonNullable<HpsgSynsem["cont"]["instructionRelationMarkers"]>[number][] | undefined =
+      adjunct.cont.instructionRelationMarkers ? [] : undefined;
+  if (instructionRelationMarkers) for (const marker of adjunct.cont.instructionRelationMarkers!) {
+    let scopedThen = false;
+    if (marker.kind === AdviceRelation.Then && marker.implicit) {
+      for (const condition of adjunct.valence.instructionConditionAntecedents ?? []) {
+        if (condition.sourceStart <= marker.sourceRange.start && marker.sourceRange.end <= condition.sourceEnd &&
+            condition.sourceEnd <= condition.targetStart) { scopedThen = true; break; }
+      }
+    }
+    if (!scopedThen) instructionRelationMarkers.push(marker);
+  }
+  const instructionRelations: NonNullable<HpsgSynsem["cont"]["instructionRelations"]>[number][] | undefined =
+    adjunct.cont.instructionRelations ? [] : undefined;
+  if (instructionRelations) for (const relation of adjunct.cont.instructionRelations!) {
+    if ((!relation.from.action || selectFrame(relation.from.action)) &&
+        (!relation.to.action || selectFrame(relation.to.action))) instructionRelations.push(relation);
+  }
+  const eventSelections: NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number][] | undefined =
+    adjunct.cont.eventSelections ? [] : undefined;
+  if (eventSelections) for (const event of adjunct.cont.eventSelections!) {
+    if (!event.owner || selectFrame(event.owner)) eventSelections.push(event);
+  }
   return { ...adjunct, valence: { ...adjunct.valence,
-    instructionActions: adjunct.valence.instructionActions?.filter(owns).map(bound),
-    instructionDirectives: adjunct.valence.instructionDirectives?.filter(value => owns(value.frame)),
-    instructionWithholding: adjunct.valence.instructionWithholding?.filter(value => owns(value.frame)),
-    instructionConditionAntecedents: adjunct.valence.instructionConditionAntecedents?.map(scope)
-      .filter((value): value is NonNullable<typeof value> => value !== undefined),
-    instructions, patientInstruction: selected.length === withheld.length ? adjunct.valence.patientInstruction : undefined
-  }, cont: { ...adjunct.cont, scopedAdministrations,
-    instructionRelationMarkers: adjunct.cont.instructionRelationMarkers?.filter(marker =>
-      !(marker.kind === AdviceRelation.Then && marker.implicit &&
-        adjunct.valence.instructionConditionAntecedents?.some(condition =>
-          condition.sourceStart <= marker.sourceRange.start && marker.sourceRange.end <= condition.sourceEnd &&
-          condition.sourceEnd <= condition.targetStart))),
-    instructionRelations: adjunct.cont.instructionRelations?.filter(relation =>
-      (!relation.from.action || owns(relation.from.action)) && (!relation.to.action || owns(relation.to.action))),
+    instructionActions: boundFrames(adjunct.valence.instructionActions),
+    instructionDirectives: keepOwned(adjunct.valence.instructionDirectives),
+    instructionWithholding: keepOwned(adjunct.valence.instructionWithholding),
+    instructionConditionAntecedents, instructions,
+    patientInstruction: selected.length === withheld.length ? adjunct.valence.patientInstruction : undefined
+  }, cont: { ...adjunct.cont, scopedAdministrations, instructionRelationMarkers, instructionRelations,
     // A target-owned Event cannot become an ownerless schedule on another dose.
-    eventSelections: adjunct.cont.eventSelections?.filter(event => !event.owner || owns(event.owner)),
+    eventSelections,
     clinicalAdjunct: { ...clinical, condition: undefined, calendarDayCondition: undefined, withholding: undefined,
       conditionTarget: unresolved && !incompatible ? { ...clinical.conditionTarget, condition: clinical.condition,
         allocationUnresolved: true } : undefined }
