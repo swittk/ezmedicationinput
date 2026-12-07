@@ -3222,6 +3222,11 @@ function extend(
         adjunct.synsem.valence.temporal?.clocks?.length));
   const entirePhrase = adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
+  // A preposed calendar modifier belongs to its actual adjacent Amount.
+  // Shared Times can retain that owner; a new authored Amount opens a new scope.
+  const calendarAmount = headSide === "right" && !entirePhrase && !targets &&
+    !adjunct.synsem.valence.instructionActions?.length && hasCalendarRestriction(adjunct.synsem)
+    ? doseSource(memberSigns.get(value.members[edge])!) : undefined;
   let domainStart = 0, domainEnd = value.members.length - 1;
   const conditionalPair = conditionalTargets?.some(target => target.quantifier === "both");
   if (entirePhrase) for (const link of value.links) {
@@ -3241,6 +3246,10 @@ function extend(
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    if (index !== edge && calendarAmount) {
+      const amount = doseSource(memberSigns.get(members[index])!);
+      if (!amount || amount.start !== calendarAmount.start || amount.end !== calendarAmount.end) continue;
+    }
     // A selected local origin closes this member's onset slot. The same
     // shared daughter still reaches the edge and members with an open origin.
     if (index !== edge && adjunct.synsem.valence.temporal?.independentPhaseOrigin &&

@@ -18,12 +18,12 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
@@ -870,6 +870,20 @@ function guardMeasurementNominal(
     marker: { start: markerStart, end: from + marker.end } };
 }
 
+/** An intrinsic medication operand must cover the complete atom. A quantity
+ * prefix alone does not exclude an unresolved proposition about that quantity. */
+function completeGuardMedicationOperand(tokens: readonly Token[], options?: ParseOptions): boolean {
+  const context = { tokens, options, limit: tokens.length };
+  const amount = medicationAmountAt(context, 0);
+  if (!amount || amount.end >= tokens.length) return false;
+  const clockStart = amount.end +
+    (CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[amount.end])) ? 1 : 0);
+  const clock = parseClockAt(tokens, clockStart, tokens.length);
+  if (!clock) return false;
+  const end = clockStart + clock.tokens.length;
+  return end === tokens.length || closedCadenceNominalEnd(context, end) === tokens.length;
+}
+
 function guardPredicateConstituent(
   context: GuardConstituentContext, tokens: Token[], start: number, end: number
 ): HpsgSign | undefined {
@@ -929,6 +943,11 @@ function guardPredicateConstituent(
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
     }
+    // A complete coordinate Amount/Clock operand has its own lexical category.
+    // Quantity-subject propositions and registered predicates keep theirs.
+    if (coordinated && !guard.licensesBareIf && guard.expression?.kind === "predicate" &&
+        guard.expression.value.kind === "state" && !guard.expression.instruction &&
+        completeGuardMedicationOperand(members, context.options)) return undefined;
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,
     // never inside that atom merely because a longer source extent is offered.

@@ -812,12 +812,14 @@ export function selectedInstructionCondition(
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
-  // A leading coordination belongs to the condition daughter. Postfix scope
-  // cannot reach across that open operator to select the preceding target.
+  // An explicit coordinator on the condition daughter still needs its other
+  // conjunct. Neither postfix nor preposed scope discharges that operator.
   const conditionMarker = conditionSign.synsem.cont.coordinationMarker;
   if (conditionMarker && !conditionMarker.implicit && conditionMarker.sourceRange &&
-      last.sourceEnd <= conditionMarker.sourceRange.start &&
-      conditionMarker.sourceRange.end <= daughter.sourceStart) return undefined;
+      (last.sourceEnd <= conditionMarker.sourceRange.start &&
+        conditionMarker.sourceRange.end <= daughter.sourceStart ||
+       daughter.sourceEnd <= conditionMarker.sourceRange.start &&
+        conditionMarker.sourceRange.end <= first.sourceStart)) return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
   // A postposed PRN can be the second modifier beside an actual selected
   // schedule. That closes their conjunction; a fronted condition cannot

@@ -233,12 +233,20 @@ function followingCadenceBoundary(
   // head. Its complement can now be a chart-owned event phrase, so a lexical
   // timing-rule query is neither necessary nor sufficient to delimit it.
   const first = context.tokens.findIndex(token => token.sourceStart >= exclusionLeadEnd);
-  const weekdays = first >= 0 ? weekdayNominalAt(context, first) : undefined;
-  const following = weekdays && context.tokens[weekdays.end];
+  const weekdays = first >= 0 ? weekdayNominalPrefixAt(context, first) : undefined;
+  const connector = weekdays ? context.tokens[weekdays.end] : undefined;
+  const connectorKind = connector ? coordinationConnectorKind(normalizeTokenLower(connector)) : "unknown";
+  const outerConnector = connector && (connectorKind !== "unknown" ||
+    LIST_SEPARATORS.has(normalizeTokenLower(connector)));
+  const following = weekdays && (!weekdays.pendingMember || outerConnector)
+    ? context.tokens[weekdays.end + (outerConnector ? 1 : 0)] : undefined;
   if (following && following.sourceStart < clauseEnd &&
       isMedicationAdministrationMethod(normalizeTokenLower(following), context.options) &&
       !resolveMedicationInstructionAction(normalizeTokenLower(following), context.options)?.procedural)
-    return following.sourceStart;
+    // A declared list separator closes this fronted calendar nominal; an
+    // overt logical coordinator remains available to the outer construction.
+    return connector && connectorKind !== "unknown"
+      ? connector.sourceStart : following.sourceStart;
   for (const token of context.tokens) {
     if (token.sourceStart < exclusionLeadEnd || token.sourceStart >= clauseEnd ||
         context.state.consumed.has(token.index)) continue;

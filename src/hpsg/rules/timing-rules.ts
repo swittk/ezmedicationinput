@@ -1068,19 +1068,32 @@ export function timingAbbreviationAt(token: Token, lower: string) {
     token.annotations?.timingAbbreviation;
 }
 
-/** Complete recurrence morphology shared with action-valence boundaries. */
-export function cadenceNominalEnd(context: QuantityLexicalContext, start: number): number | undefined {
+/** Keep the existing boundary selection and its still-open event obligation. */
+function cadenceBoundaryNominalAt(
+  context: QuantityLexicalContext, start: number
+): Pick<CadenceNominal, "end" | "eventStart" | "unresolved"> | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
-  if (cadenceFirst) return cadenceFirst.end;
+  if (cadenceFirst) return cadenceFirst;
   const count = countFrequencyNominalAt(context, start);
-  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
+  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
-  if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
+  if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return { end: start + 1 };
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
   const alternate = alternateEventCadenceAt(context, start);
-  return alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
+  return alternate && (!interval || alternate.end > interval.end) ? alternate : interval;
+}
+
+/** Complete recurrence morphology shared with action-valence boundaries. */
+export function cadenceNominalEnd(context: QuantityLexicalContext, start: number): number | undefined {
+  return cadenceBoundaryNominalAt(context, start)?.end;
+}
+
+/** The same nominal is closed only when no selected event daughter is pending. */
+export function closedCadenceNominalEnd(context: QuantityLexicalContext, start: number): number | undefined {
+  const nominal = cadenceBoundaryNominalAt(context, start);
+  return nominal && !nominal.unresolved && nominal.eventStart === undefined ? nominal.end : undefined;
 }
 
 function unresolvedEventCadenceHead(
