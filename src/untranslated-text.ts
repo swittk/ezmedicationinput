@@ -26,7 +26,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
@@ -231,8 +231,11 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if ("operator" in condition)
     return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
-  return condition.measurement ? untranslatedCondition(condition.measurement, locale, sourceLocale) :
-    untranslatedArgument(condition, locale, sourceLocale);
+  if (condition.measurement) return untranslatedCondition(condition.measurement, locale, sourceLocale);
+  if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
+  const definition = codedInstructionConditionDefinition(condition);
+  const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
+  return !finiteForm && Boolean(translatedArgumentConcept(condition, locale).trim());
 }
 
 function untranslatedFrame(

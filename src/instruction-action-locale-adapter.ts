@@ -1118,7 +1118,7 @@ function pluralizeBodySiteText(text: string): string {
 
 
 function renderNominalObject(features: Extract<BodySiteFeatureStructure, { kind: "nominal" }>): string {
-  return features.article === "bare" || /^the\s+/i.test(features.text)
+  return features.article === "bare" || /^(?:the|both|bilateral)\s+/i.test(features.text)
     ? features.text : `the ${features.text}`;
 }
 
