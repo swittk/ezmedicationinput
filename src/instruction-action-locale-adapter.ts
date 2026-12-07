@@ -2,11 +2,11 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { scanSurfaceTokens } from "./lexer/surface";
-import { LexKind } from "./lexer/token-types";
+import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
@@ -455,31 +455,41 @@ export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
 // clock owns the preposition; the remaining Time wording stays intact.
 const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
 
+function suppliedTimeContext(label: string, locale: string) {
+  const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
+    const value = Number(token.original), numeric = Number.isFinite(value);
+    return { original: token.original, lower: token.lower, index: token.index,
+      kind: numeric ? LexKind.Number : token.kind === SurfaceTokenKind.Punctuation ? LexKind.Punctuation
+        : token.kind === SurfaceTokenKind.Separator ? LexKind.Separator : LexKind.Word,
+      value: numeric ? value : undefined,
+      sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
+  }), label, locale);
+  let limit = tokens.length;
+  while (limit > 0 && (tokens[limit - 1].kind === LexKind.Punctuation ||
+      tokens[limit - 1].kind === LexKind.Separator)) limit--;
+  return { tokens, limit };
+}
+
 /** A registered event can retain its authored qualifiers. A point-time lead
  * belongs to a complete equivalent clock, not to the selected relative offset.
  * Other supplied Time wording remains authoritative. */
 function suppliedTimeAnchor(label: string, normalized: string, locale: string): string | undefined {
-  const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
-    const value = Number(token.original), numeric = Number.isFinite(value);
-    return { original: token.original, lower: token.lower, index: token.index,
-      kind: numeric ? LexKind.Number : LexKind.Word, value: numeric ? value : undefined,
-      sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
-  }), label, locale);
+  const { tokens, limit } = suppliedTimeContext(label, locale);
   if (!CLOCK_ARGUMENT.test(normalized)) {
     const event = eventTimingExpressionAt(tokens, 0);
     if (!event || event.timing !== normalized) return undefined;
-    if (event.length === tokens.length) return label;
-    if (eventRelativeTimeAt({ tokens }, 0)?.timing === normalized) return undefined;
+    if (event.length === limit) return label;
+    if (eventRelativeTimeAt({ tokens, limit }, 0)?.timing === normalized) return undefined;
     // A nominal's registered locative or accompaniment remains part of its
     // anchor. Other supplied wording can already express the complete Time.
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[event.length]));
-    return event.length + 1 < tokens.length &&
+    return event.length + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? label : undefined;
   }
   const start = tokens[0] && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
   const clock = parseClockAt(tokens, start);
-  if (!clock || start + clock.tokens.length !== tokens.length) return undefined;
+  if (!clock || start + clock.tokens.length !== limit) return undefined;
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
   const same = clock.value === normalized || clock.value === normalized + ":00" ||
@@ -493,6 +503,29 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
   selectedTime?: AdviceArgument;
   frame?: AdviceFrame;
 };
+
+/** Retained source wording is shared by measured-Time realization and audit. */
+export function retainedTimeArgumentWording(
+  selected: AdviceArgument, locale: string, time: string, relation = selected.relation
+): string | undefined {
+  if (!selected.quantity || !selected.normalized ||
+      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
+      !getQuantityDurationUnit(selected.quantity) ||
+      !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized) ||
+      localizedValue(selected.i18n, locale) !== undefined) return undefined;
+  const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
+  const source = localizedValue(selected.i18n, sourceLocale) ?? selected.text;
+  const stock = localizedTimeArgument(selected.normalized, sourceLocale);
+  // A complete source label owns its qualifiers when the target wording is
+  // absent. A stock event or the duration alone still uses the code.
+  if (!source || source === time || source === selected.normalized ||
+      source.trim().toLowerCase() === stock?.trim().toLowerCase()) return undefined;
+  const context = suppliedTimeContext(source, sourceLocale);
+  // The complete duration daughter is already represented by the selected
+  // quantity; it cannot replace the independently selected event and relation.
+  if (clinicalDurationAt(context, 0, true)?.end === context.limit) return undefined;
+  return source;
+}
 
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
@@ -509,12 +542,16 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     const anchor = localizedTimeArgument(selected.normalized, c.locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
-      const supplied = localizedValue(selected.i18n, c.locale);
+      const requested = localizedValue(selected.i18n, c.locale);
+      const retained = requested === undefined
+        ? retainedTimeArgumentWording(selected, c.locale, c.time, relation) : undefined;
+      const supplied = requested ?? retained;
+      const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
-        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, c.locale) : undefined;
+        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale) : undefined;
       const rendered = supplied && supplied !== anchor && suppliedAnchor === undefined
-        ? supplied : getInstructionActionLocaleAdapter(c.locale)
-          .directTime?.(c.time, selected, relation, c.locale);
+        ? supplied : supplied !== undefined && requested === undefined ? undefined
+          : getInstructionActionLocaleAdapter(c.locale).directTime?.(c.time, selected, relation, c.locale);
       const complete = rendered ?? joinLocalizedTokens(c.locale, [
         c.time, localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, suppliedAnchor ?? supplied ?? anchor
       ]);

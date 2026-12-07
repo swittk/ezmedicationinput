@@ -3,11 +3,12 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
-import { registeredMethodManner } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
+import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
+import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
@@ -26,7 +27,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
@@ -163,13 +164,18 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
     (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit));
 }
 
-function untranslatedArgument(argument: AdviceArgument, locale: string, sourceLocale?: string): boolean {
+function untranslatedArgument(
+  argument: AdviceArgument, locale: string, sourceLocale?: string, timeRelation = argument.relation
+): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
     if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
       return true;
     if (instructionArgumentNeedsAuthoredDirections(argument, locale)) return true;
+    if ((argument.role === "time" || argument.role === "activity") &&
+        untranslatedWording({ text: retainedTimeArgumentWording(argument, locale, translatedArgument(argument, locale, timeRelation), timeRelation) },
+          locale, "concept", undefined, sourceLocale)) return true;
     const nominal = argument.normalized;
     const entity = argument.role === "destination" || argument.role === "substance" ||
       argument.role === "object" || argument.role === "theme" ||
@@ -257,7 +263,8 @@ function untranslatedFrame(
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
       (!definition || !registeredTranslation(locale, definition.i18n))) return true;
-  for (const argument of frame.args) if (untranslatedArgument(argument, locale)) return true;
+  for (const argument of frame.args) if (untranslatedArgument(argument, locale, undefined,
+      argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
   return false;
 }
 
@@ -440,6 +447,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
         locale, "concept", activity.i18n, sourceLocale)) return true;
+  }
+  if (a.cycleDays) {
+    const wording = selectedCycleDayOneWording(a.cycleDays, locale, resolveCourseLanguage(locale));
+    if (untranslatedWording({ text: wording.retainedText }, locale, "concept", undefined, sourceLocale)) return true;
   }
   for (const amount of a.amounts ?? [])
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||

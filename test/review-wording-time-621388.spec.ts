@@ -271,3 +271,68 @@ describe("shared qualified event displacement", () => {
   });
 
 });
+
+
+import { hasUntranslatedText } from "../src/index";
+
+describe("FULL621621 selected Time source completeness", () => {
+  it.each([
+    ["complete-before", "breakfast at home minus 15 minutes.", AdviceRelation.Before, true],
+    ["complete-after", "breakfast with juice plus 15 minutes.", AdviceRelation.After, true],
+    ["qualified-anchor", "breakfast at home", AdviceRelation.Before, false],
+    ["inherited-qualified-anchor", "breakfast at home", AdviceRelation.Before, false],
+    ["stock-anchor", "breakfast", AdviceRelation.Before, false],
+    ["quantity-source", "15 minutes", AdviceRelation.Before, false],
+    ["quantity-source-period", "15 minutes.", AdviceRelation.Before, false]
+  ] as const)("preserves a source-only Time label and its semantic end: %s", (id, label, relation, complete) => {
+    const quantitySource = id.startsWith("quantity-source");
+    const time = { role: AdviceArgumentRole.Time, text: quantitySource ? label : "breakfast", normalized: "CM",
+      ...(id === "inherited-qualified-anchor" ? {} : { relation }),
+      quantity: { value: 15, unit: "min" }, ...(quantitySource ? {} : { i18n: { en: label } }) };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      ...(id === "inherited-qualified-anchor" ? { relation } : {}),
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [
+      buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!
+    ] };
+    for (const input of wireViews(row)) {
+      const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toBe("Call the clinic " + (complete ? label : "15 minutes before " + (quantitySource ? "breakfast" : label) + "."));
+      expect(en.match(/\b15\b/gu)).toHaveLength(1);
+      if (complete) {
+        expect(th).toContain(label);
+        expect(th.match(/\b15\b/gu)).toHaveLength(1);
+      } else if (id === "stock-anchor" || quantitySource) {
+        expect(th).toContain("15 นาทีก่อนอาหารเช้า");
+        expect(th).not.toContain("breakfast");
+      } else {
+        expect(th).toContain("breakfast at home");
+        expect(th).toContain("15 นาที");
+      }
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(hasUntranslatedText(input, "th")).toBe(id !== "stock-anchor" && !quantitySource);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(saved);
+    }
+  });
+
+  it("retains the complete English-only parsed event in a Thai preview", () => {
+    const source = "Reinsert the ring breakfast with juice minus 15 minutes";
+    const parsed = parseSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const saved = structuredClone(input);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("breakfast with juice minus 15 minutes");
+      expect(th.match(/\b15\b/gu)).toHaveLength(1);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(input).toStrictEqual(saved);
+    }
+  });
+});

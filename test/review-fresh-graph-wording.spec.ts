@@ -402,6 +402,7 @@ describe("FULL621260 independent condition meaning", () => {
       } else {
         expect(th).toContain("เวียนศีรษะ");
         expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+        expect(th).toContain("หลังอาหารเช้า");
         expect(th).not.toContain("dizziness");
         if (aspect === "persists") expect(th).toContain("ยัง");
         if (aspect === "worsens") expect(th).toContain("มากขึ้น");
@@ -751,6 +752,9 @@ describe("FULL621511 graph condition semantics", () => {
           if (fixture.retainWarning) {
             expect(en).toMatch(/\bhold\b/iu);
             expect(en.toLowerCase()).toContain("if low blood pressure");
+            if (fixture.id === "measurement/different") expect(graph.relations![0].condition).toMatchObject({
+              measurement: { name: "sbp", operation: "lt", value: 80, unit: "mmHg" }
+            });
           } else expect(en).not.toMatch(/\bhold\b/iu);
         } else if (fixture.family === "boolean") {
           expect(graph.relations![0].condition).toMatchObject({ operator: fixture.operator });
@@ -1011,4 +1015,81 @@ describe("FULL621511 registered English aspect audit", () => {
       expect(fixture.input).toStrictEqual(rawBefore);
     });
   }
+});
+
+
+describe("FULL621621 graph timing and inherited Boolean relations", () => {
+  it.each(["typed", "typed-contained", "authored-contained"] as const)("retains both parts of measured condition timing: %s", kind => {
+    const phrase = "If dizziness 30 minutes after breakfast";
+    const timing = { role: AdviceArgumentRole.Activity, text: "breakfast", normalized: "CM",
+      relation: AdviceRelation.After, quantity: { value: 30, unit: "min" },
+      i18n: { en: "breakfast", th: "อาหารเช้า" },
+      ...(kind !== "typed" ? { span: { start: 13, end: phrase.length } } : {}) };
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }],
+        span: { start: 0, end: 0 }, sourceText: "" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        ...(kind !== "typed" ? { span: { start: 0, end: phrase.length } } : {}),
+        ...(kind === "authored-contained" ? { text: phrase } : {}),
+        condition: { role: AdviceArgumentRole.Condition, text: "dizziness", normalized: "dizziness",
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { en: "dizziness", th: "เวียนศีรษะ" } },
+        conditionTiming: timing }]
+    };
+    const input = [doseRow(graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const saved = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("30 minutes after breakfast");
+      expect(en.match(/breakfast/gu)).toHaveLength(1);
+      if (kind === "authored-contained") {
+        expect(th).toContain(phrase);
+        expect(th.match(/breakfast/gu)).toHaveLength(1);
+        expect(hasUntranslatedText(value, "th")).toBe(true);
+      } else {
+        expect(th).toContain("30 นาทีหลังอาหารเช้า");
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+      }
+      expect(nextDueDoses(value, query)).toHaveLength(2);
+      expect(value).toStrictEqual(saved);
+    }
+    expect(input).toStrictEqual(original);
+  });
+
+  it.each(["all", "any"] as const)("matches the inherited edge relation without losing an explicit Unless: %s", operator => {
+    const rash = { role: AdviceArgumentRole.Condition, text: "rash", i18n: { en: "rash", th: "มีผื่น" } };
+    const swelling = { role: AdviceArgumentRole.Condition, text: "swelling", i18n: { en: "swelling", th: "มีอาการบวม" } };
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en",
+      actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+        predicate: { lemma: "take", display: "Take", semanticClass: "administration" },
+        args: [{ role: AdviceArgumentRole.Object, text: "it", i18n: { en: "it", th: "ยานี้" } },
+          { ...rash, relation: AdviceRelation.If }, { ...swelling, relation: AdviceRelation.If },
+          { role: AdviceArgumentRole.Condition, text: "your clinician clears you", relation: AdviceRelation.Unless,
+            i18n: { en: "your clinician clears you", th: "แพทย์อนุญาตให้ใช้ยา" } }],
+        span: { start: 0, end: 0 }, sourceText: "" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, condition: { operator, operands: [rash, swelling] } }]
+    };
+    const input = [doseRow(graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const saved = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.relations![0].condition).toMatchObject({ operator, operands: [rash, swelling] });
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("if rash " + (operator === "any" ? "or" : "and") + " swelling");
+      expect(en.match(/\brash\b/gu)).toHaveLength(1);
+      expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
+      expect(en).toContain("unless your clinician clears you");
+      if (operator === "any") expect(en).not.toContain("rash and swelling");
+      expect(th).toContain(operator === "any" ? "หรือ" : "และ");
+      expect(th.match(/ผื่น/gu)).toHaveLength(1);
+      expect(th.match(/บวม/gu)).toHaveLength(1);
+      expect(th).toContain("เว้นแต่");
+      expect(value).toStrictEqual(saved);
+    }
+    expect(input).toStrictEqual(original);
+  });
 });

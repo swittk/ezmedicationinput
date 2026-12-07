@@ -2140,7 +2140,7 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return arg.normalized || arg.text || arg.coding?.display || "";
 }
 
-function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
@@ -3121,9 +3121,10 @@ function localizeConditionRelationText(
   const timing = relation.conditionTiming;
   const sourceOwnsTiming = timing?.span && relation.span &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
-  const separateTiming = timing && !sourceOwnsTiming ? joinLocalizedTokens(targetLocale, [
-    timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
-    translatedArgument(timing, targetLocale)]) : undefined;
+  const separateTiming = timing && !sourceOwnsTiming ? realizeTimeArgument({
+    locale: targetLocale, selectedTime: timing, timeRelation: timing.relation,
+    time: translatedArgument(timing, targetLocale)
+  }) : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
@@ -3134,9 +3135,10 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
     const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
-      : timing ? joinLocalizedTokens(targetLocale, [predicate,
-        timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
-        translatedArgument(timing, targetLocale)]) : predicate;
+      : timing ? joinLocalizedTokens(targetLocale, [predicate, realizeTimeArgument({
+        locale: targetLocale, selectedTime: timing, timeRelation: timing.relation,
+        time: translatedArgument(timing, targetLocale)
+      })]) : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
@@ -3228,7 +3230,7 @@ interface InlineInstructionConditionGroup {
 /** A selected Boolean edge can own typed-only inline daughters without authored
  * spans. Account for each occurrence once; the edge keeps its selected topology. */
 function selectedConditionCoversInlineGroup(
-  condition: CanonicalInstructionCondition, group: readonly AdviceArgument[]
+  condition: CanonicalInstructionCondition, group: readonly AdviceArgument[], inheritedRelation: AdviceRelation
 ): boolean {
   if (!("operator" in condition)) return false;
   const matched = new Set<number>();
@@ -3238,8 +3240,9 @@ function selectedConditionCoversInlineGroup(
       if (matched.has(index)) continue;
       const argument = group[index];
       if (normalizedInstructionSurface(argument.text) !== normalizedInstructionSurface(node.text)) continue;
+      if ((argument.relation ?? inheritedRelation) !== (node.relation ?? inheritedRelation)) continue;
       let agrees = true;
-      for (const key of ["relation", "normalized", "conceptId", "coding", "codings",
+      for (const key of ["normalized", "conceptId", "coding", "codings",
         "administrationTargetCount", "components", "quantity", "i18n"] as const) {
         if (argument[key] !== undefined && !equalStructuredValues(argument[key], node[key])) {
           agrees = false;
@@ -3285,7 +3288,7 @@ function inlineInstructionConditionGroups(
           : relation.kind === kind && (authoredBody !== undefined
             ? normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
                 normalizedInstructionSurface(authoredBody)
-            : relation.condition !== undefined && selectedConditionCoversInlineGroup(relation.condition, group))))) continue;
+            : relation.condition !== undefined && selectedConditionCoversInlineGroup(relation.condition, group, relation.kind))))) continue;
     groups.push({ kind, arguments: group, ...(authoredBody === undefined ? {} : { authoredBody }) });
   }
   return groups.length ? groups : undefined;

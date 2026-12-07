@@ -749,6 +749,20 @@ export function formatSharedAdministration(
     body, count === undefined ? undefined : words.administrations(count));
 }
 
+/** The day-one definition and any source wording it retains have one owner. */
+export function selectedCycleDayOneWording(
+  cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>, locale: string, words: CourseLanguage
+): { text?: string; sourceText?: string; retainedText?: string } {
+  const event = cycle.dayOneEvent;
+  const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
+  const translated = definition ? localizedValue(definition.i18n, locale) : undefined;
+  const label = definition ? translated ?? definition.display : event?.display?.trim();
+  const sourceText = cycle.dayOneSourceText?.trim();
+  const definitionText = label && words.cycleDayOneDefinition?.(label);
+  return { text: definitionText || sourceText, sourceText,
+    retainedText: definitionText ? translated === undefined ? label : undefined : sourceText };
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -783,13 +797,8 @@ export function formatNativeCanonicalClause(
     const coding = cycle.cycleConcept;
     const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
     const namedTiming = named && words.namedCycleTiming;
-    const event = cycle.dayOneEvent;
-    const dayOne = event?.code && getMedicationInstructionConcept(event.code, event.system);
-    const dayOneSource = cycle.dayOneSourceText?.trim();
-    const dayOneLabel = dayOne
-      ? localizedValue(dayOne.i18n, localization?.locale ?? "en") ?? dayOne.display
-      : event?.display?.trim();
-    const dayOneText = (dayOneLabel && words.cycleDayOneDefinition?.(dayOneLabel)) || dayOneSource;
+    const { text: dayOneText, sourceText: dayOneSource } =
+      selectedCycleDayOneWording(cycle, localization?.locale ?? "en", words);
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
