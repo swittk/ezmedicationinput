@@ -2,9 +2,10 @@ import { AdviceArgumentRole, type AdviceArgument } from "../../types";
 import { equalStructuredValues } from "../../stable-structure";
 import { selectedActionValenceAt } from "../procedural-context";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgSign, type HpsgSynsem } from "../signature";
+import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
 import { connectorLexicalRule, doseLexicalRule } from "./core-rules";
+import { combineSigns } from "../unification";
 
 const AMOUNT_RULE = doseLexicalRule();
 const CONNECTOR_RULE = connectorLexicalRule();
@@ -108,3 +109,42 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
     }
   };
 }
+
+
+/** A measured product nominal keeps its selected locative Site daughter.
+ * The Action licenses the complete nominal; actual Amount, product and Site
+ * daughters own its source instead of treating that whole tail as an opaque noun. */
+export const MEASURED_PRODUCT_SITE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.cx.action.measured-product-site",
+  right: "site-sign",
+  combine(context, left, right) {
+    const dose = left.synsem.head.dose, binding = dose?.actionBinding;
+    const amount = binding?.argument, product = left.synsem.head.route;
+    const site = right.synsem.valence.site, location = site?.range;
+    if (!binding || binding.nominal || binding.preparation || !amount?.span || !amount.quantity ||
+        !product?.productFormKey || !site || !location || left.span.end !== right.span.start ||
+        !(site.locativeGovernor || site.spatialRelation) ||
+        right.tokens[0]?.sourceStart !== location.start ||
+        right.tokens[right.tokens.length - 1]?.sourceEnd !== location.end) return undefined;
+    const products = product.sourceRanges ?? (product.sourceRange ? [product.sourceRange] : []);
+    if (!products.some(source => amount.span!.end <= source.start && source.end <= location.start &&
+        left.tokens.some(token => token.sourceStart === source.start) &&
+        left.tokens.some(token => token.sourceEnd === source.end))) return undefined;
+    const nominals = binding.frame.args.filter(argument => {
+      const span = argument.span;
+      return span && !argument.relation && argument.quantity &&
+        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+         argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+        span.start === amount.span!.start && span.end === location.end &&
+        equalStructuredValues(argument.quantity, amount.quantity);
+    });
+    if (nominals.length !== 1) return undefined;
+    const selected = combineSigns(left, right, context.deps, this.id);
+    const selectedDose = selected?.synsem.head.dose, selectedBinding = selectedDose?.actionBinding;
+    if (!selected || !selectedDose || !selectedBinding || selectedBinding.argument !== amount) return undefined;
+    const synsem: HpsgSynsem = { ...selected.synsem, head: { ...selected.synsem.head,
+      dose: { ...selectedDose, actionBinding: { ...selectedBinding, nominal: nominals[0] } } } };
+    return { ...selected, synsem, fs: { ...selected.fs,
+      features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+  }
+};
