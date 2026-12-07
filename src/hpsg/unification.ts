@@ -3245,7 +3245,8 @@ export function combineSigns(
     if (marker.type !== "connector-sign" ||
         !marker.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then && link.implicit)) continue;
     const synsem = daughter.synsem;
-    if (synsem.head.schedule || synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
+    if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
+        synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
         synsem.head.method?.headClass === "administration" ||
         synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate ||
           action.predicate.semanticClass === "withhold-administration")) return undefined;
