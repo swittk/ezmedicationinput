@@ -1,4 +1,5 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
+import { normalizeClock } from '../execution/calendar';
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
 import { getDoseUnitKind } from '../unit-lexicon';
@@ -1490,7 +1491,7 @@ function selectedConditionAnchors(
     }
     return { times, events };
   }
-  const times = (schedule?.timeOfDay ?? []).filter(clock => (target.timeOfDay?.indexOf(clock) ?? -1) >= 0);
+  const times = (schedule?.timeOfDay ?? []).filter(clock => target.timeOfDay?.some(targetClock => normalizeClock(targetClock) === normalizeClock(clock)));
   // A clock within one dose nominal narrows its event/daypart qualifier;
   // that qualifier cannot independently select another occurrence.
   if (target.timeOfDay?.length) return { times, events: [] };

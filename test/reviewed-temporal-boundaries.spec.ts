@@ -444,3 +444,69 @@ describe("FULL621511 complete measured Time and Until endpoint ownership", () =>
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("FULL621755 complete measured and secondary Until arguments", () => {
+  it.each([
+    { phrase: "45 minutes to 1 hour before bedtime", quantity: undefined },
+    { phrase: "45 to 60 minutes before bedtime", quantity: { range: { low: 45, high: 60 }, unit: "min" } },
+    { phrase: "15 minutes before breakfast", quantity: { value: 15, unit: "min" } },
+    { phrase: "15 minutes before 8 am", quantity: { value: 15, unit: "min" } }
+  ])("keeps the full Time daughter in $phrase", ({ phrase, quantity }) => {
+    const source = "Reinsert the ring " + phrase, parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const actions of [qParseInstructionActions(source), ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))]) {
+      const action = actions.find(frame => frame.predicate.lemma === "reinsert")!;
+      expect(action).toBeDefined();
+      expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Object))
+        .toEqual([expect.objectContaining({ text: "the ring" })]);
+      const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ text: phrase, relation: AdviceRelation.Before,
+        span: { start: source.indexOf(phrase), end: source.length } });
+      expect(times[0].quantity).toEqual(quantity);
+      expect(action.args.some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
+    }
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (phrase === "45 minutes to 1 hour before bedtime") expect(text).toBe(source + ".");
+        else if (phrase.endsWith("8 am") && locale === "en") expect(text).toMatch(/15 minutes before (?:8 am|08:00(?::00)?)/i);
+        else if (phrase === "45 to 60 minutes before bedtime" && locale === "en")
+          expect(text).toContain("45-60 minutes before bedtime");
+        else expect(text).toContain(phrase);
+      }
+      expect(qHasUntranslatedText(input, "th")).toBe(true);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    { endpoint: "morning stiffness resolves", role: AdviceArgumentRole.Result },
+    { endpoint: "morning", role: AdviceArgumentRole.Time }
+  ])("keeps the complete secondary Until endpoint $endpoint", ({ endpoint, role }) => {
+    const source = "Take 1 tablet with food until " + endpoint, parsed = parseSig(source);
+    const selected = [qParseInstructionActions(source), ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))];
+    for (const actions of selected) {
+      const take = actions.find(frame => frame.predicate.lemma === "take")!;
+      expect(take).toBeDefined();
+      expect(take.args.filter(argument => argument.relation === AdviceRelation.Until))
+        .toEqual([expect.objectContaining({ role, text: endpoint })]);
+      if (role === AdviceArgumentRole.Result)
+        expect(take.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === "MORN")).toBe(false);
+    }
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(role === AdviceArgumentRole.Time ? /until (?:the )?morning/i : /until morning stiffness resolves/i);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

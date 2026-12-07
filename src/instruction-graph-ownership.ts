@@ -489,6 +489,19 @@ export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefine
   return expression?.length === words.length ? expression.timing : undefined;
 }
 
+function timeArgumentScheduleEvent(frame: AdviceFrame, arg: AdviceArgument, timing: EventTiming): EventTiming | undefined {
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  const relationMapping = relation
+    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
+    : undefined;
+  // HS already encodes before sleep, so retain that authored qualifier.
+  // Declared direct-time heads (IN/ON) preserve the event point. Other
+  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
+  return relation === "before" && timing === EventTiming["Before Sleep"]
+    ? timing : relationMapping ? relationMapping.get(timing)
+    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+}
+
 function timeArgumentCoveredBySchedule(
   frame: AdviceFrame,
   arg: AdviceArgument,
@@ -500,16 +513,7 @@ function timeArgumentCoveredBySchedule(
     KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming : undefined
 ): boolean {
   if (!timing || !clause.schedule?.when?.length) return false;
-  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
-  const relationMapping = relation
-    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
-    : undefined;
-  // HS already encodes before sleep, so retain that authored qualifier.
-  // Declared direct-time heads (IN/ON) preserve the event point. Other
-  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
-  const related = relation === "before" && timing === EventTiming["Before Sleep"]
-    ? timing : relationMapping ? relationMapping.get(timing)
-    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+  const related = timeArgumentScheduleEvent(frame, arg, timing);
   return related !== undefined && clause.schedule.when.indexOf(related) >= 0;
 }
 
@@ -602,6 +606,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
+      const scheduleEvent = event && timeArgumentScheduleEvent(frame, arg, event);
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
       const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
@@ -611,7 +616,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
         (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));
       // A positively owned multi-event schedule renders its complete current
       // list once. Other Time kinds and independently scoped actions remain.
-      if (directClock && (ownsClocks || mirrorsClock) || event &&
+      if (directClock && (ownsClocks || mirrorsClock) || scheduleEvent &&
           (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
         changed = true;
         if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;

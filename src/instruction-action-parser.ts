@@ -2781,22 +2781,28 @@ function trailingTimeArgument(
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
-  if (time && !time.argument.quantity && c.duration?.quantity && c.duration.span &&
-      c.relIndex > c.argumentStart && c.relIndex < time.start &&
-      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
-      partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset) === c.relIndex) {
-    const clock = parseClockAt(c.parts, time.start, c.segmentEnd);
+  let completeMeasuredTime = false;
+  if (time && !time.argument.quantity && c.duration?.span) {
+    const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
+    const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
+    const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
-    if ((time.argument.conceptId || clock && time.start + clock.tokens.length === c.segmentEnd) &&
-        start !== undefined && start >= c.argumentStart) {
-      // The selected Duration immediately precedes this Time's governor.
-      // It belongs to the Time, not to the preceding Object nominal.
-      const event = time.argument.conceptId && timeArgumentFromParts(
-        c.parts, time.start, c.segmentEnd, c.input, true, c.options);
-      time = { start, argument: { ...time.argument, relation: c.relation, quantity: c.duration.quantity,
-        ...(event ? { normalized: event.normalized } : {}),
-        text: sourceFor(c.parts, start, c.segmentEnd, c.input),
-        span: rangeFor(c.parts, start, c.segmentEnd, c.offset) } };
+    const event = timeArgumentFromParts(c.parts, time.start, c.segmentEnd, c.input, true, c.options);
+    if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
+        (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
+        c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
+        (time.argument.conceptId || event) && start !== undefined && start >= c.argumentStart) {
+      // The existing complete Duration owns its range connector. Its following
+      // governor attaches the whole measurement to this complete Time daughter.
+      const text = sourceFor(c.parts, start, c.segmentEnd, c.input);
+      const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
+      time = { start, argument: c.duration.quantity
+        ? { ...time.argument, relation: measuredRelation, quantity: c.duration.quantity,
+            ...(event ? { normalized: event.normalized } : {}), text, span }
+        // Advice quantities have one unit. A mixed-unit range retains its whole
+        // authored Time instead of assigning either endpoint to that one unit.
+        : { role: AdviceArgumentRole.Time, relation: measuredRelation, text, span } };
+      completeMeasuredTime = true;
     }
   }
   if (!time && c.relIndex >= c.argumentStart && c.duration?.quantity && c.duration.span &&
@@ -2826,7 +2832,10 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
   return { args: parsedArgs(amountOnly ? undefined : object,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
-  ) };
+  ), ...(completeMeasuredTime ? {
+    ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
+      ? { ownsFrameRelation: true as const } : {}), tailRelationIndex: -1
+  } : {}) };
 };
 
 /** A complete registered Amount prefix selects the following nominal. */
@@ -3739,7 +3748,7 @@ function buildActionFrame(
       offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
       ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
-          false, definition.semanticClass === "course") : undefined;
+          false, definition.semanticClass === "course" || temporalRelation === AdviceRelation.Until) : undefined;
   const courseCompanion = !nextTimes && definition.semanticClass === "course" && temporalIndex >= 0
     ? nominalAccompanimentArgument(parts, temporalIndex + 1, semanticEnd,
         input, offset, temporalRelation, options, duration) ??

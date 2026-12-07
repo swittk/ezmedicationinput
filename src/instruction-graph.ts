@@ -2837,6 +2837,43 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
   return body || undefined;
 }
 
+/** Typed weekday daughters cover only their exact authored occurrences.
+ * Selected head/relation surfaces and retained connectors may discharge the
+ * remaining grammatical gaps; any other wording remains independently owned. */
+function withholdingWeekdayWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
+  if (!frame.sourceText) return true;
+  if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
+  const covered: TextRange[] = [];
+  for (const argument of frame.args) {
+    const local = argument.span ? undefined : instructionSourceRange(frame, argument.text);
+    const span = argument.span ?? (local && {
+      start: frame.span.start + local.start, end: frame.span.start + local.end
+    });
+    if (!span || normalizedInstructionSurface(frame.sourceText.slice(
+        span.start - frame.span.start, span.end - frame.span.start)) !== normalizedInstructionSurface(argument.text)) return false;
+    covered.push(span);
+  }
+  for (const span of graph.connectorSpans ?? [])
+    if (frame.span.start <= span.start && span.end <= frame.span.end &&
+        frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) === span.text) covered.push(span);
+  const definition = instructionActionDefinitionForRealization(frame);
+  const heads = [frame.predicate.lemma, frame.predicate.display,
+    localizedValue(frame.predicate.i18n, graph.sourceLocale), definition?.display,
+    ...(definition?.aliases ?? [])].filter((text): text is string => Boolean(text));
+  const relations = getAdviceRelationSurfaceForms(AdviceRelation.On).map(normalizedInstructionSurface);
+  return uncoveredSourceRanges(frame.span, covered).every(range => {
+    const gap = normalizedInstructionSurface(frame.sourceText.slice(
+      range.start - frame.span.start, range.end - frame.span.start));
+    if (!gap) return true;
+    if (range.start !== frame.span.start) return relations.indexOf(gap) >= 0;
+    return heads.some(head => {
+      const selected = normalizedInstructionSurface(head);
+      return gap === selected || relations.some(relation =>
+        gap === normalizedInstructionSurface(joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
+    });
+  });
+}
+
 /** A selected implicit medication-withholding action can be expressed by the
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
@@ -2853,6 +2890,7 @@ function canonicalWithholdingOccurrence(
   const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
     (frame.predicate.semanticClass === "administration" || frame.predicate.semanticClass === "ingest") &&
     (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
+  if (prohibitedAdministration && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
       frame.predicate.semanticClass !== "withhold-administration")) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
@@ -2885,7 +2923,8 @@ function canonicalWithholdingOccurrence(
       frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
         (argument.relation === undefined || argument.relation === AdviceRelation.On) &&
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
-      days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
+      days.every(day => frame.args.some(argument => argument.normalized === day)) &&
+      withholdingWeekdayWordingCovered(graph, frame)) return [];
   return undefined;
 }
 
@@ -4171,11 +4210,15 @@ function realizeInstructionGraphInternal(
         localized !== undefined && argument.text.includes(localized);
       return localized !== undefined && localized !== argument.text && localized !== argument.normalized && !measuredLabel;
     });
+    const authoredWithholding = frame.predicate.semanticClass === "withhold-administration" &&
+      frame.args.length > 0 && frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
+        (argument.relation ?? frame.relation) === AdviceRelation.On) &&
+      !withholdingWeekdayWordingCovered(graph, frame);
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
-      options?.preferSourceText || secondarySource ||
+      options?.preferSourceText || secondarySource || authoredWithholding ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame)
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceTextCoversFrameMeaning(frame)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.[actionIndex];

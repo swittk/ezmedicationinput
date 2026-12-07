@@ -2498,6 +2498,9 @@ function measuredEventOffsetSign(
     const left = alternative && eventOffsetSchedule(quantity, alternative.left);
     const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
     if (left && right) return eventOffsetAlternativeSign(context, start, qualified.end, [left, right]);
+    const unmeasured = !sharedQuantity ? qualified.eventAlternatives : undefined;
+    const measuredLeft = unmeasured?.[0].when && eventOffsetSchedule(quantity, unmeasured[0].when);
+    if (measuredLeft) return eventOffsetAlternativeSign(context, start, qualified.end, [measuredLeft, unmeasured![1]]);
     return authoredEventOffset(context, context.tokens.slice(start, qualified.end),
       "hpsg.lex.instruction.eventOffset.qualifiedNominal");
   }

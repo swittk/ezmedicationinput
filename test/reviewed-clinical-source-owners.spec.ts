@@ -358,3 +358,94 @@ describe("FULL621511 actual targets after registered calendar partition", () => 
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+import {
+  AdviceForce as Q755Force, buildInstructionGraphExtension as q755BuildGraph,
+  projectCanonicalCourse as q755Project, setDosageCondition as q755SetCondition,
+  setDosageExcludedWeekdays as q755SetWeekdays,
+  FhirDayOfWeek as Q755Day, FhirPeriodUnit as Q755Period,
+  type CanonicalInstructionGraph as Q755Graph, type FhirDosage as Q755Dosage
+} from "../src";
+
+describe("FULL621755 selected withholding action and complete wording", () => {
+  function independentViews(row: Q755Dosage) {
+    const course = importCanonicalCourse(fresh([row])), projected = q755Project(course);
+    return [course, fresh(toFhirR5Dosages(projected.fhirNext)), fresh(projected.fhirNext)];
+  }
+  it.each([
+    { method: "gargle", methodCode: "782168006", warning: "swallow", keep: true },
+    { method: "swallow", methodCode: "738995006", warning: "swallow", keep: false },
+    { method: "gargle", methodCode: "782168006", warning: "hold", keep: false }
+  ])("keeps $warning separate from the $method guard only when needed", ({ method, methodCode, warning, keep }) => {
+    const body = "your throat is numb", conditionText = "if " + body;
+    const actionText = warning === "hold" ? "Hold" : "Do not swallow";
+    const source = actionText + " " + conditionText;
+    const graph: Q755Graph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: Q755Force.Warning,
+        ...(warning === "hold" ? {} : { polarity: AdvicePolarity.Negate }),
+        predicate: { lemma: warning, display: warning === "hold" ? "Hold" : "Swallow",
+          semanticClass: warning === "hold" ? "withhold-administration" : "ingest" },
+        args: [], sourceText: actionText, span: { start: 0, end: actionText.length } }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: conditionText,
+        span: { start: actionText.length + 1, end: source.length },
+        condition: { role: AdviceArgumentRole.Condition, text: body, normalized: body } }] };
+    const row: Q755Dosage = {
+      method: { coding: [{ system: "http://snomed.info/sct", code: methodCode, display: method }], text: method },
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Q755Period.Day, timeOfDay: ["08:00"] } },
+      extension: [q755BuildGraph(graph)!]
+    };
+    q755SetCondition(row, { kind: "not", condition: { kind: "state", name: body, text: body, expected: true } });
+    const original = structuredClone(row);
+    for (const input of independentViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { name: body } });
+      expect(member.syntax!.instructionGraph!.actions[0].predicate.lemma).toBe(warning);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (keep) expect(en).toMatch(/do not swallow if your throat is numb/i);
+      else expect(en.toLowerCase().match(/your throat is numb/g)).toHaveLength(1);
+      for (const numb of [false, true]) {
+        const options = { ...query, limit: 2, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { [body]: numb }) };
+        expect(nextDueDoses(input, options)).toEqual(numb ? [] : [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: Q755Period.Day }))
+          .toMatchObject({ totalUnits: numb ? 0 : 20, unit: "mL" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(original);
+  });
+
+  it.each([false, true])("retains an independent weekday qualifier: %s", qualified => {
+    const source = "Skip on Mondays" + (qualified ? " and on the day of your blood test" : "");
+    const graph: Q755Graph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: Q755Force.Warning, predicate: { lemma: "skip", display: "Skip", semanticClass: "withhold-administration" },
+      sourceText: source, span: { start: 0, end: source.length },
+      args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+        text: "Mondays", normalized: Q755Day.Monday, span: { start: 8, end: 15 } }]
+    }] };
+    const row: Q755Dosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Q755Period.Day, timeOfDay: ["08:00"] } },
+      extension: [q755BuildGraph(graph)!]
+    };
+    q755SetWeekdays(row, [Q755Day.Monday]);
+    const saved = structuredClone(row);
+    for (const input of independentViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.excludedWeekdays).toEqual([Q755Day.Monday]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (qualified) expect(en).toContain(source);
+      else expect(en.toLowerCase().match(/monday/g)).toHaveLength(1);
+      const options = { ...query, from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", limit: 2 };
+      expect(nextDueDoses(input, options)).toEqual(["2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: Q755Period.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(saved);
+  });
+});
