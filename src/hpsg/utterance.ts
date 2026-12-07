@@ -114,6 +114,16 @@ function cadenceFragment(sign: HpsgSign): boolean {
   return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
     hasScheduleKeys(s.head.schedule, CADENCE);
 }
+/** A temporal alternative inherits its head from an actual Time-bearing daughter. */
+function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
+  const synsem = member.synsem;
+  return hasAnchors(synsem.head.schedule) || Boolean(synsem.cont.eventSelections?.some(event =>
+    event.timing || event.daughters.some(daughter =>
+      daughter.relation === "before" || daughter.relation === "after" ||
+      daughter.nominal.event || daughter.nominal.temporalActivity ||
+      daughter.nominal.argument?.role === AdviceArgumentRole.Time ||
+      daughter.nominal.argument?.role === AdviceArgumentRole.MealState)));
+}
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   const a = left.synsem.head.schedule, b = right.synsem.head.schedule;
   if (!left.synsem.head.dose || !a || !b) return false;
@@ -121,8 +131,11 @@ function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMem
   // Their shared administration head is supplied by this coordination.
   if (a.calendarEvents?.length && (b.calendarEvents?.length || b.dayOfWeek?.length) ||
       b.calendarEvents?.length && a.dayOfWeek?.length) return true;
+  const first = a.eventAlternatives?.length ? a.eventAlternatives : [a];
+  const second = b.eventAlternatives?.length ? b.eventAlternatives : [b];
   return Boolean(left.synsem.cont.eventSelections?.length && right.synsem.cont.eventSelections?.length &&
-    (a.offset !== b.offset || a.offsetMin !== b.offsetMin || a.offsetMax !== b.offsetMax));
+    first.some(selected => second.some(following => selected.offset !== following.offset ||
+      selected.offsetMin !== following.offsetMin || selected.offsetMax !== following.offsetMax)));
 }
 function member(sign: HpsgSign): HpsgUtteranceMember {
   const cached = clauseMembers.get(sign);
@@ -2863,6 +2876,13 @@ function join(
       successor = changedMember(successor, selected.right);
     }
   }
+  // Headless Time disjunction coordinates temporal complements of this head.
+  // A Course Duration alone supplies no antecedent for that ellipsis.
+  const timeAlternative = connective.kind === "alternative" && !condition &&
+    !successor.synsem.head.dose && !successor.synsem.head.method &&
+    (eventFragment(memberSigns.get(successor)!) || pendingActivityTime(memberSigns.get(successor)!) ||
+      clockFragment(memberSigns.get(successor)!));
+  if (timeAlternative && !timeAlternativeAntecedent(predecessor)) return undefined;
   if (connective.kind === "alternative" && pendingActivityTime(memberSigns.get(successor)!)) {
     successor = shareAlternativeTime(inheritHead(successor, predecessor, true), predecessor, context);
     if (!successor.synsem.head.schedule?.activityTiming?.length ||

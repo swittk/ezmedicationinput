@@ -204,9 +204,9 @@ function isBetterSign(
   if (!best) {
     return true;
   }
-  const candidateOpenEvent = candidate.synsem.cont.utterance?.pending || hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis || candidate.synsem.valence.site?.lateralComplementRequired ||
+  const candidateOpenEvent = candidate.synsem.cont.coordinationMarker || candidate.synsem.cont.utterance?.pending || hasOpenInstructionDirective(candidate.synsem) || hasOpenInstructionRelation(candidate.synsem) || candidate.synsem.valence.opaqueInstruction || candidate.synsem.valence.instructionCondition || candidate.synsem.valence.instructionSiteEllipsis || candidate.synsem.valence.site?.lateralComplementRequired ||
     candidate.synsem.cont.eventSyntax && candidate.synsem.cont.eventSyntax.kind !== "phrase";
-  const bestOpenEvent = best.synsem.cont.utterance?.pending || hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis || best.synsem.valence.site?.lateralComplementRequired ||
+  const bestOpenEvent = best.synsem.cont.coordinationMarker || best.synsem.cont.utterance?.pending || hasOpenInstructionDirective(best.synsem) || hasOpenInstructionRelation(best.synsem) || best.synsem.valence.opaqueInstruction || best.synsem.valence.instructionCondition || best.synsem.valence.instructionSiteEllipsis || best.synsem.valence.site?.lateralComplementRequired ||
     best.synsem.cont.eventSyntax && best.synsem.cont.eventSyntax.kind !== "phrase";
   if (Boolean(candidateOpenEvent) !== Boolean(bestOpenEvent)) return !candidateOpenEvent;
   const candidateOpenDose = hasOpenActionDose(candidate.synsem), bestOpenDose = hasOpenActionDose(best.synsem);
