@@ -32,7 +32,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
     ["evening meal", "อาหารเย็น", false],
     ["The Evening Meal", "อาหารเย็น", false],
     ["15 minutes before the evening meal", "15 นาทีก่อนอาหารเย็น", true],
-    ["the evening meal at home", "อาหารเย็นที่บ้าน", true]
+    ["the evening meal at home", "อาหารเย็นที่บ้าน", false]
   ] as const)("retains complete measured Time for the supplied event label %s", (en, th, complete) => {
     const row = clockOrEventRow("CV", en, th);
     for (const input of wireViews(row)) {
@@ -53,6 +53,32 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       expect(input).toStrictEqual(before);
     }
   });
+
+  it.each([
+    ["08:00", "at 8 a.m.", "8 a.m."],
+    ["08:00", "@ 08:00", "08:00"],
+    ["08:00:30", "at 08:00:30", "08:00:30"]
+  ] as const)("retains the measured offset before the complete point-time label %s / %s", (normalized, label, anchor) => {
+    const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en: label, th: normalized } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" }, span: { start: 0, end: 0 }, sourceText: "",
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }, time] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic 15 minutes before " + anchor + (anchor.endsWith(".") ? "" : "."));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + normalized + ".");
+      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" })).toThrow();
+      expect(input).toStrictEqual(before);
+    }
+  });
+
 
   it.each(["declined", "omitted", "complete", "accepted"] as const)(
     "keeps the measured clock when directTime is %s", mode => {
@@ -111,6 +137,55 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(parsedBefore);
+  });
+
+});
+
+
+describe("FULL621388 imported clock precision and supplied-Time controls", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+
+  it.each([
+    ["08:00", "08:00:00", "08:00:00", false],
+    ["08:00", "08:00:00.000", "08:00:00.000", false],
+    ["08:00:00.5", "08:00:00.500", "08:00:00.500", false],
+    ["08:00:30.125", "08:00:30.125", "08:00:30.125", false],
+    ["08:00:30", "08:00", "08:00", true],
+    ["08:00:00.5", "08:00:00.125", "08:00:00.125", true],
+    ["08:00:00", "08:00", "08:00", false],
+    ["08:00:30", "08:00:30", "08:00:30", false],
+    ["08:00", "15 minutes before 8 a.m.", "15 นาทีก่อน08:00", true],
+    ["CM", "Breakfast", "อาหารเช้า", false],
+    ["CM", "breakfast", "อาหารเช้า", false],
+    ["CM", "15 minutes before breakfast", "15 นาทีก่อนอาหารเช้า", true]
+  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete) => {
+    const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
+      relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + (en.endsWith(".") ? "" : "."));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/prescribed quantity per administration is missing/);
+      expect(input).toStrictEqual(before);
+    }
   });
 
 });
