@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, localizedMedicationMeasurementName } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -13,7 +13,7 @@ import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -58,8 +58,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (!value) return false;
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
-  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
-    value.coding?.[0]) as FhirCoding | undefined;
+  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
+    : kind === "route" ? routeCodingForDisplay(value.coding) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
   let complete = false;
@@ -205,9 +205,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     case "measurement": {
       if (!resolveSigLocalization(locale)) return true;
       const words = resolveCourseLanguage(locale);
-      const name = condition.name.toLowerCase();
-      const translated = words.lookupMeasurementName
-        ? words.lookupMeasurementName(name) : words.measurementName(name);
+      const translated = localizedMedicationMeasurementName(condition.name, words);
       if (!translated?.trim()) return true;
       const unit = condition.unit?.trim();
       if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
@@ -470,7 +468,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
  * Generated narratives covered by selected directions are not translation obligations.
  * The supplied dosage is never changed and the SIG is never parsed again.
  */
-export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
+export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalCourse, locale: string): boolean {
   const target = normalizeLocaleTag(locale) ?? "";
   const course: CanonicalCourse = importCanonicalCourse(dosage);
   // Reuse the formatter's ownership test: a header can still supply independent

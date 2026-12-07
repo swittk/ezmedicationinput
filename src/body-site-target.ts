@@ -395,16 +395,16 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
 export function bodySiteTextWithInheritedLaterality(
-  selected: BodySiteDefinition, sourceHead: string | undefined,
+  text: BodySiteDefinition["text"], selectedCoding: BodySiteDefinition["coding"],
+  sourceHead: string | undefined,
   wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">
 ): string | undefined {
-  const text = selected.text;
   const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
   if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
   const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
   if (splitBodySiteLaterality(selectedHead)) return text;
-  const coding = selected.coding ?? resolved?.coding;
+  const coding = selectedCoding ?? resolved?.coding;
   if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
       bodySiteSelectionIdentity({ coding })) return text;
   const codedText = getBodySiteText(coding);

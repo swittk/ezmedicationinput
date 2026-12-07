@@ -136,18 +136,26 @@ export interface InstructionActionLocaleAdapter {
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
 }
 
+/** Rendering and audit share the registered measurement-name lookup. */
+export function localizedMedicationMeasurementName(
+  name: string, words?: Pick<CourseLanguage, "measurementName" | "lookupMeasurementName">
+): string | undefined {
+  const key = name.toLowerCase();
+  return words?.lookupMeasurementName ? words.lookupMeasurementName(key) : words?.measurementName(key);
+}
+
 /** A typed measurement supplies its live operator, value and unit. The
  * language provider owns only the registered observation name. */
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
-  words?: Pick<CourseLanguage, "measurementName">,
+  words?: Pick<CourseLanguage, "measurementName" | "lookupMeasurementName">,
   preserveAuthoredWording = false,
   normalized?: string
 ): string {
   const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
   const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
   const canonical = condition.name + value;
-  const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
+  const comparison = (localizedMedicationMeasurementName(condition.name, words) ?? condition.name) + value;
   const authored = preserveAuthoredWording && condition.text.trim();
   if (!authored) return comparison;
   const wording = authored.toLowerCase();

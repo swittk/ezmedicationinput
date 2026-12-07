@@ -477,3 +477,20 @@ describe("FULL621331 independent dosage agreement", () => {
       .toBe("equivalent");
   });
 });
+
+
+describe("FULL621755 typed PRN anatomical qualifier agreement", () => {
+  const reason = (text?: string): FhirDosage => ({ ...dose(), asNeeded: true,
+    asNeededFor: [{ ...(text ? { text } : {}),
+      coding: [{ system: "http://snomed.info/sct", code: "418363000:363698007=181469002" }] }] });
+  const asInput = (row: FhirDosage, form: string): DosageComparisonInput =>
+    form === "native" ? importCanonicalCourse(row) : form === "r6" ? fresh(toDosageDetails([row])) : fresh(row);
+  it.each(["native", "r5", "r6"])("keeps independently typed Site targets distinct in %s", form => {
+    const left = asInput(reason("itching on skin at left knee"), form);
+    const right = asInput(reason("itching on skin at right knee"), form);
+    expectResult(left, right, "different");
+    expect(combineMultilingualDosages({ en: left, th: right }).ok).toBe(false);
+    expectResult(left, asInput(reason("itching on skin at left knee"), form), "equivalent");
+    expectResult(asInput(reason("itching on skin"), form), asInput(reason(), form), "equivalent");
+  });
+});

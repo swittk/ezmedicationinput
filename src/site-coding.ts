@@ -288,7 +288,8 @@ function applySiteDefinition(
         i18n: selectedI18n
       }
     : undefined;
-  const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
+  const selectedText = bodySiteTextWithInheritedLaterality(
+    definition.text, coding, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
   const selectedWords = modifiers?.length && selectedText
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
@@ -320,7 +321,7 @@ function applySiteDefinition(
         const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
         return [locale, registered && adapter.bodySiteLaterality
           ? bodySiteTextWithInheritedLaterality(
-            { ...definition, text }, internal.siteLookupRequest?.canonical, adapter) ?? text
+            text, coding, internal.siteLookupRequest?.canonical, adapter) ?? text
           : text];
       })) : suppliedI18n;
     internal.siteI18n = wholeI18n ?? (internal.siteCoding ? undefined : selectedI18n);

@@ -1517,3 +1517,72 @@ describe("FULL621621 retained locale and anatomical scope", () => {
     }
   });
 });
+
+
+describe("FULL621755 complete Site locale and fresh boundary ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ];
+  it.each([
+    ["broader", "eye", "left eye"],
+    ["complete", "left eye", "left eye"],
+    ["qualified", "left eye only", "left eye only"],
+    ["opaque", "the supplied ocular target", "the supplied ocular target"]
+  ] as const)("keeps selected regional Site wording and inherited side: %s", (_name, label, expected) => {
+    const options: ParseOptions = { siteCodeSelections: { canonical: "left eye", resolution: {
+      text: "left eye", coding: { system: "http://snomed.info/sct", code: "81745001" },
+      i18n: { "en-GB": label }
+    } } };
+    const savedOptions = structuredClone(options);
+    const parsed = parseSig("Instill 1 drop into the left eye daily", options);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" });
+      expect(text).toContain(expected);
+      expect(text).not.toContain("left left");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].quantity.value).toBe(1);
+      expect(input).toStrictEqual(before);
+    }
+    expect(options).toStrictEqual(savedOptions);
+  });
+
+  it.each([false, true])("preserves a whole-event code=%s boundary through fresh wire import", coded => {
+    const options: ParseOptions = { instructionConceptMap: { "postoperative physiotherapy": {
+      code: "postoperative-physiotherapy", role: AdviceArgumentRole.Activity, display: "postoperative physiotherapy",
+      i18n: { en: "postoperative physiotherapy", th: "กายภาพบำบัดหลังผ่าตัด" },
+      ...(coded ? { coding: { system: "urn:clinic:activity", code: "postoperative-physiotherapy" } } : {
+        components: [
+          { role: "head", text: "physiotherapy", coding: { system: "urn:clinic:activity", code: "physiotherapy" } },
+          { role: "qualifier", text: "postoperative" }
+        ]
+      })
+    } } };
+    const savedOptions = structuredClone(options);
+    const parsed = parseSig("Take 1 tablet every 6 hours until postoperative physiotherapy", options);
+    for (const input of views(parsed)) {
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      const end = course.stages[0].administrations[0].phaseEnd;
+      expect(end).toMatchObject({ anchor: coded ? "coded-event" : "unresolved",
+        description: "until postoperative physiotherapy" });
+      expect(end?.contextCode?.text).toBe("postoperative physiotherapy");
+      expect(end?.contextCode?.coding?.some(value => value.code)).toBe(coded || undefined);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity.value).toBe(1);
+      expect(input).toStrictEqual(saved);
+    }
+    expect(options).toStrictEqual(savedOptions);
+  });
+
+  it("retains an explicit per-call dose label for a labels-only locale", () => {
+    const locale = "x-621755-labels";
+    const labels = { tab: { short: "registered-tab", long: "registered tablet" } };
+    registerSigLocalization({ locale, doseUnitLabels: labels });
+    const override = { tab: { short: "selected-tab", long: "selected tablet" } };
+    const config = { doseUnitLabels: override }, before = structuredClone(config);
+    expect(resolveSigLocalization(locale, config)?.doseUnitLabels).toBe(override);
+    expect(resolveSigLocalization(locale, config)?.doseUnitLabels?.tab)
+      .toEqual({ short: "selected-tab", long: "selected tablet" });
+    expect(config).toStrictEqual(before);
+    expect(resolveSigLocalization(locale)?.doseUnitLabels).toBe(labels);
+  });
+});

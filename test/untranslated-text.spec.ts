@@ -674,6 +674,10 @@ describe("located PRN wording", () => {
         expect(direct.stages[0].administrations[0].syntax?.prn?.reason?.coding?.code).toBe(code);
         expect(hasUntranslatedText(input, "en-US")).toBe(false);
         expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+        if (english === "eye pain") {
+          expect(formatSig(input, "long", { locale: "en" })).not.toMatch(/\b(?:left|right|both|bilateral)\b/iu);
+          expect(formatSig(input, "long", { locale: "th" })).not.toMatch(/ซ้าย|ขวา|ทั้งสอง|สองข้าง/u);
+        }
       }
       expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain(enSite);
       expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain(thSite);
@@ -1002,6 +1006,9 @@ describe("selected state route and PRN wording audit", () => {
       for (const locale of ["en", "th"] as const) {
         expect(hasUntranslatedText(input, locale)).toBe(fixture.uncovered);
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(fixture[locale]);
+        if (fixture.display === "itching" || fixture.display === undefined)
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+            .not.toContain(locale === "en" ? "wound" : "แผล");
       }
       const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor?.[0];
       expect(reason?.coding?.[0].code).toBe("418363000");
@@ -1587,8 +1594,49 @@ describe("FULL621621 selected cycle-day translation coverage", () => {
       expect(member.cycleDays?.dayOneEvent).toMatchObject(event);
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
       expect(th).toContain(kind === "clinic" ? "First day of full menstrual flow" : "วันแรกที่ประจำเดือนมา");
+      expect(th).toContain("วันที่ในรอบ 2-4");
       expect(hasUntranslatedText(value, "th")).toBe(kind === "clinic");
       expect(value).toStrictEqual(saved);
+    }
+  });
+});
+
+
+describe("FULL621755 public audit and selected provider parity", () => {
+  it("accepts a complete native-course literal in the public audit", () => {
+    expect(hasUntranslatedText({ kind: "course", stages: [] }, "th")).toBe(false);
+  });
+  it.each(["code-only", "qualified", "translated"] as const)("audits the displayed route Coding: %s", mode => {
+    const row: FhirDosage = { ...tablet(), route: { coding: [
+      { system: SNOMED, code: "26643006" },
+      ...(mode === "code-only" ? [] : [{ system: "urn:clinic:route", code: "clinic-oral",
+        display: "By mouth using the clinic cup",
+        ...(mode === "translated" ? { _display: withPrimitiveTranslation(undefined, "th", "ทางปากด้วยถ้วยของคลินิก") } : {}) }])
+    ] } };
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (mode === "qualified") expect(text).toContain("By mouth using the clinic cup");
+      if (mode === "translated") expect(text).toContain("ทางปากด้วยถ้วยของคลินิก");
+      expect(hasUntranslatedText(input, "th")).toBe(mode === "qualified");
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it.each([
+    ["Pulse", "ชีพจร", false],
+    ["pulse", "ชีพจร", false],
+    ["CustomPulse", "CustomPulse", true]
+  ] as const)("uses the provider measurement-name lookup consistently for %s", (name, expected, uncovered) => {
+    const row = tablet();
+    setDosageCondition(row, { kind: "measurement", name, operation: "gt", value: 100, unit: "bpm", text: name + " > 100 bpm" });
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "measurement", name, operation: "gt", value: 100, unit: "bpm" });
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(expected + " > 100 bpm");
+      expect(hasUntranslatedText(input, "th")).toBe(uncovered);
+      expect(input).toStrictEqual(before);
     }
   });
 });

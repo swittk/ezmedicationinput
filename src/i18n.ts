@@ -350,7 +350,7 @@ export function resolveSigLocalization(
   result.formatShort = config.formatShort ?? inherited?.formatShort ?? base?.formatShort;
   result.formatLong = config.formatLong ?? inherited?.formatLong ?? base?.formatLong;
 
-  if (!result.formatDose && !result.formatShort && !result.formatLong && !result.course) {
+  if (!result.formatDose && !result.formatShort && !result.formatLong && !result.course && !result.doseUnitLabels) {
     return base ?? inherited ?? result;
   }
 

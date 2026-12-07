@@ -546,10 +546,10 @@ function prnReasons(a: CanonicalAdministration) {
   return reason?.reasons ?? (reason?.reason ? [reason.reason] : []);
 }
 
-/** A broad finding code does not account for an independently authored qualifier. */
-function stockPrnWording(
+/** Preserve the resolved anatomical qualifier beside its stock symptom meaning. */
+function prnWording(
   row: CanonicalConcept, registered: ReturnType<typeof resolveWholePrnSymptom>
-): ReturnType<typeof resolveWholePrnSymptom> | true {
+): ReturnType<typeof resolveWholePrnSymptom> | ReturnType<typeof resolveCompletePrnWording> | true {
   if (!row.coding?.length) return undefined;
   for (const coding of row.coding) {
     if (!coding.code) continue;
@@ -557,15 +557,20 @@ function stockPrnWording(
     if (registered?.coding?.code === coding.code &&
         codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)) return registered;
     const complete = resolveCompletePrnWording({ text: row.text, coding });
-    // A shared anatomical code does not discharge an authored nominal restriction.
-    if (complete && !complete.site?.nominalModifiers?.length && !complete.site?.restrictions?.length)
-      return complete.symptom;
+    if (complete) return complete;
   }
   return undefined;
 }
 
+/** A shared anatomical code does not discharge an authored nominal restriction. */
+function stockPrnWording(meaning: ReturnType<typeof prnWording>): boolean {
+  if (!meaning || meaning === true || !("symptom" in meaning)) return Boolean(meaning);
+  return !meaning.site?.nominalModifiers?.length && !meaning.site?.restrictions?.length &&
+    !meaning.site?.features.qualifier;
+}
+
 export function prnUsesStockWording(row: CanonicalConcept): boolean {
-  return Boolean(stockPrnWording(row, resolveWholePrnSymptom(row.text)));
+  return stockPrnWording(prnWording(row, resolveWholePrnSymptom(row.text)));
 }
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,
@@ -585,12 +590,21 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
       return differenceAt(state, path, primary, other);
     if (a.text === b.text) continue;
     const aWhole = resolveWholePrnSymptom(a.text), bWhole = resolveWholePrnSymptom(b.text);
-    const aMeaning = stockPrnWording(aRow, aWhole), bMeaning = stockPrnWording(bRow, bWhole);
+    const aMeaning = prnWording(aRow, aWhole), bMeaning = prnWording(bRow, bWhole);
+    const aSymptom = aMeaning && aMeaning !== true ? ("symptom" in aMeaning ? aMeaning.symptom : aMeaning) : undefined;
+    const bSymptom = bMeaning && bMeaning !== true ? ("symptom" in bMeaning ? bMeaning.symptom : bMeaning) : undefined;
     // Registered symptoms can share a broad code while preserving different qualifiers.
-    if (aMeaning && bMeaning && aMeaning !== true && bMeaning !== true && aMeaning.text !== bMeaning.text)
+    if (aSymptom && bSymptom && aSymptom.text !== bSymptom.text)
+      return differenceAt(state, slot, a.text, b.text);
+    const aQualifier = aMeaning && aMeaning !== true && "symptom" in aMeaning ? aMeaning.site?.features.qualifier : undefined;
+    const bQualifier = bMeaning && bMeaning !== true && "symptom" in bMeaning ? bMeaning.site?.features.qualifier : undefined;
+    if (aQualifier?.kind === "site" && bQualifier?.kind === "site" &&
+        (aQualifier.relation !== bQualifier.relation ||
+         aQualifier.targetCoding?.code && bQualifier.targetCoding?.code &&
+         codedIdentity(aQualifier.targetCoding) !== codedIdentity(bQualifier.targetCoding)))
       return differenceAt(state, slot, a.text, b.text);
     const aLabel = aWhole?.coding, bLabel = bWhole?.coding;
-    const aStock = Boolean(aMeaning), bStock = Boolean(bMeaning);
+    const aStock = stockPrnWording(aMeaning), bStock = stockPrnWording(bMeaning);
     if (aLabel?.code && bLabel?.code && codedIdentity(aLabel) !== codedIdentity(bLabel))
       return differenceAt(state, slot, a.text, b.text);
     if (aStock && bStock) continue;

@@ -478,7 +478,7 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
     ? "definition"
     : b.contextPath
     ? "path"
-    : b.contextCode
+    : b.contextCode?.coding?.some(coding => coding.code)
     ? "coded-event"
     : "unresolved";
   let contextCode: CanonicalBoundary["contextCode"] = b.contextCode && !recognized ? b.contextCode : undefined;
