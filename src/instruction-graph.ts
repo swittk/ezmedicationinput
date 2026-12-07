@@ -2895,6 +2895,13 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
   });
 }
 
+function isProhibitedMedicationAdministration(frame: AdviceFrame): boolean {
+  if (frame.polarity !== AdvicePolarity.Negate ||
+      (frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "ingest")) return false;
+  const definition = instructionActionDefinitionForRealization(frame);
+  return Boolean(definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
+}
+
 /** A selected implicit medication-withholding action can be expressed by the
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
@@ -2907,10 +2914,7 @@ function canonicalWithholdingOccurrence(
   if (!clinical || !currentCondition && !clinical.excludedWeekdays?.length) return undefined;
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
-  const definition = instructionActionDefinitionForRealization(frame);
-  const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
-    (frame.predicate.semanticClass === "administration" || frame.predicate.semanticClass === "ingest") &&
-    (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
+  const prohibitedAdministration = isProhibitedMedicationAdministration(frame);
   if (prohibitedAdministration && clause.method && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
       frame.predicate.semanticClass !== "withhold-administration")) return undefined;
@@ -4234,7 +4238,8 @@ function realizeInstructionGraphInternal(
         localized !== undefined && argument.text.includes(localized);
       return localized !== undefined && localized !== argument.text && localized !== argument.normalized && !measuredLabel;
     });
-    const authoredWithholding = frame.predicate.semanticClass === "withhold-administration" &&
+    const authoredWithholding = (frame.predicate.semanticClass === "withhold-administration" ||
+      isProhibitedMedicationAdministration(frame)) &&
       (!frame.args.length || frame.args.length === 1 && !frame.args[0].relation &&
         (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme) ||
         frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
