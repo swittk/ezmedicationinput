@@ -1865,23 +1865,26 @@ function withholdingCalendarDaughters(
       }
     }
     const span = { start: nominalStart, end: nominalEnd };
-    const text = context.sourceText?.(span.start, span.end) ??
-      tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ");
     const existing = action.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
       argument.span.start < span.end && span.start < argument.span.end);
     // A partial weekday cannot discharge a longer authored Time complement.
     // The complete selected calendar reuses that exact argument identity.
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
-    const argument = existing[0] ?? { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text, span };
+    const argument = existing[0] ?? { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, span,
+      text: context.sourceText?.(span.start, span.end) ??
+        tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ") };
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
-    const calendarText = tokens.filter(token => calendarStart <= token.sourceStart && token.sourceEnd <= calendarEnd)
-      .map(token => token.original).join(" ");
+    let selectedSourceText = context.sourceText?.(source.start, source.end);
+    if (selectedSourceText === undefined || selectedSourceText === null) {
+      const calendarText = tokens.filter(token => calendarStart <= token.sourceStart && token.sourceEnd <= calendarEnd)
+        .map(token => token.original).join(" ");
+      selectedSourceText = calendarStart < action.span.start
+        ? calendarText + " " + action.sourceText
+        : action.sourceText + " " + calendarText;
+    }
     const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member.frame.predicate,
       args: existing.length ? action.args : [...action.args, argument], span: source,
-      sourceText: context.sourceText?.(source.start, source.end) ??
-        (calendarStart < action.span.start
-          ? calendarText + " " + action.sourceText
-          : action.sourceText + " " + calendarText) });
+      sourceText: selectedSourceText });
     const replace = (value: AdviceFrame) => selectedActionOrigin(value) === selectedActionOrigin(frame) ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
     // terminal comma is grammatical provenance, not a remaining Then/AND.
