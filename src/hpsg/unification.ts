@@ -1067,6 +1067,10 @@ function mergeSchedule(
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
+  // A relative weekday domain closes against its selected antecedent, not a
+  // positive weekday daughter inside this same unresolved calendar complement.
+  if (left.timingReference === "previous-weekday-complement" && right.dayOfWeek?.length ||
+      right.timingReference === "previous-weekday-complement" && left.dayOfWeek?.length) return undefined;
   // Each completed event daughter owns its measure. Bare nominal ellipsis is
   // discharged in the event construction before generic schedule unification.
   if (left.when?.length && right.when?.length &&
@@ -2296,6 +2300,7 @@ export function unifySynsem(
   if (coordinationMarker && closesMixedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
     coordinationMarker = undefined;
   const calendarJoin = coordinationMarker?.sourceRange;
+  let closedCalendarDelimiter: typeof calendarJoin;
   const leftDays = left.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
   const rightDays = right.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
   // The connective closes only between its actual weekday daughters. An
@@ -2316,7 +2321,10 @@ export function unifySynsem(
       temporalContext?.doseRanges?.some(range =>
         calendarDays.some(day => day.sourceRange.end <= range.start) &&
         calendarDays.some(day => range.end <= day.sourceRange.start));
-    if (!interveningAmount) coordinationMarker = undefined;
+    if (!interveningAmount) {
+      if (coordinationMarker.implicit) closedCalendarDelimiter = calendarJoin;
+      coordinationMarker = undefined;
+    }
   }
   const siteRelativeMarker = left.cont.siteRelativeMarker || right.cont.siteRelativeMarker
     ? mergeStructuredFeature(left.cont.siteRelativeMarker, right.cont.siteRelativeMarker)
@@ -2388,6 +2396,15 @@ export function unifySynsem(
     coordinationMarker
   };
   Object.assign(content, mergeInstructionRelationContent(left, right));
+  // This selected comma is the nominal list delimiter, not an open sequence
+  // between administrations. Keep every other authored relation marker intact.
+  if (closedCalendarDelimiter) {
+    const remaining = content.instructionRelationMarkers?.filter(marker =>
+      !(marker.implicit && marker.kind === AdviceRelation.Then &&
+        marker.sourceRange.start === closedCalendarDelimiter.start &&
+        marker.sourceRange.end === closedCalendarDelimiter.end));
+    content.instructionRelationMarkers = remaining?.length ? remaining : undefined;
+  }
   const result: HpsgSynsem = {
     head: {
       method,

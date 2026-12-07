@@ -941,7 +941,8 @@ function shareAlternativeTime(
 function independentlyTimed(sign: HpsgSign): boolean {
   const s = sign.synsem.head.schedule;
   return Boolean(s && (s.when?.length || s.timeOfDay?.length || s.dayOfWeek?.length ||
-    s.dayOfMonth?.length || s.calendarEvents?.length || s.duration !== undefined));
+    s.dayOfMonth?.length || s.calendarEvents?.length || s.duration !== undefined ||
+    s.timingReference === "previous-weekday-complement"));
 }
 function doseSource(sign: HpsgSign): TextRange | undefined {
   return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
