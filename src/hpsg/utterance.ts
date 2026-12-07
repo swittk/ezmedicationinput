@@ -436,7 +436,12 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
     for (let index = link.to; index < members.length; index++) {
       const target = members[index];
       if (target.phase !== phase) continue;
-      let selected = shareSchedule(target, donor, CADENCE, context);
+      // A selected delayed point fills its own occurrence valence before
+      // the sequence can supply an omitted recurring cadence.
+      const delayedPoint = target.synsem.valence.relativeInterval &&
+        (target.synsem.head.schedule?.count === 1 && target.synsem.head.schedule.countMax === undefined ||
+          unboundedPoint(target));
+      let selected = delayedPoint ? target : shareSchedule(target, donor, CADENCE, context);
       if (unboundedPoint(selected) && selected.synsem.valence.relativeInterval)
         selected = selectSinglePoint(selected, link, context);
       if (selected === target) continue;
