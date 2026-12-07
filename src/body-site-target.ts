@@ -1,7 +1,7 @@
 import { getDoseUnitKind } from "./unit-lexicon";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
-import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
+import { instructionActionLocaleAdapterRevision, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -395,7 +395,8 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
 export function bodySiteTextWithInheritedLaterality(
-  selected: BodySiteDefinition, sourceHead: string | undefined
+  selected: BodySiteDefinition, sourceHead: string | undefined,
+  wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">
 ): string | undefined {
   const text = selected.text;
   const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
@@ -412,13 +413,14 @@ export function bodySiteTextWithInheritedLaterality(
   if (!sourceBase?.code || !(sourceBase.code === coding.code ||
       refinesBodySite(sourceBase.code, coding.code) || refinesBodySite(coding.code, sourceBase.code))) return text;
   const lateralized = bodySiteTextWithLaterality(
-    resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
+    resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode, undefined, wording
   );
   return lateralized && resolved?.nominalModifiers?.length
-    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) ??
+    ? (wording ? wording.bodySiteNominalModifiers?.(lateralized, resolved.nominalModifiers)
+      : composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers)) ??
       // The optional modifier hook must not discard a side already established
       // for the selected anatomy. Retain its complete label through the side owner.
-      bodySiteTextWithLaterality(text, inherited.lateralityCode) ?? lateralized
+      bodySiteTextWithLaterality(text, inherited.lateralityCode, undefined, wording) ?? lateralized
     : lateralized ?? text;
 }
 

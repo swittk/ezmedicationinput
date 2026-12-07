@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
@@ -738,11 +738,14 @@ for (const { definition } of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
 /** Realize an already selected laterality with the existing anatomical text owner.
  * Internal consumers must establish anatomical compatibility before calling. */
 export function bodySiteTextWithLaterality(
-  text: string, lateralityCode: string, features?: ResolvedBodySitePhrase["features"]
+  text: string, lateralityCode: string, features?: ResolvedBodySitePhrase["features"],
+  wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteDisplay">
 ): string | undefined {
   const laterality = LATERALITY_TEXT_BY_CODE[lateralityCode];
-  const adapter = getInstructionActionLocaleAdapter("en");
-  if (laterality === "both") {
+  const adapter = wording ?? getInstructionActionLocaleAdapter("en");
+  // Explicit provider wording retains its own nominal; canonical stock lookup
+  // applies only when the caller has not selected a wording provider.
+  if (!wording && laterality === "both") {
     const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
     const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
     if (registered) return registered;

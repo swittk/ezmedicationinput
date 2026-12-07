@@ -11,6 +11,7 @@ import {
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
+import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
@@ -311,14 +312,17 @@ function applySiteDefinition(
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
     // Whole provider wording belongs to the selected Site. A Coding display
     // remains its own annotation and cannot become the complete nominal.
-    // The same English nominal owner that retained the source side must
-    // qualify an unqualified provider label as well. Other language labels
-    // retain their established locale-specific wording ownership.
+    // Only the supplied label's registered wording provider may realize its
+    // inherited side. A missing capability retains the complete label.
     const wholeI18n = suppliedI18n && selectedText !== definition.text
-      ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => [locale,
-        baseLanguageTag(locale) === "en"
-          ? bodySiteTextWithInheritedLaterality({ ...definition, text }, internal.siteLookupRequest?.canonical) ?? text
-          : text])) : suppliedI18n;
+      ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
+        const adapter = getInstructionActionLocaleAdapter(locale);
+        const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
+        return [locale, registered && adapter.bodySiteLaterality
+          ? bodySiteTextWithInheritedLaterality(
+            { ...definition, text }, internal.siteLookupRequest?.canonical, adapter) ?? text
+          : text];
+      })) : suppliedI18n;
     internal.siteI18n = wholeI18n ?? (internal.siteCoding ? undefined : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {
