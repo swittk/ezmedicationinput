@@ -5,9 +5,9 @@ import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type Hps
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedDirectiveClosure, unifySynsem } from "./unification";
+import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters } from "./action-scope";
@@ -131,8 +131,42 @@ function member(sign: HpsgSign): HpsgUtteranceMember {
   memberSigns.set(value, selected);
   return value;
 }
+function frontedPrimaryCondition(synsem: HpsgSynsem, condition: HpsgClosedInstructionCondition): boolean {
+  const dose = synsem.head.dose, binding = dose?.actionBinding;
+  if (!binding || dose?.attachmentClass === "procedure" || binding.preparation && !binding.administration ||
+      condition.alternative || !condition.clinicalGuard || !condition.clinicalCondition ||
+      condition.sourceEnd > condition.targetStart) return false;
+  const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+  return condition.frames.some(frame => selectedActionOrigin(frame) === owner &&
+    condition.targetStart <= frame.span.start && frame.span.end <= condition.targetEnd);
+}
+function frontedConditionScope(scope: HpsgUtteranceAdjunct, item: HpsgUtteranceMember): boolean {
+  const predicate = scope.synsem.valence.instructionCondition;
+  if (!predicate?.predicate) return false;
+  return Boolean(item.synsem.valence.instructionConditionAntecedents?.some(selected => {
+    const condition = selected.alternative ? selected.antecedent : selected;
+    return condition && condition.predicate === predicate.predicate && condition.sourceStart === predicate.sourceStart &&
+      frontedPrimaryCondition(item.synsem, condition);
+  }));
+}
 function utterance(sign: HpsgSign): HpsgUtterance {
-  return sign.synsem.cont.utterance ?? { members: [member(sign)], links: [] };
+  if (sign.synsem.cont.utterance) return sign.synsem.cont.utterance;
+  const selected = member(sign), adjuncts: HpsgUtteranceAdjunct[] = [];
+  // OTHERWISE closes its own action scope without consuming the preceding
+  // fronted predicate's ability to select the next coordinated administration.
+  for (const alternative of selected.synsem.valence.instructionConditionAntecedents ?? []) {
+    const condition = alternative.alternative ? alternative.antecedent : undefined;
+    if (!condition || !frontedPrimaryCondition(selected.synsem, condition) ||
+        !equalStructuredValues(condition.clinicalCondition, selected.synsem.cont.clinicalAdjunct?.condition)) continue;
+    const source = selectedConditionPredicateSign(condition);
+    if (!source || source.synsem.valence.instructionCondition?.predicate !== condition.predicate ||
+        source.synsem.valence.instructionCondition!.sourceStart !== condition.sourceStart ||
+        adjuncts.some(scope => scope.synsem === source.synsem)) continue;
+    const scope: HpsgUtteranceAdjunct = { synsem: source.synsem, sourceRange: sourceRange(source), from: 0, to: 0 };
+    utteranceAdjunctSigns.set(scope, source);
+    adjuncts.push(scope);
+  }
+  return { members: [selected], links: [], ...(adjuncts.length ? { adjuncts } : {}) };
 }
 function changedMember(
   prior: HpsgUtteranceMember, synsem: HpsgSynsem, sign?: HpsgSign,
@@ -2123,8 +2157,8 @@ function join(
   for (const original of b.adjuncts ?? []) {
     const scope = movedScope(original, original.from + offset, original.to + offset);
     let start = scope.from;
-    if (!original.alternativeGroup && connective.kind !== "independent" &&
-        (!original.boundaryPending || !separate) && original.from === 0) {
+    if (!original.alternativeGroup && !frontedConditionScope(original, b.members[original.from]) &&
+        connective.kind !== "independent" && (!original.boundaryPending || !separate) && original.from === 0) {
       start = original.boundaryPending ? a.members.findIndex(item => item.phase === predecessor.phase) : 0;
       for (const edge of a.links) if (edge.kind === "independent") start = Math.max(start, edge.to);
     }

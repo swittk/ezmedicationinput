@@ -1396,7 +1396,37 @@ function mergeConditionAntecedents(
   return result;
 }
 
-function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem | undefined {
+/** A completed preposed condition owns its actual comma delimiter. The
+ * delimiter is no longer an open sequence marker between action events. */
+function preposedConditionRelationContent(
+  conditionSign: HpsgSign, targetSign: HpsgSign
+): ReturnType<typeof mergeInstructionRelationContent> | undefined {
+  const predicate = conditionSign.synsem.valence.instructionCondition;
+  const condition = conditionSign.synsem.cont.condition;
+  if (!predicate || predicate.alternative || !condition || condition.sourceStart !== predicate.sourceStart ||
+      condition.sourceEnd > condition.targetStart) return undefined;
+  const delimiter = conditionSign.synsem.cont.instructionRelationMarkers?.find(marker =>
+    marker.implicit && marker.kind === AdviceRelation.Then && marker.sourceRange.start === predicate.sourceEnd &&
+    marker.sourceRange.end === condition.sourceEnd && conditionSign.tokens.some(token =>
+      token.kind === LexKind.Separator && token.original === "," &&
+      token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end &&
+      conditionSign.consumedTokenIndices.indexOf(token.index) >= 0));
+  if (!delimiter) return undefined;
+  const inherited = mergeInstructionRelationContent(conditionSign.synsem, targetSign.synsem);
+  const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter);
+  return { ...inherited, instructionRelationMarkers: remaining?.length ? remaining : undefined };
+}
+
+// Semantic eligibility stays in the packed closed condition. This backlink
+// retains only the actual predicate daughter for later shared-scope composition.
+const CONDITION_PREDICATE_SIGNS = new WeakMap<HpsgClosedInstructionCondition, HpsgSign>();
+export function selectedConditionPredicateSign(condition: HpsgClosedInstructionCondition): HpsgSign | undefined {
+  return CONDITION_PREDICATE_SIGNS.get(condition);
+}
+
+function scopeSynsem(
+  conditionSign: HpsgSign, targetSign: HpsgSign, predicateSign: HpsgSign
+): HpsgSynsem | undefined {
   let condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
   let target = targetSign.synsem;
@@ -1444,6 +1474,7 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
     targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames,
     ...(consequentMarker ? { consequentMarker } : {})
   };
+  if (closedDaughter) CONDITION_PREDICATE_SIGNS.set(closedDaughter, predicateSign);
   const conditionAntecedents = mergeConditionAntecedents(
     mergeConditionAntecedents(conditionSign.synsem.valence.instructionConditionAntecedents,
       target.valence.instructionConditionAntecedents), closedDaughter ? [closedDaughter] : undefined);
@@ -3266,7 +3297,7 @@ export function combineSigns(
   selectedLeft = accompaniment?.left ?? selectedLeft;
   selectedRight = accompaniment?.right ?? selectedRight;
   let synsem = selectedConstruction.construction.operation === "scope"
-    ? scopeSynsem(nonHead, target)
+    ? scopeSynsem(nonHead, target, leftHeads ? right : left)
     : selectedConstruction.construction.operation === "form-site-relative"
       ? siteRelativeSynsem(left, right, context)
     : selectedConstruction.construction.operation === "restrict-site"
@@ -3282,7 +3313,9 @@ export function combineSigns(
   // Ordinary unification already merged these exact source relations. Reuse
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
-  const inheritedRelations = selectedConstruction.construction.operation === "unify" &&
+  const inheritedRelations = selectedConstruction.construction.operation === "scope"
+    ? preposedConditionRelationContent(nonHead, target)
+    : selectedConstruction.construction.operation === "unify" &&
     selectedConstruction.motherType !== "site-coordination-phrase" &&
     selectedLeft.cont.instructionRelations === left.synsem.cont.instructionRelations &&
     selectedRight.cont.instructionRelations === right.synsem.cont.instructionRelations &&

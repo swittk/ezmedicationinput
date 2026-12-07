@@ -8,7 +8,7 @@ import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
+import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   formBodySiteRestriction,
@@ -5308,23 +5308,44 @@ export function instructionActionLexicalCandidates(
     const built = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
-    const { frame, accompanimentAmounts } = built;
+    const candidates = [built];
+    const opaqueObject = built.frame.args[0];
+    // A complete registered Object can end before a coordinator plus an actual
+    // measured nominal. Offer that lexical constituent without withdrawing the
+    // longer opaque Object; the chart still selects the following Amount's owner.
+    if (!wholeNominal && opaqueObject?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(opaqueObject)) {
+      for (let boundary = argumentStart + 1; boundary < end; boundary++) {
+        if (!ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary])) ||
+            !medicationAmountAt({ tokens: parts, options, limit: end }, boundary + 1)?.unit ||
+            match.separableParticleIndex !== undefined && match.separableParticleIndex >= boundary) continue;
+        const nominal = resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, boundary), options);
+        if (nominal?.role !== AdviceArgumentRole.Object) continue;
+        const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
+          options, prefix, undefined, undefined, undefined, match);
+        const argument = candidate?.frame.args[0];
+        if (candidate && candidate.frame.args.length === 1 && argument?.role === AdviceArgumentRole.Object &&
+            argument.conceptId === nominal.code && candidate.frame.span.end === parts[boundary - 1].sourceEnd)
+          candidates.push(candidate);
+      }
+    }
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    registerIntrinsicActionDirective(frame, {
-      head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
-      ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
-      ...(prefix?.requiresCoordination ? { dependent: true as const } : {}),
-      ...(activityForm ? { activityForm } : {}),
-      ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
-      ...(requiredPolarity ? { requiredPolarity } : {}),
-      ...(directObjectRole ? { directObjectRole } : {}),
-      ...(accompanimentAmounts ? { accompanimentAmounts } : {})
-    });
-    frames.push(frame);
-    if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)
-      (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
+    for (const { frame, accompanimentAmounts } of candidates) {
+      registerIntrinsicActionDirective(frame, {
+        head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
+        ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
+        ...(prefix?.requiresCoordination ? { dependent: true as const } : {}),
+        ...(activityForm ? { activityForm } : {}),
+        ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
+        ...(requiredPolarity ? { requiredPolarity } : {}),
+        ...(directObjectRole ? { directObjectRole } : {}),
+        ...(accompanimentAmounts ? { accompanimentAmounts } : {})
+      });
+      frames.push(frame);
+      if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)
+        (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
+    }
   }
   return { frames, interleavedCadences };
 }
