@@ -1297,7 +1297,7 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
   if (!target) return undefined;
   const targets = target.members ?? [target];
-  return targets.length && targets.every(value => !value.members && !value.site &&
+  return targets.length && targets.every(value => !value.members &&
     !value.hasUnconsumedSource && !value.durationBounded && !value.allocationUnresolved && !value.condition &&
     (value.excludedWeekdays?.length || value.excludedDates?.length) &&
     (value.quantifier === "both" && !value.when?.length && !value.timeOfDay?.length && !value.clockRanges?.length ||
@@ -1657,28 +1657,45 @@ function eventCalendarTargetMatches(
 
 /** Registered paired anatomy supplies actual recipient daughters only when this
  * selected adjunct distinguishes them. An authored metric total is never split. */
-function refineAnatomicalMembers(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtterance {
+function refineAnatomicalMembers(
+  value: HpsgUtterance, adjunct: HpsgSign, eventTargets?: readonly SelectedCalendarTarget[]
+): HpsgUtterance {
   const target = anatomicalCalendarTarget(adjunct);
-  if (!target) return value;
+  const targets = target ? [target] : eventTargets?.filter(target => target.site);
+  if (!targets?.length) return value;
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
   let changed = false;
   for (const item of value.members) {
     first.push(members.length);
     const site = item.synsem.valence.site, dose = item.synsem.head.dose;
-    const sites = site && (!target.dose || target.dose.unit === dose?.unit) &&
-      !selectsAnatomicalSite(target.site!, site) &&
+    const sites = site && targets.some(target => (!target.dose || target.dose.unit === dose?.unit) &&
+      !selectsAnatomicalSite(target.site!, site)) &&
       (!dose || dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
-      ? site.coordination?.coordination === "conjunction" ? site.coordination.targets : hasSiteCode(site) ? bilateralBodySiteTargets(site) : undefined
+      ? hasSiteCode(site) ? bilateralBodySiteTargets(site)
+        : site.coordination?.coordination === "conjunction" ? site.coordination.targets : undefined
       : undefined;
-    if (sites && sites.some(part => selectsAnatomicalSite(target.site!, part))) {
+    if (sites && sites.some(part => targets.some(target =>
+        (!target.dose || target.dose.unit === dose?.unit) && selectsAnatomicalSite(target.site!, part)))) {
       changed = true;
-      for (const part of sites) {
-        const selected = changedMember(item, { ...item.synsem, valence: { ...item.synsem.valence,
-          site: { ...site, ...part, attachmentClass: site!.attachmentClass, coordination: undefined,
-            // The parent nominal has already resolved. Replaying its bilateral
-            // lookup would replace the actual selected lateral recipient.
+      // These recipient views descend from the same authored clause. Retain its
+      // complete selected adjunct extent without distributing the restriction.
+      const source = { ...item, sourceRange: {
+        start: Math.min(item.sourceRange.start, sourceRange(adjunct).start),
+        end: Math.max(item.sourceRange.end, sourceRange(adjunct).end)
+      } };
+      memberSigns.set(source, memberSigns.get(item)!);
+      const group = item.administrationGroup ?? item.allowance?.groupId ??
+        "administration-" + item.sourceRange.start + "-" + item.sourceRange.end;
+      for (let index = 0; index < sites.length; index++) {
+        const part = sites[index], groupId = group + ":target:" + index;
+        let selected = changedMember(source, { ...item.synsem, valence: { ...item.synsem.valence,
+          site: { ...site, ...part, attachmentClass: site!.attachmentClass, coordination: site!.coordination,
+            // Retain the authored conjunction beside its actual selected target.
+            // Replaying the parent lookup would replace that lateral recipient.
             lookupRequest: undefined, administrationTargetCount: part.administrationTargetCount } } });
+        selected = withGroup(selected, groupId);
+        if (item.allowance) selected = selectAllowance(selected, item, { ...item.allowance, groupId });
         if (members.length > first[first.length - 1]) links.push({
           from: members.length - 1, to: members.length, kind: "coordination", implicit: true,
           sourceRange: site!.coordination?.range ?? site!.range ?? item.sourceRange
@@ -2953,7 +2970,8 @@ function extend(
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   const targets = conditionalTargets ?? eventTargets;
-  if (anatomical) value = refineAnatomicalMembers(value, adjunct);
+  if (anatomical || eventTargets?.some(target => target.site))
+    value = refineAnatomicalMembers(value, adjunct, eventTargets);
   if (targets && (!conditionalTargets || conditionalTargets.some(target => target.quantifier !== "both")))
     value = refineEventCalendarMembers(value, targets);
   let completedCourseEdge: HpsgSign | undefined, preparedCourse = false;
