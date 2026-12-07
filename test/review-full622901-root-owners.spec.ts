@@ -884,7 +884,7 @@ const packet = {
                 ]
               },
               {
-                "url": "relation",
+                "url": "graphRelation",
                 "extension": [
                   {
                     "url": "kind",
@@ -1048,7 +1048,7 @@ const packet = {
                 ]
               },
               {
-                "url": "relation",
+                "url": "graphRelation",
                 "extension": [
                   {
                     "url": "kind",
