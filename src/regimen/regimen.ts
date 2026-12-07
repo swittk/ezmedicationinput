@@ -45,6 +45,26 @@ export function buildRegimenGraph(
     const phase = utterance.members[index].phase;
     (phases[phase] ??= { id: phase, members: [] }).members.push(index);
   }
+  for (const phase of phases) {
+    const schedule = utterance.members[phase.members[0]].synsem.head.schedule;
+    const cycle = schedule?.repeatCycle, count = schedule?.repeatCount;
+    if (!cycle) continue;
+    let agreed = true;
+    for (let index = 1; index < phase.members.length; index++) {
+      const other = utterance.members[phase.members[index]].synsem.head.schedule;
+      const interval = other?.repeatCycle;
+      if (!interval || interval.value !== cycle.value || interval.comparator !== cycle.comparator ||
+          interval.unit !== cycle.unit || interval.system !== cycle.system || interval.code !== cycle.code ||
+          other?.repeatCount !== count) {
+        agreed = false;
+        break;
+      }
+    }
+    if (agreed) {
+      phase.repeatCycle = cycle;
+      if (count !== undefined) phase.repeatCount = count;
+    }
+  }
   const sequences: PhaseEdge[] = [];
   for (const link of utterance.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
