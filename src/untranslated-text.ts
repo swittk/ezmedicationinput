@@ -239,7 +239,12 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
-  return !finiteForm && Boolean(translatedArgumentConcept(condition, locale).trim());
+  const body = translatedArgumentConcept(condition, locale).trim();
+  // Default terminology labels are English, but retained wording may be in
+  // another language or contain an independently authored qualifier.
+  const defaultEnglish = baseLanguageTag(locale) === "en" && definition &&
+    normalizeLoosePhraseKey(body) === normalizeLoosePhraseKey(definition.text ?? definition.coding?.display ?? "");
+  return !finiteForm && !defaultEnglish && Boolean(body);
 }
 
 function untranslatedFrame(

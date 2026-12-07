@@ -780,3 +780,235 @@ describe("FULL621511 graph condition semantics", () => {
     expect(JSON.stringify(fixture.input)).toBe(original);
   });
 });
+
+import type { MedicationCondition } from "../src/index";
+function review621511AspectAuditCases() {
+  const shared: MedicationCondition[] = [
+  {
+    "kind": "any",
+    "conditions": [
+      {
+        "kind": "state",
+        "name": "rash",
+        "expected": true,
+        "text": "rash",
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "271807003",
+          "display": "Eruption of skin"
+        },
+        "wording": {
+          "role": "condition",
+          "text": "rash",
+          "normalized": "Rash",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "271807003",
+            "display": "Eruption of skin"
+          },
+          "codings": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "271807003",
+              "display": "Eruption of skin"
+            }
+          ],
+          "i18n": {
+            "th": "มีผื่น"
+          },
+          "aspect": "persists",
+          "components": [
+            {
+              "role": "qualifier",
+              "text": "Persistence (finding)",
+              "coding": {
+                "system": "http://snomed.info/sct",
+                "code": "130965009",
+                "display": "Persistence (finding)"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "state",
+        "name": "itching persists",
+        "expected": true,
+        "text": "itching persists",
+        "wording": {
+          "role": "condition",
+          "text": "itching persists",
+          "normalized": "Itching",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "418363000",
+            "display": "Itching of skin",
+            "i18n": {
+              "en": "itching",
+              "th": "คัน"
+            }
+          },
+          "codings": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "418363000",
+              "display": "Itching of skin",
+              "i18n": {
+                "en": "itching",
+                "th": "คัน"
+              }
+            }
+          ],
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          },
+          "aspect": "persists",
+          "components": [
+            {
+              "role": "qualifier",
+              "text": "Persistence (finding)",
+              "coding": {
+                "system": "http://snomed.info/sct",
+                "code": "130965009",
+                "display": "Persistence (finding)"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "any",
+    "conditions": [
+      {
+        "kind": "state",
+        "name": "rash",
+        "expected": true,
+        "text": "rash",
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "271807003",
+          "display": "Eruption of skin"
+        },
+        "wording": {
+          "role": "condition",
+          "text": "rash",
+          "normalized": "Rash",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "271807003",
+            "display": "Eruption of skin"
+          },
+          "codings": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "271807003",
+              "display": "Eruption of skin"
+            }
+          ],
+          "i18n": {
+            "th": "มีผื่น"
+          },
+          "aspect": "worsens",
+          "components": [
+            {
+              "role": "qualifier",
+              "text": "Worsening (qualifier value)",
+              "coding": {
+                "system": "http://snomed.info/sct",
+                "code": "230993007",
+                "display": "Worsening (qualifier value)"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "state",
+        "name": "itching worsens",
+        "expected": true,
+        "text": "itching worsens",
+        "wording": {
+          "role": "condition",
+          "text": "itching worsens",
+          "normalized": "Itching",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "418363000",
+            "display": "Itching of skin",
+            "i18n": {
+              "en": "itching",
+              "th": "คัน"
+            }
+          },
+          "codings": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "418363000",
+              "display": "Itching of skin",
+              "i18n": {
+                "en": "itching",
+                "th": "คัน"
+              }
+            }
+          ],
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          },
+          "aspect": "worsens",
+          "components": [
+            {
+              "role": "qualifier",
+              "text": "Worsening (qualifier value)",
+              "coding": {
+                "system": "http://snomed.info/sct",
+                "code": "230993007",
+                "display": "Worsening (qualifier value)"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+];
+  const cases = shared.map((predicate, index) => ({
+    id: index === 0 ? "registered persists" : "registered worsens",
+    predicate, expectedAudit: false, retainedText: index === 0 ? "rash persists" : "rash worsens"
+  }));
+  for (const label of ["éruption cutanée", "ผื่น", "rash from the blue bottle"]) {
+    const predicate = copy(shared[0]);
+    if (predicate.kind !== "any") throw new Error("expected shared state alternatives");
+    const first = predicate.conditions[0];
+    if (first.kind !== "state" || !first.wording) throw new Error("expected retained rash wording");
+    first.wording.text = label;
+    first.wording.normalized = label;
+    cases.push({ id: "retained " + label, predicate, expectedAudit: true, retainedText: label });
+  }
+  return cases.map(item => {
+    const row = doseRow();
+    setDosageCondition(row, item.predicate);
+    return { ...item, input: [row] };
+  });
+}
+
+import { serialize as serializeAspectAudit, deserialize as deserializeAspectAudit } from "node:v8";
+describe("FULL621511 registered English aspect audit", () => {
+  for (const fixture of review621511AspectAuditCases()) {
+    it(fixture.id, () => {
+      const rawBefore = copy(fixture.input);
+      for (const { value } of independentViews(fixture.input)) {
+        const before = deserializeAspectAudit(serializeAspectAudit(value));
+        expect(hasUntranslatedText(value, "en")).toBe(fixture.expectedAudit);
+        expect(hasUntranslatedText(value, "th")).toBe(false);
+        expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain(fixture.retainedText);
+        expect(value).toStrictEqual(before);
+      }
+      expect(fixture.input).toStrictEqual(rawBefore);
+    });
+  }
+});
