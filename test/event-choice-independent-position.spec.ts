@@ -691,6 +691,8 @@ describe("bare pair targets over mutually exclusive event positions", () => {
       expect(members.map(member => member.schedule?.recurrence?.anchors))
         .toEqual([["HS"], ["ACM", "ACV"], ["PCM", "PCV"]]);
       expect(members.every(member => member.predicate === undefined)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/hold both doses[^.]*if[^.]*dizzy/iu);
       expect(JSON.stringify(input)).toBe(saved);
     }
   });
@@ -745,3 +747,28 @@ describe("FULL621116 projected pair opportunity ownership", () => {
       expect(JSON.stringify(parsed)).toBe(original);
     });
 });
+
+it.each(["native", "r5", "r6"] as const)(
+  "retains a shared conditional follow-up on the alternative without the hold in %s", view => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast. If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.");
+    const native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    const input = view === "native" ? native : view === "r5" ? fresh(projected.fhir) : fresh(projected.fhirNext);
+    const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members.map(member => Boolean(member.predicate))).toEqual([true, false]);
+    for (const member of members) {
+      const graph = member.syntax?.instructionGraph!;
+      const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+      expect(call).toBeGreaterThanOrEqual(0);
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex: call, text: expect.stringMatching(/systolic BP is over 100/u)
+      }));
+      const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
+      const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("call the clinic");
+      const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*100";
+      expect(en).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
+      expect(en.toLowerCase()).toContain("swallow whole");
+    }
+    expect(JSON.stringify(input)).toBe(saved);
+  });

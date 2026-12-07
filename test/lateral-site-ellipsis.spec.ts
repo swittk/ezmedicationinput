@@ -132,6 +132,16 @@ describe("coordinated lateral-site ellipsis", () => {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("left eye"); expect(en).toContain("right eye");
         expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
+        // Each separate dose direction must retain its selected shared clock.
+        const enDirections = en.split(/[;\n]|\.(?=\s|$)/u), thDirections = th.split(/[;\n]|\.(?=\s|$)/u);
+        for (const side of ["left eye", "right eye"]) {
+          const direction = enDirections.find(value => value.includes(side));
+          expect(direction).toMatch(/(?:08:00|8(?::00)?\s*a\.?m\.?)/iu);
+        }
+        for (const side of ["ตาซ้าย", "ตาขวา"]) {
+          const direction = thDirections.find(value => value.includes(side));
+          expect(direction).toContain("08:00");
+        }
         expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
         expect(th).toMatch(/(?:1\s*หยด(?:(?!ตาขวา|[;.\n]).)*ตาซ้าย|ตาซ้าย(?:(?!ตาขวา|[;.\n]).)*1\s*หยด)/u);
@@ -142,6 +152,47 @@ describe("coordinated lateral-site ellipsis", () => {
     }
     const selectedSite = parsed.meta.canonical.clauses[1].site!;
     expect(source.slice(selectedSite.range!.start, selectedSite.range!.end)).toBe("right");
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps the selected anatomy through a second lateral conjunction", () => {
+    const source = "Instill 1 drop in the left eye each morning and right 2 drops each morning and left 1 drop at bedtime";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "drop" }, { value: 2, unit: "drop" }, { value: 1, unit: "drop" }
+      ]);
+      expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["1290031003", "1290032005", "1290031003"]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["MORN"], ["HS"]]);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00", "2026-01-05T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
+        expect(text).toContain(locale === "en" ? "right eye" : "ตาขวา");
+        const directions = text.split(/[;.\n]/u);
+        const expected = locale === "en"
+          ? [{ amount: /(?<![\d.])1\s+drops?/iu, side: "left eye", time: "morning" },
+            { amount: /(?<![\d.])2\s+drops?/iu, side: "right eye", time: "morning" },
+            { amount: /(?<![\d.])1\s+drops?/iu, side: "left eye", time: "bedtime" }]
+          : [{ amount: /(?<![\d.])1\s*หยด/u, side: "ตาซ้าย", time: "เช้า" },
+            { amount: /(?<![\d.])2\s*หยด/u, side: "ตาขวา", time: "เช้า" },
+            { amount: /(?<![\d.])1\s*หยด/u, side: "ตาซ้าย", time: "ก่อนนอน" }];
+        for (const { amount, side, time } of expected) {
+          const otherSide = locale === "en" ? side === "left eye" ? "right eye" : "left eye"
+            : side === "ตาซ้าย" ? "ตาขวา" : "ตาซ้าย";
+          expect(directions.some(direction => amount.test(direction) && direction.includes(side) &&
+            direction.includes(time) && !direction.includes(otherSide))).toBe(true);
+        }
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 

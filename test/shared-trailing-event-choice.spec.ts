@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseSig, parseSigAsync, lintSig, importCanonicalCourse, projectCanonicalCourse, nextDueDosesDetailed,
-  calculateTotalUnits, formatSig, toFhirR5Dosages, FhirPeriodUnit
+  calculateTotalUnits, formatSig, toFhirR5Dosages, FhirPeriodUnit, evaluateMedicationCondition
 } from "../src";
 import { setDosageAlternativeChoice } from "../src/dosage-course";
 import type { FhirR6DosageInstruction } from "../src/types";
@@ -60,6 +60,13 @@ describe("one authored trailing event choice across eye doses", () => {
     const due = nextDueDosesDetailed(course, { ...query,
       alternativeChoices: { [first.groupId]: first.branchId, [second.groupId]: second.branchId } });
     expect(due.map(dose => dose.time)).toEqual(["2027-01-01T07:30:00+00:00", "2027-01-01T09:00:00+00:00"]);
+    expect(due.map(dose => ({
+      time: dose.time, target: dose.administration.target?.coding?.[0].code,
+      quantity: dose.administration.amounts[0].quantity
+    }))).toEqual([
+      { time: "2027-01-01T07:30:00+00:00", target: "1290031003", quantity: { value: 1, unit: "drop" } },
+      { time: "2027-01-01T09:00:00+00:00", target: "1290032005", quantity: { value: 2, unit: "drop" } }
+    ]);
   });
 
   it("keeps the same shared source choice through async parsing and lint", async () => {
@@ -69,6 +76,21 @@ describe("one authored trailing event choice across eye doses", () => {
     const linted = lintSig(source);
     expect(linted.items).toHaveLength(4);
     expect(new Set(linted.items.map(row => row.result.meta.canonical.administration?.choice?.groupId)).size).toBe(1);
+    for (const result of [members, linted.items.map(row => row.result.meta.canonical.administration!)]) {
+      expect(result).toHaveLength(4);
+      expect(result.every(member => member.choice?.groupId && member.choice.branchId && !member.choice.nested)).toBe(true);
+      expect(new Set(result.map(member => member.choice!.groupId)).size).toBe(1);
+      const branches = [...new Set(result.map(member => member.choice!.branchId))];
+      expect(branches).toHaveLength(2);
+      for (const branch of branches) {
+        expect(result.filter(member => member.choice!.branchId === branch).map(member => ({
+          target: member.target?.coding?.[0].code, quantity: member.amounts[0].quantity
+        }))).toEqual([
+          { target: "1290031003", quantity: { value: 1, unit: "drop" } },
+          { target: "1290032005", quantity: { value: 2, unit: "drop" } }
+        ]);
+      }
+    }
   });
 });
 
@@ -206,6 +228,11 @@ describe("a selected meal hold within a shared event list", () => {
     const dinner = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACV"))!;
     const breakfast = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACM"))!;
     expect(breakfast.predicate).toBeDefined();
+    expect(breakfast.predicate).toMatchObject({
+      kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 100 }
+    });
+    expect(evaluateMedicationCondition(breakfast.predicate!, { sbp: 101 })).toBe(false);
+    expect(evaluateMedicationCondition(breakfast.predicate!, { sbp: 99 })).toBe(true);
     expect(dinner.predicate).toBeUndefined();
     expect(dinner.patientInstruction).toBeUndefined();
     expect(dinner.syntax?.instructionGraph?.actions.some(action => action.predicate.semanticClass === "withhold-administration")).not.toBe(true);
@@ -260,6 +287,14 @@ describe("FULL621167 nested shared allowance", () => {
         // The shared label identifies exactly bedtime and the participating arm.
         expect(en.match(/\(1\)/g)).toHaveLength(3);
         expect(th.match(/\(1\)/g)).toHaveLength(3);
+        const enPrefix = style === "short" ? "1 tab " : "Take 1 tablet ";
+        const thPrefix = style === "short" ? "1 เม็ด " : "รับประทานครั้งละ 1 เม็ด ";
+        expect(en).toContain("(1) " + enPrefix + (style === "short" ? "HS" : "at bedtime"));
+        expect(en).toContain("(1) " + enPrefix + (style === "short" ? "PCM" : "after breakfast"));
+        expect(en).not.toContain("(1) " + enPrefix + (style === "short" ? "ACM" : "before breakfast"));
+        expect(th).toContain("(1) " + thPrefix + "ก่อนนอน");
+        expect(th).toContain("(1) " + thPrefix + "หลังอาหารเช้า");
+        expect(th).not.toContain("(1) " + thPrefix + "ก่อนอาหารเช้า");
       }
       for (const branch of ["one", "shared"]) {
         const options = {

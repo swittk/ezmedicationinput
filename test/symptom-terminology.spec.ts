@@ -163,6 +163,8 @@ describe("registered condition wording preserves the selected symptom", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain(english);
       expect(th).toContain(thai);
+      expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + english, "iu"));
+      expect(th).toMatch(new RegExp("(?:เว้นแต่|ห้าม[^.]*ถ้า|ห้าม[^.]*หาก)[^.]*" + thai, "u"));
       expect(th).not.toContain("you have");
       expect(th.toLowerCase()).not.toContain(english);
       expect(course.instruction).toBe(source);
