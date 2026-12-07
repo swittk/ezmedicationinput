@@ -1427,7 +1427,11 @@ export function clinicalDurationStartsEndingAt(
   for (let start = first; start < end; start++) {
     const scalar = clinicalDurationAt(context, start, false, unitForSurface);
     if (scalar?.end === end) scalarStarts.push(start);
-    const complete = allowRange ? clinicalDurationAt(context, start, true, unitForSurface) : scalar;
+    // Reuse the resolved scalar when continuing its range. Compact numeric
+    // ranges and paired heads still select the complete forward production.
+    const complete = !allowRange ? scalar : scalar
+      ? clinicalDurationRangeAfter(context, scalar, unitForSurface) ?? scalar
+      : clinicalDurationAt(context, start, true, unitForSurface);
     if (complete?.end === end) starts.push(start);
   }
   if (allowRange) for (const upperStart of scalarStarts) {
