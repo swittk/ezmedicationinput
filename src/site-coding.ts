@@ -298,13 +298,22 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
   } else if (internal.siteLookupRequest?.text) {
     internal.siteText = internal.siteLookupRequest.text;
   }
-  // A selected anatomy replaces the source-derived wording for that nominal.
-  // Its authored modifiers and spatial relation remain with their own owners.
-  if (selectedI18n ||
+  // Preserve the whole nominal's wording only through this same selected Site
+  // copy. A Coding translation alone does not cover independent authored text.
+  const selectedSite = internal.selectedHpsgSign?.synsem.valence.site;
+  const retainsSelectedSite = selectedSite?.lookupRequest !== undefined &&
+    selectedSite.lookupRequest === internal.siteLookupRequest &&
+    selectedSite.attachmentClass !== "procedure" &&
+    selectedSite.text === internal.siteText &&
+    selectedSite.coding?.code === internal.siteCoding?.code &&
+    (selectedSite.coding?.system ?? SNOMED_SYSTEM) === (internal.siteCoding?.system ?? SNOMED_SYSTEM) &&
+    objectEntries(selectedI18n ?? {}).every(([locale, text]) =>
+      selectedSite.i18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
+  if (internal.siteCoding || selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
-    // Coded selections carry their wording with the coding; uncoded selections
-    // retain the same complete supplied wording on the site itself.
-    internal.siteI18n = internal.siteCoding ? undefined : selectedI18n;
+    internal.siteI18n = internal.siteCoding
+      ? retainsSelectedSite ? selectedSite?.i18n : undefined
+      : selectedI18n;
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

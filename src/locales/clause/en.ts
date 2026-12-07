@@ -872,8 +872,9 @@ function formatSite(
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
+  const codingTranslation = localizedValue(clause.site?.coding?.i18n, locale);
   const authoredTranslation = localizedValue(clause.site?.i18n, locale) ??
-    localizedValue(clause.site?.coding?.i18n, locale);
+    (!text ? codingTranslation : undefined);
   const spatial = clause.site?.spatialRelation;
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);
   const targetText = renderedSpatialSite?.targetText;
@@ -932,11 +933,11 @@ function formatSite(
     bodySiteWordingIncludesTarget(normalizedText, clause.site.coding, resolvedSite?.coding);
   const selectedTranslation = stockTranslation ? undefined : authoredTranslation;
   let noun = compactNoun ?? selectedTranslation ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
-  // A fresh coded concept may omit optional translations. Keep its unrecognized
-  // authored wording complete while showing the independently selected code label.
+  // Coding-only wording is supplemental when the complete authored nominal
+  // has no translation of its own; keep every authored qualifier.
   if (!authoredTranslation && clause.site?.coding && inferMedicationLocale(noun) !== "en" &&
       !bodySiteWordingIncludesTarget(noun, clause.site.coding, resolvedSite?.coding)) {
-    const label = clause.site.coding.display?.trim() ?? getBodySiteText(clause.site.coding);
+    const label = codingTranslation ?? clause.site.coding.display?.trim() ?? getBodySiteText(clause.site.coding);
     if (label && inferMedicationLocale(label) === "en") noun += ` (${label})`;
   }
   if (compactNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
