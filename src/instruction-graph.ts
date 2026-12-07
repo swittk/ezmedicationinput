@@ -2666,8 +2666,10 @@ function completeInstructionAdviceWordingBinding(
   if (range && actionIndices.length && !actionIndices.some(index =>
       range!.start < graph.actions[index].span.end && graph.actions[index].span.start < range!.end)) range = undefined;
   if (!instruction.frames?.length && !instruction.coding?.code && range) {
+    // An unframed row owns only complete Actions within its authored range.
+    // An enclosing Action may normalize an argument without rendering the row.
     actionIndices = graph.actions.map((action, index) =>
-      range!.start < action.span.end && action.span.start < range!.end ? index : -1).filter(index => index >= 0);
+      range!.start <= action.span.start && action.span.end <= range!.end ? index : -1).filter(index => index >= 0);
   } else if (!instruction.coding?.code && actionIndices.length && range) {
     // A selected row can name a complete procedure while its frames record
     // only one daughter. Keep all selected actions wholly owned by its range;
