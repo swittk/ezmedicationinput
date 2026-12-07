@@ -3954,7 +3954,7 @@ function eventCourseBoundarySign(
   if (!tokens) return undefined;
   const range = rangeFromTokens(tokens)!;
   const boundary: CanonicalBoundary = {
-    anchor: activity?.coding?.code ? "coded-event" : "unresolved",
+    anchor: activity ? "coded-event" : "unresolved",
     description: context.state.input.slice(range.start, range.end),
     ...(activity ? { contextCode: { text: activity.display, i18n: activity.i18n,
       coding: activity.coding ? [{ ...activity.coding }] : undefined } } : {})

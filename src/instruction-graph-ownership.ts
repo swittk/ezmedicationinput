@@ -606,11 +606,16 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
-      const scheduleEvent = event && timeArgumentScheduleEvent(frame, arg, event);
+      const timeRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
+      // Positive source ownership can reconcile a live event within a
+      // declared schedule relation even when that event has no exact mapping.
+      // Independent endpoint relations such as Until retain their argument.
+      const scheduleEvent = event && (!timeRelation ||
+        relationHasGrammarFeature(timeRelation, "directTimeRealization") ||
+        MEAL_TIMING_BY_RELATION.has(timeRelation as "before" | "after" | "with"));
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
-      const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
-      const directClock = clock && (!clockRelation || relationHasGrammarFeature(clockRelation, "directTimeRealization"));
+      const directClock = clock && (!timeRelation || relationHasGrammarFeature(timeRelation, "directTimeRealization"));
       const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
         (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===
         (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));

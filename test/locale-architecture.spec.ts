@@ -1563,7 +1563,7 @@ describe("FULL621755 complete Site locale and fresh boundary ownership", () => {
     for (const input of views(parsed)) {
       const saved = structuredClone(input), course = importCanonicalCourse(input);
       const end = course.stages[0].administrations[0].phaseEnd;
-      expect(end).toMatchObject({ anchor: coded ? "coded-event" : "unresolved",
+      expect(end).toMatchObject({ anchor: "coded-event",
         description: "until postoperative physiotherapy" });
       expect(end?.contextCode?.text).toBe("postoperative physiotherapy");
       expect(end?.contextCode?.coding?.some(value => value.code)).toBe(coded || undefined);
