@@ -37,7 +37,7 @@ export interface HpsgUnificationResult {
 
 export class HpsgTypeSystem {
   private readonly definitions = new Map<string, HpsgTypeDefinition>();
-  private readonly subtypeCache = new Map<string, boolean>();
+  private readonly ancestorTypes = new Map<string, ReadonlySet<string>>();
   private readonly appropriateCache = new Map<string, Record<string, HpsgAppropriateFeature>>();
   private readonly compatibleTypeCache = new Map<string, string | null>();
 
@@ -47,7 +47,7 @@ export class HpsgTypeSystem {
 
   addType(definition: HpsgTypeDefinition): void {
     if (!definition.name) throw new Error("HPSG type name cannot be empty.");
-    this.subtypeCache.clear();
+    this.ancestorTypes.clear();
     this.appropriateCache.clear();
     this.compatibleTypeCache.clear();
     this.definitions.set(definition.name, {
@@ -67,27 +67,24 @@ export class HpsgTypeSystem {
 
   isSubtype(actual: string, expected: string): boolean {
     if (actual === expected) return true;
-    const cacheKey = `${actual}\u0000${expected}`;
-    const cached = this.subtypeCache.get(cacheKey);
-    if (cached !== undefined) return cached;
-    const visited = new Set<string>();
-    const agenda = [actual];
-    let result = false;
-    while (agenda.length) {
-      const current = agenda.pop() as string;
-      if (visited.has(current)) continue;
-      visited.add(current);
-      for (const parent of this.definitions.get(current)?.parents ?? []) {
-        if (parent === expected) {
-          result = true;
-          agenda.length = 0;
-          break;
+    let ancestors = this.ancestorTypes.get(actual);
+    if (!ancestors) {
+      // A grammar revision fixes its parent relation. Compile the complete
+      // ancestry once, without allocating a pair key on every type query.
+      const parents = new Set<string>();
+      const agenda = [actual];
+      while (agenda.length) {
+        const current = agenda.pop()!;
+        for (const parent of this.definitions.get(current)?.parents ?? []) {
+          if (parents.has(parent)) continue;
+          parents.add(parent);
+          agenda.push(parent);
         }
-        agenda.push(parent);
       }
+      this.ancestorTypes.set(actual, parents);
+      ancestors = parents;
     }
-    this.subtypeCache.set(cacheKey, result);
-    return result;
+    return ancestors.has(expected);
   }
 
   mostSpecificCompatibleType(left: string, right: string): string | undefined {

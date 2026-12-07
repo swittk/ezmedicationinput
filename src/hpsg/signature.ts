@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
 import { intrinsicActionDirective } from "./action-binding";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
@@ -858,15 +859,40 @@ export interface HpsgLexicalRule<TContext> {
 
 /** Existing chart packing for a completed mother, before its derivation is
  * materialized. The accepting rule returns that same meaning and rank. */
-export type HpsgMotherAcceptance = (
+export type HpsgMotherAcceptance = ((
   type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
-  consumedTokenCount: number, score: number, evidenceCount: number
-) => boolean;
+  consumedTokenCount: number, score: number, evidenceCount: number,
+  nativeRelations?: HpsgInstructionRelationView
+) => boolean) & {
+  /** Only these consumers compare deferred native relation fields exactly. */
+  readonly nativeInstructionRelations?: true;
+};
+
+/** Active filtering state of a grammar-owned terminal constraint family.
+ * Constructive values remain attached to correlated daughter edges. */
+export interface HpsgActiveConstraint { key: string }
+export interface HpsgRestrictedProduction<TContext> {
+  /** Optional proven bound for exact selective unpacking of this typed family. */
+  ranking?: {
+    memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;
+    memberCount(active: HpsgActiveConstraint): number;
+    featureBound?(active: HpsgActiveConstraint): number;
+    scoreIncrement: number;
+    evidenceIncrement: number;
+  };
+  classify(context: TContext, sign: HpsgSign, identity: number, rankFeatureLimit?: number): HpsgActiveConstraint | undefined;
+  compose(context: TContext, left: HpsgActiveConstraint, right: HpsgActiveConstraint,
+    start: number, split: number, end: number): HpsgActiveConstraint | undefined;
+  /** Non-terminal results of this rule remain in the ordinary typed agenda. */
+  seed?(context: TContext, left: HpsgSign, right: HpsgSign,
+    acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
+}
 
 export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
   right?: HpsgType;
+  restricted?: HpsgRestrictedProduction<TContext>;
   /** Exact valence daughters nominated by the selected lexical owner. */
   selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */

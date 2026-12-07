@@ -17,7 +17,6 @@ import {
 // repeatedly allocating and re-validating equivalent AVMs for chart derivations.
 const SYNSEM_CACHE = new Map<string, HpsgFeatureNode>();
 const SIGN_CACHE = new Map<string, HpsgFeatureNode>();
-const COMBINE_CACHE = new WeakMap<HpsgFeatureNode, WeakMap<HpsgFeatureNode, Map<string, HpsgFeatureNode | null>>>();
 // Source-specific semantic graphs use weak caches; the finite shape cache above
 // must never retain one entry per parsed medication instruction.
 const ACTION_CACHE = new WeakMap<AdviceFrame, HpsgFeatureNode>();
@@ -779,33 +778,12 @@ export function combineSignFeatureStructures(
   headSide?: "left" | "right",
   synsemOverride?: HpsgSynsem
 ): HpsgFeatureNode | undefined {
-  const valueBearingOverride = Boolean(synsemOverride && (synsemOverride.head.method?.procedureHead || synsemOverride.head.dose?.allocation || synsemOverride.head.dose?.actionBinding || synsemOverride.valence.instructionAmounts?.length || synsemOverride.valence.nominalArgument || synsemOverride.valence.instructionActions?.length ||
-    hasTemporalDaughters(synsemOverride) || hasInstructionComplements(synsemOverride) ||
-    synsemOverride.valence.instructionSiteEllipsis || synsemOverride.valence.site?.actionOwner ||
-    synsemOverride.cont.utterance || synsemOverride.cont.eventSyntax || synsemOverride.cont.eventSelections?.length ||
-    synsemOverride.cont.instructionRelations?.length || synsemOverride.cont.instructionRelationMarkers?.length || synsemOverride.cont.administrationTechnique || synsemOverride.cont.guard?.nominalComplements?.length));
-  // Source-specific mothers are deliberately uncached. Do not retain empty
-  // per-daughter maps or compute a finite-shape key for those candidates.
-  let byType: Map<string, HpsgFeatureNode | null> | undefined;
-  let cacheType = "";
-  if (!valueBearingOverride) {
-    let byRight = COMBINE_CACHE.get(left);
-    if (!byRight) {
-      byRight = new WeakMap();
-      COMBINE_CACHE.set(left, byRight);
-    }
-    byType = byRight.get(right);
-    if (!byType) {
-      byType = new Map();
-      byRight.set(right, byType);
-    }
-    cacheType = `${motherType}|${headSide ?? "none"}|${synsemOverride ? synsemShapeKey(synsemOverride) : "unify"}`;
-    if (byType.has(cacheType)) return byType.get(cacheType) ?? undefined;
-  }
+  // A mother belongs to its actual derivation. Retain its daughter DAG links
+  // directly; a module-level cache of daughter pairs can retain whole trees
+  // through globally shared finite-shape leaves.
   const leftSynsem = left.features.SYNSEM;
   const rightSynsem = right.features.SYNSEM;
   if (!leftSynsem || !rightSynsem) {
-    byType?.set(cacheType, null);
     return undefined;
   }
   let motherSynsem: HpsgFeatureNode;
@@ -813,10 +791,7 @@ export function combineSignFeatureStructures(
     motherSynsem = synsemFeatureStructure(synsemOverride);
   } else {
     const unified = unifyFeatureStructures(leftSynsem, rightSynsem, HPSG_TYPE_SYSTEM);
-    if (!unified.value || unified.value.kind !== "node") {
-      byType?.set(cacheType, null);
-      return undefined;
-    }
+    if (!unified.value || unified.value.kind !== "node") return undefined;
     motherSynsem = unified.value;
   }
   const motherFeatures: Record<string, HpsgFeatureNode> = {
@@ -830,9 +805,7 @@ export function combineSignFeatureStructures(
   }
   const mother = featureNode(motherType, motherFeatures);
   if (validateFeatureStructureShallow(mother, HPSG_TYPE_SYSTEM).length) {
-    byType?.set(cacheType, null);
     return undefined;
   }
-  byType?.set(cacheType, mother);
   return mother;
 }

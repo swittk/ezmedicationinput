@@ -551,6 +551,20 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
 }
 
 /** An exact end lets an adjacent constituent request this same route owner. */
+/** Compile the actual alias prefixes once. The ordinary alias matcher owns
+ * governor and hyphen interpretation for both prediction and recognition. */
+function routeAliasPrefixes(entries: object): Readonly<Record<string, true>> {
+  const prefixes: Record<string, true> = Object.create(null);
+  for (const governor of ROUTE_GOVERNORS) prefixes[governor] = true;
+  for (const alias in entries) {
+    prefixes[alias] = true;
+    for (let end = alias.indexOf(" "); end >= 0; end = alias.indexOf(" ", end + 1))
+      prefixes[alias.slice(0, end)] = true;
+  }
+  return prefixes;
+}
+const DEFAULT_ROUTE_PREFIXES = routeAliasPrefixes(DEFAULT_ROUTE_SYNONYMS);
+
 export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.route", (context, start) => {
     const cached = context.clinicalCache.routeLookahead?.get(start);
@@ -563,6 +577,10 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
     const { tokens, state, options } = context;
     const customRoutes = options?.routeMap;
     const first = tokens[start];
+    const intrinsicRoute = first ? getRouteMeaning(first) : undefined;
+    const siteRoute = first && ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(first));
+    const customPrefixes = customRoutes
+      ? context.clinicalCache.customRoutePrefixes ??= routeAliasPrefixes(customRoutes) : undefined;
     let phrase = "";
     for (let index = start; index < limit; index++) {
       const token = tokens[index];
@@ -570,8 +588,13 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       const part = normalizeTokenLower(token);
       if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
       const end = index + 1;
-      if ((exactEnd !== undefined && end !== exactEnd) || !phrase) continue;
+      if (!phrase) continue;
       const span = end - start;
+      const normalized = phrase.replace(/\s+/g, " ").trim();
+      if (!siteRoute && !(span === 1 && intrinsicRoute) &&
+          !registeredRouteAlias(normalized, DEFAULT_ROUTE_PREFIXES) &&
+          !(customPrefixes && registeredRouteAlias(normalized, customPrefixes))) break;
+      if (exactEnd !== undefined && end !== exactEnd) continue;
       // A configured action owns a replaced stock route cue. Stock route
       // aliases such as IV still admit their ordinary route daughter.
       const configuredHead = span === 1 && options?.instructionActionMap
@@ -586,11 +609,10 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       ) {
         continue;
       }
-      const normalized = phrase.replace(/\s+/g, " ").trim();
       const customCode = customRoutes && registeredRouteAlias(normalized, customRoutes);
       const route = customCode
         ? { code: customCode, text: ROUTE_TEXT[customCode] }
-        : (span === 1 ? getRouteMeaning(first) : undefined) ??
+        : (span === 1 ? intrinsicRoute : undefined) ??
           registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS) ??
           routeFromSitePrepositionPhrase(context, start, end);
       if (!route) {
