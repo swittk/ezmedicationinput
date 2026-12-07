@@ -1153,6 +1153,19 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       selected.alternativeDaughters = groups;
       return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
     }
+    // A neutral temporal governor selects an already headed Event phrase.
+    // Its own Before/After daughters keep their relations and source identity.
+    if (l.kind === "head" && l.heads.length === 1 &&
+        l.heads[0].argumentRelation === AdviceRelation.On && !l.heads[0].relation &&
+        !l.heads[0].quantity && !l.heads[0].cadence && !l.heads[0].recurring &&
+        !l.heads[0].nominalRelation && !l.heads[0].unresolved &&
+        r.kind === "phrase" && r.selection.representation === "schedule" &&
+        r.selection.start === right.span.start && r.selection.end === right.span.end &&
+        r.selection.daughters.every(daughter => daughter.nominal.event && !daughter.unresolved)) {
+      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+        selection: { ...r.selection, start: left.span.start,
+          source: sourceRange(context, left.span.start, right.span.end) } }, "right");
+    }
     if (l.kind === "head" && r.kind === "nominal") {
       if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
       // A registered headed nominal (for example AFTER + the first dose)
