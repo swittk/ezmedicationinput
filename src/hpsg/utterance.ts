@@ -1819,7 +1819,11 @@ function ownsAntecedent(item: HpsgUtteranceMember, condition: HpsgInstructionCon
   const antecedent = condition.antecedent;
   return Boolean(antecedent && item.synsem.valence.instructionConditionAntecedents?.some(selected =>
     selected.sourceStart === antecedent.sourceStart && selected.sourceEnd === antecedent.sourceEnd &&
-    equalStructuredValues(selected.predicate, antecedent.predicate)));
+    equalStructuredValues(selected.predicate, antecedent.predicate) &&
+    // A fronted predicate selects its coordinated constituent. A postposed
+    // predicate closes a particular target, even if another target shares it.
+    (antecedent.sourceEnd <= antecedent.targetStart ||
+      selected.targetStart === antecedent.targetStart && selected.targetEnd === antecedent.targetEnd)));
 }
 function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
@@ -2340,9 +2344,14 @@ function join(
     edge.cadenceDonor === undefined ? undefined : edge.cadenceDonor + offset))];
   const adjuncts: HpsgUtteranceAdjunct[] = [];
   for (const scope of a.adjuncts ?? []) {
+    const predicate = scope.synsem.valence.instructionCondition, antecedent = condition?.antecedent;
+    // The actual alternative closes this predicate's primary domain. Other
+    // independently selected shared adjuncts retain their existing scope.
+    const closesAntecedent = predicate && antecedent &&
+      predicate.predicate === antecedent.predicate && predicate.sourceStart === antecedent.sourceStart;
     const continues = !scope.boundaryPending && (scope.alternativeGroup
       ? connective.kind === "coordination" || connective.kind === "alternative" && !condition
-      : connective.kind !== "independent");
+      : connective.kind !== "independent" && !closesAntecedent);
     const end = continues && scope.to === a.members.length - 1
       ? offset + (scope.alternativeGroup ? alternateDomainEnd(b)
         : b.links.find(edge => edge.kind === "independent")?.from ?? b.members.length - 1) : scope.to;
