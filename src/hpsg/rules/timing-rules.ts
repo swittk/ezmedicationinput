@@ -982,6 +982,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   if (previous && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) &&
       following && mapIntervalUnit(normalizeTokenLower(following)) &&
       (FREQUENCY_NUMBER_WORDS[lower] !== undefined || token.kind === LexKind.Number)) return undefined;
+  // A headed Duration owns its cardinal and time-unit daughter. A number word
+  // within that constituent cannot supply a separate occurrence count.
+  if (previous && DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous)) &&
+      clinicalDurationAt(context, start, true)) return undefined;
 
   const simple = FREQUENCY_SIMPLE_WORDS[lower];
   const frequencyRange = token.kind === LexKind.NumberRange ? parseNumericRange(lower) : undefined;
