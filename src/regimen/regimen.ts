@@ -72,7 +72,18 @@ export function buildRegimenGraph(
     sequences.push({ from, to, relation: { from: link.from, to: link.to, kind: "sequence",
       connectorKind: "unknown", rule: "hpsg.phrase.utterance", range: link.sourceRange } });
   }
-  return { phases, sequences };
+  const graph: RegimenGraph = { phases, sequences };
+  const cycle = phases.length === 1 ? phases[0].repeatCycle : undefined;
+  // One actual cycle daughter shared by every coordinated member owns the
+  // course header. Equal-valued independent or branch-local cycles do not.
+  if (cycle && utterance.links.every(link => link.kind === "coordination" && !link.phaseBoundary) &&
+      utterance.members.every(member => !member.choice &&
+        member.synsem.head.schedule?.repeatCycle === cycle &&
+        member.synsem.head.schedule.repeatCount === phases[0].repeatCount)) {
+    graph.repeatCycle = cycle;
+    if (phases[0].repeatCount !== undefined) graph.repeatCount = phases[0].repeatCount;
+  }
+  return graph;
 }
 
 /** Whether the authored endpoints identify one exact course duration. */

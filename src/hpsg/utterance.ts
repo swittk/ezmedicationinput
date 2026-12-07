@@ -2992,8 +2992,12 @@ function extend(
   const phase = value.members[edge].phase;
   const course = continuationCourseAdjunct(adjunct);
   const distribute = course || sharedAdjunct(adjunct, value, phase);
+  // The pending conjunct retains its actual Clock while the shared head and
+  // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
-    hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE);
+    (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
+      value.pending?.kind === "coordination" && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length &&
+        adjunct.synsem.valence.temporal?.clocks?.length));
   const entirePhrase = adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   let domainStart = 0, domainEnd = value.members.length - 1;
