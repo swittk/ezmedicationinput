@@ -406,6 +406,10 @@ describe("FULL621755 selected withholding action and complete wording", () => {
       if (keep) expect(en).toMatch(/do not swallow if your throat is numb/i);
       else expect(en.toLowerCase().match(/your throat is numb/g)).toHaveLength(1);
       if (method === "swallow") expect(en).toMatch(/unless your throat is numb|if your throat is not numb|if not your throat is numb/i);
+      if (method === "gargle" && warning === "hold") {
+        expect(en).toMatch(/gargle.*unless your throat is numb|hold.*if your throat is numb/i);
+        expect(en).not.toMatch(/(?:do not|don't)\s+gargle|gargle.*only if your throat is numb/i);
+      }
       for (const numb of [false, true]) {
         const options = { ...query, limit: 2, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
           evaluateMedicationCondition(condition, { [body]: numb }) };

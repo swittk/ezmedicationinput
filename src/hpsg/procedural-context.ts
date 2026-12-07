@@ -463,13 +463,15 @@ function elapsedProcedureConditionOwner(
   const next = program.frames.find(candidate => candidate.span.start >= reasonEnd);
   // A comma with an explicit sequence marker closes this indication before
   // the next directive. A comma alone leaves that directive's condition open.
+  // An explicit antecedent still reaches the consequent selection below.
   if (next) {
     let boundary = index + 1;
     while (boundary < context.limit && context.tokens[boundary].sourceStart < reasonEnd) boundary++;
     const sequence = boundary + 1 < context.limit && context.tokens[boundary]?.original === ","
       ? context.tokens[boundary + 1] : undefined;
     if (next.polarity === AdvicePolarity.Negate ||
-        sequence && sequence.sourceEnd <= next.span.start && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequence)) ||
+        sequence && sequence.sourceEnd <= next.span.start && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequence)) &&
+          !relationHasSemanticClass(relation, "conditional") && !relationHasSemanticClass(relation, "concessive") ||
         hasConditionalAdviceBoundary(context, reasonEnd, next.span.start)) return "procedure-prn";
   }
   // An explicit conditional antecedent or overt licensed directive can own

@@ -25,7 +25,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { eventOffsetMinutes, relatedEventTimingExpression, weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
@@ -1401,6 +1401,12 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const tokens = conditionTokens(context, lead.sourceStart, targetStart);
       if (!tokens.length) return [];
       const conditionEnd = Math.max(...tokens.map((token) => token.sourceEnd));
+      // The comma and selected sequence marker belong to the consequent link.
+      // Keep their authored relation extent while bounding only its predicate.
+      const beforeSequence = tokens[tokens.length - 2];
+      const predicateEnd = beforeSequence?.original === "," &&
+        ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[tokens.length - 1]))
+        ? beforeSequence.sourceStart : conditionEnd;
       const text = context.state.input.slice(lead.sourceStart, conditionEnd).trim();
       const fullText = context.state.input.slice(lead.sourceStart, targetEnd).trim();
       const safety = program.some((frame) => frame.polarity === AdvicePolarity.Negate ||
@@ -1408,7 +1414,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const condition: HpsgConditionFeature = {
         relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd: conditionEnd,
         targetStart, targetEnd, safety, frames: program,
-        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, conditionEnd,
+        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, predicateEnd,
           medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
       };
       const withheld = withholdingAdjunct(context, condition, markerEnd, guard);

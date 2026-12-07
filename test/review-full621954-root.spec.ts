@@ -98,6 +98,13 @@ describe("FULL621954 root independent clinical ownership", () => {
       const water = action.args.find(argument => argument.role === AdviceArgumentRole.Material &&
         argument.relation === AdviceRelation.With);
       expect(water?.text).toBe("5 mL of water");
+      if (source.includes("applesauce")) {
+        const applesauce = action.args.find(argument => argument.role === AdviceArgumentRole.Material &&
+          argument.relation === AdviceRelation.In);
+        expect(applesauce?.text).toBe("applesauce");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/\bin applesauce\b/iu);
+      }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/with\s+5\s*mL\s+(?:of\s+)?water/iu);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
@@ -105,5 +112,61 @@ describe("FULL621954 root independent clinical ownership", () => {
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(saved);
     }
+  });
+});
+
+import { areDosagesEquivalent } from "../src";
+
+describe("FULL622223 root condition and complete symptom ownership", () => {
+  it.each([", then call your doctor", ", call your doctor"])(
+    "keeps the sore-throat antecedent with Call after %s", tail => {
+      const source = "Rinse 10 mL twice daily for 30 seconds if sore throat" + tail;
+      for (const input of parsedViews(source)) {
+        const saved = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0], graph = member.syntax!.instructionGraph!;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.asNeeded).not.toBe(true);
+        expect(member.predicate).toBeUndefined();
+        expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+        }));
+        const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+        expect(call).toBeGreaterThanOrEqual(0);
+        expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: call,
+          condition: expect.objectContaining({ text: "sore throat" })
+        }));
+        expect(nextDueDoses(input, query)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+          "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 40, unit: "mL" });
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  );
+
+  it.each(forms)("compares registered wound-itch aliases by their complete meaning in %s", form => {
+    const reason = (text?: string): FhirDosage => ({
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      asNeeded: true, asNeededFor: [{ ...(text ? { text } : {}),
+        coding: [{ system: "http://snomed.info/sct", code: "418363000" }] }]
+    });
+    const left = independentInput(reason("wound itch"), form);
+    const right = independentInput(reason("itching of wound"), form);
+    const plain = independentInput(reason(), form);
+    const saved = structuredClone([left, right, plain]);
+    expect(compareDosages(left, right).status).toBe("equivalent");
+    expect(compareDosages(right, left).status).toBe("equivalent");
+    expect(areDosagesEquivalent(left, right)).toBe(true);
+    expect(compareDosages(left, plain).status).toBe("different");
+    expect(compareDosages(right, plain).status).toBe("different");
+    expect([left, right, plain]).toStrictEqual(saved);
   });
 });

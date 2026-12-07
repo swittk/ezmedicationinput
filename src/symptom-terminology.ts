@@ -137,6 +137,23 @@ export function findSymptomDefinitionByCoding(
   return definition ? cloneDefinition(definition) : undefined;
 }
 
+/** Internal exact stock text check; no display or alias fallback. */
+export function matchesDefaultSymptomText(
+  system: string, code: string, text: string | undefined
+): boolean {
+  const definition = defaultSymptomDefinitionByCoding(system, code);
+  return definition !== undefined && definition.text === text;
+}
+
+/** Internal normalized stock wording check; retain the existing display fallback. */
+export function matchesDefaultSymptomWording(
+  system: string, code: string, wording: string
+): boolean {
+  const definition = defaultSymptomDefinitionByCoding(system, code);
+  return definition !== undefined && normalizeSymptomKey(wording) ===
+    normalizeSymptomKey(definition.text ?? definition.coding?.display ?? "");
+}
+
 /** Internal translation view; the importer creates its own output map.
  * A supplied complete label must name the same finding before stock fallback. */
 export function defaultSymptomTextTranslations(

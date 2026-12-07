@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, findSymptomDefinitionByCoding, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, matchesDefaultSymptomWording, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -101,11 +101,10 @@ function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
     return true;
   const definition = resolveWholePrnSymptom(text);
   const system = codingSystemWithSnomedDefault(coding);
-  const focus = system && coding.code && findSymptomDefinitionByCoding(system, coding.code);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
     codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding) &&
-    focus && normalizeSymptomKey(definition.text ?? definition.coding.display ?? "") ===
-      normalizeSymptomKey(focus.text ?? focus.coding?.display ?? ""));
+    system && coding.code && matchesDefaultSymptomWording(system, coding.code,
+      definition.text ?? definition.coding.display ?? ""));
 }
 
 export function getPrnReasonTextFallbackI18n(

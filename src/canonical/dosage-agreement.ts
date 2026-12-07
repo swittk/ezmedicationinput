@@ -35,7 +35,7 @@ import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
-import { findSymptomDefinitionByCoding } from "../symptom-terminology";
+import { matchesDefaultSymptomText } from "../symptom-terminology";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
@@ -568,8 +568,8 @@ function stockPrnWording(meaning: ReturnType<typeof prnWording>): boolean {
   if (!meaning || meaning === true) return Boolean(meaning);
   const symptom = "symptom" in meaning ? meaning.symptom : meaning;
   const coding = symptom.coding, system = codingSystemWithSnomedDefault(coding);
-  const stock = coding?.code && system !== undefined ? findSymptomDefinitionByCoding(system, coding.code) : undefined;
-  if (!stock || symptom.text !== stock.text) return false;
+  if (!coding?.code || system === undefined ||
+      !matchesDefaultSymptomText(system, coding.code, symptom.text)) return false;
   return !("symptom" in meaning) || !meaning.site?.nominalModifiers?.length &&
     !meaning.site?.restrictions?.length && !meaning.site?.features.qualifier;
 }
@@ -612,6 +612,9 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
     const aStock = stockPrnWording(aMeaning), bStock = stockPrnWording(bMeaning);
     if (aLabel?.code && bLabel?.code && codedIdentity(aLabel) !== codedIdentity(bLabel))
       return differenceAt(state, slot, a.text, b.text);
+    // Whole registered aliases preserve their shared qualified symptom meaning.
+    if (aWhole && bWhole && aMeaning === aWhole && bMeaning === bWhole &&
+        aWhole.text === bWhole.text) continue;
     if (aStock && bStock) continue;
     if (!a.text || !b.text || aStock !== bStock)
       return differenceAt(state, slot, a.text, b.text);
