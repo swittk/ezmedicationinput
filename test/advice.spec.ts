@@ -1445,7 +1445,9 @@ describe("reviewed current amount coverage after object reconciliation", () => {
       raw: { text: source, start: 0, end: source.length, tokenIndices: [] }, leftovers: [], evidence: [], confidence: 1,
       dose: { value: 1, unit: "tab" }, method: { text: "Swallow", coding },
       instructionGraph: { sourceText: source, sourceLocale: "en", actions: [frame],
-        primaryAdministrationSpan: { start: 0, end: source.length - 1 } } };
+        primaryAdministrationSpan: { start: 0, end: source.length - 1 },
+        // This caller supplies the selected primary and its actual Amount argument.
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } } } };
     const native: CanonicalCourse = { kind: "course", instruction: source, stages: [{ administrations: [{
       kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
       method: { text: "Swallow", coding: [coding] }, syntax
@@ -1462,6 +1464,8 @@ describe("reviewed current amount coverage after object reconciliation", () => {
         .toBe(retainsIndependentHeader ? "ปัจจุบัน: " + th + "; ข้อความเดิม: " + source : th);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.sourceText).toBe(source);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args).toMatchObject(frame.args);
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership).toEqual(
+        { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } });
       expect(output.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
