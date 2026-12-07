@@ -767,6 +767,7 @@ describe("FULL621511 graph condition semantics", () => {
           expect(th.match(/ผื่น/gu)).toHaveLength(1);
           expect(th.match(/บวม/gu)).toHaveLength(1);
           expect(th).toContain("เว้นแต่");
+          expect.soft(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
         } else {
           expect(graph.relations![0].condition).toMatchObject({ text: "dizziness", aspect: "worsens" });
           expect(en.toLowerCase()).toContain("if dizziness worsens");
@@ -1088,6 +1089,7 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
       expect(th.match(/ผื่น/gu)).toHaveLength(1);
       expect(th.match(/บวม/gu)).toHaveLength(1);
       expect(th).toContain("เว้นแต่");
+      expect.soft(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
       expect(value).toStrictEqual(saved);
     }
     expect(input).toStrictEqual(original);

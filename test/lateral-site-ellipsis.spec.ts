@@ -175,10 +175,12 @@ describe("coordinated lateral-site ellipsis", () => {
         for (const side of ["left eye", "right eye"]) {
           const direction = enDirections.find(value => value.includes(side));
           expect(direction).toMatch(/(?:08:00|8(?::00)?\s*a\.?m\.?)/iu);
+          expect.soft(direction).toMatch(/\b(?:once (?:daily|a day)|every day|QD|1x\s*\/\s*d|1\s*\/\s*d)\b/iu);
         }
         for (const side of ["ตาซ้าย", "ตาขวา"]) {
           const direction = thDirections.find(value => value.includes(side));
           expect(direction).toContain("08:00");
+          expect.soft(direction).toMatch(/(?:วันละ\s*(?:1\s*)?ครั้ง|ทุกวัน)/u);
         }
         expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/(?<![\d.])1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);

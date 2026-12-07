@@ -539,6 +539,12 @@ describe("next-day selected event option counts", () => {
         const renderedOptions = (text.split(choicePrefix)[1] ?? "").split(/\.\s/u, 1)[0]
           .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
         expect.soft(renderedOptions).toHaveLength(2);
+        expect.soft(renderedOptions[0]).toMatch(locale === "en"
+          ? /30 minutes before breakfast\s+and\s+(?:30 minutes before\s+)?dinner/iu
+          : /ก่อนอาหารเช้า\s*30\s*นาที\s*และ\s*ก่อนอาหารเย็น\s*30\s*นาที/u);
+        expect.soft(renderedOptions[1]).toMatch(locale === "en"
+          ? /1 hour after breakfast\s+and\s+(?:1 hour after\s+)?dinner/iu
+          : /หลังอาหารเช้า\s*1\s*ชั่วโมง\s*และ\s*หลังอาหารเย็น\s*1\s*ชั่วโมง/u);
         for (const option of renderedOptions) {
           expect.soft(option.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu) ?? [])
             .toHaveLength(1);

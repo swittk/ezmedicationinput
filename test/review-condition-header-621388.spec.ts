@@ -284,6 +284,16 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
         const text = preview(input, locale);
         expect(text).toContain(locale === "en" ? "before breakfast" : "ก่อนอาหารเช้า");
         expect(text).toContain(locale === "en" ? "after breakfast" : "หลังอาหารเช้า");
+        const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+        const alternatives = (text.split(choicePrefix)[1] ?? "").split(/\.\s/u, 1)[0]
+          .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect.soft(alternatives).toHaveLength(2);
+        expect.soft(alternatives[0]).toContain(locale === "en" ? "before breakfast" : "ก่อนอาหารเช้า");
+        expect.soft(alternatives[1]).toContain(locale === "en" ? "after breakfast" : "หลังอาหารเช้า");
+        if (clocks.length === 2) {
+          expect.soft(alternatives[0]).toContain(locale === "en" ? "before dinner" : "ก่อนอาหารเย็น");
+          expect.soft(alternatives[1]).toContain(locale === "en" ? "after dinner" : "หลังอาหารเย็น");
+        }
         if (clocks.length === 2) {
           expect(text).toContain(locale === "en" ? "before dinner" : "ก่อนอาหารเย็น");
           expect(text).toContain(locale === "en" ? "after dinner" : "หลังอาหารเย็น");

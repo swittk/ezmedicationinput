@@ -295,6 +295,9 @@ describe("site-qualified withholding retains the original timing choice", () => 
     for (const locale of ["en", "th"] as const) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(locale === "en" ? /Choose one:/g : /เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(1);
+      expect.soft(text).toMatch(locale === "en"
+        ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu
+        : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
@@ -325,6 +328,10 @@ describe("a selected meal hold within a shared event list", () => {
     for (const locale of ["en", "th"] as const) {
       expect(formatSig(dinnerRow, "long", { locale, realizationMode: "normalized" })).not.toMatch(/hold|100|งด|เว้นแต่/i);
       expect(formatSig(breakfastRow, "long", { locale, realizationMode: "normalized" })).toContain("100");
+      const breakfastPreview = formatSig(breakfastRow, "long", { locale, realizationMode: "normalized" });
+      expect.soft(breakfastPreview).toMatch(locale === "en"
+        ? /\bunless\s+(?:SBP|systolic BP)\s*(?:>\s*|(?:is\s+)?(?:over|greater than)\s+)100\b/iu
+        : /เว้นแต่\s*SBP\s*>\s*100\b/u);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
