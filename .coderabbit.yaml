@@ -140,6 +140,10 @@ reviews:
     # Unchanged SIG-derived recovery and phase suites remain in full local qualification.
     - "!test/obgyn-counted-recovery.spec.ts"
     - "!test/obgyn-gsm-phase.spec.ts"
+    # Owner6088: these unchanged site suites retain every assertion in full
+    # local qualification; current correction suites stay in this provider pass.
+    - "!test/lateral-site-ellipsis.spec.ts"
+    - "!test/spatial-site-cadence.spec.ts"
     # The unchanged SIG-input original corpus stays in complete qualification.
     # Reserve this path for the shared lower lexical classifier production owner.
     - "!test/obgyn-original-corpus.spec.ts"
