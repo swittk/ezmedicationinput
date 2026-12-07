@@ -13,7 +13,7 @@ import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdminis
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters } from "./action-scope";
 import type { HpsgEventSelection } from "./event-constituents";
-import { hasOpenInstructionRelation } from "./instruction-relations";
+import { hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
@@ -2717,9 +2717,8 @@ function conditionalDaughters(value: HpsgUtterance): HpsgUtterance {
  * administration's actual Then relation; its source is not a recurrence. */
 function selectedTreatmentPause(member: HpsgUtteranceMember): HpsgClinicalAdjunctFeature["treatmentPause"] {
   const synsem = member.synsem, pause = synsem.cont.clinicalAdjunct?.treatmentPause;
-  const binding = synsem.head.dose?.actionBinding;
-  if (!pause || !binding) return undefined;
-  const administration = selectedActionOrigin(binding.administration ?? binding.frame);
+  if (!pause) return undefined;
+  const source = memberSigns.get(member)!;
   let stopped: AdviceFrame | undefined;
   for (const action of synsem.valence.instructionActions ?? []) {
     if (action.span.end > pause.range.end) return undefined;
@@ -2730,16 +2729,42 @@ function selectedTreatmentPause(member: HpsgUtteranceMember): HpsgClinicalAdjunc
   const stop = selectedActionOrigin(stopped);
   for (const relation of synsem.cont.instructionRelations ?? []) {
     if (relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action &&
-        selectedActionOrigin(relation.from.action) === administration &&
+        relation.to.action && ownsAdministrationAmount(source, relation.from) &&
         selectedActionOrigin(relation.to.action) === stop &&
-        relation.from.action.span.end <= relation.sourceRange.start &&
+        (relation.from.action?.span.end ?? relation.from.sourceRange.end) <= relation.sourceRange.start &&
         relation.sourceRange.end <= stopped.span.start) return pause;
   }
   return undefined;
 }
+/** One exact initial Course completes at its stated treatment-start offset.
+ * Counts, parallel members and independently anchored courses keep their own
+ * completion dependency rather than becoming a guessed absolute day. */
+function selectedInitialCourseCompletion(
+  value: HpsgUtterance, predecessor: HpsgUtteranceMember,
+  pause: NonNullable<HpsgClinicalAdjunctFeature["treatmentPause"]>
+): { days: number; sourceRange: TextRange } | undefined {
+  const schedule = predecessor.synsem.head.schedule, temporal = predecessor.synsem.valence.temporal;
+  if (value.members[0] !== predecessor || predecessor.choice || predecessor.allowance ||
+      value.members.some(member => member !== predecessor && member.phase === predecessor.phase) ||
+      !schedule || schedule.duration === undefined || schedule.durationMax !== undefined ||
+      schedule.durationComparator !== undefined || schedule.count !== undefined || schedule.countMax !== undefined ||
+      schedule.repeatCycle || schedule.repeatCount !== undefined || schedule.calendarEvents?.length ||
+      schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined ||
+      schedule.phaseStartReference !== undefined || schedule.treatmentStartOffsetDays !== undefined ||
+      schedule.administrationOffsetMinutes !== undefined || schedule.administrationDuration !== undefined ||
+      predecessor.synsem.valence.relativeInterval || temporal?.dayOnset || temporal?.independentPhaseOrigin ||
+      temporal?.singleDayOnset || temporal?.durations?.length !== 1) return undefined;
+  const duration = temporal.durations[0];
+  if (duration.kind !== "duration" || duration.selectedScope || duration.pairedRange ||
+      duration.sourceRange.end > pause.range.start) return undefined;
+  const days = schedule.durationUnit === FhirPeriodUnit.Day ? schedule.duration :
+    schedule.durationUnit === FhirPeriodUnit.Week ? schedule.duration * 7 : undefined;
+  return days !== undefined && Number.isInteger(days) && days > 0
+    ? { days, sourceRange: duration.sourceRange } : undefined;
+}
 /** The actual preceding Pause supplies the absent origin only after all
- * successor adjuncts have closed. Its duration is relative to phase completion. */
+ * successor adjuncts have closed. An exact initial Course can retain the
+ * equivalent treatment-start origin; other completion remains dependent. */
 function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
@@ -2748,6 +2773,7 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
     const predecessor = (members ?? value.members)[link.from], pause = selectedTreatmentPause(predecessor);
     if (!pause || pause.range.end > link.sourceRange.start) continue;
     const successor = (members ?? value.members)[link.to], phase = successor.phase;
+    const completion = selectedInitialCourseCompletion(value, predecessor, pause);
     const dayOnset = successor.synsem.valence.temporal?.dayOnset, nextSchedule = successor.synsem.head.schedule;
     const nextOrigin = dayOnset && !successor.synsem.valence.temporal?.independentPhaseOrigin &&
       nextSchedule?.phaseStartReference === "previous-phase-next-day" &&
@@ -2760,14 +2786,17 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
           schedule?.treatmentStartOffsetDays !== undefined) continue;
       const original = memberSigns.get(item)!;
       const onset = nextOrigin && compatibleSequenceBranch(item, successor) ? nextOrigin : undefined;
+      const absolute = !onset && completion;
       const tokenIndices = context.tokens.filter(token => pause.range.start <= token.sourceStart &&
         token.sourceEnd <= link.sourceRange.end || onset && onset.start <= token.sourceStart &&
-        token.sourceEnd <= onset.end).map(token => token.index);
+        token.sourceEnd <= onset.end || absolute && absolute.sourceRange.start <= token.sourceStart &&
+        token.sourceEnd <= absolute.sourceRange.end).map(token => token.index);
       (members ??= value.members.slice())[index] = changedMember(item, {
         ...item.synsem, head: { ...item.synsem.head, schedule: { ...schedule,
-          phaseStartReference: onset ? "previous-phase-next-day" : "previous-phase-end",
-          treatmentStartOffsetDays: pause.durationDays,
-          sourceRanges: [...(schedule?.sourceRanges ?? []), pause.range, ...(onset ? [onset] : [])]
+          phaseStartReference: onset ? "previous-phase-next-day" : absolute ? undefined : "previous-phase-end",
+          treatmentStartOffsetDays: pause.durationDays + (absolute ? absolute.days : 0),
+          sourceRanges: [...(schedule?.sourceRanges ?? []), ...(absolute ? [absolute.sourceRange] : []),
+            pause.range, ...(onset ? [onset] : [])]
         } }
       }, { ...original, evidence: [...original.evidence, {
         rule: "hpsg.cx.utterance.pause-phase-origin", tokenIndices,

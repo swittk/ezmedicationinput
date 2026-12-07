@@ -14,7 +14,7 @@ function contains(outer: TextRange, inner: TextRange): boolean {
 /** A measured clause endpoint owns its selected Amount occurrence, including
  * an omitted administration head. A procedure or prepared material does not
  * become a second administration merely by carrying a quantity. */
-function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean {
+export function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean {
   const dose = sign.synsem.head.dose;
   if (!dose || dose.attachmentClass === "procedure" || sign.synsem.head.method?.headClass === "procedure" ||
       dose.value === undefined && !dose.range && !dose.clinicalQuantity ||
