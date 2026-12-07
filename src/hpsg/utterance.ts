@@ -481,6 +481,7 @@ function makeMother(
     value = closeOrderedAdministrationPoints(value, context);
     value = closeIncompatibleEventTargets(value);
     value = closeAmbiguousClockTargets(value);
+    value = closeIncompatibleQuantifiedTargets(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
@@ -1764,6 +1765,86 @@ function closeAmbiguousClockTargets(value: HpsgUtterance): HpsgUtterance {
           clocks.push(clock);
       }
       if (clocks.length < 2) continue;
+      members ??= value.members.slice();
+      members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
+        clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
+    }
+  }
+  return members ? { ...value, members } : value;
+}
+
+/** Exact individual Amounts are distinct; an equal Amount needs an actual
+ * selected Clock conflict. Headless Amount/Clock daughters retain that proof. */
+function incompatibleQuantifiedTarget(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
+  const { dose, schedule } = member.synsem.head, source = memberSigns.get(member)!;
+  if (!dose || dose.attachmentClass === "procedure" || dose.defaulted || dose.range || dose.comparator ||
+      dose.clinicalQuantity || dose.divisionCount !== undefined || member.choice || member.daughters?.length ||
+      member.allowance || !closed(source) || !doseSource(source) || dose.value === undefined ||
+      dose.unit !== target.dose!.unit) return false;
+  if (dose.value !== target.dose!.value) return true;
+  if ((!target.timeOfDay?.length && !target.clockRanges?.length) || !schedule?.timeOfDay?.length ||
+      schedule.when?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
+      schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return false;
+  const binding = dose.actionBinding, owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+  return schedule.timeOfDay.every(clock => !targetSelectsClock(target, clock) &&
+    member.synsem.valence.temporal?.clocks?.some(daughter => daughter.selectedScope === "administration" &&
+      daughter.values.indexOf(clock) >= 0 &&
+      (owner ? daughter.owner && selectedActionOrigin(daughter.owner) === owner : !daughter.owner) &&
+      daughter.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === clock) &&
+      schedule.sourceRanges?.some(range => range.start === daughter.sourceRange.start && range.end === daughter.sourceRange.end)));
+}
+
+/** A complete domain can close an inapplicable quantitative reference without
+ * allocating a share, discarding its warning, or changing an already bound guard. */
+function closeIncompatibleQuantifiedTargets(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (const scope of value.adjuncts ?? []) {
+    const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
+    if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
+        target.site || target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
+        target.allocationUnresolved || target.condition || target.excludedDates?.length ||
+        target.excludedWeekdays?.length || target.offset !== undefined ||
+        target.offsetMin !== undefined || target.offsetMax !== undefined ||
+        target.members && (target.dose || target.timeOfDay?.length || target.clockRanges?.length || target.when?.length))
+      continue;
+    const targets = target.members ?? [target];
+    if (!targets.length || !targets.every(selected => selected.dose?.value !== undefined && selected.dose.unit &&
+        !selected.dose.range && !selected.dose.comparator && !selected.dose.defaulted &&
+        !selected.members && !selected.site && !selected.quantifier && !selected.hasUnconsumedSource &&
+        !selected.durationBounded && !selected.allocationUnresolved && !selected.condition &&
+        !selected.excludedDates?.length && !selected.excludedWeekdays?.length &&
+        selected.offset === undefined && selected.offsetMin === undefined && selected.offsetMax === undefined &&
+        (!selected.when?.length || singleClockTargetDomain(selected)) &&
+        selected.sourceActionRanges?.length && selected.sourceActionRanges.every(range =>
+          clinical.withholding!.frames.some(frame => frame.span.start === range.start && frame.span.end === range.end &&
+            frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity &&
+              argument.quantity.value === selected.dose!.value && argument.quantity.unit === selected.dose!.unit &&
+              !argument.quantity.range && !argument.quantity.comparator))))) continue;
+    let complete = true;
+    for (const selected of targets) {
+      let bound = false;
+      for (let index = scope.from; index <= scope.to; index++) {
+        const item = value.members[index];
+        if (!eventCalendarTargetMatches(selected, item, false, scope.synsem)) continue;
+        if (!equalStructuredValues(item.synsem.cont.clinicalAdjunct?.condition, clinical.condition)) {
+          complete = false; break;
+        }
+        bound = true;
+      }
+      if (!complete) break;
+      if (!bound) for (let index = scope.from; index <= scope.to; index++)
+        if (!incompatibleQuantifiedTarget(selected, value.members[index])) { complete = false; break; }
+      if (!complete) break;
+    }
+    if (!complete) continue;
+    for (let index = scope.from; index <= scope.to; index++) {
+      const item = (members ?? value.members)[index], prior = item.synsem.cont.clinicalAdjunct;
+      const pending = prior?.conditionTarget;
+      if (!prior || !pending?.allocationUnresolved) continue;
+      const { allocationUnresolved, condition, ...reference } = pending;
+      if (!equalStructuredValues(reference, target) || !equalStructuredValues(condition, clinical.condition)) continue;
       members ??= value.members.slice();
       members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
         clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
