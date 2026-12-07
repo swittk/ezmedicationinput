@@ -259,6 +259,10 @@ describe("independent wording coverage", () => {
         expect(text).toContain("Left forearm beside the blue mark");
         expect(text).not.toContain(reference.display);
         expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toMatch(/left forearm/i);
+        const baseEnglish = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(baseEnglish.toLowerCase()).toContain("left forearm");
+        expect(baseEnglish.toLowerCase()).not.toContain("left forearm beside the blue mark");
+        expect(baseEnglish.toLowerCase()).not.toContain(reference.display.toLowerCase());
       }
       expect(JSON.stringify(input)).toBe(saved);
     }

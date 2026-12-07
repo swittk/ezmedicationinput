@@ -811,7 +811,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
   const siteReferenceText = siteReference
     ? getPrimitiveTranslation(siteReference._display,
-      options?.i18n?.locale ?? options?.locale ?? options?.i18n?.inherit ?? "en") ?? siteReference.display
+      resolveSigWordingLocale(options?.locale, options?.i18n)) ?? siteReference.display
     : undefined;
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||

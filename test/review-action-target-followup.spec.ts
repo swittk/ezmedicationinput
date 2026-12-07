@@ -151,6 +151,10 @@ describe("selected action modifiers and medication target ownership", () => {
           expect(text).toMatch(locale === "en"
             ? /(?:after taking 1 tablet at (?:08:00|8:00 am|8 am)|taking 1 tablet at (?:08:00|8:00 am|8 am);\s*then swish 5 mL for 30 seconds)/iu
             : /(?:หลัง(?:จาก)?รับประทาน(?:ยา)?\s*(?:ครั้งละ\s*)?1\s*เม็ด\s*เวลา\s*08:00|รับประทาน\s*1\s*เม็ด\s*เวลา\s*08:00(?::00)?\s*จากนั้นกลั้วปาก\s*5\s*มิลลิลิตร\s*นาน\s*30\s*วินาที)/u);
+          expect(text).toMatch(locale === "en"
+            ? /\bswish\b[\s\S]*\bthen\s+(?:immediately\s+)?spit out\b/iu
+            : /กลั้วปาก[\s\S]*(?:จากนั้น|แล้ว)\s*บ้วนทิ้ง/u);
+          if (!modifier) expect(text).not.toMatch(locale === "en" ? /\bimmediately\b/iu : /ทันที/u);
           if (modifier) expect(text).toMatch(locale === "en" ? /spit out immediately/i : /บ้วนทิ้งทันที/);
         }
         expect(graph.sourceText).toBe(source);

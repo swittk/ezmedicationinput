@@ -32,6 +32,7 @@ import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalCl
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
+  resolveSigWordingLocale,
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
   hasClauseFormatOverride,
@@ -51,7 +52,7 @@ interface CourseFormatEnvironment {
 function courseEnvironment(options?: FormatOptions): CourseFormatEnvironment {
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization),
-    locale: options?.i18n?.locale ?? options?.locale ?? localization?.locale ?? "en" };
+    locale: resolveSigWordingLocale(options?.locale, options?.i18n) };
 }
 
 function usesTargetScope(quantity: CanonicalMeasure | undefined): boolean {

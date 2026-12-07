@@ -1636,6 +1636,9 @@ describe("FULL621954 complete locale wording and audit", () => {
           expect(short).toContain(locale === "th" ? "เสาร์" : "Saturday");
           expect(short).toContain(locale === "th" ? "อาทิตย์" : "Sunday");
           expect(short).toContain("100"); expect(short).toContain("2");
+          expect(short).toMatch(locale === "th"
+            ? /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?:\s|[.;]|$)/u
+            : /maximum per administration:\s*2\s+(?:tab|tablets?)(?:\s|[.;]|$)/iu);
           expect(short).toBe(plainShort);
           return short;
         } } });
@@ -1801,4 +1804,100 @@ describe("FULL621954 retained duration primitive metadata", () => {
       }
       expect(source).toStrictEqual(savedSource);
     });
+});
+
+
+describe("FULL622223 inherited primitive wording", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const fixtures: Array<{ name: string; options: FormatOptions; key: string }> = [
+  {
+    "name": "inherited Thai",
+    "options": {
+      "locale": "en",
+      "i18n": {
+        "inherit": "th"
+      }
+    },
+    "key": "th"
+  },
+  {
+    "name": "requested English region",
+    "options": {
+      "locale": "en-GB"
+    },
+    "key": "en-GB"
+  },
+  {
+    "name": "explicit English region before inherited Thai",
+    "options": {
+      "locale": "en",
+      "i18n": {
+        "inherit": "th",
+        "locale": "en-GB"
+      }
+    },
+    "key": "en-GB"
+  },
+  {
+    "name": "inherited Thai before requested region",
+    "options": {
+      "locale": "en-GB",
+      "i18n": {
+        "inherit": "th"
+      }
+    },
+    "key": "th"
+  }
+];
+  const unitLabels: Record<string, string> = {"en": "clinic tablets", "en-GB": "clinic tablets UK", "th": "เม็ดเฉพาะคลินิก"};
+  const siteLabels: Record<string, string> = {"en": "Left forearm", "en-GB": "Left forearm beside the blue mark", "th": "ท่อนแขนซ้ายตรงจุดสีฟ้า"};
+  const translated = (labels: Record<string, string>) => ({
+    id: "clinic-primitive", extension: Object.entries(labels).map(([lang, content]) => ({
+      url: "http://hl7.org/fhir/StructureDefinition/translation",
+      extension: [{ url: "lang", valueCode: lang }, { url: "content", valueString: content }]
+    }))
+  });
+  const base = () => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } });
+  it.each(fixtures)("uses selected limit-unit wording for $name", fixture => {
+    const amount = { value: 2, unit: "tablet", system: "http://standardterms.edqm.eu", code: "15054000",
+      _unit: translated(unitLabels) };
+    const row: FhirDosage = { ...base(), maxDosePerAdministration: amount };
+    const original = structuredClone(row), savedOptions = structuredClone(fixture.options);
+    for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].limits).toContainEqual(expect.objectContaining({
+        scope: "administration", amount: expect.objectContaining(amount)
+      }));
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { ...fixture.options, realizationMode: "normalized" });
+        expect(text).toContain("2 " + unitLabels[fixture.key]);
+        for (const [locale, label] of Object.entries(unitLabels))
+          if (locale !== fixture.key && !unitLabels[fixture.key].includes(label)) expect(text).not.toContain(label);
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(original);
+    expect(fixture.options).toStrictEqual(savedOptions);
+  });
+  it.each(fixtures)("uses selected site-reference wording for $name", fixture => {
+    const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark",
+      _display: translated(siteLabels) };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...base(), site: { reference } }] }] };
+    const original = structuredClone(source), savedOptions = structuredClone(fixture.options);
+    for (const input of [importCanonicalCourse(fresh(source)), fresh(toFhirR5Dosages(fresh(source))), fresh(source)]) {
+      const before = structuredClone(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].siteReference).toStrictEqual(reference);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { ...fixture.options, realizationMode: "normalized" });
+        expect(text).toContain(siteLabels[fixture.key]);
+        expect(text).not.toContain(reference.display);
+        for (const [locale, label] of Object.entries(siteLabels))
+          if (locale !== fixture.key && !siteLabels[fixture.key].includes(label)) expect(text).not.toContain(label);
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(source).toStrictEqual(original);
+    expect(fixture.options).toStrictEqual(savedOptions);
+  });
 });

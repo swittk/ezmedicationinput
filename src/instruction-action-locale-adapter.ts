@@ -207,8 +207,9 @@ export function localizedTemporalInstruction(
       return { text: instruction.text, placement: "independent" };
     return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
   }
-  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept))
-    return { text: instruction.text, placement: "independent" };
+  const suppliedText = instruction.text ?? (selectedWording ? undefined : coding.display);
+  if (suppliedText && !isRegisteredTemporalInstructionText(suppliedText, concept))
+    return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
   const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
