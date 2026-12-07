@@ -141,6 +141,7 @@
       "aliases": ["notify", "inform", "แจ้ง"],
       "procedural": true,
       "argumentParser": "object-duration",
+      "argumentParserConfig": { "directObjectCategory": "recipient" },
       "realizer": "object-duration"
     },
     {
@@ -2690,6 +2691,7 @@
       ],
       "procedural": true,
       "argumentParser": "object-duration",
+      "argumentParserConfig": { "directObjectCategory": "recipient" },
       "realizer": "object-duration"
     },
     {
@@ -2707,6 +2709,7 @@
       ],
       "procedural": true,
       "argumentParser": "object-duration",
+      "argumentParserConfig": { "directObjectCategory": "recipient" },
       "realizer": "object-duration"
     },
     {

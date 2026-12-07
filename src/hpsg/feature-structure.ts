@@ -91,8 +91,17 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(directive.dependent ? { DEPENDENT: featureAtom(true, "boolean") } : {}),
     ...(directive.activityForm ? { FORM: featureAtom(directive.activityForm, "string") } : {}),
     ...(directive.directObjectRole ? { DIRECT_OBJECT_ROLE: featureAtom(directive.directObjectRole, "string") } : {}),
+    ...(directive.directObjectCategory ? { DIRECT_OBJECT_CATEGORY: featureAtom(directive.directObjectCategory, "string") } : {}),
     ...(directive.complementRelation ? { RELATION: featureAtom(directive.complementRelation, "string") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
+    }));
+    for (const nominal of directive.directObjectCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("direct-object-coordination", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(nominal.argument),
+      LEFT_ARGUMENT: selectedActionArgumentFeature(nominal.left), RIGHT_ARGUMENT: selectedActionArgumentFeature(nominal.right),
+      COORDINATION: featureAtom(nominal.coordination, "string"),
+      SOURCE_START: featureAtom(nominal.sourceRange.start, "number"),
+      SOURCE_END: featureAtom(nominal.sourceRange.end, "number")
     }));
     for (const candidate of directive.accompanimentAmounts ?? []) members.push(featureNode("instruction-complement-feature", {
       KIND: featureAtom("accompaniment-amount", "string"), OWNER: selectedActionFeature(directive.frame),

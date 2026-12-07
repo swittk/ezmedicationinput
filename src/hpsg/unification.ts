@@ -1680,10 +1680,11 @@ function scopeSynsem(
       instructionCondition: undefined,
       instructionConditionAntecedents: conditionAntecedents,
       instructionActions: allActions,
-      // A condition does not discharge a directive's required polarity.
-      // Retain that open valence until an actual selected negative head closes it.
+      // A condition does not discharge the target's polarity or nominal
+      // selection. Retain those obligations until actual selected daughters close them.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
-        target.valence.instructionDirectives?.filter(directive => directive.requiredPolarity)),
+        target.valence.instructionDirectives?.filter(directive =>
+          directive.requiredPolarity || directive.directObjectCoordinations?.length)),
       instructionSupports: supports.supports,
       instructionManners: target.valence.instructionManners,
       relativeInterval: target.valence.relativeInterval,

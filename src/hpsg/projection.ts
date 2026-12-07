@@ -351,7 +351,8 @@ function applyClinicalAdjunct(
       for (const range of item.ranges) appendRange(unresolvedRanges, range);
     }
   }
-  clinical.localRanges = localRanges;
+  if (localRanges.length) clinical.localRanges = localRanges;
+  else delete clinical.localRanges;
   clinical.evidence = evidence;
   clause.clinicalAdjuncts = clinical;
   return unresolvedRanges;

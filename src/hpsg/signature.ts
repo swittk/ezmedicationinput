@@ -325,6 +325,14 @@ export interface HpsgInstructionDirective {
   implicitComplement?: true;
   /** Declared direct nominal role of this actual intrinsic lexical head. */
   directObjectRole?: import("../types").AdviceArgumentRole.Object;
+  /** Selection declared by the actual lexical head, independent of its surface alias. */
+  directObjectCategory?: "recipient";
+  /** Intrinsic nominal operands retained beside their provisional whole Object.
+   * The selected argument discharge determines whether this obligation is still active. */
+  directObjectCoordinations?: readonly {
+    argument: AdviceArgument; left: AdviceArgument; right: AdviceArgument;
+    coordination: "conjunction" | "disjunction"; sourceRange: TextRange;
+  }[];
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected
    * administration mother closes one; the procedural nominal remains intact. */
   accompanimentAmounts?: readonly {

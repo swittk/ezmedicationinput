@@ -27,9 +27,15 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
 }
 
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
-  return Boolean(synsem.valence.instructionDirectives?.some(directive => directive.requiredPolarity &&
+  return Boolean(synsem.valence.instructionDirectives?.some(directive =>
     synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(directive.frame) &&
-      (action.polarity ?? AdvicePolarity.Affirm) !== directive.requiredPolarity)));
+      (directive.requiredPolarity && (action.polarity ?? AdvicePolarity.Affirm) !== directive.requiredPolarity ||
+        // A physical Amount cannot close a recipient nominal. This obligation
+        // follows the exact provisional Object; selected complement discharge
+        // removes that Object without hiding either actual nominal daughter.
+        directive.directObjectCategory === "recipient" && directive.directObjectCoordinations?.some(nominal =>
+          action.args.indexOf(nominal.argument) >= 0 &&
+          (nominal.left.role === AdviceArgumentRole.Amount || nominal.right.role === AdviceArgumentRole.Amount))))));
 }
 
 /** An actual independent THEN closes the command boundary. Its right action

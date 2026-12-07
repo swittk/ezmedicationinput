@@ -2671,6 +2671,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       object = measured;
     }
   }
+  // This intrinsic nominal already owns these token bounds. Retain them
+  // before its lexical valence is registered, rather than recovering them later.
+  if (object?.role === AdviceArgumentRole.Object && !object.span) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+    object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+  }
   return { args: parsedArgs(object, duration, localTime, ...(localTimes ?? [])) };
 };
 function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
@@ -5321,22 +5327,41 @@ export function instructionActionLexicalCandidates(
     if (!built) continue;
     const candidates = [built];
     const opaqueObject = built.frame.args[0];
+    const directObjectCategory = definition.argumentParserConfig?.directObjectCategory;
+    let directObjectCoordinations: HpsgInstructionDirective["directObjectCoordinations"];
     // A complete registered Object can end before a coordinator plus an actual
     // measured nominal. Offer that lexical constituent without withdrawing the
     // longer opaque Object; the chart still selects the following Amount's owner.
     if (!wholeNominal && opaqueObject?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(opaqueObject)) {
       for (let boundary = argumentStart + 1; boundary < end; boundary++) {
         if (!ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary])) ||
-            !medicationAmountAt({ tokens: parts, options, limit: end }, boundary + 1)?.unit ||
             match.separableParticleIndex !== undefined && match.separableParticleIndex >= boundary) continue;
+        const amount = medicationAmountAt({ tokens: parts, options, limit: end }, boundary + 1);
+        if (!amount?.unit) continue;
         const nominal = resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, boundary), options);
         if (nominal?.role !== AdviceArgumentRole.Object) continue;
         const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
           options, prefix, undefined, undefined, undefined, match);
         const argument = candidate?.frame.args[0];
         if (candidate && candidate.frame.args.length === 1 && argument?.role === AdviceArgumentRole.Object &&
-            argument.conceptId === nominal.code && candidate.frame.span.end === parts[boundary - 1].sourceEnd)
+            argument.conceptId === nominal.code && candidate.frame.span.end === parts[boundary - 1].sourceEnd) {
           candidates.push(candidate);
+          // A declared nominal selection retains the actual coordinated operands.
+          // Whole registered Objects and incompletely classified recipient text
+          // keep their existing reading; no neighboring clause is selected here.
+          const coordination = coordinationConnectorKind(key(parts[boundary]));
+          if (directObjectCategory && coordination !== "unknown" && opaqueObject.span &&
+              argument.span?.start === opaqueObject.span.start &&
+              parts[amount.end - 1].sourceEnd === opaqueObject.span.end) {
+            const measured = parseQuantityArgument(parts, boundary + 1, amount.end, sourceText, 0, options);
+            if (measured?.quantity?.unit && measured.span?.start === parts[boundary + 1].sourceStart &&
+                measured.span.end === opaqueObject.span.end)
+              directObjectCoordinations = [...(directObjectCoordinations ?? []), {
+                argument: opaqueObject, left: argument, right: measured, coordination,
+                sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
+              }];
+          }
+        }
       }
     }
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
@@ -5351,6 +5376,8 @@ export function instructionActionLexicalCandidates(
         ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
         ...(requiredPolarity ? { requiredPolarity } : {}),
         ...(directObjectRole ? { directObjectRole } : {}),
+        ...(directObjectCategory ? { directObjectCategory } : {}),
+        ...(frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
       frames.push(frame);

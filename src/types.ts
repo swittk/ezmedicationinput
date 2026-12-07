@@ -1617,6 +1617,8 @@ export interface MedicationInstructionActionDefinition {
   argumentParserConfig?: {
     /** Declared role of a bare direct nominal, before generic anatomical fallback. */
     directObjectRole?: AdviceArgumentRole.Object;
+    /** The communication head selects a recipient nominal, including unknown recipient wording. */
+    directObjectCategory?: "recipient";
     /** Polarity that licenses this lexical frame as a directive rather than an event predicate. */
     requiredDirectivePolarity?: AdvicePolarity;
     /** Semantic effect of an affirmative conditional action on its medication-dose complement.
