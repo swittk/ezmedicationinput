@@ -517,6 +517,41 @@ export function selectPreparedUseTimeDaughters(
     ? { anchors: changed ? selected : anchors, actions: selectedActions } : undefined;
 }
 
+/** A postposed Immediate daughter closes the adjacent directional Event's
+ * zero measure. Generic adjacency cannot also execute it as a stat occurrence.
+ * The actual selected head has already separated prepared/procedural Time. */
+export function selectedEventImmediacyCompatible(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
+): boolean {
+  if (!synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate) ||
+      !synsem.cont.eventSelections?.length) return true;
+  // An unmeasured head may still receive a prepared Amount whose actual
+  // consuming valence makes Immediate procedural. Keep that reading open.
+  const dose = synsem.head.dose, binding = dose?.actionBinding;
+  const administration = binding?.administration ?? binding?.frame;
+  if (!administration || dose?.attachmentClass === "procedure") return true;
+  for (const anchor of synsem.valence.temporal?.eventAnchors ?? []) {
+    if (anchor.event !== EventTiming.Immediate || anchor.relation ||
+        anchor.selectedScope !== "administration" || !anchor.owner) continue;
+    const owner = selectedActionOrigin(anchor.owner);
+    if (owner !== selectedActionOrigin(administration)) continue;
+    for (const event of synsem.cont.eventSelections) {
+      if (event.representation !== "schedule" || !event.owner ||
+          selectedActionOrigin(event.owner) !== owner) continue;
+      const last = event.daughters[event.daughters.length - 1];
+      if (!last?.nominal.event || last.quantity || last.end !== event.end ||
+          last.relation !== "before" && last.relation !== "after") continue;
+      const begins = (token: HpsgSign["tokens"][number]) =>
+        token.index === event.end && token.sourceStart === anchor.sourceRange.start;
+      const ends = (token: HpsgSign["tokens"][number]) =>
+        token.index === event.end - 1 && token.sourceEnd === event.source.end;
+      if ((left.tokens.some(begins) || right.tokens.some(begins)) &&
+          (left.tokens.some(ends) || right.tokens.some(ends))) return false;
+    }
+  }
+  return true;
+}
+
 /** Publish the already selected consuming Action through its prepared Dose.
  * The preparation frame and Amount retain their original ownership. */
 export function selectPreparedDoseAdministration(
@@ -695,7 +730,6 @@ export function selectCoordinatedAdministrationComplements(
   const actualTime: AdviceArgument[] = [];
   for (const clock of clocks) for (const argument of clock.arguments ?? []) actualTime.push(argument);
   for (const event of events) for (const argument of event.timing!.arguments) actualTime.push(argument);
-  if (!actualTime.length) return undefined;
   const rightTime: AdviceArgument[] = [];
   for (const clock of second.valence.temporal?.clocks ?? [])
     for (const argument of clock.arguments ?? []) rightTime.push(argument);
@@ -748,6 +782,13 @@ export function selectCoordinatedAdministrationComplements(
     return source;
   };
   const ownSite = siteRange(left, owner), ownAmount = binding.argument.span;
+  const coordinatedAmount = second.head.dose?.unit ? rightAmount ??
+    (second.valence.temporal?.doseRanges?.length === 1 ? second.valence.temporal.doseRanges[0] : undefined) : undefined;
+  const siteCoordination = ownSite && coordinatedAmount &&
+    connective.synsem.cont.coordinationMarker.coordination === "conjunction" &&
+    !connective.synsem.cont.coordinationMarker.implicit && ownSite.end <= link.start &&
+    link.end <= coordinatedAmount.start;
+  if (!actualTime.length && !siteCoordination) return undefined;
   const rightSite = siteRange(right);
   const rightAnchors = second.valence.temporal?.eventAnchors?.filter(anchor =>
     anchor.selectedScope === "administration" && anchor.sourceRange.start >= link.end &&
@@ -762,6 +803,10 @@ export function selectCoordinatedAdministrationComplements(
     return source.length > 0 && source[0].sourceStart === span.start && source[source.length - 1].sourceEnd === span.end &&
       source.every(token => owners.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
   };
+  const coordinatedSiteNominal = (argument: AdviceArgument): boolean => Boolean(siteCoordination &&
+    argument.span && argument.relation && argument.relation === first.valence.site?.locativeGovernor &&
+    argument.span.start <= ownSite!.start && coordinatedAmount!.end <= argument.span.end &&
+    covered(argument.span, [ownSite!, link, coordinatedAmount!]));
   const discharged = owner.args.filter(argument => {
     const span = argument.span;
     const disjunctiveTime = argument.role === AdviceArgumentRole.Time &&
@@ -783,6 +828,9 @@ export function selectCoordinatedAdministrationComplements(
         argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
         argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length)
       return false;
+    // This locative nominal is exhausted by the actual Site, AND and a
+    // separate medication Amount. Its governor belongs to the selected Site.
+    if (nominal && coordinatedSiteNominal(argument)) return true;
     // These two actual complements exhaust the same provisional direct nominal.
     // Its authored Site and Amount remain in their selected typed daughters.
     if (nominal && !argument.relation && ownSite && ownAmount &&
@@ -792,6 +840,7 @@ export function selectCoordinatedAdministrationComplements(
       (!argument.relation || time.relation === argument.relation)) && covered(span, ranges);
   });
   if (!discharged.length && owner === originalOwner) return undefined;
+  const selectedSite = discharged.some(coordinatedSiteNominal) ? ownSite : undefined;
   let frame = owner;
   if (discharged.length) {
     const refined = selectActionArguments(owner, owner.args.filter(argument => discharged.indexOf(argument) >= 0 ||
@@ -799,7 +848,7 @@ export function selectCoordinatedAdministrationComplements(
     const args = refined.args.slice();
     for (const argument of actualTime) if (!args.some(value => value.role === argument.role &&
         value.span?.start === argument.span?.start && value.span?.end === argument.span?.end)) args.push(argument);
-    let end = method.sourceRange.end;
+    let end = selectedSite ? Math.max(method.sourceRange.end, selectedSite.end) : method.sourceRange.end;
     for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
     const span = { start: owner.span.start, end };
     frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
@@ -807,12 +856,71 @@ export function selectCoordinatedAdministrationComplements(
   }
   const selected = actions.slice();
   selected[index] = frame;
-  const firstSelected: HpsgSynsem = { ...first, cont: events.length ? { ...first.cont,
+  let firstSelected: HpsgSynsem = { ...first, cont: events.length ? { ...first.cont,
     eventSelections: first.cont.eventSelections!.map(event => events.indexOf(event) >= 0 ? { ...event, owner: frame } : event)
   } : first.cont, valence: { ...first.valence, instructionActions: selected,
     ...(first.valence.temporal?.clocks ? { temporal: { ...first.valence.temporal,
       clocks: first.valence.temporal.clocks.map(clock =>
         clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock) } } : {}) } };
+  if (selectedSite) {
+    // Publish this completed head through its current selected carriers. The
+    // lexical origin and closed antecedent daughters retain their own identity.
+    const current = (value: AdviceFrame): AdviceFrame =>
+      selectedActionOrigin(value) === origin ? frame : value;
+    const dose = (value: HpsgDoseFeature | undefined): HpsgDoseFeature | undefined => {
+      const binding = value?.actionBinding;
+      if (!value || !binding) return value;
+      const selectedFrame = current(binding.frame), administration = binding.administration && current(binding.administration);
+      return selectedFrame === binding.frame && administration === binding.administration ? value :
+        { ...value, actionBinding: { ...binding, frame: selectedFrame, administration } };
+    };
+    const primary = dose(first.head.dose);
+    const rows = (values: HpsgSynsem["valence"]["instructions"]) =>
+      values?.map(value => value.frames?.some(action => current(action) !== action)
+        ? { ...value, frames: value.frames.map(current) } : value);
+    const site = first.valence.site, temporal = first.valence.temporal, reference = method.doseReference;
+    const selectedMethod = reference && current(reference.frame) !== reference.frame
+      ? { ...method, doseReference: { ...reference, frame: current(reference.frame) } } : method;
+    const condition = first.cont.condition, clinical = first.cont.clinicalAdjunct, technique = first.cont.administrationTechnique;
+    firstSelected = { ...first, head: { ...first.head, dose: primary, method: selectedMethod },
+      valence: { ...first.valence, instructionActions: selected,
+        instructionAmounts: first.valence.instructionAmounts?.map(value => ({ ...value,
+          dose: value.dose === first.head.dose ? primary! : dose(value.dose)!,
+          ...(value.method === method ? { method: selectedMethod } : {}) })),
+        instructionDirectives: first.valence.instructionDirectives?.map(value =>
+          current(value.frame) === value.frame ? value : { ...value, frame: current(value.frame) }),
+        instructionWithholding: first.valence.instructionWithholding?.map(value =>
+          current(value.frame) === value.frame ? value : { ...value, frame: current(value.frame) }),
+        instructionReferences: first.valence.instructionReferences?.map(value => ({ ...value, frame: current(value.frame) })),
+        instructionCoordinations: first.valence.instructionCoordinations?.map(value =>
+          ({ ...value, left: current(value.left), right: current(value.right) })),
+        instructionSupports: first.valence.instructionSupports?.map(value => ({ ...value, frame: current(value.frame),
+          ...(value.administration ? { administration: current(value.administration) } : {}) })),
+        instructionManners: first.valence.instructionManners?.map(value => ({ ...value, frame: current(value.frame),
+          instruction: rows([value.instruction])![0] })),
+        instructions: rows(first.valence.instructions),
+        ...(site && (site.actionOwner && current(site.actionOwner) !== site.actionOwner ||
+          site.administrationOwner && current(site.administrationOwner) !== site.administrationOwner ||
+          site.preparationHeads?.some(action => current(action) !== action)) ? { site: { ...site,
+            ...(site.actionOwner ? { actionOwner: current(site.actionOwner) } : {}),
+            ...(site.administrationOwner ? { administrationOwner: current(site.administrationOwner) } : {}),
+            ...(site.preparationHeads ? { preparationHeads: site.preparationHeads.map(current) } : {}) } } : {}),
+        ...(temporal ? { temporal: { ...temporal,
+          clocks: temporal.clocks?.map(value => value.owner ? { ...value, owner: current(value.owner) } : value),
+          constraints: temporal.constraints?.map(value => value.owner ? { ...value, owner: current(value.owner) } : value),
+          eventAnchors: temporal.eventAnchors?.map(value => value.owner ? { ...value, owner: current(value.owner) } : value) } } : {}) },
+      cont: { ...first.cont,
+        ...(condition ? { condition: { ...condition, frames: condition.frames.map(current) } } : {}),
+        ...(clinical?.withholding ? { clinicalAdjunct: { ...clinical,
+          withholding: { ...clinical.withholding, frames: clinical.withholding.frames.map(current) } } } : {}),
+        eventSelections: first.cont.eventSelections?.map(value => value.owner ? { ...value,
+          owner: current(value.owner), ...(value.instruction ? { instruction: rows([value.instruction])![0] } : {}) } : value),
+        instructionRelations: first.cont.instructionRelations?.map(value => ({ ...value,
+          from: value.from.action ? { ...value.from, action: current(value.from.action) } : value.from,
+          to: value.to.action ? { ...value.to, action: current(value.to.action) } : value.to })),
+        ...(technique ? { administrationTechnique: { ...technique, head: current(technique.head),
+          complement: current(technique.complement), ...(technique.continuation ? { continuation: current(technique.continuation) } : {}) } } : {}) } };
+  }
   if (owner === originalOwner) return { left: firstSelected, right: second };
   // Publish the selected reading through the actual Amount/head references.
   // Original lexical daughters remain reachable as derivation provenance.

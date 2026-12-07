@@ -1815,9 +1815,22 @@ function fuseMedicationReferenceAdvice(
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem, dose = a.head.dose;
   const reference = b.head.method?.doseReference;
+  const clinical = a.cont.clinicalAdjunct, adviceClinical = b.cont.clinicalAdjunct;
+  const sameClinicalSource = (item: HpsgClinicalAdjunctFeature["evidence"][number],
+    other: HpsgClinicalAdjunctFeature["evidence"][number]) => Boolean(item.ranges[0] && other.ranges[0] &&
+      item.kind === other.kind && equalStructuredValues(item.ranges[0], other.ranges[0]));
+  // The same actual selected predicate may reach its reference through a
+  // different conjunction proof. Every clinical fact and owning source must
+  // agree; the ordinary daughter unifier retains both complete evidence lists.
+  const sharedClinicalScope = clinical && adviceClinical && clinical.condition &&
+    clinical.condition === adviceClinical.condition &&
+    equalStructuredValues({ ...clinical, evidence: adviceClinical.evidence }, adviceClinical) &&
+    clinical.evidence.length > 0 && adviceClinical.evidence.length > 0 &&
+    clinical.evidence.every(item => adviceClinical.evidence.some(other => sameClinicalSource(item, other))) &&
+    adviceClinical.evidence.every(item => clinical.evidence.some(other => sameClinicalSource(item, other)));
   if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference?.unit ||
       dose.unit !== reference.unit || b.head.dose || b.valence.prn ||
-      b.cont.clinicalAdjunct && !equalStructuredValues(a.cont.clinicalAdjunct, b.cont.clinicalAdjunct) ||
+      adviceClinical && !equalStructuredValues(clinical, adviceClinical) && !sharedClinicalScope ||
       b.cont.guard || b.cont.scopedAdministrations?.length ||
       !(link.kind === "independent" || link.kind === "coordination" && link.implicit) ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
@@ -2089,6 +2102,12 @@ function ownsAntecedent(item: HpsgUtteranceMember, condition: HpsgInstructionCon
     (antecedent.sourceEnd <= antecedent.targetStart ||
       selected.targetStart === antecedent.targetStart && selected.targetEnd === antecedent.targetEnd)));
 }
+/** Sharing this actual predicate does not transfer the recipient's local guard. */
+function localRangesOutsideSharedPredicate(original: HpsgSign, adjunct: HpsgSign): TextRange[] {
+  const predicate = adjunct.synsem.valence.instructionCondition;
+  return predicate?.predicate ? (original.synsem.cont.clinicalAdjunct?.localRanges ?? []).filter(range =>
+    range.start < predicate.sourceStart || predicate.sourceEnd < range.end) : [];
+}
 function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
@@ -2109,7 +2128,8 @@ function extendSelectedScope(
     const selected = composeAdjunct(original, adjunct, context);
     if (!selected || !closed(selected)) return undefined;
     const synsem = selected.synsem.cont.clinicalAdjunct ? { ...selected.synsem,
-      cont: { ...selected.synsem.cont, clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct, localRanges: [] } }
+      cont: { ...selected.synsem.cont, clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct,
+        localRanges: localRangesOutsideSharedPredicate(original, adjunct) } }
     } : selected.synsem;
     // The shared daughter belongs to the utterance adjunct. Keep this
     // clause's actual constituent extent for subsequent reference composition.
@@ -2940,12 +2960,39 @@ function extend(
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     if (!selected || !closed(selected)) return undefined;
-    // This actual adjunct selects the whole coordinated phrase. Its source
-    // remains in evidence, while no one clause claims it as a local qualifier.
-    const scoped = distribute && selected.synsem.cont.clinicalAdjunct?.localRanges?.length
+    // Whole-phrase scope and inherited recipients do not own a local qualifier.
+    // Otherwise the actual adjacent recipient retains its authored local range.
+    let scoped = distribute && (entirePhrase || index !== edge) &&
+      selected.synsem.cont.clinicalAdjunct?.localRanges?.length
       ? { ...selected.synsem, cont: { ...selected.synsem.cont,
-        clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct, localRanges: [] } } }
+        clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct,
+          localRanges: localRangesOutsideSharedPredicate(original, adjunct) } } }
       : selected.synsem;
+    if (distribute && index !== edge && scoped.cont.clinicalAdjunct) {
+      const clinical = scoped.cont.clinicalAdjunct, predicate = adjunct.synsem.valence.instructionCondition;
+      const evidence = clinical.evidence.slice();
+      for (const link of value.links) {
+        if (link.kind !== "coordination" || link.implicit ||
+            link.from < Math.min(index, edge) || Math.max(index, edge) < link.to) continue;
+        const daughter = connectiveSigns.get(link), marker = daughter?.synsem.cont.coordinationMarker;
+        if (!marker?.sourceRange || marker.coordination !== "conjunction" || marker.implicit ||
+            marker.sourceRange.start !== link.sourceRange.start || marker.sourceRange.end !== link.sourceRange.end) continue;
+        for (const item of clinical.evidence) {
+          const source = item.ranges[0];
+          if (!source || !(predicate?.clinicalGuard && predicate.clinicalCondition && item.kind === "condition" &&
+              source.start === predicate.sourceStart && source.end === predicate.sourceEnd ||
+              adjunct.synsem.cont.clinicalAdjunct?.evidence.some(incoming => incoming.kind === item.kind &&
+                incoming.ranges[0]?.start === source.start && incoming.ranges[0]?.end === source.end))) continue;
+          // The predicate/exclusion remains the clinical extent. The actual
+          // retained AND is ancillary proof of this recipient's inherited scope.
+          const proof = { rule: "hpsg.cx.coordination.shared-clinical-adjunct",
+            kind: item.kind, ranges: [source, marker.sourceRange] };
+          if (!evidence.some(existing => equalStructuredValues(existing, proof))) evidence.push(proof);
+        }
+      }
+      if (evidence.length !== clinical.evidence.length) scoped = { ...scoped,
+        cont: { ...scoped.cont, clinicalAdjunct: { ...clinical, evidence } } };
+    }
     const synsem = selectInheritedHeadAtAdjunction(value, index, scoped);
     const prior = members[index];
     const courseLinks = course && index !== edge ? value.links.filter(link =>

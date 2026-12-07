@@ -1704,11 +1704,10 @@ function buildParseResult(
   // Its source evidence licenses normal formatting without losing the guard;
   // other clinical adjuncts still retain their exact original wording.
   const adjunct = clause.clinicalAdjuncts;
-  const guardRanges = adjunct?.localRanges?.length ? adjunct.localRanges :
-    adjunct?.evidence?.reduce<TextRange[]>((ranges, evidence) => {
-      ranges.push(...evidence.spans);
-      return ranges;
-    }, []);
+  const guardRanges = adjunct?.evidence?.reduce<TextRange[]>((ranges, evidence) => {
+    ranges.push(...evidence.spans);
+    return ranges;
+  }, [...(adjunct.localRanges ?? [])]) ?? adjunct?.localRanges;
   const guardRenderedByInstruction = Boolean(
     adjunct?.condition &&
     !adjunct.excludedDates?.length && !adjunct.excludedWeekdays?.length &&
@@ -1724,7 +1723,11 @@ function buildParseResult(
   const authoredConditionSource = clause.sourceProjectionVerified !== false &&
     Boolean(adjunct?.condition && guardRanges?.length && guardRanges.every(range =>
       clause.raw.start <= range.start && range.end <= clause.raw.end));
-  const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
+  // A local qualifier does not cover an inherited selected condition whose
+  // actual evidence lies outside this clause's authored source envelope.
+  const hasUncoveredConditionSource = Boolean(adjunct?.condition && adjunct.localRanges?.length &&
+    guardRanges?.some(range => range.start < clause.raw.start || clause.raw.end < range.end));
+  const useOriginalText = clause.sourceProjectionVerified !== false && !hasUncoveredConditionSource && Boolean(
     clause.clinicalQuantity || clause.dose?.allocation === "per-target" ||
     ((adjunct?.localRanges?.length || authoredConditionSource) && !guardRenderedByInstruction) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
@@ -1737,10 +1740,9 @@ function buildParseResult(
   let longText = useOriginalText
     ? clause.rawText
     : formatNativeCanonicalClause(clause, "long", localization, options);
-  // An adjunct inherited by a typed coordination construction has no local
-  // source span in this daughter. Realize that already-resolved meaning before
-  // the one FHIR projection instead of deleting and regenerating Dosage.text.
-  if (clause.clinicalAdjuncts && !clause.clinicalAdjuncts.localRanges?.length) {
+  // Realize the complete selected guard when source replay cannot cover it,
+  // including a recipient that also owns a separate local qualifier.
+  if (clause.clinicalAdjuncts && (!clause.clinicalAdjuncts.localRanges?.length || hasUncoveredConditionSource)) {
     const condition = clause.clinicalAdjuncts.condition;
     if (condition && !guardRenderedByInstruction && !authoredConditionSource) {
       shortText = appendMedicationConditionText(shortText, condition, options);

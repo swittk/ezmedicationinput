@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectPreparedDoseAdministration, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1532,15 +1532,22 @@ function scopeSynsem(
     if (predicateDaughter!.alternative && conditionSign.synsem.head.dose && target.head.dose) return undefined;
     const previous = target.cont.clinicalAdjunct;
     let selectedPrevious = previous, selectedIncoming = adjunct;
-    // One actual alternate consequent may also have its own local eligibility
-    // predicate. This scope mother conjoins those selected guards; ordinary
-    // unrelated clinical adjuncts retain the unifier's strict compatibility.
+    // A fronted predicate can contain an already closed local postfix guard.
+    // Both selected target extents must belong to this actual scope mother.
+    const nestedLocal = !predicateDaughter!.alternative && condition.sourceEnd <= condition.targetStart &&
+      target.valence.instructionConditionAntecedents?.some(value => value.clinicalGuard && !value.alternative &&
+        value.clinicalCondition && equalStructuredValues(value.clinicalCondition, previous?.condition) &&
+        condition!.targetStart <= value.targetStart && value.targetEnd <= value.sourceStart &&
+        value.sourceEnd <= condition!.targetEnd);
+    // This scope mother conjoins its actual nested/alternate guards; unrelated
+    // clinical adjuncts retain the unifier's strict compatibility.
     if (previous?.condition && adjunct.condition && !previous.conditionTarget && !previous.withholding &&
         !equalStructuredValues(previous.condition, adjunct.condition) &&
-        (predicateDaughter!.alternative || target.valence.instructionConditionAntecedents?.some(value => value.alternative))) {
+        (nestedLocal || predicateDaughter!.alternative ||
+          target.valence.instructionConditionAntecedents?.some(value => value.alternative))) {
       const priorStart = (target.valence.instructionConditionAntecedents ?? []).reduce((start, value) =>
         value.clinicalGuard ? Math.min(start, value.sourceStart) : start, Infinity);
-      const ordered = predicateDaughter!.sourceStart < priorStart
+      const ordered = !nestedLocal && predicateDaughter!.sourceStart < priorStart
         ? [adjunct.condition, previous.condition] : [previous.condition, adjunct.condition];
       const conditions: NonNullable<HpsgClinicalAdjunctFeature["condition"]>[] = [];
       for (const value of ordered) for (const part of value.kind === "all" ? value.conditions : [value])
@@ -3374,6 +3381,8 @@ export function combineSigns(
       ? actionCoordinationSynsem(selectedLeft, selectedRight, context)
     : unifySynsem(selectedLeft, selectedRight, context);
   if (!synsem) return undefined;
+  if (selectedConstruction.construction.operation === "unify" &&
+      !selectedEventImmediacyCompatible(left, right, synsem)) return undefined;
   // Ordinary unification already merged these exact source relations. Reuse
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.

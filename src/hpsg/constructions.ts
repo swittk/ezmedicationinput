@@ -20,6 +20,7 @@ import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionA
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
+import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -1426,6 +1427,14 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
       const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement");
+      if (predicate) signs.push(predicate);
+    }
+    // A registered coordinator beside an explicit Amount also licenses a
+    // recognized predicate's complete prefix. Retain the longer predicate;
+    // only actual chart daughters can make the Amount its successor.
+    if (coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown" &&
+        medicationAmountAt(context, cursor + 1)) {
+      const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd, relation, "known");
       if (predicate) signs.push(predicate);
     }
     // An ambiguous alternative surface can close a recognized predicate.
