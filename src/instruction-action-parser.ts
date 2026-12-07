@@ -3558,9 +3558,9 @@ function buildActionFrame(
     while (nextRelationIndex >= 0 &&
         relationHasSemanticClass(actionArgumentRelation(key(parts[nextRelationIndex])), "locative")) {
       const following = relationIndex(parts, nextRelationIndex + 1, argumentLimit, options);
-      // ON/AT/IN can also own a known Time. Its existing typed meaning wins
-      // over the locative surface shared with an activity's site.
-      if (timeArgumentFromParts(parts, nextRelationIndex + 1,
+      // A weekday/clock locative completes the selected Until endpoint.
+      // Other governed activities keep an independently typed Time adjunct.
+      if (rawRelation !== AdviceRelation.Until && timeArgumentFromParts(parts, nextRelationIndex + 1,
           following >= 0 ? following : argumentLimit, input, true, options)) break;
       nextRelationIndex = following;
     }

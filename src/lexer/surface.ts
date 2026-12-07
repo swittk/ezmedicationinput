@@ -33,7 +33,7 @@ export function classifyLexKind(value: string): {
     return { kind: LexKind.Ordinal };
   }
 
-  if (/^@?\d{1,2}([:.]\d{2})?$/.test(lower)) {
+  if (/^@?\d{1,2}(?:[:.]\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(lower)) {
     return { kind: LexKind.TimeLike };
   }
 

@@ -1231,7 +1231,7 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpr
         // as its wording. Raw predicate text and source extents stay authored.
         parts[prior] = { ...nominal,
           value: nominal.value.kind === "state" ? { ...nominal.value,
-            name: nominal.value.name + selection.closingAspectSuffix! } : nominal.value,
+            name: (nominal.value.name + selection.closingAspectSuffix!).toLowerCase() } : nominal.value,
           instruction: { ...nominal.instruction,
             condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
         changed = true;

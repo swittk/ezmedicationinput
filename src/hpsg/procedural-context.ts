@@ -873,6 +873,11 @@ export function sourceRangeAttachmentClass(
   const reference = preceding && program.interleavedCadences?.get(preceding)?.measuredReference;
   if (reference?.start === enclosing.span.start && reference.end === enclosing.span.end &&
       frameHasQuantifiedAmount(enclosing)) return "procedure";
+  // Until owns its selected endpoint. A clock or weekday inside that
+  // argument cannot become an independent dose or recurring schedule.
+  if (enclosing.args.some(arg => arg.relation === AdviceRelation.Until &&
+      (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Result) &&
+      arg.span && arg.span.start <= start && end <= arg.span.end)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
   // A selected Immediate daughter of an auxiliary procedure stays local even
   // when that procedure also has a Site. It cannot make the standing dose STAT.

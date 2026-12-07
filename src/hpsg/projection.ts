@@ -701,6 +701,11 @@ export function projectHpsgSignToState(
         state.durationUnit = FhirPeriodUnit.Day;
         nextDayCourseDuration = true;
       } else {
+        // Fixed positions still belong to that one civil day. Their finite
+        // cardinality does not turn NEXT into an open-ended starting date.
+        state.duration = 1;
+        state.durationUnit = FhirPeriodUnit.Day;
+        nextDayCourseDuration = true;
         state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
         if (dividedCount === undefined && alternatives?.length) {
           // NEXT locates each selected option's own positions once. Its finite

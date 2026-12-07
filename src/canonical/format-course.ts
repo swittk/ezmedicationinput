@@ -1354,10 +1354,24 @@ function formatStageScope(
       }
     } else if (startAnchor === "treatment-day-start" &&
         (endAnchor === undefined || endAnchor === "treatment-day-start")) {
-      timing = endDays !== undefined && startDays !== undefined
-        ? words.dayRange(startDays + 1, endDays)
+      let finiteEnd = endDays;
+      // Equal finite member lengths share this civil-day opening. Their
+      // complete bound is valid for the common heading even without step.end.
+      const memberDays = exactCourseDays(step.administrations[0]?.schedule?.recurrence?.courseLength);
+      if (finiteEnd === undefined && startDays !== undefined && memberDays !== undefined && memberDays > 0 &&
+          !step.countUnresolved && (step.count === undefined || step.count === 1) &&
+          step.administrations.every(member => {
+            const repeat = member.schedule?.recurrence;
+            return !member.phaseStart && !member.phaseOrigin && member.delayMinutes === undefined &&
+              (member.onsetDays === undefined ? member.onsetReference === undefined
+                : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
+              !repeat?.calendarWindow && !repeat?.courseLengthRange &&
+              exactCourseDays(repeat?.courseLength) === memberDays;
+          })) finiteEnd = startDays + memberDays;
+      timing = finiteEnd !== undefined && startDays !== undefined
+        ? words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
-        : endDays !== undefined ? words.throughDay(endDays) : "";
+        : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {

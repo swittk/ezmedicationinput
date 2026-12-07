@@ -1103,6 +1103,7 @@ function independentCountFrequencyAt(context: HpsgClauseContext, start: number):
 }
 
 const RECURRING_TIMING_RULE = timingLexicalRule();
+const RECURRING_EVENT_RULE = eventTimingPhraseRule();
 
 /** A complete standalone cadence between two independently owned constituents. */
 export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, end: number): boolean {
@@ -1118,6 +1119,12 @@ export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, e
     sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
   )) return true;
 
+  // The existing event-phrase owner distinguishes explicit EVERY recurrence
+  // from an ordinary AT event. Both must retain their complete selected span.
+  if (context.tokens[start] && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start])) &&
+      RECURRING_EVENT_RULE.match(bounded, start).some(sign =>
+    sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
+  )) return true;
   const count = independentCountFrequencyAt(bounded, start);
   return count?.end === end && count.schedule.periodUnit !== undefined;
 }

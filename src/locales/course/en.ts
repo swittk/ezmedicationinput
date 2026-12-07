@@ -115,7 +115,9 @@ export const ENGLISH_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
     : (source ? "Timing requires review: " + source : "Stage timing requires review"),
-  dayRange: (first, last) => `Days ${first}–${last}`,
+  dayRange: (first, last) => first === last
+    ? first === 2 ? "On the next day (day 2 only)" : "On day " + first + " only"
+    : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,
   noDoseDays: (first, last) => `No doses on days ${first}–${last}.`,

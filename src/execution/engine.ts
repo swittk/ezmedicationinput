@@ -6775,9 +6775,20 @@ function nextDueDosesSingle(
     const delta = administrationOffset * 60000;
     const shifted = (value: Date | string, amount: number) =>
       formatZonedIso(new Date(coerceDate(value, "administration time").getTime() + amount), timeZone);
+    const recurrence = dosage.schedule?.recurrence;
+    // The explicit displacement locates the first administration even when
+    // the remaining exact count has no resolved cadence. Enumerate that one
+    // point only; complete supply and phase completion still need the rest.
+    const firstPointOnly = !requiresCompleteSupplyTiming(options) && !dosage.asNeeded && !dosage.schedule?.code && recurrence &&
+      !recurrence.sharedCount && (finiteCompletionCount(recurrence) ?? 0) > 1 &&
+      isUnscheduledAdministrationAllowance(recurrence, dosage.schedule?.explicitEvents) &&
+      !parseActivityTimingExtensions(recurrence)?.length;
     const base: CanonicalAdministration = {
       ...dosage,
       delayMinutes: undefined,
+      ...(firstPointOnly ? { schedule: { ...dosage.schedule, recurrence: {
+        ...recurrence, count: 1, ...(recurrence.countMax === undefined ? {} : { countMax: 1 })
+      } } } : {})
     };
     const recorded = (options as PhaseCountOptions).countedActualTimes;
     let countedActualTimes: Set<number> | undefined;
