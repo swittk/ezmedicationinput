@@ -485,16 +485,25 @@ function suppliedTimeContext(label: string, locale: string) {
   return { tokens, limit };
 }
 
-/** The leading frame gap has already selected a complete registered action head. */
+/** Cover one leading gap using its eligible registered action-head boundaries. */
 export function instructionDirectivePrefixCoversSource(
-  source: string, headStart: number, frame: AdviceFrame, locale: string
+  source: string, heads: readonly string[], frame: AdviceFrame, locale: string
 ): boolean {
+  const matchingHeadStart = (head: string): number | undefined => {
+    const suffix = head.trim();
+    return suffix.length > 0 &&
+      source.slice(-suffix.length).toLowerCase() === suffix.toLowerCase()
+      ? source.length - suffix.length : undefined;
+  };
+  if (!heads.some(head => matchingHeadStart(head) !== undefined)) return false;
   const tokens = suppliedLexicalTokens(source, locale);
   return ACTION_DIRECTIVE_PREFIXES.some(prefix => {
+    const headStart = tokens[prefix.parts.length]?.sourceStart;
     // These prefixes need a separate boundary or complement constituent.
     if (prefix.requiresDirectiveBoundary || prefix.complement ||
         prefix.polarity !== frame.polarity || prefix.modality !== frame.modality ||
-        tokens[prefix.parts.length]?.sourceStart !== headStart) return false;
+        headStart === undefined ||
+        !heads.some(head => matchingHeadStart(head) === headStart)) return false;
     let end = 0;
     return prefix.parts.every((part, index) => {
       const token = tokens[index];

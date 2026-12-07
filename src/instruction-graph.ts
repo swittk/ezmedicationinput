@@ -2887,18 +2887,11 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
     const coversHead = (head: string) => gap === normalizedInstructionSurface(head) ||
       relations.some(relation => gap === normalizedInstructionSurface(
         joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
-    const coversLocalizedPrefix = (head: string) => {
-      const suffix = head.trim();
-      return suffix.length > 0 &&
-        sourceGap.slice(-suffix.length).toLowerCase() === suffix.toLowerCase() &&
-        instructionDirectivePrefixCoversSource(
-          sourceGap, sourceGap.length - suffix.length, frame, graph.sourceLocale ?? "en");
-    };
     return heads.some(head => coversHead(head) || frame.polarity === AdvicePolarity.Negate &&
       ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.polarity === frame.polarity &&
         prefix.modality === frame.modality &&
         coversHead(joinLocalizedTokens(graph.sourceLocale ?? "en", [...prefix.parts, head])))) ||
-      heads.some(coversLocalizedPrefix);
+      instructionDirectivePrefixCoversSource(sourceGap, heads, frame, graph.sourceLocale ?? "en");
   });
 }
 
