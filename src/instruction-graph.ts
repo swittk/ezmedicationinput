@@ -2875,7 +2875,7 @@ function canonicalWithholdingOccurrence(
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope") ||
         !(relationHasSemanticClass(relation.kind, "conditional") ||
           relation.kind === AdviceRelation.When && relation.condition)) return false;
-    return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
+    return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless, true);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2947,7 +2947,8 @@ function selectedConditionCoversRelationSource(
 /** Equal selected trees prove the shared predicate, not coverage of an
  * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
-  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean,
+  requireSelectedMeasurement = false
 ): boolean {
   const selected = relation.condition;
   // Timing and symptom aspect remain owned by the richer instruction relation;
@@ -2956,7 +2957,7 @@ function primaryConditionOwnsRelation(
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, true))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement));
 }
 
 function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
@@ -3010,19 +3011,21 @@ function samePrimaryConditionOccurrence(
  * matching authored descriptions alone cannot cover different measurements. */
 function primaryConditionOwnsSource(
   condition: MedicationCondition, source: string, negative: boolean, negated = false,
-  selected?: CanonicalInstructionCondition
+  selected?: CanonicalInstructionCondition, requireSelectedMeasurement = false
 ): boolean {
   if (condition.kind === "not")
-    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected);
+    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected, requireSelectedMeasurement);
   if ("conditions" in condition) {
     if (!condition.conditions.length) return false;
-    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected);
+    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected, requireSelectedMeasurement);
     const conjunction = (condition.kind === "all") !== negated;
     return conjunction ? condition.conditions.some(owns) : condition.conditions.every(owns);
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
-    (condition.kind !== "measurement" || selected !== undefined) &&
+    // Independent withholding needs a selected threshold; the primary source
+    // description already identifies its own live medication condition.
+    (!requireSelectedMeasurement || condition.kind !== "measurement" || selected !== undefined) &&
     (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
 }
 
