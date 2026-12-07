@@ -35,6 +35,7 @@ import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
+import { findSymptomDefinitionByCoding } from "../symptom-terminology";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
@@ -562,11 +563,15 @@ function prnWording(
   return undefined;
 }
 
-/** A shared anatomical code does not discharge an authored nominal restriction. */
+/** A stock focus and anatomical code do not discharge independently resolved qualifiers. */
 function stockPrnWording(meaning: ReturnType<typeof prnWording>): boolean {
-  if (!meaning || meaning === true || !("symptom" in meaning)) return Boolean(meaning);
-  return !meaning.site?.nominalModifiers?.length && !meaning.site?.restrictions?.length &&
-    !meaning.site?.features.qualifier;
+  if (!meaning || meaning === true) return Boolean(meaning);
+  const symptom = "symptom" in meaning ? meaning.symptom : meaning;
+  const coding = symptom.coding, system = codingSystemWithSnomedDefault(coding);
+  const stock = coding?.code && system !== undefined ? findSymptomDefinitionByCoding(system, coding.code) : undefined;
+  if (!stock || symptom.text !== stock.text) return false;
+  return !("symptom" in meaning) || !meaning.site?.nominalModifiers?.length &&
+    !meaning.site?.restrictions?.length && !meaning.site?.features.qualifier;
 }
 
 export function prnUsesStockWording(row: CanonicalConcept): boolean {
