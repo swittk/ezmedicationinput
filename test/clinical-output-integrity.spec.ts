@@ -145,12 +145,17 @@ describe("clinical output meaning and wording", () => {
         const saved = JSON.stringify(input), amount = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0];
         expect(kind === "rateQuantity" ? amount?.rate : kind === "rateRange" ? amount?.rateRange?.low : amount?.rateRatio?.numerator)
           .toMatchObject(q);
+        if (kind === "rateRatio")
+          expect.soft(amount?.rateRatio?.denominator).toMatchObject({ value: 1, unit: "h" });
         if (kind === "rateRange") {
           expect(amount?.rateRange?.low).toMatchObject({ value: 100, unit });
           expect(amount?.rateRange?.high).toMatchObject({ value: 150, unit });
         }
         for (const locale of ["en", "th"]) {
           expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(unit);
+          if (kind === "rateRatio")
+            expect.soft(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+              .toMatch(new RegExp("(?<![\\d.])100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));
           if (kind === "rateRange")
             expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
               .toContain("100–150 " + unit);

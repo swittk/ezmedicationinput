@@ -518,6 +518,8 @@ describe("FULL621511 translated quantity identity and resolved locale", () => {
       expect(member.target).toBeUndefined(); expect(member.siteReference).toBeUndefined();
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/^แปะ/);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("1 แผ่น");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/(?<![\d.])1\s+แผ่น/u);
       expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].doseAndRate![0].doseQuantity)
         .toMatchObject({ value: 1, unit: "patch", _unit: unit });
       expect(input).toStrictEqual(before);
@@ -534,6 +536,9 @@ describe("FULL621511 translated quantity identity and resolved locale", () => {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       for (const style of ["short", "long"] as const)
         expect(formatSig(input, style, { ...options, realizationMode: "normalized" })).toContain(expected);
+      for (const style of ["short", "long"] as const)
+        expect.soft(formatSig(input, style, { ...options, realizationMode: "normalized" }))
+          .toMatch(new RegExp("(?<![\\d.])1\\s+" + expected, "u"));
       expect(course.stages[0].administrations[0].amounts![0].quantity)
         .toMatchObject({ value: 1, unit: "patch", _unit: unit });
       expect(input).toStrictEqual(before);
@@ -580,5 +585,30 @@ describe("FULL621511 retained measurement symbol and wording audit", () => {
         .toMatchObject(quantity);
       expect(input).toStrictEqual(before);
     }
+  });
+});
+
+describe("FULL621621 supplied clinic PRN wording under resolved locale", () => {
+  it.each([
+    ["inherited", { locale: "en", i18n: { inherit: "th" } }, "ปวดตามบริเวณที่คลินิกระบุ"],
+    ["explicit", { locale: "th", i18n: { inherit: "th", locale: "en" } }, "pain at the site identified by the clinic"],
+    ["regional", { locale: "th-TH" }, "ปวดตามบริเวณที่คลินิกระบุ"]
+  ] as const)("retains distinct supplied PRN wording with %s locale", (_id, options, expected) => {
+    const reason = { text: "Pain",
+      _text: withPrimitiveTranslation(withPrimitiveTranslation({ id: "clinic-prn-label" },
+        "en", "pain at the site identified by the clinic"), "th", "ปวดตามบริเวณที่คลินิกระบุ"),
+      coding: [{ system: SNOMED, code: "22253000", display: "Pain" }] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], asNeeded: true, asNeededFor: [reason]
+    }] }] };
+    const savedSource = structuredClone(source), savedOptions = structuredClone(options);
+    for (const input of wireViews(source)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true); expect(member.schedule).toBeUndefined();
+      expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(formatSig(input, "long", { ...options, realizationMode: "normalized" })).toContain(expected);
+      expect(input).toStrictEqual(before);
+    }
+    expect(source).toStrictEqual(savedSource); expect(options).toStrictEqual(savedOptions);
   });
 });

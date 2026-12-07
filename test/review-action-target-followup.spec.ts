@@ -111,6 +111,12 @@ describe("selected action modifiers and medication target ownership", () => {
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           if (shared) expect(text).toMatch(locale === "en" ? /do not swallow/i : /ห้ามกลืน/);
+          if (!shared) {
+            expect.soft(text).toMatch(locale === "en"
+              ? /(?:^|[.;]\s*|\bthen\s+|\bor\s+)(?:immediately\s+swallow\b[^.;]*|swallow\b[^.;]*\bimmediately\b)/iu
+              : /(?:^|[.;]\s*|จากนั้น|หรือ)\s*กลืน[^.;]*ทันที/u);
+            expect.soft(text).not.toMatch(locale === "en" ? /\bdo not swallow\b/iu : /(?:ห้าม|อย่า|ไม่)กลืน/u);
+          }
         }
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
@@ -494,6 +500,15 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         expect(text).toContain("30");
         if (connector === "or") expect(text).toContain("8 am or 8 pm");
         else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ  เวลา 20:00:00");
+        const clocks = connector === "or" ? "8 am or 8 pm"
+          : locale === "en" ? "8 am and 8 pm" : "08:00(?::00)?\\s+และ\\s+(?:เวลา\\s*)?20:00(?::00)?";
+        const reference = locale === "en"
+          ? "(?:taking|take)\\s+(?<![\\d.])1\\s+tablet\\b[^.;]*" + clocks
+          : "(?:รับประทาน|กิน)[^.;]*(?<![\\d.])1\\s*เม็ด[^.;]*" + clocks;
+        // A fronted tablet reference followed by "then swish" preserves After.
+        expect.soft(text).toMatch(new RegExp(locale === "en"
+          ? "(?:\\bafter\\s+" + reference + "|(?:^|[.;]\\s*)" + reference + "\\s*;\\s*then\\s+swish\\b)"
+          : "(?:หลัง(?:การ)?" + reference + "|(?:^|[.;]\\s*)" + reference + "\\s+จากนั้น\\s*กลั้วปาก)", "iu"));
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -651,6 +666,12 @@ describe("FULL621052 bounded preparation and measured Time", () => {
       const en = formatSig(value.input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toContain("Sprinkle the granules in applesauce");
       expect(en.match(/breakfast/g) ?? []).toHaveLength(hasTime ? 1 : 0);
+      const th = formatSig(value.input, "long", { locale: "th", realizationMode: "normalized" });
+      if (hasTime) {
+        expect.soft(en).toMatch(/\bbefore breakfast\b/iu);
+        // An audited complete source fallback must retain the same relation.
+        expect.soft(th).toMatch(/ก่อนอาหารเช้า|\bbefore breakfast\b/iu);
+      } else expect.soft(th).not.toMatch(/อาหารเช้า|\bbreakfast\b/iu);
       expect(value.graph.sourceText).toBe(source);
       expect(JSON.stringify(value.input)).toBe(value.before);
     }

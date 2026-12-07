@@ -67,6 +67,11 @@ describe("known registered clinical condition wording", () => {
         expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ผื่นตามนิยามเฉพาะ");
         if (source.includes(" and "))
           expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยังมีอาการบวม");
+        if (source.includes(" and ")) {
+          const thai = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+          expect.soft(thai).toMatch(/หยุดใช้[^.;\n]*(?:ถ้า|หาก)ผื่นตามนิยามเฉพาะ\s*และ\s*ยังมีอาการบวม/u);
+          expect.soft(thai).not.toMatch(/ผื่นตามนิยามเฉพาะ\s*หรือ\s*ยังมีอาการบวม/u);
+        }
         expect(course.instruction).toBe(source);
       }
     }

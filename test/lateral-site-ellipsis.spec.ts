@@ -86,6 +86,14 @@ describe("coordinated lateral-site ellipsis", () => {
               (text === en ? /both (?:nostrils|directions)[^.]*for\s+3\s+days?/iu : /ทั้งสอง[^.]*3\s*วัน/u).test(text));
           expect.soft(sharedCourse || sides.every(side =>
             directions.some(direction => direction.includes(side) && duration.test(direction)))).toBe(true);
+          if (text === th) {
+            const exactThreeDays = /(?:(?:นาน|เป็นเวลา)?\s*(?<![\d.๐-๙])3\s*วัน|x\s*(?<![\d.๐-๙])3\s*d(?![a-z]))/iu;
+            const exactShared = /^\s*(?:นาน|เป็นเวลา)\s*3\s*วัน\s*[:,]/u.test(text) ||
+              (text.includes(sides[0]) && text.includes(sides[1]) &&
+                /ทั้งสอง[^.]*(?<![\d.๐-๙])3\s*วัน/u.test(text));
+            expect.soft(exactShared || sides.every(side =>
+              directions.some(direction => direction.includes(side) && exactThreeDays.test(direction)))).toBe(true);
+          }
         }
         expect.soft(en.indexOf(reversed ? "left nostril" : "right nostril"))
           .toBeLessThan(en.indexOf(reversed ? "right nostril" : "left nostril"));

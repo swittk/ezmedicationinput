@@ -73,6 +73,10 @@ describe("spatial site followed by independently selected cadence", () => {
       expect.soft(members).toHaveLength(1);
       expect.soft(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
       expect.soft(members[0].route?.coding?.[0].code).toBe("6064005");
+      if (id.includes("fingers")) expect.soft(members[0].siteSpatialRelation).toMatchObject({
+        relationText: "between",
+        targetCoding: { system: "http://snomed.info/sct", code: "7569003" }
+      });
       expect.soft(members[0].schedule?.recurrence?.courseLength?.value).toBe(3);
       if (id === "en-appositive-measured" || id === "th-appositive-measured")
         expect.soft(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);

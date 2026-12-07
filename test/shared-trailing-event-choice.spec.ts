@@ -89,6 +89,10 @@ describe("one authored trailing event choice across eye doses", () => {
           { target: "1290031003", quantity: { value: 1, unit: "drop" } },
           { target: "1290032005", quantity: { value: 2, unit: "drop" } }
         ]);
+        const expectedTiming = branch === branches[0] ? { anchors: ["ACM"], offset: 30 } : { anchors: ["PCM"], offset: 60 };
+        expect.soft(result.filter(member => member.choice!.branchId === branch)
+          .map(member => ({ anchors: member.schedule?.recurrence?.anchors, offset: member.schedule?.recurrence?.offset })))
+          .toEqual([expectedTiming, expectedTiming]);
       }
     }
   });
@@ -161,6 +165,15 @@ describe("shared measured choices retain their complete event list", () => {
     expect(text).toContain("before dinner");
     expect(text).toContain("after breakfast");
     expect(text).toContain("after dinner");
+    const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    for (const meal of ["breakfast", "dinner"]) {
+      expect.soft(text).toMatch(new RegExp("(?<![\\d.])30 minutes before " + meal, "iu"));
+      expect.soft(text).toMatch(new RegExp("(?<![\\d.])(?:1 hour|60 minutes) after " + meal, "iu"));
+    }
+    for (const meal of ["อาหารเช้า", "อาหารเย็น"]) {
+      expect.soft(thai).toMatch(new RegExp("ก่อน" + meal + "\\s*(?<![\\d.])30\\s*นาที", "u"));
+      expect.soft(thai).toMatch(new RegExp("หลัง" + meal + "\\s*(?<![\\d.])(?:1\\s*ชั่วโมง|60\\s*นาที)", "u"));
+    }
   });
 
   it("keeps the breakfast-only measured control", () => {
@@ -554,6 +567,12 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
         }
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("At the same times");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("at the same times");
+        if (count === 3) for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect.soft(text).toMatch(locale === "en"
+            ? /\btake\s+(?<![\d.])2\s+tablets\b[^.;]*(?:\bfor 3 doses\b|\b3 times\b)/iu
+            : /รับประทาน(?:ครั้งละ)?\s*(?<![\d.])2\s*เม็ด[^.;]*จำนวน\s*3\s*ครั้ง/u);
+        }
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(saved);
       }

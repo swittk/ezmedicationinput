@@ -240,6 +240,16 @@ describe("ordinary phase ellipsis shares the eligible predecessor anchor transfe
         expect(second[0].schedule?.recurrence?.anchors ?? []).toEqual(tail === "daily at bedtime" ? ["HS"] : []);
         expect(second[0].schedule?.recurrence?.frequency).toBe(tail === "twice daily" ? 2 : 1);
       }
+      const donorAnchors = timing.includes(" or ") ? [["ACM"], ["PCM"]] : [["ACM"]];
+      expect.soft(first).toHaveLength(donorAnchors.length);
+      expect.soft(first.map(member => member.schedule?.recurrence?.anchors)).toEqual(donorAnchors);
+      expect.soft(first.map(member => member.schedule?.recurrence?.offset))
+        .toEqual(timing.includes(" or ") ? [30, 60] : [30]);
+      if (timing.includes(" or ")) {
+        expect.soft(first.every(member => Boolean(member.choice?.groupId && member.choice.branchId))).toBe(true);
+        expect.soft(new Set(first.map(member => member.choice?.groupId)).size).toBe(1);
+        expect.soft(new Set(first.map(member => member.choice?.branchId)).size).toBe(2);
+      } else expect.soft(first[0]?.choice).toBeUndefined();
       for (const [index, member] of first.entries()) {
         const choice = member.choice;
         const options = {
@@ -523,6 +533,17 @@ describe("next-day selected event option counts", () => {
           : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|ตั้งแต่วันที่ 2 เป็นต้นไป:)/u);
         expect(text.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu)?.length)
           .toBeGreaterThanOrEqual(2);
+        const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+        expect.soft(text).toContain(choicePrefix);
+        // Direct R6 can separately disclose original directions after the current choice sentence.
+        const renderedOptions = (text.split(choicePrefix)[1] ?? "").split(/\.\s/u, 1)[0]
+          .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect.soft(renderedOptions).toHaveLength(2);
+        for (const option of renderedOptions) {
+          expect.soft(option.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu) ?? [])
+            .toHaveLength(1);
+          expect.soft(option).toMatch(locale === "en" ? /breakfast.*dinner/iu : /อาหารเช้า.*อาหารเย็น/u);
+        }
         expect(text).not.toMatch(locale === "en" ? /\bdaily\b/iu : /วันละ/u);
       }
       expect(JSON.stringify(input)).toBe(before);
@@ -656,6 +677,7 @@ describe("FULL6207856110 suffix clock coordination", () => {
           expect(text).toMatch(locale === "en" ? /8:00 am.*8:00 pm/ : /08:00.*20:00/);
           if (hours.length === 3) expect(text).toMatch(locale === "en" ? /8:00 am.*2:00 pm.*8:00 pm/ : /08:00.*14:00.*20:00/);
           if (alternative) expect(text).toMatch(locale === "en" ? /Choose one:/ : /เลือกอย่างใดอย่างหนึ่ง:/);
+          if (!alternative) expect.soft(text).not.toMatch(/Choose one:|เลือกอย่างใดอย่างหนึ่ง:/iu);
         }
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(saved);

@@ -159,6 +159,15 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       for (const locale of ["en", "th"])
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
           .toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(text).toMatch(locale === "en"
+          ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s+tablet\b[^;.\n]*(?:8:00 am|08:00(?::00)?)/iu
+          : /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s*เม็ด[^;.\n]*08:00(?::00)?/u);
+        expect.soft(text).toMatch(locale === "en"
+          ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s+tablets\b[^;.\n]*(?:8:00 pm|20:00(?::00)?)/iu
+          : /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s*เม็ด[^;.\n]*20:00(?::00)?/u);
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(parsed.input).toBe(source);

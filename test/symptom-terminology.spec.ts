@@ -3,6 +3,7 @@ import { listSymptomDefinitions, resolveSymptomDefinition, suggestSig, parseSig 
   importCanonicalCourse, formatSig, toFhirR5Dosages } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey } from "../src/symptom-terminology";
+import { evaluateMedicationCondition } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 
@@ -158,6 +159,10 @@ describe("registered condition wording preserves the selected symptom", () => {
       expect(members[0].predicate).toMatchObject({ kind: "not", condition: {
         kind: "state", expected: true, finding: { system: SNOMED, code }
       } });
+      // The public state key is the complete authored proposition, not its Coding label.
+      const observation = "you have " + english;
+      expect.soft(evaluateMedicationCondition(members[0].predicate!, { [observation]: true })).toBe(false);
+      expect.soft(evaluateMedicationCondition(members[0].predicate!, { [observation]: false })).toBe(true);
       expect(members[0].asNeeded).not.toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
@@ -171,6 +176,10 @@ describe("registered condition wording preserves the selected symptom", () => {
       expect(th).toMatch(new RegExp(
         "(?:^|[.;\\n])\\s*(?:รับประทาน(?:(?!ห้าม|ไม่|ถ้า|หาก)[^.;\\n])*เว้นแต่|" +
         "(?:ห้าม|อย่า|งด|ไม่)รับประทาน(?:(?!เว้นแต่)[^.;\\n])*(?:ถ้า|หาก))[^.;\\n]*" + thai, "u"));
+      expect.soft(en).toMatch(new RegExp("\\b(?:if|when|unless)\\s+(?:(?:you\\s+)?(?:have|experience)\\s+)?" + english, "iu"));
+      expect.soft(en).not.toMatch(new RegExp("\\b(?:if|when|unless)\\b[^.;]*(?:do not|don't|does not|without|no)\\s+[^.;]*" + english, "iu"));
+      expect.soft(th).toMatch(new RegExp("(?:ถ้า|หาก|เว้นแต่)\\s*(?:มี(?:อาการ)?\\s*)?" + thai, "u"));
+      expect.soft(th).not.toMatch(new RegExp("(?:ถ้า|หาก|เว้นแต่)[^.;]*(?:ไม่มี|ไม่)[^.;]*" + thai, "u"));
       expect(th).not.toContain("you have");
       expect(th.toLowerCase()).not.toContain(english);
       expect(course.instruction).toBe(source);
