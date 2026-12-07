@@ -10,7 +10,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
+import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, temporalArgument } from "./action-directives";
 import { selectEventDaughters, selectedMethodScope } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -2899,6 +2899,9 @@ function join(
   let leftValue = utterance(left);
   const rightValue = utterance(right);
   const prior = leftValue.members[leftValue.members.length - 1], next = rightValue.members[0];
+  const boundary = connectiveSigns.get(connective)?.synsem.cont.coordinationMarker;
+  if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
+      hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   // An implicit delimiter cannot turn the selected Amount owner's unmeasured,
   // untimed procedure into a second administration. The same Action/Amount
   // scope used by ordinary unification must admit this independent daughter.

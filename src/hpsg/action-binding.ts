@@ -4,7 +4,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { relationHasSemanticClass } from "../relation-terminology";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
-import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, TextRange } from "../types";
+import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
@@ -1017,7 +1017,7 @@ export function selectCoordinatedAdministrationComplements(
  * that selected its prefix. No action meaning or coding is inferred. */
 export function opaqueInstructionDaughters(
   left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | undefined {
   if ((left.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration") ||
        right.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration")) &&
       (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
@@ -1052,26 +1052,59 @@ export function opaqueInstructionDaughters(
     if (selectedLeft !== left.synsem || selectedRight !== right.synsem)
       return { left: selectedLeft, right: selectedRight };
   }
-  const opaque = left.synsem.valence.opaqueInstruction;
+  let opaque = left.synsem.valence.opaqueInstruction;
   const syntax = right.synsem.cont.eventSyntax;
-  if (!opaque || !sourceText || left.span.end !== right.span.start || syntax?.kind !== "phrase" ||
+  let event = syntax?.kind === "phrase" ? syntax.selection : undefined;
+  let sourceOwned: true | undefined;
+  // An actual closed Event may qualify the preceding selected unresolved
+  // directive. A trailing marker retains that same completed Event daughter.
+  if (!opaque && left.span.end === right.span.start) {
+    const events = right.synsem.cont.eventSelections;
+    if (!event && events?.length === 1 && !events[0].owner) event = events[0];
+    const last = left.tokens[left.tokens.length - 1];
+    const row = left.synsem.valence.instructions?.find(value => !value.frames?.length && !value.coding &&
+      value.attachment === "administration" && value.evidence?.length === 1 &&
+      value.evidence[0].clinicalKind === "unresolved" && value.evidence[0].lexicalCategory === "instruction" &&
+      value.evidence[0].spans.length === 1 && value.evidence[0].spans[0].end === last?.sourceEnd);
+    const range = row?.evidence?.[0].spans[0];
+    if (row && range && event && !event.owner) {
+      opaque = { instruction: row, sourceRange: { start: range.start, end: event.source.end } };
+      sourceOwned = true;
+    }
+  }
+  if (!opaque || !event || !sourceText || left.span.end !== right.span.start ||
       right.synsem.valence.instructionActions?.length || right.synsem.head.method || right.synsem.head.dose)
     return undefined;
-  const event = syntax.selection;
   const first = right.tokens[0], last = right.tokens[right.tokens.length - 1];
-  if (!first || !last || event.source.start !== first.sourceStart || event.source.end !== last.sourceEnd ||
+  const markers = sourceOwned ? right.synsem.cont.instructionRelationMarkers?.filter(marker =>
+    event!.source.end <= marker.sourceRange.start) : undefined;
+  const coordination = sourceOwned && right.synsem.cont.coordinationMarker?.sourceRange &&
+    event.source.end <= right.synsem.cont.coordinationMarker.sourceRange.start
+    ? right.synsem.cont.coordinationMarker : undefined;
+  const trailingMarker = sourceOwned && right.consumedTokenIndices.length === right.span.end - right.span.start &&
+    right.tokens.every(token => token.sourceEnd <= event!.source.end ||
+      markers?.some(marker => marker.sourceRange.start === token.sourceStart && marker.sourceRange.end === token.sourceEnd) ||
+      coordination?.sourceRange?.start === token.sourceStart && coordination.sourceRange.end === token.sourceEnd);
+  if (!first || !last || event.source.start !== first.sourceStart ||
+      event.source.end !== last.sourceEnd && !trailingMarker ||
       event.source.end !== opaque.sourceRange.end || opaque.sourceRange.start >= event.source.start)
     return undefined;
   const opaqueRow = opaque.instruction;
   if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(opaqueRow) < 0) return undefined;
   const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);
-  const instruction = { ...opaqueRow, text, frames: [] };
+  const instruction = { ...opaqueRow, text, frames: [], ...(sourceOwned ? {
+    evidence: [{ ...opaqueRow.evidence![0], spans: [{ ...opaque.sourceRange, text }] }]
+  } : {}) };
   return {
+    ...(sourceOwned ? { sourceOwned: { ...opaque.sourceRange, text } } : {}),
     left: { ...left.synsem, valence: { ...left.synsem.valence, opaqueInstruction: undefined,
       instructions: left.synsem.valence.instructions.map(value => value === opaqueRow ? instruction : value) } },
-    // The event is an actual qualifier of an unresolved head. It remains a
-    // derivation daughter, but has no independent administration projection.
-    right: { head: {}, valence: {}, cont: {} }
+    // The event is an actual qualifier of an unresolved head. Its following
+    // marker still separates the next selected action.
+    right: { head: {}, valence: {}, cont: {
+      ...(markers?.length ? { instructionRelationMarkers: markers } : {}),
+      ...(coordination ? { coordinationMarker: coordination } : {})
+    } }
   };
 }
 

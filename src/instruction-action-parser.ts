@@ -2220,6 +2220,13 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
+  // The actual direct nominal constructor owns this coordinated source range.
+  // Retain it before intrinsic directive operands are registered.
+  if (object?.role === AdviceArgumentRole.Object && !object.span && !hasAdviceArgumentFacts(object) &&
+      argumentCoordinationMembers(parts, argumentStart, objectEnd).length > 1) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+    object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+  }
   // The typed Amount already owns its exact source phrase and span. A second
   // untyped copy must not turn a recognized qualified quantity into opaque text.
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
@@ -5486,7 +5493,29 @@ export function instructionActionLexicalCandidates(
         if (!ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary])) ||
             match.separableParticleIndex !== undefined && match.separableParticleIndex >= boundary) continue;
         const amount = medicationAmountAt({ tokens: parts, options, limit: end }, boundary + 1);
-        if (!amount?.unit) continue;
+        if (!amount?.unit) {
+          // Retain the intrinsic operands of a still-unresolved direct nominal.
+          // A later actual directive mother, not this lexical head, owns scope.
+          const coordination = coordinationConnectorKind(key(parts[boundary]));
+          let nominalEnd = end;
+          while (nominalEnd > boundary && opaqueObject.span &&
+              parts[nominalEnd - 1].sourceEnd > opaqueObject.span.end) nominalEnd--;
+          if (coordination !== "unknown" && opaqueObject.span && boundary + 1 < nominalEnd &&
+              parts[argumentStart].sourceStart === opaqueObject.span.start &&
+              parts[nominalEnd - 1].sourceEnd === opaqueObject.span.end) {
+            const left = argumentFromParts(parts, argumentStart, boundary, sourceText, undefined, options);
+            const right = argumentFromParts(parts, boundary + 1, nominalEnd, sourceText, undefined, options);
+            if (left && hasAdviceArgumentFacts(left) && right?.role === AdviceArgumentRole.Object &&
+                !hasAdviceArgumentFacts(right))
+              directObjectCoordinations = [...(directObjectCoordinations ?? []), {
+                argument: opaqueObject,
+                left: { ...left, span: rangeFor(parts, argumentStart, boundary, 0) },
+                right: { ...right, span: rangeFor(parts, boundary + 1, nominalEnd, 0) },
+                coordination, sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
+              }];
+          }
+          continue;
+        }
         const nominal = resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, boundary), options);
         if (nominal?.role !== AdviceArgumentRole.Object) continue;
         const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,

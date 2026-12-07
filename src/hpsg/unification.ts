@@ -3309,7 +3309,7 @@ export function combineSigns(
   const refinement = opaque ? { ...opaque, refined: false, qualifiedDaypartTokens: undefined }
     : scheduleRefinementSynsems(left, right, context);
   const directives = actionDirectiveDaughters(left, right, refinement.left, refinement.right,
-    selectedConstruction.construction.operation === "coordinate-actions");
+    selectedConstruction.construction.operation === "coordinate-actions", context.sourceText);
   if (directives === null) return undefined;
   const preparation = preparationUseDaughters(left, right, directives?.left ?? refinement.left, directives?.right ?? refinement.right);
   if (requiresPreparationUse && !preparation) return undefined;
@@ -3401,8 +3401,8 @@ export function combineSigns(
     ? synsem.cont : undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   synsem = composeInstructionRelations(
-    actionEvent || withholdingCalendar ? { ...left, synsem: selectedLeft } : left,
-    actionEvent || withholdingCalendar ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
+    actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...left, synsem: selectedLeft } : left,
+    actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
   if (!synsem) return undefined;
   synsem = composeAdministrationTechnique(left, right, synsem);
   if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
@@ -3473,6 +3473,7 @@ export function combineSigns(
   const scopedGuardEvidence = selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
     conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []);
+  const unresolvedSource = opaque?.sourceOwned ?? directives?.sourceOwned;
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
   // Consumed evidence may extend beyond a daughter's span. Preserve its
@@ -3486,13 +3487,14 @@ export function combineSigns(
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
       consumed.size, score,
       left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
-        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
+        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
     selectedConstruction.motherType,
     selectedConstruction.construction.headSide,
-    Boolean(opaque) || left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
+    Boolean(opaque) || Boolean(directives?.sourceOwned) ||
+    left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
     selectedConstruction.construction.operation === "scope" ||
       selectedConstruction.construction.operation === "form-site-relative" ||
       selectedConstruction.construction.operation === "restrict-site" ||
@@ -3524,6 +3526,9 @@ export function combineSigns(
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
       tokenIndices: refinement.qualifiedDaypartTokens });
   }
+  if (unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
+    tokenIndices: left.tokens.concat(right.tokens).filter(token =>
+      unresolvedSource.start <= token.sourceStart && token.sourceEnd <= unresolvedSource.end).map(token => token.index) });
   evidence.push({ rule, tokenIndices });
   return {
     type: selectedConstruction.motherType,

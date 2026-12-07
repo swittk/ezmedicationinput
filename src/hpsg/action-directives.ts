@@ -1,6 +1,6 @@
-import { composedAdviceCodingDefinition, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
+import { composedAdviceCodingDefinition, hasAdviceArgumentFacts, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
@@ -88,11 +88,104 @@ function opaqueDirectiveTerminal(frame: AdviceFrame, head: HpsgInstructionDirect
   });
 }
 
+function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDirective,
+  to: AdviceFrame, after: HpsgInstructionDirective) {
+  if (from.polarity !== AdvicePolarity.Negate || from.args.length || !before.explicit ||
+      before.dependent || before.complementRelation || after.explicit) return undefined;
+  return after.directObjectCoordinations?.find(value => to.args.indexOf(value.argument) >= 0 &&
+    !value.argument.relation && hasAdviceArgumentFacts(value.left) &&
+    value.right.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(value.right));
+}
+
+/** The same actual implicit directive boundary cannot partition an unclosed
+ * warning into separate administrations under another binary association. */
+export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem, range: TextRange): boolean {
+  let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+  let from: AdviceFrame | undefined, to: AdviceFrame | undefined;
+  for (const directive of left.valence.instructionDirectives ?? []) {
+    if (directive.head.end > range.start || before && before.head.end >= directive.head.end) continue;
+    const action = left.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { before = directive; from = action; }
+  }
+  for (const directive of right.valence.instructionDirectives ?? []) {
+    if (directive.head.start < range.end || after && after.head.start <= directive.head.start) continue;
+    const action = right.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { after = directive; to = action; }
+  }
+  return Boolean(before && after && from && to && unresolvedWarningNominal(from, before, to, after));
+}
+
+/** An implicit negative list with an unproved final nominal keeps one source
+ * domain. Neither an affirmative tail nor an invented negative action closes it. */
+function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
+  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
+  edges: readonly HpsgInstructionCoordination[], selected: ReadonlyMap<AdviceFrame, AdviceFrame>,
+  facts: ReadonlyMap<AdviceFrame, HpsgInstructionDirective>, sourceText: (start: number, end: number) => string
+): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned: CanonicalSourceSpan } | null | undefined {
+  for (const edge of edges) {
+    if (!edge.implicit || edge.coordination !== "conjunction") continue;
+    const fromOrigin = selectedActionOrigin(edge.left), toOrigin = selectedActionOrigin(edge.right);
+    const from = selected.get(fromOrigin), to = selected.get(toOrigin);
+    const before = facts.get(fromOrigin), after = facts.get(toOrigin);
+    if (!from || !to || !before || !after || !unresolvedWarningNominal(from, before, to, after)) continue;
+    // These exact selected heads and their complete source must close first.
+    // A larger association cannot use an unfinished warning as a positive head.
+    if (left.span.end !== right.span.start ||
+        left.consumedTokenIndices.length !== left.span.end - left.span.start ||
+        right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+        !leftSynsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === fromOrigin) ||
+        !rightSynsem.valence.instructionActions?.length ||
+        rightSynsem.valence.instructionActions.some(frame => selectedActionOrigin(frame) !== toOrigin) ||
+        right.tokens[right.tokens.length - 1]?.sourceEnd !== to.span.end ||
+        rightSynsem.head.dose || rightSynsem.valence.instructionAmounts?.length ||
+        rightSynsem.cont.condition || rightSynsem.cont.clinicalAdjunct || rightSynsem.cont.scopedAdministrations?.length ||
+        leftSynsem.head.method && selectedActionOwnsMethod(from, leftSynsem.head.method)) return null;
+    const ownsFrom = (frame: AdviceFrame) => selectedActionOrigin(frame) === fromOrigin;
+    const rows = leftSynsem.valence.instructions;
+    if (rows?.some(row => row.frames?.some(ownsFrom) && row.frames.some(frame => !ownsFrom(frame)))) return null;
+    const sourceRange = { start: from.span.start, end: to.span.end,
+      text: sourceText(from.span.start, to.span.end) };
+    const instruction: CanonicalAdditionalInstructionExpr = {
+      text: sourceRange.text, frames: [], attachment: "administration",
+      evidence: [{ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction", clinicalKind: "unresolved",
+        spans: [sourceRange] }]
+    };
+    const leftActions = leftSynsem.valence.instructionActions.filter(frame => !ownsFrom(frame));
+    const leftDirectives = leftSynsem.valence.instructionDirectives?.filter(value => !ownsFrom(value.frame));
+    const remainingEdges = leftSynsem.valence.instructionCoordinations?.filter(value =>
+      !ownsFrom(value.left) && !ownsFrom(value.right));
+    const relations = leftSynsem.cont.instructionRelations?.filter(value =>
+      !(value.from.action && ownsFrom(value.from.action)) && !(value.to.action && ownsFrom(value.to.action)));
+    const markers = leftSynsem.cont.instructionRelationMarkers?.filter(value =>
+      value.sourceRange.start !== edge.sourceRange.start || value.sourceRange.end !== edge.sourceRange.end);
+    const coordination = leftSynsem.cont.coordinationMarker;
+    return { sourceOwned: sourceRange,
+      left: { ...leftSynsem, valence: { ...leftSynsem.valence,
+        instructionActions: leftActions.length ? leftActions : undefined,
+        instructionDirectives: leftDirectives?.length ? leftDirectives : undefined,
+        instructionCoordinations: remainingEdges?.length ? remainingEdges : undefined,
+        instructions: [...(rows?.filter(row => !row.frames?.some(ownsFrom)) ?? []), instruction]
+      }, cont: { ...leftSynsem.cont,
+        instructionRelations: relations?.length ? relations : undefined,
+        instructionRelationMarkers: markers?.length ? markers : undefined,
+        coordinationMarker: coordination?.sourceRange?.start === edge.sourceRange.start &&
+          coordination.sourceRange.end === edge.sourceRange.end ? undefined : coordination
+      } },
+      // The actual tail and its selected Event remain derivation daughters.
+      right: { head: {}, valence: {}, cont: {} }
+    };
+  }
+  return undefined;
+}
+
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
-  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean
-): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
+  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean,
+  sourceText?: (start: number, end: number) => string
+): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
   const directives = mergeInstructionDirectives(leftSynsem.valence.instructionDirectives, rightSynsem.valence.instructionDirectives);
   let coordinations = mergeInstructionCoordinations(leftSynsem.valence.instructionCoordinations, rightSynsem.valence.instructionCoordinations);
   const adjacent = left.span.end === right.span.start &&
@@ -193,6 +286,9 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     return before && after ? { ...edge, left: before.frame, right: after.frame } : edge;
   }).sort((a, b) => a.sourceRange.start - b.sourceRange.start);
   coordinations = edges;
+  const unresolved = sourceText && unresolvedWarningDaughters(left, right, leftSynsem, rightSynsem,
+    edges, selected, facts, sourceText);
+  if (unresolved !== undefined) return unresolved;
   const terminals = new Set<AdviceFrame>();
   for (const fact of actual) {
     const frame = selected.get(selectedActionOrigin(fact.frame))!;
