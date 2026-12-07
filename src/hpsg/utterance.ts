@@ -241,12 +241,15 @@ function markedClauseAdjunct(
   const course = continuationCourseAdjunct(right);
   const connective = marker(left);
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
+  const temporal = connective?.kind === "coordination" && connective.implicit === true &&
+    scheduleAdjunct(right) && (right.synsem.head.schedule!.duration !== undefined ||
+      Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || (limit || course) && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock || !closed(right)) return undefined;
+        (conditional || clock || temporal || (limit || course) && connective.implicit)) ||
+      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
-  // A comma-marked Clock keeps the utterance-adjunct category: its complete
+  // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
   const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase", synsem = right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
@@ -265,6 +268,7 @@ function markedClauseAdjunct(
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
+        : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
         : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
       tokenIndices: tokens.map(token => token.index)
     }], score };
