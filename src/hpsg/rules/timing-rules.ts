@@ -955,10 +955,11 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   if (interval) {
     if (interval.unresolved) return interval;
     // Keep the interval's period while completing its registered event daughter.
-    const event = interval.schedule.when?.length === 1 && quantityTokenAvailable(context, interval.end)
-      ? eventComplementAt(context, interval.end - 1) : undefined;
-    return event && event.end > interval.end ? {
-      ...interval, end: event.end,
+    const eventStart = interval.end - 1;
+    const event = interval.schedule.when?.length === 1
+      ? eventComplementAt(context, eventStart) : undefined;
+    return event ? {
+      ...interval, end: event.end, eventStart,
       schedule: { ...interval.schedule, when: [event.when] }
     } : interval;
   }
