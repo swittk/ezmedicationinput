@@ -32,6 +32,7 @@ import {
   instructionSiteRelation,
   instructionFrameMaterialRelation,
   instructionActionDefinitionForRealization,
+  instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
   realizeDurationArgument,
@@ -2878,17 +2879,26 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
     ...(definition?.aliases ?? [])].filter((text): text is string => Boolean(text));
   const relations = getAdviceRelationSurfaceForms(AdviceRelation.On).map(normalizedInstructionSurface);
   return uncoveredSourceRanges(frame.span, covered).every(range => {
-    const gap = normalizedInstructionSurface(frame.sourceText.slice(
-      range.start - frame.span.start, range.end - frame.span.start));
+    const sourceGap = frame.sourceText.slice(
+      range.start - frame.span.start, range.end - frame.span.start).trim();
+    const gap = normalizedInstructionSurface(sourceGap);
     if (!gap) return true;
     if (range.start !== frame.span.start) return relations.indexOf(gap) >= 0;
     const coversHead = (head: string) => gap === normalizedInstructionSurface(head) ||
       relations.some(relation => gap === normalizedInstructionSurface(
         joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
+    const coversLocalizedPrefix = (head: string) => {
+      const suffix = head.trim();
+      return suffix.length > 0 &&
+        sourceGap.slice(-suffix.length).toLowerCase() === suffix.toLowerCase() &&
+        instructionDirectivePrefixCoversSource(
+          sourceGap, sourceGap.length - suffix.length, frame, graph.sourceLocale ?? "en");
+    };
     return heads.some(head => coversHead(head) || frame.polarity === AdvicePolarity.Negate &&
       ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.polarity === frame.polarity &&
         prefix.modality === frame.modality &&
-        coversHead(joinLocalizedTokens(graph.sourceLocale ?? "en", [...prefix.parts, head]))));
+        coversHead(joinLocalizedTokens(graph.sourceLocale ?? "en", [...prefix.parts, head])))) ||
+      heads.some(coversLocalizedPrefix);
   });
 }
 

@@ -2,7 +2,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
@@ -466,8 +466,8 @@ export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
 // clock owns the preposition; the remaining Time wording stays intact.
 const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
 
-function suppliedTimeContext(label: string, locale: string) {
-  const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
+function suppliedLexicalTokens(label: string, locale: string) {
+  return applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
     const classified = classifyLexKind(token.original);
     return { original: token.original, lower: token.lower, index: token.index,
       kind: token.kind === SurfaceTokenKind.Punctuation ? LexKind.Punctuation
@@ -475,10 +475,36 @@ function suppliedTimeContext(label: string, locale: string) {
       value: classified.value, low: classified.low, high: classified.high,
       sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
   }), label, locale);
+}
+
+function suppliedTimeContext(label: string, locale: string) {
+  const tokens = suppliedLexicalTokens(label, locale);
   let limit = tokens.length;
   while (limit > 0 && (tokens[limit - 1].kind === LexKind.Punctuation ||
       tokens[limit - 1].kind === LexKind.Separator)) limit--;
   return { tokens, limit };
+}
+
+/** The leading frame gap has already selected a complete registered action head. */
+export function instructionDirectivePrefixCoversSource(
+  source: string, headStart: number, frame: AdviceFrame, locale: string
+): boolean {
+  const tokens = suppliedLexicalTokens(source, locale);
+  return ACTION_DIRECTIVE_PREFIXES.some(prefix => {
+    // These prefixes need a separate boundary or complement constituent.
+    if (prefix.requiresDirectiveBoundary || prefix.complement ||
+        prefix.polarity !== frame.polarity || prefix.modality !== frame.modality ||
+        tokens[prefix.parts.length]?.sourceStart !== headStart) return false;
+    let end = 0;
+    return prefix.parts.every((part, index) => {
+      const token = tokens[index];
+      if ((token.canonical ?? token.lower) !== part ||
+          token.sourceStart === undefined || token.sourceEnd === undefined || token.sourceEnd > headStart ||
+          source.slice(end, token.sourceStart).trim()) return false;
+      end = token.sourceEnd;
+      return true;
+    }) && !source.slice(end, headStart).trim();
+  });
 }
 
 /** A registered event can retain its authored qualifiers. A point-time lead
