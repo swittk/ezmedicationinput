@@ -2320,7 +2320,7 @@ function formatLongThai(
   words: CourseLanguage = THAI_COURSE,
   resolvedMethod?: MedicationInstructionActionDefinition,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
   requestedLocale = "th",
   administrationTimingNote?: string,
   displayedWarnings?: Set<string>
@@ -2649,7 +2649,12 @@ function formatLongThai(
     !(postFlowsFromAdministration && postGraphInstruction)) || /[.!?]$/u.test(administrationText)
     ? administrationText
     : `${administrationText}.`;
-  const rendered = [leadingInstructionText, baseSentence, trailingInstructionText]
+  const deferredPost = deferredDirections?.postInstructions && trailingInstructionText && postGraphInstruction &&
+    !leadingInstructionText && !preFlowsIntoAdministration && !postFlowsFromAdministration &&
+    !graphContinuesWithThen && !fallbackPatientInstruction;
+  if (deferredPost) deferredDirections!.postInstructions!.push(
+    roundTrip ? makeThaiRoundTripSurface(trailingInstructionText) : trailingInstructionText);
+  const rendered = [leadingInstructionText, baseSentence, deferredPost ? undefined : trailingInstructionText]
     .filter(Boolean).join(" ").trim();
   return roundTrip ? makeThaiRoundTripSurface(rendered) : rendered;
 }

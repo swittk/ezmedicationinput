@@ -668,7 +668,7 @@ function qualifyNativePrimaryDirections(
 export function composeNativePrimaryDirections(
   rendered: string, authored: string | undefined,
   condition: MedicationCondition | undefined, words: CourseLanguage,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
   clause?: CanonicalSigClause, locale?: string
 ): string {
   const calendar = clause?.clinicalAdjuncts;
@@ -761,7 +761,7 @@ export function formatNativeCanonicalClause(
   localization?: SigLocalization,
   options?: TimingSummaryOptions,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
   sharedCountAlreadyDisplayed = false,
   administrationTimingNote?: string,
   displayedWarnings?: Set<string>

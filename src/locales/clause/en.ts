@@ -1287,7 +1287,7 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
 
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
   resolvedMethod?: SigLongContext["resolvedMethod"], authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string }, requestedLocale = "en",
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] }, requestedLocale = "en",
   administrationTimingNote?: string, displayedWarnings?: Set<string>): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
@@ -1602,6 +1602,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
       ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
       : trailingInstructionText;
+    if (deferredDirections?.postInstructions && effectiveTrailing && postGraphInstruction &&
+        !leadingInstructionText && !preFlowsIntoAdministration && !postFlowsFromAdministration &&
+        !graphContinuesWithThen && !fallbackPatientInstruction) {
+      deferredDirections.postInstructions.push(effectiveTrailing);
+      return effectiveBase;
+    }
     return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
   };
   if (!body) {

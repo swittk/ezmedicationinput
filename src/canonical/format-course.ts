@@ -1019,7 +1019,7 @@ function formatCanonicalBase(
   environment?: CourseFormatEnvironment,
   source: CanonicalAdministration = a,
   authored?: AuthoredDirectionsState,
-  deferredDirections?: { text?: string; current?: string }
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] }
 ): string {
   const env = environment ?? courseEnvironment(options);
   const clause = compiled ?? clauseForAdministration(a, options);
@@ -1035,7 +1035,7 @@ function formatCanonicalBaseNative(
   environment?: CourseFormatEnvironment,
   source: CanonicalAdministration = a,
   authored?: AuthoredDirectionsState,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
   sharedCountAlreadyDisplayed = false,
   displayedWarnings?: Set<string>
 ): string {
@@ -1142,7 +1142,7 @@ function formatCanonicalBaseNative(
       }
     }
   }
-  let primaryDirections = deferredDirections?.current ? deferredDirections
+  let primaryDirections = deferredDirections?.current || deferredDirections?.postInstructions ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
   if (ranges.length) primaryDirections = {
     ...primaryDirections,
@@ -1525,6 +1525,11 @@ export function formatCanonicalCourse(
     oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
+    // Ordinary concurrent primaries precede their independent post-advice.
+    // Choices and custom whole-clause renderers retain complete member views.
+    const postInstructions = style === "long" && !customFormatter && options?.separator === undefined &&
+      step.administrations.length > 1 && !step.administrations.some(member => member.choice)
+      ? [] as string[] : undefined;
     let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
     const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
@@ -1633,7 +1638,8 @@ export function formatCanonicalCourse(
           }
           // Rich rates and expressions belong to the current member. Append
           // its separate original directions after those current facts.
-          let deferredDirections: { text?: string; current?: string } | undefined = component.text ? {} : undefined;
+          let deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined =
+            postInstructions ? { postInstructions } : component.text ? {} : undefined;
           const expressions: string[] = [];
           if (hasOffsets && repeat) {
             const period = formatRecurrencePeriod(repeat, words);
@@ -1814,6 +1820,7 @@ export function formatCanonicalCourse(
         return Boolean(patient?.trim() && text.endsWith(patient.trim()));
       } : undefined
     );
+    if (postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
     if (scoped) stages.push(contextualSequence && stages.length
