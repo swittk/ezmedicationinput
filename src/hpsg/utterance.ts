@@ -17,7 +17,7 @@ import { selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { clockHourInRange } from "./lexical-classes";
+import { clockHourInRange, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -453,6 +453,7 @@ function makeMother(
     value = closeContinuationTime(value, context);
     value = closeDelayedRecipientTransitions(value, context);
     value = closeOrderedAdministrationPoints(value, context);
+    value = closeIncompatibleEventTargets(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
@@ -1022,6 +1023,8 @@ function conditionalTargetDaughter(
           condition.sourceEnd <= condition.targetStart))),
     instructionRelations: adjunct.cont.instructionRelations?.filter(relation =>
       (!relation.from.action || owns(relation.from.action)) && (!relation.to.action || owns(relation.to.action))),
+    // A target-owned Event cannot become an ownerless schedule on another dose.
+    eventSelections: adjunct.cont.eventSelections?.filter(event => !event.owner || owns(event.owner)),
     clinicalAdjunct: { ...clinical, condition: undefined, calendarDayCondition: undefined, withholding: undefined,
       conditionTarget: unresolved && !incompatible ? { ...clinical.conditionTarget, condition: clinical.condition,
         allocationUnresolved: true } : undefined }
@@ -1281,6 +1284,69 @@ function incompatibleDirectionalTarget(
     })) return false;
   }
   return found;
+}
+
+/** The registered relation and named meal define a closed slot. Generic Meal
+ * and its qualified forms may overlap any named meal and remain open here. */
+function closedMealEvent(event: EventTiming) {
+  for (const [relation, values] of MEAL_TIMING_BY_RELATION)
+    for (const [nominal, selected] of values)
+      if (nominal !== EventTiming.Meal && selected === event) return { nominal, relation };
+  return undefined;
+}
+
+/** Both headed and headless doses retain the actual selected schedule Event. */
+function incompatibleClosedEventTarget(event: EventTiming, member: HpsgUtteranceMember): boolean {
+  const { dose, schedule } = member.synsem.head;
+  if (!dose || dose.attachmentClass === "procedure" || member.choice || member.daughters?.length ||
+      !closed(memberSigns.get(member)!) || schedule?.when?.length !== 1 ||
+      schedule.timeOfDay?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
+      schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return false;
+  const target = closedMealEvent(event), actual = closedMealEvent(schedule.when[0]);
+  if (!target || !actual || target.nominal === actual.nominal && target.relation === actual.relation) return false;
+  const binding = dose.actionBinding, owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+  const selected = member.synsem.cont.eventSelections?.filter(value => value.representation === "schedule" &&
+    (owner ? value.owner && selectedActionOrigin(value.owner) === owner : !value.owner));
+  return Boolean(selected?.length && selected.every(value => {
+    if (value.kind !== "complement" || value.daughters.length !== 1 || value.coordination || value.alternativeDaughters ||
+        value.timing?.schedule.when?.length !== 1 || value.timing.schedule.when[0] !== schedule.when![0] ||
+        !schedule.sourceRanges?.some(range => range.start === value.source.start && range.end === value.source.end)) return false;
+    const daughter = value.daughters[0];
+    return !daughter.quantity && daughter.nominal.event?.timing === actual.nominal &&
+      (daughter.relation ?? daughter.argumentRelation) === actual.relation;
+  }));
+}
+
+/** Only the complete selected domain can discharge a known-inapplicable target.
+ * Keep the original adjunct, condition and warning frames for source ownership. */
+function closeIncompatibleEventTargets(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (const scope of value.adjuncts ?? []) {
+    const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
+    if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending || target.when?.length !== 1 ||
+        target.members || target.site || target.dose || target.quantifier || target.hasUnconsumedSource ||
+        target.durationBounded || target.allocationUnresolved || target.condition ||
+        target.timeOfDay?.length || target.clockRanges?.length || target.excludedDates?.length ||
+        target.excludedWeekdays?.length || target.offset !== undefined ||
+        target.offsetMin !== undefined || target.offsetMax !== undefined ||
+        !target.sourceActionRanges?.length || !target.sourceActionRanges.every(range =>
+          clinical.withholding!.frames.some(frame => frame.span.start === range.start && frame.span.end === range.end)) ||
+        !value.members.every((member, index) => index < scope.from || index > scope.to ||
+          incompatibleClosedEventTarget(target.when![0], member))) continue;
+    for (let index = scope.from; index <= scope.to; index++) {
+      const item = (members ?? value.members)[index], prior = item.synsem.cont.clinicalAdjunct;
+      const pending = prior?.conditionTarget;
+      if (!prior || !pending?.allocationUnresolved) continue;
+      const { allocationUnresolved, condition, ...reference } = pending;
+      if (!equalStructuredValues(reference, target) || !equalStructuredValues(condition, clinical.condition)) continue;
+      members ??= value.members.slice();
+      members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
+        clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
+    }
+  }
+  return members ? { ...value, members } : value;
 }
 
 function eventCalendarTargetMatches(
