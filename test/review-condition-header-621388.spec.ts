@@ -18,6 +18,46 @@ const preview = (input: Parameters<typeof formatSig>[0], locale: string) =>
   formatSig(input, "long", { locale, realizationMode: "normalized" });
 
 describe("FULL621388 selected conditions and rendered audit ownership", () => {
+  it.each(["unless", "if"] as const)("keeps the measured procedure's selected %s polarity", lead => {
+    const source = "Gargle 10 mL BID for 30 seconds " + lead + " pain";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day
+      });
+      expect(Boolean(members[0].asNeeded)).toBe(lead === "if");
+      if (lead === "if") {
+        expect(members[0].syntax?.prn?.reason?.coding)
+          .toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
+        expect(preview(input, "en")).toMatch(/\bpain\b/iu);
+        expect(preview(input, "th")).toMatch(/ปวด|pain/iu);
+      }
+      if (lead === "unless") {
+        expect(members[0].predicate).toMatchObject({
+          kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }
+        });
+        expect(preview(input, "en")).toMatch(/unless[^.]*pain/iu);
+        expect(preview(input, "th")).toMatch(/เว้นแต่[^.]*pain/iu);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        for (const pain of [false, true]) {
+          const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { pain }) };
+          expect(nextDueDoses(input, options)).toEqual(pain ? [] : [
+            "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
+          ]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: pain ? 0 : 40, unit: "mL", quantityKind: "scheduled" });
+        }
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
   it.each([false, true])("audits actual uncoded graph condition wording, translated=%s", translated => {
     const body = "menstrual bleeding is present";
     const source = "If " + body + ", call the clinic.";

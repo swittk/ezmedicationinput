@@ -1,3 +1,4 @@
+import { parseInstructionActions as qParseInstructionActions, hasUntranslatedText as qHasUntranslatedText } from "../src";
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
@@ -84,6 +85,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(event === "exercise" && locale === "th" ? "ออกกำลังกาย" : event);
+        expect(text).toMatch(locale === "en" ? new RegExp("\\bbefore\\s+" + event + "\\b", "iu")
+          : event === "exercise" ? /ก่อน\s*ออกกำลังกาย/u : /ก่อน\s*exercise ends/u);
         expect(text).not.toContain(". Ends");
       }
       expect(nextDueDoses(input, query)).toEqual([]);
@@ -343,4 +346,45 @@ describe("FULL621116 surviving Activity offset", () => {
       }
       expect(JSON.stringify(row)).toBe(seed);
     });
+});
+
+// Exact current 032 measured-Time producer controls (4c5b4ae3).
+describe("FULL621755 complete measured and secondary Until arguments", () => {
+  it.each([
+    { phrase: "45 minutes to 1 hour before bedtime", quantity: undefined },
+    { phrase: "45 to 60 minutes before bedtime", quantity: { range: { low: 45, high: 60 }, unit: "min" } },
+    { phrase: "15 minutes before breakfast", quantity: { value: 15, unit: "min" } },
+    { phrase: "15 minutes before 8 am", quantity: { value: 15, unit: "min" } }
+  ])("keeps the full Time daughter in $phrase", ({ phrase, quantity }) => {
+    const source = "Reinsert the ring " + phrase, parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const actions of [qParseInstructionActions(source), ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))]) {
+      const action = actions.find(frame => frame.predicate.lemma === "reinsert")!;
+      expect(action).toBeDefined();
+      expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Object))
+        .toEqual([expect.objectContaining({ text: "the ring" })]);
+      const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ text: phrase, relation: AdviceRelation.Before,
+        span: { start: source.indexOf(phrase), end: source.length } });
+      expect(times[0].quantity).toEqual(quantity);
+      expect(action.args.some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
+    }
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (phrase === "45 minutes to 1 hour before bedtime") expect(text).toBe(source + ".");
+        else if (phrase.endsWith("8 am") && locale === "en") expect(text).toMatch(/15 minutes before (?:8 am|08:00(?::00)?)/i);
+        else if (phrase === "45 to 60 minutes before bedtime" && locale === "en")
+          expect(text).toContain("45-60 minutes before bedtime");
+        else expect(text).toContain(phrase);
+      }
+      expect(qHasUntranslatedText(input, "th")).toBe(true);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
 });

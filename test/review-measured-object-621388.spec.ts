@@ -26,6 +26,10 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(member.amounts).toBeUndefined();
       expect(rinse.sourceText).toBe("rinse 10 mL of water");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("น้ำที่คลินิกจัดให้");
+      const rinseText = formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+        .split(/[.;\n]/u).find(direction => direction.includes("น้ำที่คลินิกจัดให้"));
+      expect(rinseText).toBeDefined();
+      expect(rinseText?.match(/(?<![\d.])10\s*มิลลิลิตร/gu) ?? []).toHaveLength(1);
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }

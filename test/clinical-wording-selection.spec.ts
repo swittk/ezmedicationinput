@@ -45,6 +45,9 @@ describe("selected clinical wording and translation obligations", () => {
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(getPrimitiveTranslation(reason._text, "th")).toBe(translation);
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translation);
+    expect(reason.coding![0]).toMatchObject({
+      system: SNOMED, code: "22253000:363698007=82169009"
+    });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input);
       for (const preview of previews(input, "th")) expect(preview).toContain(translation);
@@ -412,6 +415,9 @@ describe("FULL621116 supplied whole PRN translation ownership", () => {
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(getPrimitiveTranslation(reason._text, "th")).toBe(translation);
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translation);
+    expect(reason.coding![0]).toMatchObject({
+      system: SNOMED, code: "22253000:363698007=82169009"
+    });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input);
       for (const preview of previews(input, "th")) expect(preview).toContain(translation);
