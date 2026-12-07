@@ -1,7 +1,7 @@
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
-import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -555,7 +555,7 @@ function clockArgumentFromParts(
 
 function timeArgumentFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string, complete = false, options?: ParseOptions,
-  nominalComplement = false
+  nominalComplement = false, governingRelation?: AdviceRelation
 ): AdviceArgument | undefined {
   ({ start, endExclusive } = semanticArgumentBounds(parts, start, endExclusive));
   const clock = clockArgumentFromParts(parts, start, endExclusive, input);
@@ -571,6 +571,23 @@ function timeArgumentFromParts(
     (resolveMedicationInstructionConcept(canonicalParts.join(" "), options) ??
       (first ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined));
   if (declared?.role === AdviceArgumentRole.MealState) return undefined;
+  const relative = !declared
+    ? eventRelativeTimeAt({ tokens: parts, options, limit: endExclusive }, start) : undefined;
+  if (relative && (governingRelation === undefined || governingRelation === relative.relation)) {
+    const { duration } = relative, range = duration.range;
+    // Advice quantities have one unit. An admitted unrepresentable range keeps
+    // its complete source fallback, without re-entering the contained-event path.
+    if (range && range.low?.unit !== range.high?.unit) return undefined;
+    const quantity: AdviceArgument["quantity"] = range
+      ? { range: { low: range.low?.value, high: range.high?.value }, unit: duration.unit }
+      : { value: duration.value, unit: duration.unit,
+          ...(duration.comparator ? { comparator: duration.comparator } : {}) };
+    const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+    const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(text, "en");
+    return { role: AdviceArgumentRole.Time, text, normalized: relative.timing,
+      relation: relative.relation, quantity, i18n: { [sourceLocale]: text } };
+  }
+
   const weekday = weekdayNominalAt({ tokens: parts, options, limit: endExclusive }, start + first);
   if (weekday?.end === endExclusive) return {
     role: AdviceArgumentRole.Time,
@@ -985,7 +1002,7 @@ function timeArgumentsFromParts(
       const meal = !wholeSelected && (eventEnd === trailingMeal.start || measured?.next === trailingMeal.start)
         ? knownMealState(parts, trailingMeal.start, bounds.endExclusive, input, options) : undefined;
       if (meal) {
-        const time = timeArgumentFromParts(parts, bounds.start, trailingMeal.start, input, false, options, nominalComplement);
+        const time = timeArgumentFromParts(parts, bounds.start, trailingMeal.start, input, false, options, nominalComplement, inheritedRelation);
         if (time) {
           times.push({ ...time, relation: inheritedRelation,
             span: rangeFor(parts, bounds.start, trailingMeal.start, offset) });
@@ -1001,14 +1018,14 @@ function timeArgumentsFromParts(
     const trailingImmediate = immediateStart > bounds.start &&
       EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate;
     const preceding = trailingImmediate
-      ? timeArgumentFromParts(parts, bounds.start, immediateStart, input, true, options, nominalComplement) ??
+      ? timeArgumentFromParts(parts, bounds.start, immediateStart, input, true, options, nominalComplement, inheritedRelation) ??
         (relationHasGrammarFeature(inheritedRelation, "activityFallback")
           ? knownTemporalActivity(parts, bounds.start, immediateStart, input, options) : undefined) ??
         knownMealState(parts, bounds.start, immediateStart, input, options)
       : undefined;
     const daughterEnd = preceding ? immediateStart : bounds.endExclusive;
     const time = preceding ??
-      timeArgumentFromParts(parts, bounds.start, daughterEnd, input, multiple || complete, options, nominalComplement) ??
+      timeArgumentFromParts(parts, bounds.start, daughterEnd, input, multiple || complete, options, nominalComplement, inheritedRelation) ??
       (relationHasGrammarFeature(inheritedRelation, "activityFallback")
         ? knownTemporalActivity(parts, bounds.start, daughterEnd, input, options) : undefined) ??
       knownMealState(parts, bounds.start, daughterEnd, input, options);
@@ -2738,7 +2755,7 @@ function trailingTimeArgument(
   start: number,
   end: number,
   input: string,
-  options?: ParseOptions
+  options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0
 ): { start: number; argument: AdviceArgument } | undefined {
   const bounds = semanticArgumentBounds(parts, start, end);
   start = bounds.start;
@@ -2752,14 +2769,18 @@ function trailingTimeArgument(
       return { start: index, argument: declared };
     }
     if (index === start && (declared || isMedicationDoseSlotNominal(canonical, options))) return undefined;
-    const time = timeArgumentFromParts(parts, index, end, input, true, options, true);
-    if (time) return { start: index, argument: time };
+    const governor = governorIndex >= start && governorIndex < index &&
+      parts.slice(governorIndex + 1, index).every(part => EVENT_ARTICLE_TOKENS.has(key(part)))
+      ? governingRelation : undefined;
+    const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
+    if (time) return { start: index, argument: time.quantity
+      ? { ...time, span: rangeFor(parts, index, end, offset) } : time };
   }
   return undefined;
 }
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options);
+  let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
   if (time && !time.argument.quantity && c.duration?.quantity && c.duration.span &&
       c.relIndex > c.argumentStart && c.relIndex < time.start &&
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&

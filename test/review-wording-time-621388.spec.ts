@@ -180,3 +180,94 @@ describe("FULL621511 supplied complete Time and qualified anchor ownership", () 
     }
   });
 });
+
+describe("shared qualified event displacement", () => {
+  it.each([
+    ["juice-minus", "breakfast with juice minus 15 minutes", "อาหารเช้าพร้อมน้ำผลไม้ ลบ 15 นาที", AdviceRelation.Before, true],
+    ["home-minus", "breakfast at home minus 15 minutes", "อาหารเช้าที่บ้าน ลบ 15 นาที", AdviceRelation.Before, true],
+    ["juice-plus", "breakfast with juice plus 15 minutes", "อาหารเช้าพร้อมน้ำผลไม้ บวก 15 นาที", AdviceRelation.After, true],
+    ["home-later", "breakfast at home 15 minutes later", "15 นาทีหลังอาหารเช้าที่บ้าน", AdviceRelation.After, true],
+    ["event-duration", "breakfast with juice for 15 minutes", "อาหารเช้าพร้อมน้ำผลไม้เป็นเวลา 15 นาที", AdviceRelation.Before, false],
+    ["juice-volume", "breakfast with 15 mL of juice", "อาหารเช้าพร้อมน้ำผลไม้ 15 mL", AdviceRelation.Before, false]
+  ] as const)("retains the complete supplied event displacement without confusing event qualifiers: %s",
+  (_id, en, th, relation, complete) => {
+    const time = { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM",
+      relation, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic",
+          i18n: { en: "the clinic", th: "คลินิก" } }, time
+      ] };
+    const row: FhirDosage = { extension: [
+      buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!
+    ] };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args).toMatchObject(frame.args);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    ["bare", "Reinsert the ring breakfast with juice minus 15 minutes", AdviceRelation.Before],
+    ["matching-before", "Reinsert the ring before breakfast with juice minus 15 minutes", AdviceRelation.Before],
+    ["matching-after", "Reinsert the ring after breakfast at home plus 15 minutes", AdviceRelation.After]
+  ] as const)("selects the complete relative event Time and its actual governor: %s", (_id, source, relation) => {
+    const parsed = parseSig(source, { locale: "en" });
+    const native = parsed.meta.canonical.course!;
+    for (const input of [native, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      const action = actions.find(frame => frame.predicate.lemma === "reinsert");
+      expect(action).toBeDefined();
+      const times = action!.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toMatchObject({ normalized: "CM", relation, quantity: { value: 15, unit: "min" } });
+      expect(times[0].text).toBe(source.slice(source.indexOf("breakfast")));
+      expect(times[0].span).toEqual({ start: source.indexOf("breakfast"), end: source.length });
+      expect(times[0].i18n?.en).toBe(times[0].text);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Reinsert the ring " + times[0].text + ".");
+      expect(action!.args.filter(arg => arg.role === AdviceArgumentRole.Duration)).toEqual([]);
+      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each(["after", "until"])("retains a different outer governor without inventing a single nested relation: %s", outer => {
+    const source = "Reinsert the ring " + outer + " breakfast with juice minus 15 minutes";
+    const parsed = parseSig(source, { locale: "en" });
+    expect(parsed.input).toBe(source);
+    const actions = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations.flatMap(member =>
+      member.syntax?.instructionGraph?.actions ?? []));
+    expect(actions.flatMap(frame => frame.args).some(arg =>
+      arg.role === AdviceArgumentRole.Time && arg.normalized === "CM" &&
+      arg.relation === AdviceRelation.Before && arg.quantity?.value === 15)).toBe(false);
+  });
+
+  it("retains a complete mixed-unit relative source when one Time quantity cannot represent both units", () => {
+    const source = "Reinsert the ring breakfast with juice minus 15 minutes to 1 hour";
+    const parsed = parseSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions.flatMap(frame => frame.args).some(arg =>
+        arg.role === AdviceArgumentRole.Time && arg.normalized === "CM")).toBe(false);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(source);
+      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+});

@@ -3,6 +3,7 @@ import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
 import { EventTiming, FhirPeriodUnit } from "../types";
 import {
+  mapPeriodUnitLabel, mapIntervalUnit,
   COUNT_CONNECTOR_WORDS_DATA,
   CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
   COURSE_CONTINUATION_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
@@ -26,18 +27,8 @@ export const FREQUENCY_NUMBER_WORDS: Record<string, number> = FREQUENCY_NUMBER_W
 export const FREQUENCY_TIMES_WORDS = FREQUENCY_TIMES_WORDS_DATA;
 export const FREQUENCY_CONNECTOR_WORDS = FREQUENCY_CONNECTOR_WORDS_DATA;
 
-function mapPeriodUnitLabel(label: string): FhirPeriodUnit | undefined {
-  return FhirPeriodUnit[label as keyof typeof FhirPeriodUnit];
-}
-
 const FREQUENCY_ADVERB_UNITS = new Map<string, FhirPeriodUnit>(
   Array.from(FREQUENCY_ADVERB_UNITS_DATA.entries())
-    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
-    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
-);
-
-const INTERVAL_UNITS = new Map<string, FhirPeriodUnit>(
-  Array.from(INTERVAL_UNIT_TOKENS_DATA.entries())
     .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
     .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
 );
@@ -198,22 +189,7 @@ export function buildPeriodScheduleFeature(
   };
 }
 
-export function mapIntervalUnit(token: string):
-  | FhirPeriodUnit.Minute
-  | FhirPeriodUnit.Hour
-  | FhirPeriodUnit.Day
-  | FhirPeriodUnit.Week
-  | FhirPeriodUnit.Month
-  | undefined {
-  const unit = INTERVAL_UNITS.get(token);
-  return unit === FhirPeriodUnit.Minute ||
-    unit === FhirPeriodUnit.Hour ||
-    unit === FhirPeriodUnit.Day ||
-    unit === FhirPeriodUnit.Week ||
-    unit === FhirPeriodUnit.Month
-    ? unit
-    : undefined;
-}
+export { mapIntervalUnit } from "./lexical-classes";
 
 /** Complete remaining-day nominal shared by calendar and preposition ownership. */
 export function weekdayComplementNominalEnd(tokens: readonly LexToken[], start: number, limit = tokens.length): number | undefined {

@@ -1,7 +1,7 @@
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
-import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
@@ -104,11 +104,7 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
   Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
 };
 
-/** Exact elapsed scales used to compare a numeric cadence, without assigning
- * calendar-month lengths or choosing clinic clocks. */
-export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
-  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
-};
+export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */

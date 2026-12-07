@@ -5,7 +5,7 @@ import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
+  quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
@@ -21,11 +21,7 @@ export interface QuantityLexicalContext {
   clinicalCache?: { quantityLookahead?: ReadonlyMap<number, readonly HpsgSign[]> };
 }
 
-export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
-  const token = context.tokens[index];
-  return Boolean(token && index < (context.limit ?? context.tokens.length) &&
-    !context.state?.consumed.has(token.index));
-}
+export { quantityTokenAvailable } from "./lexical-classes";
 
 export function doseNumberValue(token: Token | undefined): number | undefined {
   if (!token) return undefined;

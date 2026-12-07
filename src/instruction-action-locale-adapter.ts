@@ -2,7 +2,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { scanSurfaceTokens } from "./lexer/surface";
@@ -469,6 +469,7 @@ function suppliedTimeAnchor(label: string, normalized: string, locale: string): 
     const event = eventTimingExpressionAt(tokens, 0);
     if (!event || event.timing !== normalized) return undefined;
     if (event.length === tokens.length) return label;
+    if (eventRelativeTimeAt({ tokens }, 0)?.timing === normalized) return undefined;
     // A nominal's registered locative or accompaniment remains part of its
     // anchor. Other supplied wording can already express the complete Time.
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[event.length]));

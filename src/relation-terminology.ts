@@ -58,6 +58,8 @@ export interface AdviceRelationDefinition {
   relation: AdviceRelation;
   semanticClass: string;
   grammar: AdviceRelationGrammarFeatures;
+  /** Scoped to a complete event-relative duration constituent. */
+  eventOffsetSurfaces?: string[];
   actionSurfaces: string[];
   adviceSurfaces: string[];
   sequenceMarkerSurfaces: string[];
@@ -93,6 +95,7 @@ interface SourceAdviceRelation {
   relation: string;
   semanticClass?: string;
   grammar?: AdviceRelationGrammarFeatures;
+  eventOffsetSurfaces?: string[];
   actionSurfaces?: string[];
   adviceSurfaces?: string[];
   sequenceMarkerSurfaces?: string[];
@@ -196,6 +199,7 @@ const ADVICE_DEFINITIONS: AdviceRelationDefinition[] = (rawSource.adviceRelation
     relation,
     semanticClass: entry.semanticClass?.trim() || "relation",
     grammar: { ...(entry.grammar ?? {}) },
+    ...(entry.eventOffsetSurfaces ? { eventOffsetSurfaces: [...entry.eventOffsetSurfaces] } : {}),
     actionSurfaces: [...(entry.actionSurfaces ?? [])],
     adviceSurfaces: [...(entry.adviceSurfaces ?? [])],
     sequenceMarkerSurfaces: [...(entry.sequenceMarkerSurfaces ?? [])],
@@ -207,6 +211,7 @@ const ADVICE_DEFINITIONS: AdviceRelationDefinition[] = (rawSource.adviceRelation
 });
 
 const ADVICE_BY_RELATION = new Map<AdviceRelation, AdviceRelationDefinition>();
+const EVENT_OFFSET_RELATION_BY_SURFACE = new Map<string, AdviceRelation>();
 const ACTION_RELATION_INDEX = new Map<string, AdviceRelation[]>();
 const ADVICE_RELATION_BY_SURFACE = new Map<string, AdviceRelation>();
 const ACTION_SEQUENCE_MARKERS_INTERNAL = new Set<string>();
@@ -260,6 +265,8 @@ function registerLocaleLexeme(
 for (const definition of ADVICE_DEFINITIONS) {
   if (ADVICE_BY_RELATION.has(definition.relation)) throw new Error(`Duplicate AdviceRelation ${definition.relation}`);
   ADVICE_BY_RELATION.set(definition.relation, definition);
+  for (const surface of definition.eventOffsetSurfaces ?? [])
+    EVENT_OFFSET_RELATION_BY_SURFACE.set(normalize(surface), definition.relation);
   for (const surface of definition.actionSurfaces) {
     pushRelationCandidate(ACTION_RELATION_INDEX, surface, definition.relation);
   }
@@ -587,4 +594,9 @@ export function getRelationSplitPrefixes(locale: string): string[] {
     }
   }
   return Array.from(result).sort((left, right) => right.length - left.length);
+}
+
+/** A displacement operator is meaningful only in the shared event-duration constituent. */
+export function resolveEventOffsetRelationSurface(surface: string): AdviceRelation | undefined {
+  return EVENT_OFFSET_RELATION_BY_SURFACE.get(normalize(surface));
 }
