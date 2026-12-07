@@ -2590,7 +2590,7 @@ function realizeAction(
     if (themeArg.quantity && (themeArg.quantity.value !== undefined ||
         themeArg.quantity.range?.low !== undefined || themeArg.quantity.range?.high !== undefined) &&
         argumentContainsAmountOccurrence(themeArg, amountArgument)) amount = undefined;
-    else if (theme === themeArg.text || theme === themeArg.normalized) {
+    else if (themeArg.span && amountArgument.span && (theme === themeArg.text || theme === themeArg.normalized)) {
       const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
       if (nominal !== themeArg) theme = nominal ? argumentText(nominal) : undefined;
     }
@@ -2665,6 +2665,7 @@ function realizeAction(
         implication.role + "\0" + implication.conceptId + "\0" + implication.relation);
     }
     const temporalPhrases: string[] = [];
+    let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
       const value = argumentText(adjunct);
@@ -2679,11 +2680,13 @@ function realizeAction(
       // This output partition leaves the typed graph and provider wording intact.
       if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
           !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
-        trailingPreparations.push(temporalPhrase);
+        (preparationPhrases ??= []).push(temporalPhrase);
       else temporalPhrases.push(temporalPhrase);
       if (coverage && clause && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
         coverage.singleScheduledEvent = true;
     }
+    if (preparationPhrases && trailingPreparations) trailingPreparations.push(
+      preparationPhrases.length === 1 ? preparationPhrases[0] : advice.joinArguments(preparationPhrases)!);
     if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
       temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
   }
@@ -3037,7 +3040,10 @@ function samePrimaryConditionOccurrence(
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
   if (requireFindingAgreement) {
     const finding = condition.kind === "state" ? condition.finding : undefined;
-    if ((finding || selected.coding) && !codingEquivalent(finding, selected.coding)) return false;
+    if (finding && !selected.coding && !selected.codings?.length) return false;
+    if (selected.coding && !codingEquivalent(finding, selected.coding)) return false;
+    if (selected.codings) for (const coding of selected.codings)
+      if (!codingEquivalent(finding, coding)) return false;
   }
   if (selected.measurement && condition.kind !== "measurement") return false;
   if (condition.kind === "measurement") {

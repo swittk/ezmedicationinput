@@ -1111,7 +1111,8 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       break;
     case "conditionTiming": {
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
-      if (argument?.role === AdviceArgumentRole.Activity && argument.relation) conditionTiming = argument;
+      if ((argument?.role === AdviceArgumentRole.Activity || argument?.role === AdviceArgumentRole.Time) &&
+          argument.relation) conditionTiming = argument;
       else (sourceExtensions ??= []).push(field);
       break;
     }

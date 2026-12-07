@@ -1168,6 +1168,7 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("if rash " + connector + " swelling");
       if (partial) expect(en).toContain("if rash or swelling or fever");
+      if (partial) expect(th).toMatch(/rash\s+or\s+swelling\s+or\s+fever|มีผื่น\s*หรือ\s*มีอาการบวม\s*หรือ\s*มีไข้/u);
       expect(en).toContain("unless your clinician clears you");
       expect(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
       if (id.startsWith("complete-")) {
@@ -1219,5 +1220,206 @@ describe("FULL621755 selected Activity concept offset followthrough", () => {
       expect(value).toStrictEqual(before);
     }
     expect(input).toStrictEqual(original);
+  });
+});
+
+
+type Q954Api = typeof import("../src");
+type Q954Fixture = {
+  id: string; family: "timing" | "theme" | "finding" | "preparation";
+  graph: CanonicalInstructionGraph; row: FhirDosage;
+  predicate?: import("../src").MedicationCondition;
+  keep?: boolean; contained?: boolean; concentration?: boolean;
+};
+export function q954Fixtures(M: Q954Api): Q954Fixture[] {
+  const { AdviceArgumentRole: A, AdviceRelation: L, AdviceForce: F,
+    AdvicePolarity: P, FhirPeriodUnit: U, buildInstructionGraphExtension: build,
+    setDosageCondition: setCondition } = M;
+  const rows: Q954Fixture[] = [];
+  const daily = (graph: CanonicalInstructionGraph, value = 1, unit = "tab"): FhirDosage => ({
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: U.Day, timeOfDay: ["08:00:00"] } },
+    doseAndRate: [{ doseQuantity: { value, unit } }], extension: [build(graph)!]
+  });
+  for (const role of [A.Time, A.Activity]) for (const contained of [false, true]) {
+    const source = "If dizziness 30 minutes after breakfast, contact the clinic.";
+    const timingStart = source.indexOf("30"), actionStart = source.indexOf("contact");
+    const graph: CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en",
+      actions: [{ force: F.Instruction, predicate: { lemma: "contact", display: "Contact",
+        semanticClass: "communication", i18n: { th: "ติดต่อ" } },
+        args: [{ role: A.Object, text: "the clinic", codings: [], i18n: { th: "คลินิก" } }],
+        span: { start: actionStart, end: source.length - 1 }, sourceText: "contact the clinic" }],
+      relations: [{ kind: L.If, toActionIndex: 0,
+        ...(contained ? { span: { start: 0, end: source.indexOf(",") } } : {}),
+        condition: { role: A.Condition, text: "dizziness", normalized: "dizziness", codings: [],
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { th: "เวียนศีรษะ" }, span: { start: 3, end: 12 } },
+        conditionTiming: { role, text: "breakfast", normalized: "CM", relation: L.After, codings: [],
+          quantity: { value: 30, unit: "min" }, i18n: { en: "breakfast", th: "อาหารเช้า" },
+          sourceId: "selected-condition-time", sourceExtensions: [
+            { url: "urn:clinic:condition-time-note", valueString: "original adjunct metadata" }
+          ], span: { start: timingStart, end: source.indexOf(",") } } }]
+    };
+    rows.push({ id: "condition-" + role + "-" + (contained ? "contained" : "separate"),
+      family: "timing", graph, row: daily(graph), contained });
+  }
+  for (const kind of ["spanless", "disjoint", "contained"] as const) {
+    const concentration = kind !== "contained";
+    const themeText = concentration ? "cream (1 g per 100 g)" : "1 g cream";
+    const source = concentration ? "Apply 1 g cream (1 g per 100 g) to left knee." : "Apply 1 g cream to left knee.";
+    const amountStart = source.indexOf("1 g"), themeStart = concentration ? source.indexOf("cream") : amountStart;
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: F.Instruction, predicate: { lemma: "apply", display: "Apply", semanticClass: "application",
+        realizer: "site-relation", i18n: { th: "ทา" } },
+      args: [
+        { role: A.Amount, text: "1 g", normalized: "1 g", codings: [], quantity: { value: 1, unit: "g" },
+          ...(kind === "spanless" ? {} : { span: { start: amountStart, end: amountStart + 3 } }) },
+        { role: A.Theme, text: themeText, codings: [],
+          ...(kind === "spanless" ? {} : { span: { start: themeStart, end: themeStart + themeText.length } }) },
+        { role: A.Site, text: "left knee", normalized: "left knee", codings: [], i18n: { th: "เข่าซ้าย" },
+          span: { start: source.indexOf("left knee"), end: source.indexOf("left knee") + 9 } }
+      ], span: { start: 0, end: source.length - 1 }, sourceText: source.slice(0, -1)
+    }] };
+    rows.push({ id: "theme-" + kind, family: "theme", graph, row: { extension: [build(graph)!] }, concentration });
+  }
+  const coding = { system: "urn:clinic:findings", code: "rash-one", display: "Rash" };
+  const other = { system: "urn:clinic:findings", code: "rash-two", display: "Different rash finding" };
+  const cases = [
+    { id: "singular-uncoded", selected: { coding, codings: [] }, codedGuard: false, keep: true },
+    { id: "repeated-uncoded", selected: { codings: [coding] }, codedGuard: false, keep: true },
+    { id: "repeated-matching", selected: { codings: [coding] }, codedGuard: true, keep: false },
+    { id: "both-disagree", selected: { coding, codings: [other] }, codedGuard: true, keep: true },
+    { id: "repeated-disagree", selected: { codings: [coding, other] }, codedGuard: true, keep: true }
+  ];
+  for (const c of cases) {
+    const source = "Do not swallow if rash";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: F.Warning, polarity: P.Negate,
+        predicate: { lemma: "swallow", display: "Swallow", semanticClass: "ingest" },
+        args: [], sourceText: "Do not swallow", span: { start: 0, end: 14 } }],
+      relations: [{ kind: L.If, toActionIndex: 0, text: "if rash", span: { start: 15, end: source.length },
+        condition: { role: A.Condition, text: "rash", normalized: "rash", ...c.selected } }]
+    };
+    const row: FhirDosage = { ...daily(graph, 10, "mL"),
+      method: { text: "swallow", coding: [{ system: "http://snomed.info/sct", code: "738995006", display: "swallow" }] } };
+    const predicate: import("../src").MedicationCondition = { kind: "not", condition: {
+      kind: "state", name: "rash", text: "rash", expected: true, ...(c.codedGuard ? { finding: coding } : {})
+    } };
+    setCondition(row, predicate);
+    rows.push({ id: "finding-" + c.id, family: "finding", graph, row, predicate, keep: c.keep });
+  }
+  const source = "Apply 1 g daily after cleaning the wound and after changing the dressing.";
+  const first = "cleaning the wound", second = "changing the dressing";
+  const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+    primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } },
+    actions: [{ force: F.Instruction, predicate: { lemma: "apply", display: "Apply",
+      semanticClass: "administration", i18n: { th: "ทา" },
+      codings: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+      args: [
+        { role: A.Amount, text: "1 g", quantity: { value: 1, unit: "g" }, codings: [],
+          span: { start: 6, end: 9 } },
+        { role: A.Activity, text: first, relation: L.After, codings: [], i18n: { th: "ทำความสะอาดแผล" },
+          span: { start: source.indexOf(first), end: source.indexOf(first) + first.length } },
+        { role: A.Activity, text: second, relation: L.After, codings: [], i18n: { th: "เปลี่ยนผ้าปิดแผล" },
+          span: { start: source.indexOf(second), end: source.indexOf(second) + second.length } }
+      ], span: { start: 0, end: source.length - 1 }, sourceText: source.slice(0, -1) }]
+  };
+  rows.push({ id: "preparation-pair", family: "preparation", graph,
+    row: { ...daily(graph, 1, "g"), method: { text: "Apply",
+      coding: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] } } });
+  return rows;
+}
+export function q954Native(fixture: Q954Fixture): import("../src").CanonicalCourse {
+  const row = fixture.row, repeat = row.timing?.repeat, source = fixture.graph.sourceText ?? "";
+  return { kind: "course", stages: [{ administrations: [{
+    kind: "administration",
+    ...(row.doseAndRate ? { amounts: row.doseAndRate.map(amount => ({ quantity: structuredClone(amount.doseQuantity) })) } : {}),
+    ...(repeat ? { schedule: { recurrence: { frequency: repeat.frequency, period: repeat.period,
+      periodUnit: repeat.periodUnit, clocks: structuredClone(repeat.timeOfDay) } } } : {}),
+    ...(row.method ? { method: structuredClone(row.method) } : {}),
+    ...(fixture.predicate ? { predicate: structuredClone(fixture.predicate) } : {}),
+    syntax: { kind: "administration", rawText: source, raw: { text: source, start: 0, end: source.length },
+      leftovers: [], evidence: [], confidence: 1, instructionGraph: structuredClone(fixture.graph) }
+  }] }] };
+}
+export function q954Views(M: Q954Api, fixture: Q954Fixture) {
+  const native = q954Native(fixture), projected = M.projectCanonicalCourse(native);
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [
+    { form: "native", input: native },
+    { form: "directR5", input: fresh([fixture.row]) },
+    { form: "directR6", input: fresh({ step: [{ component: [fixture.row] }] }) },
+    { form: "projectedR5", input: fresh(M.toFhirR5Dosages(projected.fhirNext)) },
+    { form: "projectedR6", input: fresh(projected.fhirNext) }
+  ];
+}
+
+
+import * as Q954 from "../src";
+describe("FULL621954 typed graph adjunct and occurrence ownership", () => {
+  it.each(q954Fixtures(Q954))("preserves complete independent graph meaning: $id", fixture => {
+    const original = structuredClone(fixture);
+    for (const { form, input } of q954Views(Q954, fixture)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const selected = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(selected.sourceText).toBe(fixture.graph.sourceText);
+      if (fixture.family === "timing") {
+        expect(selected.relations![0].conditionTiming).toMatchObject(fixture.graph.relations![0].conditionTiming!);
+        expect(en).toMatch(/30\s*minutes?\s*after\s*breakfast/i);
+        expect(th).toMatch(/30\s*นาที\s*หลัง\s*อาหารเช้า/u);
+        expect(en).toMatch(/contact\s+the clinic/i);
+        expect(th).toContain("คลินิก");
+      } else if (fixture.family === "theme") {
+        expect(selected.actions[0].args).toEqual(fixture.graph.actions[0].args);
+        if (fixture.concentration) {
+          expect(en).toContain("cream (1 g per 100 g)");
+          expect(th).toContain("cream (1 g per 100 g)");
+          expect(en).toMatch(/\bApply\s+1\s*(?:g|gram)\b/i);
+          expect(th).toBe(fixture.graph.sourceText);
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+        } else {
+          expect(en.match(/(?<![\d.])1\s*g(?:rams?)?\b/giu)).toHaveLength(1);
+          expect(en).toContain("cream");
+        }
+      } else if (fixture.family === "finding") {
+        expect(selected.relations![0].condition).toMatchObject(fixture.graph.relations![0].condition!);
+        if (fixture.keep) expect(en).toMatch(/do not swallow if rash/i);
+        else {
+          expect(en).not.toMatch(/do not swallow if rash/i);
+          expect(en).toMatch(/unless rash|if not rash/i);
+        }
+      } else {
+        expect(selected.actions[0].args).toHaveLength(fixture.graph.actions[0].args.length);
+        expect(selected.actions[0].args).toMatchObject(fixture.graph.actions[0].args);
+        if (form !== "native") for (const argument of selected.actions[0].args.slice(1))
+          expect(argument.sourceRelationCoding).toEqual({ system: "http://snomed.info/sct", code: "255234002", display: "After" });
+        expect(en).toMatch(/after cleaning the wound\s+and\s+after changing the dressing/i);
+        expect(th).toMatch(/หลัง\s*ทำความสะอาดแผล\s*และ\s*หลัง\s*เปลี่ยนผ้าปิดแผล/u);
+        expect(en).toMatch(/once daily at 8:00 am[\s\S]*after cleaning the wound/i);
+        expect(th).toMatch(/เวลา\s*08:00[\s\S]*หลัง\s*ทำความสะอาดแผล/u);
+      }
+      if (fixture.family === "theme") {
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
+      } else {
+        const values = fixture.family === "finding" ? [false, true] : [false];
+        for (const rash of values) {
+          const options = { ...query, ...(fixture.family === "finding" ? {
+            evaluateCondition: (condition: import("../src").MedicationCondition) => Q954.evaluateMedicationCondition(condition, { rash })
+          } : {}) };
+          expect(nextDueDoses(input, options)).toEqual(rash ? [] : [
+            "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+          ]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: rash ? 0 : fixture.family === "finding" ? 20 : 2,
+              unit: fixture.family === "finding" ? "mL" : fixture.family === "preparation" ? "g" : "tab" });
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(original);
   });
 });
