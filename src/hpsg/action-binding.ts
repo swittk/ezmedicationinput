@@ -1096,6 +1096,77 @@ export function eventHeadDaughters(
   return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
 }
 
+/** The selected preparation and its governed Material can own a following
+ * Clock before the mother is published. All Time arguments come from that
+ * actual adjacent Clock daughter, independently of binary association. */
+export function completePreparedMaterialClock(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  sourceText?: (start: number, end: number) => string
+): HpsgSynsem {
+  const dose = synsem.head.dose, binding = dose?.actionBinding;
+  const actions = synsem.valence.instructionActions, temporal = synsem.valence.temporal;
+  const events = synsem.cont.eventSelections;
+  if (!dose || binding?.preparation !== "amount" || binding.administration ||
+      actions?.length !== 1 || !events?.length || !temporal?.clocks?.length ||
+      !sourceText || left.span.end !== right.span.start ||
+      synsem.valence.instructionCondition || synsem.cont.condition ||
+      synsem.cont.scopedAdministrations?.length || synsem.cont.instructionRelations?.length ||
+      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return synsem;
+  const owner = actions[0], origin = selectedActionOrigin(owner);
+  if (selectedActionOrigin(binding.frame) !== origin || owner.args.indexOf(binding.argument) < 0 ||
+      selectedActionAttachment(owner, dose, synsem.head.method) !== "administration") return synsem;
+  const material = events.find(event => event.owner && selectedActionOrigin(event.owner) === origin &&
+    event.source.end === owner.span.end && boundMaterialComplement(owner, event));
+  if (!material) return synsem;
+  for (const clock of temporal.clocks) {
+    if (clock.owner || clock.relation || !clock.arguments?.length ||
+        clock.sourceRange.start < material.source.end || clock.selectedScope !== "administration") continue;
+    let finalMaterial: number | undefined, firstClock: number | undefined, finalClock = false;
+    for (const sign of [left, right]) for (const token of sign.tokens) {
+      if (token.sourceEnd === material.source.end) finalMaterial = token.index;
+      if (token.sourceStart === clock.sourceRange.start) firstClock = token.index;
+      if (token.sourceEnd === clock.sourceRange.end) finalClock = true;
+    }
+    if (finalMaterial === undefined || firstClock !== finalMaterial + 1 || !finalClock ||
+        clock.arguments.some(argument => argument.role !== AdviceArgumentRole.Time || !argument.span ||
+          argument.span.start < clock.sourceRange.start || argument.span.end > clock.sourceRange.end ||
+          !argument.normalized || clock.values.indexOf(argument.normalized) < 0 ||
+          owner.args.some(value => value.span && overlaps(value.span, argument.span!)))) continue;
+    const span = { start: owner.span.start, end: clock.sourceRange.end };
+    const frame = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(clock.arguments),
+      span, sourceText: sourceText(span.start, span.end) });
+    const selectDose = (value: HpsgDoseFeature): HpsgDoseFeature => {
+      const prior = value.actionBinding;
+      return prior && !prior.administration && selectedActionOrigin(prior.frame) === origin &&
+        frame.args.indexOf(prior.argument) >= 0
+        ? { ...value, actionBinding: { ...prior, frame } } : value;
+    };
+    const selectedDose = selectDose(dose);
+    const selectedEvents = events.map(event => event.owner && selectedActionOrigin(event.owner) === origin
+      ? { ...event, owner: frame } : event);
+    const syntax = synsem.cont.eventSyntax;
+    const prior = bindings.get(frame)!;
+    bindings.set(frame, { ...prior, events: prior.events.map(event =>
+      selectedEvents.find(selected => selected.source === event.source) ?? event) });
+    return { ...synsem, head: { ...synsem.head, dose: selectedDose }, valence: { ...synsem.valence,
+      instructionActions: [frame],
+      instructionAmounts: synsem.valence.instructionAmounts?.map(amount => {
+        const current = amount.dose === dose ? selectedDose : selectDose(amount.dose);
+        return current === amount.dose ? amount : { ...amount, dose: current };
+      }),
+      instructionDirectives: synsem.valence.instructionDirectives?.map(directive =>
+        selectedActionOrigin(directive.frame) === origin ? { ...directive, frame } : directive),
+      temporal: { ...temporal, clocks: temporal.clocks.map(value =>
+        value === clock || value.owner && selectedActionOrigin(value.owner) === origin
+          ? { ...value, owner: frame } : value) }
+    }, cont: { ...synsem.cont, eventSelections: selectedEvents,
+      ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
+        selection: selectedEvents.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) } };
+  }
+  return synsem;
+}
+
 /** Selected measured complements keep their own source. An unbound numeric
  * reading cannot borrow a Duration or join an Amount to its Destination. */
 export function selectedDurationAcceptsDose(
@@ -1245,9 +1316,24 @@ function hasRegisteredEventAdvice(event: HpsgEventSelection): boolean {
     !!event.instruction?.coding?.code && event.instruction.frames?.length === 0;
 }
 
+/** An actual governed Material is an argument of its selected Action. The
+ * provisional nominal row supplies source evidence until that valence closes. */
+function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection): boolean {
+  if (event.representation !== "instruction" || event.timing || event.instruction?.coding ||
+      event.daughters.length !== 1 || event.arguments?.length !== 1) return false;
+  const daughter = event.daughters[0], argument = event.arguments[0];
+  return Boolean(daughter.argumentRelation && !daughter.relation && !daughter.quantity &&
+    !daughter.nominal.action && !daughter.nominal.event &&
+    (daughter.nominal.kind === "substance" || daughter.nominal.kind === "material") &&
+    (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+    argument.relation === daughter.argumentRelation && frame.args.indexOf(argument) >= 0);
+}
+
 /** Complete the derived row only while its selected binding is still private. */
 function completeBoundEvent(frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean): HpsgEventSelection {
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
+  if (boundMaterialComplement(frame, event)) return event.owner === frame && !event.instruction
+    ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
   const source = instruction?.evidence?.[0]?.spans[0];
   if (!event.arguments?.length || instruction?.attachment !== "administration" || !source) return event;
@@ -1306,6 +1392,9 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
     } else args.push(argument);
   }
   args.splice(insertion, 0, ...selected);
+  if (boundMaterialComplement(frame, event) && frame.span.start <= event.source.start &&
+      event.source.end <= frame.span.end && args.length === frame.args.length &&
+      args.every((argument, index) => argument === frame.args[index])) return frame;
   // A canonical schedule with no changed action argument does not enlarge
   // that action's authored source or turn its temporal text into a local tail.
   if (!selected.length && args.length === frame.args.length) return frame;
@@ -1495,6 +1584,14 @@ export function bindSelectedActionEvents(
         selectedEvent === reading ? completed : selectedEvent);
       continue;
     }
+    if (boundMaterialComplement(bound, boundReading)) {
+      if (event.instruction && rows?.some(row => row === event.instruction))
+        rows = rows.filter(row => row !== event.instruction);
+      const completed = completeBoundEvent(bound, boundReading, false);
+      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+        selectedEvent === reading ? completed : selectedEvent);
+      continue;
+    }
     if (boundReading === reading && reading.owner === bound) continue;
     if (event.arguments?.length && rows?.length) rows = rows.map(row => {
       if (row.attachment !== "administration") return row;
@@ -1507,5 +1604,19 @@ export function bindSelectedActionEvents(
       return completed.instruction!;
     });
   }
-  return { actions: selected, instructions: rows, doses, events: selectedEvents };
+  // A later selected Activity may complete the same Action. Its already
+  // discharged Material argument retains that final current owner as well.
+  let currentEvents: HpsgEventSelection[] | undefined;
+  if (selectedEvents) for (let index = 0; index < selectedEvents.length; index++) {
+    const event = selectedEvents[index];
+    if (!event.owner || event.daughters.length !== 1 || !event.daughters[0].argumentRelation) continue;
+    const origin = selectedActionOrigin(event.owner);
+    for (const action of selected) {
+      if (action === event.owner || selectedActionOrigin(action) !== origin ||
+          !boundMaterialComplement(action, event)) continue;
+      (currentEvents ??= selectedEvents.slice())[index] = completeBoundEvent(action, event, false);
+      break;
+    }
+  }
+  return { actions: selected, instructions: rows, doses, events: currentEvents ?? selectedEvents };
 }

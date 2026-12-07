@@ -5313,6 +5313,46 @@ function actionActivityForm(
   return form;
 }
 
+/** A declared MIX medium can contain an action-shaped modifier. Its actual
+ * nominal/source identity licenses that alternative without retiring the
+ * independent action candidate or changing an opaque material's meaning. */
+function governedMixNominalOwnsHead(
+  frame: AdviceFrame, definition: ActionDefinition, parts: Lexeme[],
+  headStart: number, headEnd: number, input: string, options: ParseOptions | undefined,
+  explicitDirective: boolean
+): boolean {
+  for (const nominal of frame.args) {
+    const span = nominal.span;
+    if (!span || parts[headStart].sourceStart < span.start ||
+        parts[headEnd - 1].sourceEnd > span.end) continue;
+    const start = partIndexForAbsoluteSourceStart(parts, span.start, 0);
+    const end = partIndexAfterAbsoluteSourceEnd(parts, span.end, 0);
+    if (start === undefined || end === undefined || start === 0) continue;
+    const relation = actionArgumentRelation(key(parts[start - 1]));
+    if (!relation || nominal.relation !== relation ||
+        !relationHasSemanticClass(relation, "locative") &&
+        !relationHasSemanticClass(relation, "accompaniment") &&
+        !relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    // Complete configured nominals own their whole typed role, including
+    // an instrument or Object that must not be recoded as a liquid.
+    const whole = internalArgument(canonicalTokenRange(parts, start, end),
+      sourceFor(parts, start, end, input), options);
+    if (whole && whole.role === nominal.role && whole.conceptId === nominal.conceptId) return true;
+    if (explicitDirective || nominal.role !== AdviceArgumentRole.Substance &&
+        nominal.role !== AdviceArgumentRole.Material) continue;
+    // Reuse the MIX constructor's declared primary head. The preceding
+    // qualifier stays authored; no adjective or command meaning is invented.
+    const primary = configuredConceptIndex(parts, start, end,
+      definition.argumentParserConfig?.primaryConcepts);
+    if (primary !== end - 1 || primary < headEnd) continue;
+    const head = internalArgument(key(parts[primary]),
+      sourceFor(parts, primary, primary + 1, input), options);
+    if (head?.role === AdviceArgumentRole.Substance &&
+        head.conceptId === nominal.conceptId) return true;
+  }
+  return false;
+}
+
 /** Independent lexical head/argument candidates. There is no ordered program:
  * every recognized head remains available, and no candidate consumes, negates,
  * hides or completes another head. The chart owns those decisions. */
@@ -5343,12 +5383,30 @@ export function instructionActionLexicalCandidates(
     const primaryAmount = !wholeNominal && definitionCanRepresentPrimaryAdministration(definition)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
+    let governedNominal: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       const nextHead = heads[index];
       // A governed nominal keeps its extent; independent heads remain in the chart.
       if (nextHead && nextHead.actionStart > actionStart &&
           !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
+        // The same head may select a complete governed MIX nominal containing
+        // this bare word. Keep that actual argument alternative as well as the
+        // truncated head and every independent action candidate.
+        if (definition.argumentParser === "mix-substance") {
+          const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+            options, prefix, undefined, undefined, elapsed, match);
+          let ownsHeads = Boolean(complete);
+          if (complete) for (const other of heads) {
+            if (!other || other.actionStart <= actionStart || other.start >= end) continue;
+            if (!governedMixNominalOwnsHead(complete.frame, definition, parts,
+                other.start, other.argumentStart, sourceText, options, Boolean(other.prefix))) {
+              ownsHeads = false;
+              break;
+            }
+          }
+          if (ownsHeads) governedNominal = complete;
+        }
         // A complete registered event nominal keeps its internal action word.
         // Leave its governor and nominal to the actual event daughter; every
         // independent head candidate remains available to the same chart.
@@ -5402,7 +5460,8 @@ export function instructionActionLexicalCandidates(
     const built = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
-    const candidates = [built];
+    const candidates = governedNominal && governedNominal.frame.span.end > built.frame.span.end
+      ? [built, governedNominal] : [built];
     const opaqueObject = built.frame.args[0];
     const directObjectCategory = definition.argumentParserConfig?.directObjectCategory;
     let directObjectCoordinations: HpsgInstructionDirective["directObjectCoordinations"];

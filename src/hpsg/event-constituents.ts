@@ -506,9 +506,12 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     if (localTimes)
       return [{ ...nominal.argument!, relation: daughter.relation as AdviceRelation | undefined },
         ...localTimes];
-    return [{ ...daughter.nominal.argument!, relation: daughter.relation as AdviceRelation | undefined ??
-      daughter.nominalRelation ?? daughter.nominal.argument!.relation,
-      span: sourceRange(context, daughter.nominal.start, daughter.nominal.end) }];
+    const argument = daughter.nominal.argument!;
+    const relation = daughter.relation as AdviceRelation | undefined ?? daughter.nominalRelation ?? argument.relation;
+    const span = sourceRange(context, daughter.nominal.start, daughter.nominal.end);
+    if (daughter.argumentRelation && argument.relation === relation &&
+        argument.span?.start === span.start && argument.span.end === span.end) return [argument];
+    return [{ ...argument, relation, span }];
   }
   const first = daughters[0];
   if (!daughters.every(daughter => daughter.relation === first.relation)) {
@@ -796,7 +799,8 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
   if (nominal.kind === "opaque") return head.relation === "with" ||
     Boolean((head.quantity || nominal.adjuncts?.length) &&
       (head.relation === "before" || head.relation === "after"));
-  if (nominal.kind === "substance" || nominal.kind === "material") return head.relation === "with";
+  if (nominal.kind === "substance" || nominal.kind === "material") return head.relation === "with" ||
+    Boolean(head.argumentRelation && nominal.argument?.relation === head.argumentRelation);
   if (nominal.event && head.relation)
     // A registered Time remains a complete directional complement even when
     // that relation has no executable EventTiming alias.
