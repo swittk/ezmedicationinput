@@ -160,6 +160,7 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
  * The negative marker/target is a separate authored occurrence from that head. */
 export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.instruction-site-ellipsis",
+  daughterKeys: [{ right: sign => Boolean(sign.synsem.valence.instructionSiteEllipsis) }],
   combine(context, left, right) {
     const ellipsis = right.synsem.valence.instructionSiteEllipsis;
     if (!ellipsis || left.synsem.valence.instructionSiteEllipsis || left.span.end !== right.span.start) return undefined;

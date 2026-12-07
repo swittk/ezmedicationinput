@@ -888,11 +888,21 @@ export interface HpsgRestrictedProduction<TContext> {
     acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
 }
 
+/** Necessary local daughter facts declared by the construction itself.
+ * Alternatives are a union; an omitted side accepts every typed daughter.
+ * Retrieval never substitutes these keys for the full constructive constraints. */
+export interface HpsgPhraseDaughterKeys {
+  left?(sign: HpsgSign): boolean;
+  right?(sign: HpsgSign): boolean;
+}
+
 export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
   right?: HpsgType;
   restricted?: HpsgRestrictedProduction<TContext>;
+  /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
+  daughterKeys?: readonly HpsgPhraseDaughterKeys[];
   /** Exact valence daughters nominated by the selected lexical owner. */
   selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */

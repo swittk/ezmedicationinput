@@ -3264,6 +3264,12 @@ function nativeConsumedTokenCount(
   return count;
 }
 
+/** Whole-clause and open maximum daughters have their own construction owner. */
+export function generalConstructionDaughter(sign: HpsgSign): boolean {
+  return !sign.synsem.cont.utterance && sign.type !== "utterance-adjunct-phrase" &&
+    !sign.synsem.valence.maximumBound;
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -3272,8 +3278,7 @@ export function combineSigns(
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
-  if (left.synsem.cont.utterance || right.synsem.cont.utterance) return undefined;
-  if (left.type === "utterance-adjunct-phrase" || right.type === "utterance-adjunct-phrase") return undefined;
+  if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
   if (pendingConditionalTarget(left.synsem) && right.synsem.head.dose &&
       right.synsem.head.dose.attachmentClass !== "procedure" ||
       pendingConditionalTarget(right.synsem) && left.synsem.head.dose &&
@@ -3292,8 +3297,6 @@ export function combineSigns(
         synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate ||
           action.predicate.semanticClass === "withhold-administration")) return undefined;
   }
-  // An open maximum can only be closed by its quantity-duration construction.
-  if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
   // Independent actual heads join only after each daughter owns its authored

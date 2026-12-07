@@ -328,6 +328,15 @@ interface ChartEntry {
   rightVisitedUntil: number;
 }
 
+interface DaughterRetrieval<TContext> {
+  rule: HpsgPhraseRule<TContext>;
+  position: number;
+  left?: (sign: HpsgSign) => boolean;
+  right?: (sign: HpsgSign) => boolean;
+  byStart: Map<number, ChartEntry[]>;
+  byEnd: Map<number, ChartEntry[]>;
+}
+
 type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
 
 interface ChartAdmission {
@@ -361,6 +370,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const byStart = new Map<number, ChartEntry[]>();
   const byEnd = new Map<number, ChartEntry[]>();
   const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
+  const daughterRetrievals: DaughterRetrieval<TContext>[] = [];
+  for (let position = 0; position < adjacentRules.length; position++) {
+    const rule = adjacentRules[position];
+    for (const keys of rule.daughterKeys ?? [{}]) daughterRetrievals.push({
+      rule, position, left: keys.left, right: keys.right,
+      byStart: new Map(), byEnd: new Map()
+    });
+  }
   const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
   const partialRules = grammar.phraseRules.filter(rule => rule.acrossUnparsed);
   const lexicalCoverage = partialRules.length ? new Uint8Array(limit) : undefined;
@@ -456,6 +473,15 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     agenda.push(entry);
     addToIndex(byStart, sign.span.start, entry);
     addToIndex(byEnd, sign.span.end, entry);
+    // These lists index actual live daughter references, not constructed
+    // meanings or semantic decisions. Replacements leave the same tombstones
+    // as the ordinary boundary index; unknown rule keys remain unrestricted.
+    for (const retrieval of daughterRetrievals) {
+      if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
+        addToIndex(retrieval.byEnd, sign.span.end, entry);
+      if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
+        addToIndex(retrieval.byStart, sign.span.start, entry);
+    }
   };
 
   for (let index = 0; index < limit; index += 1) {
@@ -530,6 +556,46 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   };
 
+  const combineAdjacent = (current: ChartEntry, currentSign: HpsgSign, neighborsOnLeft: boolean) => {
+    const cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[] = [];
+    // Snapshot each eligible boundary bucket before constructing a mother,
+    // exactly as the original neighbor traversal snapshots its length.
+    for (const retrieval of daughterRetrievals) {
+      const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
+      const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
+      if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
+      const entries = neighborsOnLeft ? retrieval.byEnd.get(currentSign.span.start)
+        : retrieval.byStart.get(currentSign.span.end);
+      if (entries?.length) cursors.push({ retrieval, entries, index: 0, limit: entries.length });
+    }
+    for (;;) {
+      let next: ChartEntry | undefined;
+      for (const cursor of cursors) {
+        while (cursor.index < cursor.limit) {
+          const entry = cursor.entries[cursor.index];
+          if (entry.sign && entry.slot >= 0 &&
+              (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= current.agendaIndex) break;
+          cursor.index++;
+        }
+        const entry = cursor.index < cursor.limit ? cursor.entries[cursor.index] : undefined;
+        if (entry && (!next || entry.agendaIndex < next.agendaIndex)) next = entry;
+      }
+      if (!next) break;
+      const neighbor = next.sign!;
+      let priorRule = -1;
+      // Cursors retain declaration order. Union alternatives offer a given
+      // pair only once per rule, without changing neighbor or rule priority.
+      for (const cursor of cursors) {
+        if (cursor.index >= cursor.limit || cursor.entries[cursor.index] !== next) continue;
+        cursor.index++;
+        if (cursor.retrieval.position === priorRule) continue;
+        priorRule = cursor.retrieval.position;
+        if (neighborsOnLeft) combineRule(cursor.retrieval.rule, neighbor, currentSign);
+        else combineRule(cursor.retrieval.rule, currentSign, neighbor);
+      }
+    }
+  };
+
   // Every admitted live mother must be visited. Exact semantic packing handles
   // repeated derivations; pending distinct meanings cannot be discarded.
   while (agendaCursor < agenda.length) {
@@ -568,14 +634,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // direction began. New or replacement derivations still get their turn.
     processingPhase = 2;
     current.leftVisitedUntil = agenda.length;
-    const left = byEnd.get(currentSign.span.start);
-    if (left) {
-      for (let index = 0, count = left.length; index < count; index++) {
-        const neighbor = left[index];
-        if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
-          combinePair(neighbor.sign, currentSign, adjacentRules);
-      }
-    }
+    combineAdjacent(current, currentSign, true);
 
     processingPhase = 3;
     const priorBoundary = beforeUnparsed.get(currentSign.span.start);
@@ -588,14 +647,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
 
     processingPhase = 4;
     current.rightVisitedUntil = agenda.length;
-    const right = byStart.get(currentSign.span.end);
-    if (right) {
-      for (let index = 0, count = right.length; index < count; index++) {
-        const neighbor = right[index];
-        if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
-          combinePair(currentSign, neighbor.sign, adjacentRules);
-      }
-    }
+    combineAdjacent(current, currentSign, false);
     processingPhase = 5;
     const followingBoundary = nextAfterUnparsed.get(currentSign.span.end);
     const following = followingBoundary === undefined ? undefined : byStart.get(followingBoundary);

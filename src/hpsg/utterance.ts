@@ -69,7 +69,14 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
     !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
+function administrationDaughter(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return Boolean(cont.utterance ||
+    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
+    head.method && (head.schedule || valence.site || head.method.doseReference));
+}
 function administration(sign: HpsgSign): boolean {
+  if (!administrationDaughter(sign)) return false;
   if (sign.synsem.cont.utterance) return !sign.synsem.cont.utterance.pending;
   const { head, valence } = sign.synsem;
   if (head.method && valence.instructionActions?.some(frame =>
@@ -3752,6 +3759,15 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
+  // Every branch requires a connector, an existing utterance, or an
+  // administration daughter. Full closure, scope and pairing remain below.
+  daughterKeys: [
+    { left: sign => sign.type === "connector-sign" },
+    { left: sign => Boolean(sign.synsem.cont.utterance) },
+    { right: sign => Boolean(sign.synsem.cont.utterance) },
+    { left: administrationDaughter, right: administrationDaughter },
+    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" }
+  ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
     const adjunct = markedClauseAdjunct(left, right, acceptMother);
