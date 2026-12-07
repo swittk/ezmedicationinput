@@ -1597,12 +1597,10 @@ export function serializeCanonicalContext(
   if (clause.site?.text || clause.site?.coding?.code || clause.site?.spatialRelation ||
       clause.site?.restrictions?.length) {
     const siteCoding = selectCanonicalSiteCoding(clause.site, options);
-    // A typed coordination or selected uncoded Site carries its own wording;
-    // no single site code can recover that complete selected meaning. Preserve
-    // it through the existing primitive translation path even without optional
-    // coding translations.
-    const siteTextElement = options?.includeTranslationExtensions ||
-      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code))
+    // A selected whole Site nominal owns its supplied wording independently of
+    // its coding. Preserve that meaning through the existing primitive path;
+    // optional Coding display translations remain a separate owner.
+    const siteTextElement = options?.includeTranslationExtensions || clause.site?.i18n
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount =

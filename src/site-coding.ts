@@ -71,6 +71,7 @@ function runSiteCodingResolutionSync(
     }
   }
 
+  const suppliedI18n = resolution?.i18n;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
@@ -82,7 +83,7 @@ function runSiteCodingResolutionSync(
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
+    applySiteDefinition(internal, resolution, suppliedI18n);
   } else {
     internal.siteCoding = undefined;
   }
@@ -147,6 +148,7 @@ async function runSiteCodingResolutionAsync(
     }
   }
 
+  const suppliedI18n = resolution?.i18n;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
@@ -158,7 +160,7 @@ async function runSiteCodingResolutionAsync(
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
+    applySiteDefinition(internal, resolution, suppliedI18n);
   } else {
     internal.siteCoding = undefined;
   }
@@ -268,7 +270,9 @@ function pickSiteSelection(
   return undefined;
 }
 
-function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
+function applySiteDefinition(
+  internal: ParserState, definition: BodySiteDefinition, suppliedI18n: BodySiteDefinition["i18n"]
+): void {
   const priorSiteText = internal.siteText;
   const coding = definition.coding;
   const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
@@ -302,9 +306,9 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
   // Its authored modifiers and spatial relation remain with their own owners.
   if (selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
-    // Coded selections carry their wording with the coding; uncoded selections
-    // retain the same complete supplied wording on the site itself.
-    internal.siteI18n = internal.siteCoding ? undefined : selectedI18n;
+    // Whole provider wording belongs to the selected Site. A Coding display
+    // remains its own annotation and cannot become the complete nominal.
+    internal.siteI18n = suppliedI18n ?? (internal.siteCoding ? undefined : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

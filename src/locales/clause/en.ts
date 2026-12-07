@@ -861,7 +861,7 @@ function formatSite(
   directObject = false,
   words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false
 ): RenderedBodySite | undefined {
-  let text = clause.site?.text?.trim();
+  let text = (localizedValue(clause.site?.i18n, locale) ?? clause.site?.text)?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);

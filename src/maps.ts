@@ -93,7 +93,12 @@ export function routeDisplayForFormat(
   if (code) {
     if (route.text !== undefined) return route.text;
     const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
-    return codingDisplay !== undefined ? { codingDisplay } : undefined;
+    if (codingDisplay !== undefined) return { codingDisplay };
+    const display = coding?.display;
+    const registered = display && DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(display)];
+    // Exact stock aliases are already expressed by the code. A complete
+    // authored qualifier or technique keeps the existing route-label owner.
+    return registered && registered.text === ROUTE_TEXT[registered.code] ? undefined : display;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
