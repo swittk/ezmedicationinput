@@ -134,6 +134,8 @@ reviews:
     - "!test/clinical-correctness.spec.ts"
     - "!test/event-offset.spec.ts"
     - "!test/workflow-composition.spec.ts"
+    # Unchanged SIG-input anatomy suite stays in complete local qualification.
+    - "!test/registered-site-input.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

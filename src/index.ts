@@ -634,18 +634,28 @@ function buildWholeCourseResult(
   const consumedTokens: string[] = [];
   const leftovers: string[] = [];
   const knownLeftovers=new Set<string>();
+  let retainedSource = true;
   for (const item of results) {
     for (const warning of item.warnings) warnings.add(warning);
     consumedTokens.push(...item.meta.consumedTokens);
-    if (item.meta.leftoverText && !knownLeftovers.has(item.meta.leftoverText)) {
-      knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
+    if (item.meta.leftoverText) {
+      if (!knownLeftovers.has(item.meta.leftoverText)) {
+        knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
+      }
+      if (!item.meta.canonical.clauses.every(clause => clause.leftovers.every(leftover =>
+        clause.instructionGraph?.opaqueSpans?.some(opaque =>
+          opaque.start === leftover.start && opaque.end === leftover.end &&
+          opaque.text === leftover.text)))) retainedSource = false;
     }
   }
-  // Ordinary regenerated courses own the actual whole parsed source, including
-  // coordination between members. Rich source-authoritative courses and any
-  // unconsumed source keep their separate header obligation.
-  if (consumedTokens.length && !leftovers.length && !prefersSourceInstruction(canonical))
-    canonical.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
+  // The parsed batch owns its selected source and exact retained opaque spans.
+  // Local origin does not assert that another representation can regenerate a
+  // rich source-authoritative header without its original directions.
+  if (consumedTokens.length && retainedSource) {
+    canonical.provenance = { format: "syntax", data: {} };
+    if (!leftovers.length && !prefersSourceInstruction(canonical))
+      canonical.provenance.sourceTextAgreed = true;
+  }
   const fhirNext = projectFreshlyCompiledCourseToR6(canonical, {
     bodySitePostcoordination: options?.bodySitePostcoordination,
     includeTranslationExtensions: Boolean(options?.locale || options?.i18n)

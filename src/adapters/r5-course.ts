@@ -358,7 +358,8 @@ export function projectNativeR5Course(
     cycleMembers = new Set();
     for (const cycle of course.trackCycles) for (const member of cycle.members) cycleMembers.add(member);
   }
-  const headerCovered = course.instruction !== undefined && course.provenance?.sourceTextAgreed === true;
+  const headerCovered = course.instruction !== undefined &&
+    (course.provenance?.sourceTextAgreed === true || course.provenance?.format === "syntax");
   if (headerCovered && header.extension?.length && course.stages.some(stage => stage.administrations.length)) {
     // The existing instruction baseline owns header coverage in R5. Do not
     // duplicate its compact native proof in retained shared-course metadata.

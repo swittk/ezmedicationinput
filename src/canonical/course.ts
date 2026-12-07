@@ -351,7 +351,8 @@ export interface CanonicalCourse {
 /** Exact selected source ownership distinguishes generated course wording from
  * independently authored header directions across realization and interchange. */
 export function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
-  if (course.provenance?.sourceTextAgreed === true) return false;
+  if (course.provenance?.sourceTextAgreed === true ||
+      course.provenance?.format === "syntax" && course.instruction === selectedHeader) return false;
   for (const stage of course.stages) for (const administration of stage.administrations) {
     const syntax = administration.syntax, graph = syntax?.instructionGraph;
     if (administration.text === selectedHeader ||
