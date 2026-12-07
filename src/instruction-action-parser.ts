@@ -3320,6 +3320,17 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           nominal = { ...site, span: rangeFor(parts, argumentStart, routeEnd - 1, c.offset) };
       }
     }
+    const amountEnd = c.amount?.span
+      ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, c.offset) : undefined;
+    if (nominal && unresolvedObjectArgument(nominal) && amountEnd !== undefined && amountEnd < directEnd &&
+        c.amount?.span?.start === c.offset + parts[argumentStart]?.sourceStart) {
+      // The selected head Amount and its remaining material form one measured
+      // nominal. Complete configured objects and anatomical tails keep priority.
+      const tailStart = instructionQuantityNominalStart(parts, amountEnd, directEnd);
+      const tail = argumentFromParts(parts, tailStart, directEnd, input, AdviceArgumentRole.Substance, options);
+      if (tail?.role === AdviceArgumentRole.Substance || tail?.role === AdviceArgumentRole.Material)
+        nominal = quantifiedEntityArgument(parts, argumentStart, directEnd, input, c.offset, nominal.role, options) ?? nominal;
+    }
     if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, directEnd))
       pushArgument(args, nominal && unresolvedObjectArgument(nominal)
         ? selectDeterminedAdviceObject(c, nominal, argumentStart, directEnd) : nominal);
