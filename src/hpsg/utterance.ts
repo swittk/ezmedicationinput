@@ -5,7 +5,7 @@ import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type Hps
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
@@ -2156,11 +2156,20 @@ function retainedAntecedent(
     return { ...event, daughters, timing: { ...event.timing, anchors: selectedAnchors,
       schedule: { ...event.timing.schedule, when: selectedWhen }, arguments: arguments_ } };
   }).filter((event): event is NonNullable<typeof event> => event !== undefined);
+  const priorClocks = previous.valence.temporal?.clocks;
+  const clocks: HpsgClockDaughter[] | undefined = priorClocks ? [] : undefined;
+  if (priorClocks) for (const clock of priorClocks) {
+    const values: string[] = [];
+    if (times) for (const value of clock.values) for (const selected of times) {
+      if (value !== selected) continue;
+      values.push(value);
+      break;
+    }
+    if (values.length) clocks!.push({ ...clock, values });
+  }
   const synsem: HpsgSynsem = { ...previous, head: { ...previous.head, schedule },
     valence: { ...previous.valence, temporal: { ...previous.valence.temporal, eventAnchors: anchors,
-      durations: target.valence.temporal?.durations,
-      clocks: previous.valence.temporal?.clocks?.map(clock => ({ ...clock,
-        values: clock.values.filter(value => times?.some(selected => selected === value)) })).filter(clock => clock.values.length) } },
+      durations: target.valence.temporal?.durations, clocks } },
     cont: { ...previous.cont, regimenAdjustment: undefined, eventSelections: selections } };
   const selected = clauseMother(memberSigns.get(prior)!, memberSigns.get(adjustment)!, synsem,
     "hpsg.cx.regimen.adjustment-retained-antecedent");
