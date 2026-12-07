@@ -638,7 +638,13 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
       const licenses = value.links.filter(link => link.from === index && link.cadenceDonor !== undefined &&
         scope.from <= link.cadenceDonor && link.cadenceDonor <= scope.to);
       if (!licenses.length || members[index].phase !== donor.phase || !sharedCadenceHead(members[index], donor)) continue;
-      const selected = composeBoundarySchedule(members[index], adjunct, cadenceProof(licenses, context), context);
+      // An authored local allowance closes that modifier domain. The actual
+      // coordination still licenses its donor's separate cadence contribution.
+      const proof = cadenceProof(licenses, context);
+      const selected = ownsLocalAllowance(members[index]) &&
+        LIMITS.some(key => adjunct.synsem.head.schedule?.[key] !== undefined)
+        ? shareSchedule(members[index], donor, CADENCE, context, proof)
+        : composeBoundarySchedule(members[index], adjunct, proof, context);
       if (!selected) return undefined;
       members[index] = selected;
     }
@@ -2072,6 +2078,13 @@ function extendSelectedScope(
   return movedScope(scope, from, to);
 }
 const LIMITS = ["maxDosePerPeriod", "maxDosePerAdministration", "occurrenceCap"] as const;
+/** Inherited shared values do not fill the recipient's authored allowance slot. */
+function ownsLocalAllowance(member: HpsgUtteranceMember): boolean {
+  const schedule = member.synsem.head.schedule, sign = memberSigns.get(member)!;
+  return Boolean(schedule && sign.evidence.some(proof =>
+    proof.scheduleFields?.some(field => LIMITS.some(key => field === key && schedule[key] !== undefined)) &&
+    proof.tokenIndices.every(index => sign.span.start <= index && index < sign.span.end)));
+}
 function withGroup(item: HpsgUtteranceMember, administrationGroup: string): HpsgUtteranceMember {
   if (item.administrationGroup === administrationGroup) return item;
   const result = { ...item, administrationGroup };
@@ -2105,8 +2118,9 @@ function selectAllowance(
   if (allowance.count !== undefined || allowance.countMax !== undefined) {
     delete schedule.count; delete schedule.countMax;
   }
-  for (const key of LIMITS) if (schedule[key] === undefined && donor.synsem.head.schedule?.[key] !== undefined)
-    (schedule as Record<string, unknown>)[key] = donor.synsem.head.schedule![key];
+  if (!ownsLocalAllowance(target))
+    for (const key of LIMITS) if (schedule[key] === undefined && donor.synsem.head.schedule?.[key] !== undefined)
+      (schedule as Record<string, unknown>)[key] = donor.synsem.head.schedule![key];
   const selected = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule } });
   const result = { ...selected, allowance };
   memberSigns.set(result, memberSigns.get(selected)!);
