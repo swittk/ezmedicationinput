@@ -848,3 +848,19 @@ describe("FULL621260 suffix-aware schedule lookahead", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+import { recurrenceFillsSpan as d9RecurrenceFillsSpan } from "../src/hpsg/rules/timing-rules";
+describe("FULL622223 dotted-dose event recurrence bridge", () => {
+  it.each([{ source: "every breakfast", recurring: true }, { source: "at breakfast", recurring: false }])(
+    "uses the existing event owner for $source", ({ source, recurring }) => {
+      const tokens = tokenize(source);
+      const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
+        dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
+      const signs = eventTimingPhraseRule().match(context, 0);
+      expect(signs.some(sign => sign.synsem.head.schedule?.when?.includes(EventTiming.Breakfast))).toBe(true);
+      expect(signs.some(sign => sign.synsem.head.schedule?.periodUnit === FhirPeriodUnit.Day)).toBe(recurring);
+      expect(d9RecurrenceFillsSpan(context, 0, tokens.length)).toBe(recurring);
+    });
+});
+

@@ -85,15 +85,25 @@ describe("FULL621954 complete clinical preview oracles", () => {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       const options = Array.from(text.matchAll(/\(([^()]*)\)/gu), match => match[1]);
       expect(options).toHaveLength(2);
+      const selectedPlans = Array.from(text.matchAll(/\(([^()]*)\)/gu));
+      expect(text).toContain(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
+      expect(text.slice(selectedPlans[0].index! + selectedPlans[0][0].length, selectedPlans[1].index).trim())
+        .toBe(locale === "en" ? "or" : "หรือ");
       for (const [index, option] of options.entries()) {
         if (locale === "en") {
           const timing = index === 0 ? "30 minutes before breakfast" : "(?:1 hour|60 minutes) after breakfast";
           expect(option).toMatch(new RegExp("\\bInstill\\s+(?<![\\d.])1\\s+drop\\s+" + timing + "\\s+in the left eye\\b", "iu"));
           expect(option).toMatch(new RegExp("\\bInstill\\s+(?<![\\d.])2\\s+drops\\s+" + timing + "\\s+in the right eye\\b", "iu"));
+          expect(Array.from(option.matchAll(new RegExp("\\bInstill\\s+(?<![\\d.])1\\s+drop\\s+" + timing + "\\s+in the left eye\\b", "giu")))).toHaveLength(1);
+          expect(Array.from(option.matchAll(new RegExp("\\bInstill\\s+(?<![\\d.])2\\s+drops\\s+" + timing + "\\s+in the right eye\\b", "giu")))).toHaveLength(1);
+          expect(option.match(/\bInstill\b/giu)).toHaveLength(2);
         } else {
           const timing = index === 0 ? "ก่อนอาหารเช้า\\s*30\\s*นาที" : "หลังอาหารเช้า\\s*(?:1\\s*ชั่วโมง|60\\s*นาที)";
           expect(option).toMatch(new RegExp("หยอดตาซ้าย\\s*ครั้งละ\\s*(?<![\\d.])1\\s*หยด\\s*" + timing, "u"));
           expect(option).toMatch(new RegExp("หยอดตาขวา\\s*ครั้งละ\\s*(?<![\\d.])2\\s*หยด\\s*" + timing, "u"));
+          expect(Array.from(option.matchAll(new RegExp("หยอดตาซ้าย\\s*ครั้งละ\\s*(?<![\\d.])1\\s*หยด\\s*" + timing, "gu")))).toHaveLength(1);
+          expect(Array.from(option.matchAll(new RegExp("หยอดตาขวา\\s*ครั้งละ\\s*(?<![\\d.])2\\s*หยด\\s*" + timing, "gu")))).toHaveLength(1);
+          expect(option.match(/หยอดตา/gu)).toHaveLength(2);
         }
       }
     }

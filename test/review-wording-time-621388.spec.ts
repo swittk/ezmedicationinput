@@ -516,6 +516,9 @@ describe("FULL621954 complete Time and provider displacement ownership", () => {
           arg.role === AdviceArgumentRole.Time)) ?? []));
       expect(times.some(time => time.normalized === "CM" && time.relation === relation &&
         time.quantity?.value === 15 && time.quantity.unit === "min")).toBe(recognized);
+      if (!recognized) expect(times.filter(time =>
+        (time.relation === AdviceRelation.Before || time.relation === AdviceRelation.After) &&
+        time.quantity !== undefined)).toEqual([]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("breakfast with juice " + operator + " 15 minutes");
       expect(nextDueDoses(input, query)).toEqual([]);

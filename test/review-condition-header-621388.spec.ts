@@ -460,3 +460,33 @@ describe("FULL621954 strict measured withholding target", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("FULL622223 normalized shared persistence observation keys", () => {
+  it.each(["persists", "PERSISTS"])("keeps both selected observation operands for %s", suffix => {
+    const source = "Take 1 tablet daily only when rash or itching " + suffix;
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "any", conditions: [
+        { kind: "state", name: "rash persists" }, { kind: "state", name: "itching persists" }
+      ] });
+      for (const observations of [
+        { "rash persists": true, "itching persists": false },
+        { "rash persists": false, "itching persists": true }
+      ]) {
+        expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(true);
+        const selected = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, observations) };
+        expect(nextDueDoses(input, selected)).toHaveLength(2);
+      }
+      expect(evaluateMedicationCondition(member.predicate!, { "rash persists": false, "itching persists": false })).toBe(false);
+      expect(evaluateMedicationCondition(member.predicate!, { rash: true, itching: true })).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(saved);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});
+

@@ -560,6 +560,15 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
         expect(successor.schedule?.recurrence?.clocks).toBeUndefined();
         const due = nextDueDosesDetailed(input, { ...query, limit: 6 });
         expect(due.filter(dose => dose.administration.amounts[0].quantity?.value === 2).length).toBeLessThanOrEqual(count);
+        if (onset === "2 hours later") {
+          expect(due.filter(dose => dose.administration.amounts[0].quantity?.value === 2).map(dose => dose.time))
+            .toEqual(["2027-01-01T02:00:00+00:00"]);
+          expect(successor.delayMinutes).toBe(120);
+          expect(successor.schedule?.recurrence?.frequency).toBeUndefined();
+          expect(successor.schedule?.recurrence?.period).toBeUndefined();
+          expect(nextDueDosesDetailed(input, { ...query, from: "2027-01-01T03:00:00Z", limit: 6 })
+            .filter(dose => dose.administration.amounts[0].quantity?.value === 2)).toEqual([]);
+        }
         if (count === 1) {
           expect(successor.delayMinutes).toBe(120);
           expect(due.map(dose => ({
@@ -630,6 +639,14 @@ describe("FULL621954 complete event choices and selective successor clocks", () 
       expect(course.stages).toHaveLength(2);
       const branchMembers = course.stages[0].administrations.filter(member => member.choice);
       expect(Boolean(branchMembers.length)).toBe(choices);
+      expect(branchMembers).toHaveLength(choices ? 2 : 0);
+      if (choices) {
+        expect(new Set(branchMembers.map(member => member.choice!.branchId)).size).toBe(2);
+        expect(new Set(branchMembers.map(member => member.choice!.groupId)).size).toBe(1);
+        const successorChoices = course.stages[1].administrations.filter(member => member.choice);
+        expect(successorChoices).toHaveLength(2);
+        expect(successorChoices.map(member => member.choice)).toEqual(branchMembers.map(member => member.choice));
+      }
       const branches = choices ? branchMembers : [undefined];
       for (const [index, member] of branches.entries()) {
         const choice = member?.choice;

@@ -510,3 +510,46 @@ describe("FULL621755 complete measured and secondary Until arguments", () => {
     }
   });
 });
+
+
+describe("FULL622223 complete Until weekday endpoints", () => {
+  it.each([
+    { endpoint: "8 am", weekday: false, followed: false },
+    { endpoint: "8 am on Monday", weekday: true, followed: false },
+    { endpoint: "8 am on Monday", weekday: true, followed: true }
+  ])("retains $endpoint with following directive $followed", ({ endpoint, weekday, followed }) => {
+    const firstSource = "Take 1 tablet until " + endpoint;
+    const source = firstSource + (followed ? "; then call your doctor." : "");
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    const actionSets = [qParseInstructionActions(source), ...views(parsed).map(input =>
+      importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []))];
+    for (const actions of actionSets) {
+      const take = actions.find(action => action.predicate.lemma === "take")!;
+      expect(take).toBeDefined();
+      const endpoints = take.args.filter(argument => argument.relation === AdviceRelation.Until);
+      expect(endpoints).toHaveLength(1);
+      expect(endpoints[0].text).toBe(endpoint);
+      expect([AdviceArgumentRole.Time, AdviceArgumentRole.Result]).toContain(endpoints[0].role);
+      if (weekday) expect(take.args.some(argument => argument.relation === AdviceRelation.On &&
+        argument.role === AdviceArgumentRole.Time)).toBe(false);
+      else expect(endpoints[0]).toMatchObject({ role: AdviceArgumentRole.Time, normalized: "08:00:00" });
+      if (followed) {
+        const call = actions.find(action => action.predicate.lemma === "call")!;
+        expect(call).toBeDefined();
+        expect(call.args.some(argument => argument.relation === AdviceRelation.Until)).toBe(false);
+      }
+    }
+    for (const input of views(parsed)) {
+      const saved = structuredClone(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].quantity)
+        .toMatchObject({ value: 1, unit: "tab" });
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (weekday) expect(text).toMatch(/until[^.;]*Monday/iu);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(input).toStrictEqual(saved);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});
+

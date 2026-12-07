@@ -545,6 +545,12 @@ describe("next-day selected event option counts", () => {
         expect.soft(renderedOptions[1]).toMatch(locale === "en"
           ? /1 hour after breakfast\s+and\s+(?:1 hour after\s+)?dinner/iu
           : /หลังอาหารเช้า\s*1\s*ชั่วโมง\s*และ\s*หลังอาหารเย็น\s*1\s*ชั่วโมง/u);
+        const finiteDay = locale === "en"
+          ? /(?:the next day|\b(?:on )?day 2(?: only)?[:.,]|\bdays 2[–-]2\b)/iu
+          : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|เฉพาะวันที่\s*2|วันที่\s*2\s*เท่านั้น|วันที่\s*2[–-]2)/u;
+        const commonHeading = text.split(choicePrefix)[0];
+        expect.soft(finiteDay.test(commonHeading) || renderedOptions.every(option => finiteDay.test(option))).toBe(true);
+        expect.soft(commonHeading + renderedOptions.join(" ")).not.toMatch(locale === "en" ? /\bonward\b/iu : /เป็นต้นไป/u);
         for (const option of renderedOptions) {
           expect.soft(option.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu) ?? [])
             .toHaveLength(1);
