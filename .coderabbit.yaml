@@ -69,6 +69,7 @@ reviews:
     - "!test/generation-roundtrip.spec.ts"
     - "!test/instruction-graph.spec.ts"
     - "!test/r6-primary.spec.ts"
+    - "!test/dosage-comparison.spec.ts"
     # These aggregate HPSG suites exceed the per-file review limit. Their
     # complete clinical assertions remain in mandatory local qualification.
     - "!test/hpsg-clinical-quantity.spec.ts"
