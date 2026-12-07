@@ -2699,12 +2699,22 @@ function completeInstructionAdviceWordingBinding(
     completeRow = uncoveredSourceRanges(range, selectedRanges).every(part =>
       !trimOpaqueSpan(graph.sourceText, part.start, part.end));
   }
+  let selectedManner = false;
+  if (completeRow && range && actionIndices.length === 1 && instruction.frames?.length === 1) {
+    const action = graph.actions[actionIndices[0]];
+    selectedManner = instruction.frames[0].authoredOccurrenceId !== undefined &&
+      instruction.frames[0].authoredOccurrenceId === action.authoredOccurrenceId &&
+      range.start === action.span.start && range.end === action.span.end &&
+      action.args.some(argument => argument.role === AdviceArgumentRole.Manner &&
+        (codingEquivalent(instruction.coding, argument.coding) ||
+          argument.codings?.some(coding => codingEquivalent(instruction.coding, coding))));
+  }
   binding.actionIndices = actionIndices;
   binding.range = range;
   binding.derivedQualifier = derivedQualifier;
   binding.completeRow = completeRow;
   // External qualifiers remain graph nodes even when a row owns the action wording.
-  binding.graphOwnsWording = derivedQualifier || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
+  binding.graphOwnsWording = derivedQualifier || selectedManner || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
         !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
           opaque.start <= range!.start && range!.end <= opaque.end)) ||
         Boolean(actionIndices.length && completeRow &&
