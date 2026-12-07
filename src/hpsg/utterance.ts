@@ -11,7 +11,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
-import { selectEventDaughters } from "./action-scope";
+import { selectEventDaughters, selectedMethodScope } from "./action-scope";
 import type { HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -2813,6 +2813,16 @@ function join(
   let leftValue = utterance(left);
   const rightValue = utterance(right);
   const prior = leftValue.members[leftValue.members.length - 1], next = rightValue.members[0];
+  // An implicit delimiter cannot turn the selected Amount owner's unmeasured,
+  // untimed procedure into a second administration. The same Action/Amount
+  // scope used by ordinary unification must admit this independent daughter.
+  const nextMethod = next.synsem.head.method;
+  if (connective.kind === "independent" && connective.implicit && rightValue.members.length === 1 &&
+      !next.choice && !next.allowance && nextMethod?.procedureHead &&
+      !next.synsem.head.dose && !next.synsem.head.schedule && !next.synsem.valence.prn &&
+      !next.synsem.cont.clinicalAdjunct && selectedMethodScope(nextMethod, [prior.synsem.head.dose],
+        [...(prior.synsem.valence.instructionActions ?? []),
+          ...(next.synsem.valence.instructionActions ?? [])])?.headClass === "procedure") return undefined;
   const pause = selectedTreatmentPause(prior), amount = doseSource(memberSigns.get(next)!);
   const pauseBoundary = Boolean(pause && amount && pause.range.end <= connective.sourceRange.start &&
     connective.sourceRange.end <= amount.start && (connective.kind === "sequence" ||
