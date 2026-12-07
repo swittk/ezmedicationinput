@@ -2630,16 +2630,30 @@ function selectNextDayOrigin(
   const original = selectClauseDurationValence(memberSigns.get(item)!);
   const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule };
   const calendar = selectedNextCalendarOrigin(item, predecessor, members);
+  const priorPause = calendar ? undefined : selectedTreatmentPause(predecessor);
+  const pause = priorPause && priorPause.range.end <= connective.sourceRange.start ? priorPause : undefined;
+  delete selected.treatmentStartOffsetDays;
   if (calendar) {
     selected.boundsStart = calendar.date;
     selected.sourceRanges = [...(selected.sourceRanges ?? []), ...evidenceRanges(calendar.evidence, context)];
     delete selected.phaseStartReference;
-  } else selected.phaseStartReference = "previous-phase-next-day";
-  delete selected.treatmentStartOffsetDays;
+  } else {
+    selected.phaseStartReference = "previous-phase-next-day";
+    if (pause) {
+      selected.treatmentStartOffsetDays = pause.durationDays;
+      selected.sourceRanges = [...(selected.sourceRanges ?? []), pause.range];
+    }
+  }
+  const pauseEvidence: HpsgSign["evidence"] = pause ? [{
+    rule: "hpsg.cx.utterance.next-day-pause-origin",
+    tokenIndices: context.tokens.filter(token => pause.range.start <= token.sourceStart &&
+      token.sourceEnd <= pause.range.end).map(token => token.index),
+    scheduleFields: ["treatmentStartOffsetDays"]
+  }] : [];
   const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
     token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
   return changedMember(item, { ...original.synsem, head: { ...original.synsem.head, schedule: selected } },
-    { ...original, evidence: [...original.evidence, ...(calendar?.evidence ?? []), {
+    { ...original, evidence: [...original.evidence, ...(calendar?.evidence ?? []), ...pauseEvidence, {
       rule: "hpsg.cx.utterance.next-day-phase-origin", tokenIndices,
       scheduleFields: [calendar ? "boundsStart" : "phaseStartReference"]
     }] });
@@ -2733,7 +2747,11 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = (members ?? value.members)[link.from], pause = selectedTreatmentPause(predecessor);
     if (!pause || pause.range.end > link.sourceRange.start) continue;
-    const phase = (members ?? value.members)[link.to].phase;
+    const successor = (members ?? value.members)[link.to], phase = successor.phase;
+    const dayOnset = successor.synsem.valence.temporal?.dayOnset, nextSchedule = successor.synsem.head.schedule;
+    const nextOrigin = dayOnset && !successor.synsem.valence.temporal?.independentPhaseOrigin &&
+      nextSchedule?.phaseStartReference === "previous-phase-next-day" &&
+      nextSchedule.treatmentStartOffsetDays === pause.durationDays ? dayOnset.sourceRange : undefined;
     for (let index = 0; index < value.members.length; index++) {
       const item = (members ?? value.members)[index], schedule = item.synsem.head.schedule;
       if (item.phase !== phase || !compatibleSequenceBranch(item, predecessor) ||
@@ -2741,12 +2759,15 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
           schedule?.boundsStart !== undefined || schedule?.phaseStartReference !== undefined ||
           schedule?.treatmentStartOffsetDays !== undefined) continue;
       const original = memberSigns.get(item)!;
+      const onset = nextOrigin && compatibleSequenceBranch(item, successor) ? nextOrigin : undefined;
       const tokenIndices = context.tokens.filter(token => pause.range.start <= token.sourceStart &&
-        token.sourceEnd <= link.sourceRange.end).map(token => token.index);
+        token.sourceEnd <= link.sourceRange.end || onset && onset.start <= token.sourceStart &&
+        token.sourceEnd <= onset.end).map(token => token.index);
       (members ??= value.members.slice())[index] = changedMember(item, {
         ...item.synsem, head: { ...item.synsem.head, schedule: { ...schedule,
-          phaseStartReference: "previous-phase-end", treatmentStartOffsetDays: pause.durationDays,
-          sourceRanges: [...(schedule?.sourceRanges ?? []), pause.range]
+          phaseStartReference: onset ? "previous-phase-next-day" : "previous-phase-end",
+          treatmentStartOffsetDays: pause.durationDays,
+          sourceRanges: [...(schedule?.sourceRanges ?? []), pause.range, ...(onset ? [onset] : [])]
         } }
       }, { ...original, evidence: [...original.evidence, {
         rule: "hpsg.cx.utterance.pause-phase-origin", tokenIndices,
