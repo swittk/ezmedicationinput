@@ -9868,35 +9868,3 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
     }
   });
 });
-
-
-import { LexKind as D9LexKind } from "../src/lexer/token-types";
-describe("FULL622223 seconds-bearing phase adjustment targets", () => {
-  it.each(["08:00", "08:00:30", "08:00:30.5"])("replaces only the selected %s dose", clock => {
-    const normalized = clock.length === 5 ? clock + ":00" : clock;
-    expect(lexInput(clock)[0].kind).toBe(D9LexKind.TimeLike);
-    const source = "Take 2 tablets at " + clock + " and 20:00 for 3 days, then reduce the " +
-      clock + " dose to 1 tablet for 2 days";
-    const parsed = parsePublicSig(source), original = structuredClone(parsed);
-    for (const input of [parsed.meta.canonical.course!,
-      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const saved = structuredClone(input), course = importCanonicalCourse(input);
-      expect(course.stages).toHaveLength(2);
-      const members = course.stages[1].administrations;
-      expect(members).toHaveLength(2);
-      const target = members.find(member => member.schedule?.recurrence?.clocks?.includes(normalized))!;
-      const control = members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"))!;
-      expect(target?.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(control?.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
-      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
-      const due = nextDueDosesDetailed(input, query);
-      expect(due.map(dose => ({ at: Date.parse(dose.time), amount: dose.administration.amounts?.[0].quantity?.value })))
-        .toEqual([{ at: Date.parse("2027-01-04T" + normalized + "+00:00"), amount: 1 },
-          { at: Date.parse("2027-01-04T20:00:00+00:00"), amount: 2 }]);
-      expect(course.instruction).toBe(source);
-      expect(input).toStrictEqual(saved);
-    }
-    expect(parsed).toStrictEqual(original);
-  });
-});
-

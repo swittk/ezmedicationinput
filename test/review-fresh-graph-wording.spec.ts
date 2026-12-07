@@ -1716,3 +1716,112 @@ describe("FULL622223 metadata-only withholding source ownership", () => {
     }
   );
 });
+
+
+describe("FULL622223 qualified temporal Coding wording", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const base = () => ({
+    route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }]
+  });
+  const fixtures: Array<{ name: string; code: string; system: string; display: string;
+    text?: string; translations?: Record<string, string>; en: string; th: string;
+    inline: boolean; excluded?: string }> = [
+  {
+    "name": "qualified usual-time Coding display",
+    "code": "usual-regimen-time",
+    "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+    "display": "If you miss a dose, resume at the usual time the next day.",
+    "en": "If you miss a dose, resume at the usual time the next day.",
+    "th": "If you miss a dose, resume at the usual time the next day.",
+    "inline": false
+  },
+  {
+    "name": "qualified bedtime Coding display",
+    "code": "21029003",
+    "system": "http://snomed.info/sct",
+    "display": "30 minutes before bedtime",
+    "en": "30 minutes before bedtime",
+    "th": "30 minutes before bedtime",
+    "inline": false
+  },
+  {
+    "name": "bare registered Coding display",
+    "code": "usual-regimen-time",
+    "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+    "display": "the usual time",
+    "en": "at the usual time",
+    "th": "ตามเวลาปกติ",
+    "inline": true
+  },
+  {
+    "name": "governed registered Coding display",
+    "code": "21029003",
+    "system": "http://snomed.info/sct",
+    "display": "at bedtime",
+    "en": "at bedtime",
+    "th": "ก่อนนอน",
+    "inline": true
+  },
+  {
+    "name": "whole text before qualified Coding display",
+    "code": "usual-regimen-time",
+    "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+    "display": "If you miss a dose, resume at the usual time the next day.",
+    "text": "At the usual time on non-dialysis days",
+    "en": "At the usual time on non-dialysis days",
+    "th": "At the usual time on non-dialysis days",
+    "inline": false,
+    "excluded": "If you miss a dose, resume at the usual time the next day."
+  },
+  {
+    "name": "selected whole translation before qualified Coding display",
+    "code": "usual-regimen-time",
+    "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+    "display": "If you miss a dose, resume at the usual time the next day.",
+    "translations": {
+      "en": "If a dose is missed, resume the following day at the clinic's scheduled time.",
+      "th": "หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป"
+    },
+    "en": "If a dose is missed, resume the following day at the clinic's scheduled time.",
+    "th": "หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป",
+    "inline": false,
+    "excluded": "If you miss a dose, resume at the usual time the next day."
+  }
+];
+  it.each(fixtures)("retains the selected complete temporal wording: $name", fixture => {
+    const coding = { system: fixture.system, code: fixture.code, display: fixture.display,
+      version: "clinic-2026", extension: [{ url: "urn:clinic:temporal-proof", valueString: "retain" }] };
+    const instruction = { id: "supplied-time", coding: [coding],
+      ...(fixture.text === undefined ? {} : { text: fixture.text }),
+      ...(fixture.translations ? { _text: { extension: Object.entries(fixture.translations).map(([lang,content]) => ({
+        url: "http://hl7.org/fhir/StructureDefinition/translation",
+        extension: [{ url: "lang", valueCode: lang }, { url: "content", valueString: content }]
+      })) } } : {}) };
+    const r5: FhirDosage[] = [{ ...base(), additionalInstruction: [fresh(instruction)] }];
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ ...base(),
+      additionalInstruction: [fresh(instruction)] }] }] };
+    const originals = structuredClone({ r5, r6 });
+    for (const input of [importCanonicalCourse(fresh(r5)), fresh(r5), fresh(r6)]) {
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tablet" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.[0]).toMatchObject(instruction);
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(fixture[locale]);
+        expect(text.split(fixture[locale])).toHaveLength(2);
+        if (fixture.excluded) expect(text).not.toContain(fixture.excluded);
+        if (locale === "en" && fixture.inline)
+          expect(text).toBe("Take 1 tablet orally once daily " + fixture.en + ".");
+      }
+      expect(input).toStrictEqual(saved);
+    }
+    expect({ r5, r6 }).toStrictEqual(originals);
+  });
+});
