@@ -1093,3 +1093,90 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
     expect(input).toStrictEqual(original);
   });
 });
+
+
+describe("FULL621755 typed condition timing and authored Boolean coverage", () => {
+  it.each(["separate", "contained"] as const)("retains the Activity anchor in a measured condition: %s", kind => {
+    const source = "If dizzy 30 minutes after cleaning, call the clinic.";
+    const timingStart = source.indexOf("30"), callStart = source.indexOf("call");
+    const timing = { role: AdviceArgumentRole.Activity, text: "cleaning", normalized: "cleaning",
+      relation: AdviceRelation.After, quantity: { value: 30, unit: "min" },
+      i18n: { en: "cleaning", th: "ทำความสะอาด" },
+      span: { start: timingStart, end: source.indexOf(",") } };
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }],
+        span: { start: callStart, end: source.length - 1 }, sourceText: "call the clinic" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        span: { start: 0, end: kind === "contained" ? source.indexOf(",") : "If dizzy".length },
+        condition: { role: AdviceArgumentRole.Condition, text: "dizzy", normalized: "dizzy",
+          i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: 3, end: 8 } },
+        conditionTiming: timing }]
+    };
+    const input = [doseRow(graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const before = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
+      expect(en.match(/\b30\b/gu)).toHaveLength(1);
+      expect(th.match(/\b30\b/gu)).toHaveLength(1);
+      expect(en.match(/\bcleaning\b/gu)).toHaveLength(1);
+      expect(th.match(/ทำความสะอาด/gu)).toHaveLength(1);
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(value).toStrictEqual(before);
+    }
+    expect(input).toStrictEqual(original);
+  });
+
+  it.each([
+    ["complete-any", "or", "any", false],
+    ["complete-all", "and", "all", false],
+    ["partial-any", "or", "any", true],
+    ["opposite-operator", "or", "all", false]
+  ] as const)("accounts for the whole authored condition before covering it: %s", (id, connector, operator, partial) => {
+    const source = "Do not take it if rash " + connector + " swelling" +
+      (partial ? " or fever" : "") + " unless your clinician clears you.";
+    const rash = { role: AdviceArgumentRole.Condition, text: "rash", i18n: { en: "rash", th: "มีผื่น" },
+      span: { start: source.indexOf("rash"), end: source.indexOf("rash") + 4 } };
+    const swelling = { role: AdviceArgumentRole.Condition, text: "swelling", i18n: { en: "swelling", th: "มีอาการบวม" },
+      span: { start: source.indexOf("swelling"), end: source.indexOf("swelling") + 8 } };
+    const clearanceText = "your clinician clears you";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+        predicate: { lemma: "take", display: "Take", semanticClass: "administration" },
+        args: [{ role: AdviceArgumentRole.Object, text: "it", i18n: { en: "it", th: "ยานี้" } },
+          { ...rash, relation: AdviceRelation.If }, { ...swelling, relation: AdviceRelation.If },
+          ...(partial ? [{ role: AdviceArgumentRole.Condition, text: "fever", relation: AdviceRelation.If,
+            i18n: { en: "fever", th: "มีไข้" }, span: { start: source.indexOf("fever"), end: source.indexOf("fever") + 5 } }] : []),
+          { role: AdviceArgumentRole.Condition, text: clearanceText, relation: AdviceRelation.Unless,
+            i18n: { en: clearanceText, th: "แพทย์อนุญาตให้ใช้ยา" },
+            span: { start: source.indexOf(clearanceText), end: source.indexOf(clearanceText) + clearanceText.length } }],
+        span: { start: 0, end: source.length }, sourceText: source }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { operator, operands: [rash, swelling] } }]
+    };
+    const input = [doseRow(graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const before = structuredClone(value);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("if rash " + connector + " swelling");
+      if (partial) expect(en).toContain("if rash or swelling or fever");
+      expect(en).toContain("unless your clinician clears you");
+      expect(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
+      if (id.startsWith("complete-")) {
+        expect(en.match(/\brash\b/gu)).toHaveLength(1);
+        expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
+        expect(th.match(/ผื่น/gu)).toHaveLength(1);
+        expect(th.match(/บวม/gu)).toHaveLength(1);
+        expect(th).toContain(operator === "any" ? "หรือ" : "และ");
+      }
+      expect(value).toStrictEqual(before);
+    }
+    expect(input).toStrictEqual(original);
+  });
+});

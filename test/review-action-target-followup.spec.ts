@@ -914,7 +914,7 @@ describe("FULL621209 selected Time and complement preservation", () => {
     ["08:00", "08:00:00.000", "08:00:00.000", false],
     ["08:00:00.5", "08:00:00.500", "08:00:00.500", false],
     ["08:00:30.125", "08:00:30.125", "08:00:30.125", false],
-    ["08:00:30", "08:00", "08:00", true],
+    ["08:00:30", "08:00", "08:00", true, "15 minutes before 08:00:30", "15 นาทีก่อน08:00:30"],
     ["08:00:00.5", "08:00:00.125", "08:00:00.125", true],
     ["08:00:00", "08:00", "08:00", false],
     ["08:00:30", "08:00:30", "08:00:30", false],
@@ -922,7 +922,7 @@ describe("FULL621209 selected Time and complement preservation", () => {
     ["CM", "Breakfast", "อาหารเช้า", false],
     ["CM", "breakfast", "อาหารเช้า", false],
     ["CM", "15 minutes before breakfast", "15 นาทีก่อนอาหารเช้า", true]
-  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete) => {
+  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete, expectedEn, expectedTh) => {
     const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
       relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
     const frame: AdviceFrame = { force: AdviceForce.Sequence,
@@ -940,9 +940,9 @@ describe("FULL621209 selected Time and complement preservation", () => {
       expect(member.schedule).toBeUndefined();
       expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + (en.endsWith(".") ? "" : "."));
+        .toBe("Call the clinic " + (expectedEn ?? (complete ? en : "15 minutes before " + en)) + (en.endsWith(".") ? "" : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (expectedTh ?? (complete ? th : "15 นาทีก่อน" + th)) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
@@ -1102,5 +1102,50 @@ describe("FULL621260 negative measured Time ownership", () => {
       expect(input).toEqual(before);
     }
     expect(row).toEqual(saved);
+  });
+});
+
+
+describe("FULL621755 executable Activity offset contract", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  it("imports a measured fresh-FHIR Activity offset without inventing an event time", () => {
+    const sourceText = "Apply 1 g 1 day after wound cleaning for 1 day";
+    const cleaning = { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", code: "C65076", display: "Clean" };
+    const frame: AdviceFrame = { force: AdviceForce.Instruction,
+      predicate: { lemma: "apply", semanticClass: "administration", display: "Apply", i18n: { th: "ทา" },
+        codings: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+      relation: AdviceRelation.After, args: [
+        { role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } },
+        { role: AdviceArgumentRole.Duration, text: "1 day", relation: AdviceRelation.For, quantity: { value: 1, unit: "d" } },
+        { role: AdviceArgumentRole.Duration, text: "1 day", relation: AdviceRelation.After, quantity: { value: 1, unit: "d" } },
+        { role: AdviceArgumentRole.Activity, text: "wound cleaning", relation: AdviceRelation.After, coding: cleaning }
+      ], span: { start: 0, end: sourceText.length }, sourceText, sequenceIndex: 0 };
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      method: { coding: [{ system: "http://snomed.info/sct", code: "738991002" }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        boundsDuration: { value: 1, unit: "d" }, extension: [{
+          url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+          extension: [{ url: "relation", valueCode: "after" },
+            { url: "activity", valueCodeableConcept: { text: "wound cleaning", coding: [cleaning] } },
+            { url: "offset", valueQuantity: { value: 1440, unit: "minutes", system: "http://unitsofmeasure.org", code: "min" } }]
+        }] } },
+      extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en",
+        primaryOwnership: { administrationActionIndex: 0 }, actions: [frame] })!]
+    };
+    const original = structuredClone(row);
+    for (const input of [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.activityTiming).toContainEqual(expect.objectContaining({
+        relation: "after", offset: 1440, activity: expect.objectContaining({ text: "wound cleaning", coding: cleaning })
+      }));
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Apply 1 g 1 day after wound cleaning");
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(original);
   });
 });

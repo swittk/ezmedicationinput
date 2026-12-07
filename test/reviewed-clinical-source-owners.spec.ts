@@ -172,6 +172,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([15, 45]);
       expect(members.every(member => member.predicate === undefined)).toBe(true);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/30(?:-|–| to )60 minutes/);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/hold[^.]*30(?:-|–| to )60 minutes before breakfast if dizzy/iu);
       expect(course.instruction).toBe(source);
     }
   });

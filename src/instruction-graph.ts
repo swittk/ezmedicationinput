@@ -3103,6 +3103,22 @@ export function instructionConditionRetainsAuthoredQualifier(
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
+/** A quantified Activity owns its selected anchor independently of the measure. */
+function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
+  if (timing.role === AdviceArgumentRole.Activity && timing.quantity &&
+      getQuantityDurationUnit(timing.quantity) &&
+      (timing.relation === AdviceRelation.Before || timing.relation === AdviceRelation.After)) {
+    return joinLocalizedTokens(locale, [
+      translatedArgument(timing, locale),
+      localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
+      translatedArgumentConcept(timing, locale)
+    ]);
+  }
+  return realizeTimeArgument({
+    locale, selectedTime: timing, timeRelation: timing.relation, time: translatedArgument(timing, locale)
+  });
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -3121,10 +3137,7 @@ function localizeConditionRelationText(
   const timing = relation.conditionTiming;
   const sourceOwnsTiming = timing?.span && relation.span &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
-  const separateTiming = timing && !sourceOwnsTiming ? realizeTimeArgument({
-    locale: targetLocale, selectedTime: timing, timeRelation: timing.relation,
-    time: translatedArgument(timing, targetLocale)
-  }) : undefined;
+  const separateTiming = timing && !sourceOwnsTiming ? realizeConditionTiming(timing, targetLocale) : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
@@ -3135,10 +3148,7 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
     const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
-      : timing ? joinLocalizedTokens(targetLocale, [predicate, realizeTimeArgument({
-        locale: targetLocale, selectedTime: timing, timeRelation: timing.relation,
-        time: translatedArgument(timing, targetLocale)
-      })]) : predicate;
+      : timing ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
@@ -3230,7 +3240,8 @@ interface InlineInstructionConditionGroup {
 /** A selected Boolean edge can own typed-only inline daughters without authored
  * spans. Account for each occurrence once; the edge keeps its selected topology. */
 function selectedConditionCoversInlineGroup(
-  condition: CanonicalInstructionCondition, group: readonly AdviceArgument[], inheritedRelation: AdviceRelation
+  condition: CanonicalInstructionCondition, group: readonly AdviceArgument[], inheritedRelation: AdviceRelation,
+  authoredBody?: string, sourceLocale?: string
 ): boolean {
   if (!("operator" in condition)) return false;
   const matched = new Set<number>();
@@ -3255,13 +3266,17 @@ function selectedConditionCoversInlineGroup(
     }
     return false;
   };
-  return covers(condition) && matched.size === group.length;
+  if (!covers(condition) || matched.size !== group.length) return false;
+  if (authoredBody === undefined) return true;
+  const source = realizeCodedCondition(condition, sourceLocale ?? inferMedicationLocale(authoredBody, "en"));
+  return source !== undefined &&
+    normalizedInstructionSurface(source) === normalizedInstructionSurface(authoredBody);
 }
 
 /** The selected inline occurrence groups are shared by realization and audit. */
 function inlineInstructionConditionGroups(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string
+  actionIndex?: number, sourceText?: string, sourceLocale?: string
 ): InlineInstructionConditionGroup[] | undefined {
   if (frame.polarity !== AdvicePolarity.Negate) return undefined;
   const inheritedKind = frame.relation;
@@ -3285,10 +3300,12 @@ function inlineInstructionConditionGroups(
     if (actionIndex !== undefined && relations?.some(relation =>
         relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
         (group.length === 1 ? inlineConditionRelationCoversArgument(relation, group[0], kind)
-          : relation.kind === kind && (authoredBody !== undefined
-            ? normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
-                normalizedInstructionSurface(authoredBody)
-            : relation.condition !== undefined && selectedConditionCoversInlineGroup(relation.condition, group, relation.kind))))) continue;
+          : relation.kind === kind && (
+            authoredBody !== undefined &&
+              normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
+                normalizedInstructionSurface(authoredBody) ||
+            relation.condition !== undefined && selectedConditionCoversInlineGroup(
+              relation.condition, group, relation.kind, authoredBody, sourceLocale))))) continue;
     groups.push({ kind, arguments: group, ...(authoredBody === undefined ? {} : { authoredBody }) });
   }
   return groups.length ? groups : undefined;
@@ -3297,9 +3314,9 @@ function inlineInstructionConditionGroups(
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string
+  actionIndex?: number, sourceText?: string, sourceLocale?: string
 ): boolean {
-  return inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText)
+  return inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale)
     ?.some(group => group.authoredBody !== undefined) ?? false;
 }
 
@@ -3309,7 +3326,7 @@ function inlineInstructionConditions(
   frame: AdviceFrame, sourceLocale: string, targetLocale: string,
   relations?: readonly CanonicalInstructionRelation[], actionIndex?: number, sourceText?: string
 ): InstructionGraphPrimaryCondition[] | undefined {
-  const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText);
+  const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale);
   if (!groups) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
   for (const { kind, arguments: group, authoredBody } of groups) {
@@ -3355,6 +3372,13 @@ function instructionGraphCondition(
     // retained in the frame is not evidence that its canonical renderer used it.
     if (relation.span && target.span.start <= relation.span.start &&
         relation.span.end <= target.span.end) return undefined;
+    if (!relation.span && relation.condition && "operator" in relation.condition) {
+      const condition = relation.condition;
+      const groups = inlineInstructionConditionGroups(target, undefined, undefined, undefined, sourceLocale);
+      if (groups?.some(group => group.kind === relation.kind && group.authoredBody !== undefined &&
+          selectedConditionCoversInlineGroup(condition, group.arguments, relation.kind, group.authoredBody, sourceLocale)))
+        return undefined;
+    }
     if (!relation.span && target.relation === relation.kind) {
       const body = conditionRelationBody(relation.text ?? "", relation.kind);
       if (body && target.args.some(arg =>

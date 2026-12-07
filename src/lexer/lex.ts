@@ -9,7 +9,7 @@ import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, IN
 import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
-import { scanSurfaceTokens } from "./surface";
+import { classifyLexKind, scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 import { eventTimingExpressionAt } from "../event-timing-expression";
@@ -24,49 +24,9 @@ const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, 
 const COMPACT_DISCRETE_UNITS_PATTERN = new RegExp(lexicalVocabulary.compactLexicalFeatures.discreteUnits, "i");
 const PER_SLASH_QUANTITY = new RegExp("^([0-9]+(?:\\.[0-9]+)?)/(" + lexicalVocabulary.compactLexicalFeatures.perSlashUnits.join("|") + ")$", "i");
 const ORDINAL_SUFFIX_SOURCE = lexicalVocabulary.compactLexicalFeatures.ordinalSuffixes.join("|");
-const ORDINAL_TOKEN = new RegExp("^[0-9]+(?:" + ORDINAL_SUFFIX_SOURCE + ")$", "i");
 const ORDINAL_SUFFIX = new RegExp("^(?:" + ORDINAL_SUFFIX_SOURCE + ")$", "i");
 const COMPACT_DISCRETE_UNIT_SUFFIX_PATTERN = /^[A-Za-z-]+$/;
 
-function classifyLexKind(value: string): {
-  kind: LexKind;
-  value?: number;
-  low?: number;
-  high?: number;
-} {
-  const lower = value.toLowerCase();
-
-  if (/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(lower)) {
-    return { kind: LexKind.Number, value: parseFloat(value) };
-  }
-
-  const rangeMatch = lower.match(/^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))[-–—]((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))$/);
-  if (rangeMatch) {
-    return {
-      kind: LexKind.NumberRange,
-      low: parseFloat(rangeMatch[1]),
-      high: parseFloat(rangeMatch[2])
-    };
-  }
-
-  if (ORDINAL_TOKEN.test(lower)) {
-    return { kind: LexKind.Ordinal };
-  }
-
-  if (/^@?\d{1,2}([:.]\d{2})?$/.test(lower)) {
-    return { kind: LexKind.TimeLike };
-  }
-
-  if (lower === "," || lower === ";" || lower === "." || lower === "!" || lower === "?") {
-    return { kind: LexKind.Separator };
-  }
-
-  if (lower === "@" || lower === "&" || lower === "+") {
-    return { kind: LexKind.Punctuation };
-  }
-
-  return { kind: LexKind.Word };
-}
 
 function isNumericText(value: string): boolean {
   return /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(value);

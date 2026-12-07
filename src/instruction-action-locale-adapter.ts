@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
-import { scanSurfaceTokens } from "./lexer/surface";
+import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
@@ -457,11 +457,11 @@ const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/
 
 function suppliedTimeContext(label: string, locale: string) {
   const tokens = applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
-    const value = Number(token.original), numeric = Number.isFinite(value);
+    const classified = classifyLexKind(token.original);
     return { original: token.original, lower: token.lower, index: token.index,
-      kind: numeric ? LexKind.Number : token.kind === SurfaceTokenKind.Punctuation ? LexKind.Punctuation
-        : token.kind === SurfaceTokenKind.Separator ? LexKind.Separator : LexKind.Word,
-      value: numeric ? value : undefined,
+      kind: token.kind === SurfaceTokenKind.Punctuation ? LexKind.Punctuation
+        : token.kind === SurfaceTokenKind.Separator ? LexKind.Separator : classified.kind,
+      value: classified.value, low: classified.low, high: classified.high,
       sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
   }), label, locale);
   let limit = tokens.length;
@@ -473,8 +473,16 @@ function suppliedTimeContext(label: string, locale: string) {
 /** A registered event can retain its authored qualifiers. A point-time lead
  * belongs to a complete equivalent clock, not to the selected relative offset.
  * Other supplied Time wording remains authoritative. */
-function suppliedTimeAnchor(label: string, normalized: string, locale: string): string | undefined {
-  const { tokens, limit } = suppliedTimeContext(label, locale);
+function suppliedTimeAnchor(
+  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"]
+): string | undefined {
+  const context = suppliedTimeContext(label, locale);
+  const { tokens, limit } = context;
+  if (quantity) {
+    const duration = clinicalDurationAt(context, 0, true);
+    if (duration?.end === limit && suppliedTimeDurationMatches(duration, quantity))
+      return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
+  }
   if (!CLOCK_ARGUMENT.test(normalized)) {
     const event = eventTimingExpressionAt(tokens, 0);
     if (!event || event.timing !== normalized) return undefined;
@@ -494,7 +502,16 @@ function suppliedTimeAnchor(label: string, normalized: string, locale: string): 
   const expected = normalized.split(":");
   const same = clock.value === normalized || clock.value === normalized + ":00" ||
     clock.value.split(":").every((part, index) => Number(part) === Number(expected[index] ?? 0));
-  return same ? start ? label.slice(tokens[start].sourceStart) : label : undefined;
+  if (same) return start ? label.slice(tokens[start].sourceStart) : label;
+  // A lower-precision label does not discard nonzero seconds of its selected
+  // clock. Distinct complete clock labels keep their existing source authority.
+  const actual = clock.value.split(":");
+  // The existing clock grammar accepts a dot between hour and minute, so a
+  // delimiter count does not establish whether supplied seconds are absent.
+  const minuteOnly = /^@?[0-9]{1,2}[:.][0-9]{2}$/.test(tokens[start].original);
+  return minuteOnly && Number(actual[2] ?? 0) === 0 && expected.length > 2 &&
+    Number(actual[0]) === Number(expected[0]) && Number(actual[1]) === Number(expected[1])
+    ? normalized : undefined;
 }
 
 /** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
@@ -570,6 +587,21 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (!c.time) return undefined;
   const relation = c.timeRelation;
   const selected = c.selectedTime;
+  if (selected?.role === AdviceArgumentRole.Time && !selected.quantity && !selected.normalized &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
+    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
+    const duration = clinicalDurationAt(context, 0, true);
+    if (duration && resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
+      const anchorStart = duration.end + 1;
+      const event = eventTimingExpressionAt(context.tokens, anchorStart);
+      const clock = event ? undefined : parseClockAt(context.tokens, anchorStart);
+      if ((event || clock) && anchorStart + (event?.length ?? clock!.tokens.length) === context.limit) {
+        if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+        return wording;
+      }
+    }
+  }
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       getQuantityDurationUnit(selected.quantity)) {
@@ -582,7 +614,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const supplied = requested ?? retained;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
-        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale) : undefined;
+        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity) : undefined;
       const rendered = supplied && supplied !== anchor && suppliedAnchor === undefined
         ? supplied : supplied !== undefined && requested === undefined ? undefined
           : getInstructionActionLocaleAdapter(c.locale).directTime?.(c.time, selected, relation, c.locale);
@@ -824,8 +856,8 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
-    const anchor = (supplied && supplied !== selected.normalized && CLOCK_ARGUMENT.test(selected.normalized)
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale) : undefined) ??
+    const anchor = (supplied && supplied !== selected.normalized
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
@@ -1033,8 +1065,8 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
-    const anchor = (supplied && supplied !== selected.normalized && CLOCK_ARGUMENT.test(selected.normalized)
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale) : undefined) ??
+    const anchor = (supplied && supplied !== selected.normalized
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
