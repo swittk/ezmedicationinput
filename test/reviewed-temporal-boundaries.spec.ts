@@ -553,3 +553,179 @@ describe("FULL622223 complete Until weekday endpoints", () => {
   });
 });
 
+
+
+describe("FULL622223 B04 complete predecessor ownership", () => {
+  const timing = {
+    from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }
+  };
+  const fixtures: Array<{
+    id: string; title: string; source: string; instruction?: string;
+    options: Parameters<typeof parseSig>[1]; mode: "authored" | "choice";
+    anchors?: string[][]; offset?: number; offsetMin?: number;
+    dueClocks?: string[][]; reason: string;
+  }> = [
+  {
+    "id": "b04-governor-whole-meal",
+    "title": "retains a registered governor-looking whole meal in the shared alternative",
+    "source": "Take 1 tablet before or after breakfast and at the clinic dinner",
+    "instruction": "before or after breakfast and at the clinic dinner",
+    "options": {
+      "instructionConceptMap": {
+        "at the clinic dinner": {
+          "role": AdviceArgumentRole.MealState,
+          "code": "clinic-dinner",
+          "display": "at the clinic dinner"
+        }
+      }
+    },
+    "mode": "authored",
+    "reason": "V2 omitted the existing bare related-list nominal owner when its first token also looked like a governor."
+  },
+  {
+    "id": "b04-comma-conjunction",
+    "title": "retains both meal daughters after a comma and registered conjunction",
+    "source": "Take 1 tablet before or after breakfast, & dinner",
+    "options": {},
+    "mode": "choice",
+    "anchors": [
+      [
+        "ACM",
+        "ACV"
+      ],
+      [
+        "PCM",
+        "PCV"
+      ]
+    ],
+    "dueClocks": [
+      [
+        "08:00:00",
+        "18:00:00"
+      ],
+      [
+        "08:00:00",
+        "18:00:00"
+      ]
+    ],
+    "reason": "V3 omitted the existing comma plus registered conjunction operation; literal ampersand is a supported unchanged lexer token."
+  },
+  {
+    "id": "b04-mixed-fraction",
+    "title": "retains the complete mixed-fraction offset in one branch",
+    "source": "Take 1 tablet before or one and three quarters of an hour after breakfast",
+    "options": {},
+    "mode": "choice",
+    "anchors": [
+      [
+        "ACM"
+      ],
+      [
+        "PCM"
+      ]
+    ],
+    "offset": 105,
+    "dueClocks": [
+      [
+        "08:00:00"
+      ],
+      [
+        "09:45:00"
+      ]
+    ],
+    "reason": "Complete additive numeric head and the existing fractional unit complement; no separate number parser."
+  },
+  {
+    "id": "b04-inclusive-seconds",
+    "title": "retains the complete inclusive seconds bound across its internal OR",
+    "source": "Take 1 tablet before or greater than or equal to 30 seconds after breakfast",
+    "options": {},
+    "mode": "choice",
+    "anchors": [
+      [
+        "ACM"
+      ],
+      [
+        "PCM"
+      ]
+    ],
+    "offsetMin": 0.5,
+    "reason": "Actual registered long comparator contains an internal OR; the early qualified offset branch admits seconds before the ordinary scalar unit filter."
+  },
+  {
+    "id": "b04-paired-fractional-range",
+    "title": "retains both complete fractional duration endpoints without inventing a scalar",
+    "source": "Take 1 tablet before or between one and three quarters of an hour and two and three quarters of an hour after breakfast",
+    "instruction": "before or between one and three quarters of an hour and two and three quarters of an hour after breakfast",
+    "options": {},
+    "mode": "authored",
+    "reason": "The two unit-bearing fractional endpoints exceed the finite numeric-head extent and require the actual range recursion; source bounds are 1.75 to 2.75 hours, with no exact scalar."
+  }
+];
+  it.each(fixtures)("$title", fixture => {
+    const optionsBefore = structuredClone(fixture.options);
+    const parsed = parseSig(fixture.source, fixture.options), savedParsed = structuredClone(parsed);
+    for (const input of [
+      parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      fresh(parsed.fhirNext)
+    ]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(fixture.source);
+      if (fixture.mode === "authored") {
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.offsetMin).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.offsetMax).toBeUndefined();
+        expect(members[0].choice).toBeUndefined();
+        expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
+        expect(() => calculateTotalUnits({
+          dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day
+        })).toThrow(/no executable frequency/u);
+        for (const locale of ["en", "th"]) {
+          const authored = fixture.instruction!;
+          const expected = locale === "en" ? authored.charAt(0).toUpperCase() + authored.slice(1) : authored;
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+            .toContain(expected);
+        }
+      } else {
+        expect(members).toHaveLength(2);
+        expect(members.map(member => member.amounts[0].quantity))
+          .toMatchObject([{ value: 1, unit: "tab" }, { value: 1, unit: "tab" }]);
+        expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual(fixture.anchors);
+        expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.offsetMin).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.offsetMax).toBeUndefined();
+        expect(members[1].schedule?.recurrence?.offset).toBe(fixture.offset);
+        expect(members[1].schedule?.recurrence?.offsetMin).toBe(fixture.offsetMin);
+        expect(members[1].schedule?.recurrence?.offsetMax).toBeUndefined();
+        expect(members.every(member => member.choice && !member.choice.nested)).toBe(true);
+        expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+        expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+        expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/Choose one branch/u);
+        for (const [index, clocks] of (fixture.dueClocks ?? []).entries()) {
+          const choice = members[index].choice!;
+          const selected = { ...timing, limit: clocks.length * 2,
+            alternativeChoices: { [choice.groupId]: choice.branchId } };
+          expect(nextDueDoses(input, selected)).toEqual([1, 2].flatMap(day =>
+            clocks.map(clock => "2027-01-0" + day + "T" + clock + "+00:00")));
+          expect(calculateTotalUnits({
+            dosage: input, ...selected, durationValue: 2, durationUnit: FhirPeriodUnit.Day
+          })).toMatchObject({ totalUnits: clocks.length * 2, unit: "tab" });
+        }
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(english.match(/Choose one:/gu)).toHaveLength(1);
+        expect(english).toMatch(/before breakfast/iu);
+        expect(english).toMatch(/after breakfast/iu);
+        if (fixture.offsetMin !== undefined) expect(english).toMatch(/at least 30 seconds after breakfast/iu);
+      }
+      expect(input).toEqual(before);
+    }
+    expect(parsed).toEqual(savedParsed);
+    expect(fixture.options).toEqual(optionsBefore);
+  });
+});
