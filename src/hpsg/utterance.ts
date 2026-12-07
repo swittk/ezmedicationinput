@@ -8,7 +8,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, preserveSelectedActionOrigin, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, temporalArgument } from "./action-directives";
 import { selectEventDaughters } from "./action-scope";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -2124,6 +2124,131 @@ function sharedAllowance(
   return { groupId, ...(count !== undefined ? { count } : {}),
     ...(countMax !== undefined ? { countMax } : {}), sameAdministration: true };
 }
+/** A complete daily Clock domain agrees with its authored recurrence. An
+ * explicit adjustment selects that domain's remaining or replacement points. */
+function adjustedClockCadence(donor: HpsgSynsem, target: HpsgSynsem): HpsgScheduleFeature | undefined {
+  const before = donor.head.schedule, after = target.head.schedule;
+  const original = before?.timeOfDay, selected = after?.timeOfDay;
+  if (!original?.length || !selected?.length || original.length === selected.length ||
+      before!.frequency !== original.length || before!.frequencyMax !== undefined ||
+      before!.period !== 1 || before!.periodMax !== undefined || before!.periodUnit !== "d" ||
+      before!.when?.length || before!.activityTiming?.length || after!.when?.length || after!.activityTiming?.length)
+    return undefined;
+  const actualDomain = (synsem: HpsgSynsem, values: readonly string[]): boolean =>
+    values.every((value, index) => values.indexOf(value) === index &&
+      synsem.valence.temporal?.clocks?.some(clock =>
+        clock.selectedScope === "administration" && clock.values.indexOf(value) >= 0));
+  if (!actualDomain(donor, original) || !actualDomain(target, selected)) return undefined;
+  return { frequency: selected.length, period: 1, periodUnit: FhirPeriodUnit.Day, timingCode: undefined };
+}
+/** The retained Clock daughter selects its exact Time occurrences. Original
+ * lexical Actions remain in the two derivation daughters; current bindings use
+ * one retained reading and preserve the actual Amount argument. */
+function selectRetainedClockArguments(previous: HpsgSynsem, selected: HpsgSynsem): HpsgSynsem {
+  const before = previous.valence.temporal?.clocks, after = selected.valence.temporal?.clocks;
+  const times = selected.head.schedule?.timeOfDay;
+  if (!before?.length || !after || !times) return selected;
+  const removed: Array<{ owner?: AdviceFrame; argument: AdviceArgument }> = [];
+  for (const clock of before) {
+    if (clock.selectedScope !== "administration") continue;
+    for (const argument of clock.arguments ?? [])
+      if (argument.role === AdviceArgumentRole.Time && argument.span && argument.normalized !== undefined &&
+          clock.values.indexOf(argument.normalized) >= 0 && times.indexOf(argument.normalized) < 0)
+        removed.push({ owner: clock.owner, argument });
+  }
+  if (!removed.length) return selected;
+  const sameTime = (left: AdviceArgument, right: AdviceArgument): boolean =>
+    left.role === AdviceArgumentRole.Time && right.role === AdviceArgumentRole.Time &&
+    left.normalized === right.normalized && Boolean(left.span && right.span &&
+      left.span.start === right.span.start && left.span.end === right.span.end);
+  const originalActions = selected.valence.instructionActions;
+  const actions = originalActions?.map(action => selectActionArguments(action, action.args.filter(argument =>
+    removed.some(value => value.owner && selectedActionOrigin(value.owner) === selectedActionOrigin(action) &&
+      sameTime(value.argument, argument)))));
+  const owner = (frame: AdviceFrame): AdviceFrame => {
+    if (actions && originalActions) for (let index = 0; index < actions.length; index++)
+      if (actions[index] !== originalActions[index] &&
+          selectedActionOrigin(originalActions[index]) === selectedActionOrigin(frame)) return actions[index];
+    return frame;
+  };
+  const selectDose = (dose: HpsgSynsem["head"]["dose"]): HpsgSynsem["head"]["dose"] => {
+    const binding = dose?.actionBinding;
+    if (!dose || !binding) return dose;
+    const frame = owner(binding.frame), administration = binding.administration && owner(binding.administration);
+    return frame === binding.frame && administration === binding.administration ? dose :
+      { ...dose, actionBinding: { ...binding, frame, administration } };
+  };
+  const dose = selectDose(selected.head.dose);
+  const selectedDose = (value: HpsgSynsem["head"]["dose"]) =>
+    value === selected.head.dose ? dose : selectDose(value);
+  const method = selected.head.method, reference = method?.doseReference;
+  const selectedMethod = reference && owner(reference.frame) !== reference.frame
+    ? { ...method!, doseReference: { ...reference, frame: owner(reference.frame) } } : method;
+  const clocks = after.map(clock => ({ ...clock,
+    arguments: clock.arguments?.filter(argument => !removed.some(value =>
+      value.owner === clock.owner && sameTime(value.argument, argument))),
+    ...(clock.owner ? { owner: owner(clock.owner) } : {}) }));
+  type Target = NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]["target"];
+  const retainedTarget = (target: Target): Target | undefined => {
+    const timeOfDay = target.timeOfDay?.filter(value =>
+      (previous.head.schedule?.timeOfDay?.indexOf(value) ?? -1) < 0 || times.indexOf(value) >= 0);
+    if (target.timeOfDay?.length && !timeOfDay?.length) return undefined;
+    const members = target.members?.map(retainedTarget).filter((value): value is Target => value !== undefined);
+    if (target.members?.length && !members?.length) return undefined;
+    return { ...target, ...(target.timeOfDay ? { timeOfDay } : {}), ...(target.members ? { members } : {}) };
+  };
+  const withholding: Array<NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number]> | undefined =
+    selected.valence.instructionWithholding ? [] : undefined;
+  if (withholding) for (const value of selected.valence.instructionWithholding!) {
+    const frame = owner(value.frame);
+    if (frame === value.frame) { withholding.push(value); continue; }
+    const target = retainedTarget(value.target);
+    if (target) withholding.push({ ...value, frame, target });
+  }
+  const instructions = (values: HpsgSynsem["valence"]["instructions"]) =>
+    values?.map(value => value.frames ? { ...value, frames: value.frames.map(owner) } : value);
+  const site = selected.valence.site;
+  const temporal = selected.valence.temporal;
+  const condition = selected.cont.condition;
+  const clinical = selected.cont.clinicalAdjunct;
+  const technique = selected.cont.administrationTechnique;
+  return { ...selected,
+    head: { ...selected.head, dose, method: selectedMethod },
+    valence: { ...selected.valence, instructionActions: actions,
+      instructionAmounts: selected.valence.instructionAmounts?.map(value => ({ ...value,
+        dose: selectedDose(value.dose)!,
+        ...(value.method === method ? { method: selectedMethod } : {}) })),
+      instructionDirectives: selected.valence.instructionDirectives?.map(value =>
+        owner(value.frame) === value.frame ? value : { ...value, frame: owner(value.frame) }),
+      instructionWithholding: withholding,
+      instructionReferences: selected.valence.instructionReferences?.map(value => ({ ...value, frame: owner(value.frame) })),
+      instructionCoordinations: selected.valence.instructionCoordinations?.map(value =>
+        ({ ...value, left: owner(value.left), right: owner(value.right) })),
+      instructionSupports: selected.valence.instructionSupports?.map(value => ({ ...value, frame: owner(value.frame),
+        ...(value.administration ? { administration: owner(value.administration) } : {}) })),
+      instructionManners: selected.valence.instructionManners?.map(value => ({ ...value, frame: owner(value.frame),
+        instruction: value.instruction.frames ? { ...value.instruction, frames: value.instruction.frames.map(owner) } : value.instruction })),
+      instructions: instructions(selected.valence.instructions),
+      ...(site ? { site: { ...site,
+        ...(site.actionOwner ? { actionOwner: owner(site.actionOwner) } : {}),
+        ...(site.administrationOwner ? { administrationOwner: owner(site.administrationOwner) } : {}),
+        ...(site.preparationHeads ? { preparationHeads: site.preparationHeads.map(owner) } : {}) } } : {}),
+      temporal: { ...temporal, clocks,
+        constraints: temporal?.constraints?.map(value => value.owner ? { ...value, owner: owner(value.owner) } : value),
+        eventAnchors: temporal?.eventAnchors?.map(value => value.owner ? { ...value, owner: owner(value.owner) } : value) } },
+    cont: { ...selected.cont,
+      ...(condition?.frames ? { condition: { ...condition, frames: condition.frames.map(owner) } } : {}),
+      ...(clinical?.withholding ? { clinicalAdjunct: { ...clinical,
+        withholding: { ...clinical.withholding, frames: clinical.withholding.frames.map(owner) } } } : {}),
+      eventSelections: selected.cont.eventSelections?.map(value => ({ ...value,
+        ...(value.owner ? { owner: owner(value.owner) } : {}),
+        ...(value.instruction?.frames ? { instruction: { ...value.instruction, frames: value.instruction.frames.map(owner) } } : {}) })),
+      instructionRelations: selected.cont.instructionRelations?.map(value => ({ ...value,
+        from: value.from.action ? { ...value.from, action: owner(value.from.action) } : value.from,
+        to: value.to.action ? { ...value.to, action: owner(value.to.action) } : value.to })),
+      ...(technique ? { administrationTechnique: { ...technique, head: owner(technique.head), complement: owner(technique.complement),
+        ...(technique.continuation ? { continuation: owner(technique.continuation) } : {}) } } : {}) } };
+}
 /** An explicit adjustment selects its target within the actual preceding phase. */
 function retainedAntecedent(
   prior: HpsgUtteranceMember, adjustment: HpsgUtteranceMember,
@@ -2167,10 +2292,13 @@ function retainedAntecedent(
     }
     if (values.length) clocks!.push({ ...clock, values });
   }
-  const synsem: HpsgSynsem = { ...previous, head: { ...previous.head, schedule },
+  let synsem: HpsgSynsem = { ...previous, head: { ...previous.head, schedule },
     valence: { ...previous.valence, temporal: { ...previous.valence.temporal, eventAnchors: anchors,
       durations: target.valence.temporal?.durations, clocks } },
     cont: { ...previous.cont, regimenAdjustment: undefined, eventSelections: selections } };
+  const cadence = adjustedClockCadence(previous, synsem);
+  if (cadence) synsem = { ...synsem, head: { ...synsem.head, schedule: { ...schedule, ...cadence } } };
+  synsem = selectRetainedClockArguments(previous, synsem);
   const selected = clauseMother(memberSigns.get(prior)!, memberSigns.get(adjustment)!, synsem,
     "hpsg.cx.regimen.adjustment-retained-antecedent");
   if (!selected) return undefined;
@@ -2527,8 +2655,20 @@ function join(
       const retained = retainedAntecedent(prior, rightMembers[0], operation, phaseOffset, context);
       if (retained) leftMembers.push(retained);
     }
-    rightMembers = rightMembers.map(item => item.synsem.cont.regimenAdjustment && item.phase === phaseOffset
-      ? changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont, regimenAdjustment: undefined } }) : item);
+    rightMembers = rightMembers.map(item => {
+      if (!item.synsem.cont.regimenAdjustment || item.phase !== phaseOffset) return item;
+      let selected = item;
+      if (operation !== "replace" && !hasScheduleKeys(item.synsem.head.schedule, CADENCE)) {
+        const cadence = adjustedClockCadence(predecessor.synsem, item.synsem);
+        if (cadence) {
+          selected = shareSchedule(item, predecessor, CADENCE, context);
+          selected = changedMember(selected, { ...selected.synsem, head: { ...selected.synsem.head,
+            schedule: { ...selected.synsem.head.schedule, ...cadence } } });
+        }
+      }
+      return changedMember(selected, { ...selected.synsem,
+        cont: { ...selected.synsem.cont, regimenAdjustment: undefined } });
+    });
   }
   const offset = leftMembers.length;
   const link: HpsgUtteranceLink = { ...connective, from: predecessorIndex, to: offset,
