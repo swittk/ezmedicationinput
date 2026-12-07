@@ -27,9 +27,19 @@ export interface InheritanceEvidence { rule: string; phase: number; sources: num
 export function buildRegimenGraph(
   plan: BoundaryPlan, segments: readonly HpsgSigSegment[], _states?: readonly ParserState[]
 ): RegimenGraph {
-  const utterance = plan.selectedHpsgSign?.synsem.cont.utterance;
-  if (!utterance || utterance.pending) return { phases: segments.length ? [{ id: 0,
-    members: segments.map((_segment, index) => index) }] : [], sequences: [] };
+  const selected = plan.selectedHpsgSign?.synsem;
+  const utterance = selected?.cont.utterance;
+  if (!utterance || utterance.pending) {
+    const graph: RegimenGraph = { phases: segments.length ? [{ id: 0,
+      members: segments.map((_segment, index) => index) }] : [], sequences: [] };
+    // The selected whole-course daughter already owns its repeated window.
+    const schedule = !utterance ? selected?.head.schedule : undefined;
+    if (schedule?.repeatCycle) {
+      graph.repeatCycle = schedule.repeatCycle;
+      if (schedule.repeatCount !== undefined) graph.repeatCount = schedule.repeatCount;
+    }
+    return graph;
+  }
   const phases: RegimenPhase[] = [];
   for (let index = 0; index < utterance.members.length; index++) {
     const phase = utterance.members[index].phase;
