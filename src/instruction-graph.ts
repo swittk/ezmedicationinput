@@ -2941,8 +2941,7 @@ function canonicalWithholdingOccurrence(
       frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
         (argument.relation === undefined || argument.relation === AdviceRelation.On) &&
         argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
-      days.every(day => frame.args.some(argument => argument.normalized === day)) &&
-      withholdingFrameWordingCovered(graph, frame)) return [];
+      days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
   return undefined;
 }
 
