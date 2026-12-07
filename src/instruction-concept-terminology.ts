@@ -70,6 +70,7 @@ const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_SPAN_BY_END = new Map<string, number>();
+let DEFAULT_NOMINAL_PARTS = 1;
 
 for (const definition of DEFAULT_CONCEPTS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
@@ -86,6 +87,7 @@ for (const definition of DEFAULT_CONCEPTS) {
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
       const words = normalized.split(" ");
+      DEFAULT_NOMINAL_PARTS = Math.max(DEFAULT_NOMINAL_PARTS, words.length);
       DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
       const last = words[words.length - 1];
       DEFAULT_SPAN_BY_END.set(last, Math.max(DEFAULT_SPAN_BY_END.get(last) ?? 1, words.length));
@@ -99,9 +101,10 @@ export function normalizeConceptSurface(value: string): string {
 
 /** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
 export function medicationInstructionConceptSpanLimit(
-  anchor: string, options?: ParseOptions, edge: "start" | "end" = "start"
+  anchor: string | undefined, options?: ParseOptions, edge: "start" | "end" = "start"
 ): number {
-  let limit = (edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END).get(anchor) ?? 1;
+  const spans = edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END;
+  let limit = anchor === undefined ? DEFAULT_NOMINAL_PARTS : spans.get(anchor) ?? 1;
   const map = options?.instructionConceptMap;
   if (!map) return limit;
   for (const surface of Object.keys(map)) {
@@ -109,7 +112,8 @@ export function medicationInstructionConceptSpanLimit(
     for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
       ...flattenLocaleAliases(input.localeAliases)]) {
       const words = normalizeConceptSurface(alias).split(" ");
-      if (words[edge === "start" ? 0 : words.length - 1] === anchor) limit = Math.max(limit, words.length);
+      if (anchor === undefined || words[edge === "start" ? 0 : words.length - 1] === anchor)
+        limit = Math.max(limit, words.length);
     }
   }
   return limit;

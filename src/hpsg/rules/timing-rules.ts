@@ -1,7 +1,7 @@
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
-import { resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
+import { compoundAdviceNominalSpanLimit, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { coordinatedTypedArgumentFromParts } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
@@ -81,6 +81,7 @@ import {
   EVENT_OFFSET_FRACTIONS,
   EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
   DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt, doseComparatorNumberAt,
+  doseComparatorPrefixStartsEndingAt, clinicalDurationStartsEndingAt, FIXED_EVENT_PHRASES,
   EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
   EVENT_PREPOSITIONS,
   TIMING_ANAPHORA_PHRASES,
@@ -1514,6 +1515,11 @@ interface QualifiedEventAdviceMember {
   nominalEnd?: number;
 }
 
+function qualifiedEventAdviceHasGovernor(lower: string): boolean {
+  return Boolean(mealRelationFromToken(lower) || EVENT_PREPOSITIONS.has(lower) ||
+    resolveAdviceRelationSurface(lower) === AdviceRelation.Without);
+}
+
 /** First and later alternatives share the same bounded nominal selector.
  * A WITH substance is an accompanying nominal, not a definite meal event. */
 function qualifiedEventAdviceMemberAt(
@@ -1522,8 +1528,7 @@ function qualifiedEventAdviceMemberAt(
   const lead = context.tokens[start];
   if (!lead) return undefined;
   const lower = normalizeTokenLower(lead), relation = mealRelationFromToken(lower);
-  const memberStart = relation || EVENT_PREPOSITIONS.has(lower) ||
-    resolveAdviceRelationSurface(lower) === AdviceRelation.Without ? start + 1 : start;
+  const memberStart = qualifiedEventAdviceHasGovernor(lower) ? start + 1 : start;
   const member = context.tokens[memberStart];
   if (!member) return undefined;
   const expression = eventExpressionPartsAt(context, memberStart);
@@ -1712,9 +1717,11 @@ function qualifiedEventAdviceForwardAt(
 }
 
 function qualifiedEventAdviceWithinFrameAt(
-  context: HpsgClauseContext, index: number, member: QualifiedEventAdviceMember | undefined
+  context: HpsgClauseContext, index: number, member: QualifiedEventAdviceMember | undefined,
+  containing?: { start?: number }
 ): QualifiedEventAdvice | undefined {
   const last = context.tokens[index], lower = normalizeTokenLower(last);
+  let firstFrame: QualifiedEventAdvice | undefined;
   for (const frame of getProceduralFrames(context)) {
     if (last.sourceStart < frame.span.start || last.sourceEnd > frame.span.end) continue;
     for (const argument of frame.args) {
@@ -1735,10 +1742,16 @@ function qualifiedEventAdviceWithinFrameAt(
       let available = true;
       for (let cursor = start; cursor < end; cursor++)
         if (context.state.consumed.has(context.tokens[cursor].index)) { available = false; break; }
-      if (available) return completeQualifiedEventAdvice(context, start, end, frame,
-        start === index ? member : qualifiedEventAdviceMemberAt(context, start));
+      if (available) {
+        if (!containing) return completeQualifiedEventAdvice(context, start, end, frame,
+          start === index ? member : qualifiedEventAdviceMemberAt(context, start));
+        containing.start = Math.min(containing.start ?? start, start);
+        firstFrame ??= completeQualifiedEventAdvice(context, start, end, frame,
+          start === index ? member : qualifiedEventAdviceMemberAt(context, start));
+      }
     }
   }
+  if (firstFrame) return firstFrame;
   if (mealRelationFromToken(lower) || resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
     const end = member?.nominalEnd;
     if (end === undefined || end > context.limit) return undefined;
@@ -1769,6 +1782,96 @@ function qualifiedEventAdviceWithinFrameAt(
   return undefined;
 }
 
+/** The existing list source boundary is shared with predecessor discovery. */
+function relatedEventListSeparatorAt(
+  context: QuantityLexicalContext, index: number, previous: Token | undefined
+): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && !context.state?.consumed.has(token.index) &&
+    (LIST_SEPARATORS.has(normalizeTokenLower(token)) ||
+      isCompactDaypartListSeparator(token, previous, context.tokens[index + 1])));
+}
+
+/** A comma may be followed by any registered conjunction in this list. */
+function relatedEventFollowingConjunctionAt(
+  context: QuantityLexicalContext, separatorIndex: number
+): Token | undefined {
+  const separator = context.tokens[separatorIndex];
+  const following = context.tokens[separatorIndex + 1];
+  return separator?.original === "," && following &&
+    !context.state?.consumed.has(following.index) &&
+    coordinationConnectorKind(normalizeTokenLower(following)) === "conjunction"
+    ? following : undefined;
+}
+
+/** Shared nominal-head ellipsis has one relation-aware lexical owner. */
+function relatedSharedEventTimingExpression(
+  sharedHead: readonly string[], eventParts: readonly string[],
+  relation: "before" | "after" | "with"
+): EventTimingExpression | undefined {
+  if (!sharedHead.length || !eventParts.length) return undefined;
+  const synthetic = [...sharedHead, eventParts[0]];
+  const resolved = relatedEventTimingExpression(synthetic, relation);
+  return resolved?.length === synthetic.length ? { timing: resolved.timing, length: 1 } : undefined;
+}
+
+/** This only identifies a possible omitted-head daughter. It never supplies
+ * timing; the complete original forward list still proves its actual head. */
+function isRelatedSharedEventTail(lower: string): boolean {
+  for (const phrase of FIXED_EVENT_PHRASES.keys()) {
+    const split = phrase.lastIndexOf(" ");
+    if (split < 0 || phrase.slice(split + 1) !== lower) continue;
+    const head = phrase.slice(0, split).split(" "), tail = [lower];
+    if (relatedSharedEventTimingExpression(head, tail, "before") ||
+        relatedSharedEventTimingExpression(head, tail, "after") ||
+        relatedSharedEventTimingExpression(head, tail, "with")) return true;
+  }
+  return false;
+}
+
+/** One adjacent predecessor, selected only by the existing constituent owners.
+ * A containing nominal may start before this boundary and end after it. */
+function qualifiedEventAdvicePredecessorStart(
+  context: HpsgClauseContext, boundary: number, nominalParts: number
+): number | undefined {
+  const current = context.tokens[boundary], previous = context.tokens[boundary - 1];
+  if (!previous) return undefined;
+  if (current && mealRelationFromToken(normalizeTokenLower(current))) {
+    const quantity = eventOffsetQuantityStartsEndingAt(context, boundary);
+    if (quantity.length) return Math.min(...quantity);
+  }
+  if (relatedEventListSeparatorAt(context, boundary - 2, context.tokens[boundary - 3]) &&
+      relatedEventFollowingConjunctionAt(context, boundary - 2)) return boundary - 2;
+  const lower = normalizeTokenLower(previous);
+  if (coordinationConnectorKind(lower) === "disjunction" || qualifiedEventAdviceHasGovernor(lower) ||
+      relatedEventListSeparatorAt(context, boundary - 1, context.tokens[boundary - 2])) return boundary - 1;
+  for (let start = Math.max(0, boundary - nominalParts); start < boundary; start++) {
+    const member = qualifiedEventAdviceMemberAt(context, start, true);
+    if (member && member.end >= boundary) return start;
+    // The related-list owner can select a bare complete nominal whose first
+    // token also looks like a governor. Do not strip that supplied head while
+    // discovering its span; the original forward owner decides its role.
+    if (qualifiedEventAdviceHasGovernor(normalizeTokenLower(context.tokens[start]))) {
+      const end = qualifiedMealStateNominalEnd(
+        context.tokens, start, context.options, context.state.input);
+      if (end !== undefined && end >= boundary) return start;
+      const parts = eventExpressionPartsAt(context, start).parts;
+      const before = relatedEventTimingExpression(parts, "before");
+      const after = relatedEventTimingExpression(parts, "after");
+      const withEvent = relatedEventTimingExpression(parts, "with");
+      if (before && start + before.length >= boundary ||
+          after && start + after.length >= boundary ||
+          withEvent && start + withEvent.length >= boundary) return start;
+    }
+  }
+  // Relation-specific sleep/wake aliases and actual declared shared tails
+  // remain candidates without inventing an inherited governor.
+  if (relatedEventTimingExpression([lower], "before") ||
+      relatedEventTimingExpression([lower], "after") ||
+      relatedEventTimingExpression([lower], "with") || isRelatedSharedEventTail(lower)) return boundary - 1;
+  return undefined;
+}
+
 /** A selected MealState owns its complete nominal before a contained generic
  * event. Earlier OR seams use the same complete forward owner once per start. */
 export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number): QualifiedEventAdvice | undefined {
@@ -1783,7 +1886,28 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   if (forward) return forward;
   if (!eventOrGovernor) return undefined;
   let earlier: QualifiedEventAdvice | undefined;
+  let fallback: QualifiedEventAdvice | undefined, fallbackRead = false;
+  const containing: { start?: number } = {};
+  // These extents come from every actually declared nominal. The article and
+  // governor are the two existing separate grammar operands.
+  const nominalParts = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS + 1,
+    compoundAdviceNominalSpanLimit() + 2,
+    medicationInstructionConceptSpanLimit(undefined, context.options) + 2);
+  let boundary = index;
   for (let memberStart = index; memberStart >= 2; memberStart--) {
+    if (memberStart < boundary) {
+      const preceding = qualifiedEventAdvicePredecessorStart(context, boundary, nominalParts);
+      if (preceding !== undefined) boundary = preceding;
+      else {
+        if (!fallbackRead) {
+          fallback = qualifiedEventAdviceWithinFrameAt(context, index, member, containing);
+          fallbackRead = true;
+        }
+        const selectedStart = Math.min(containing.start ?? boundary, fallback?.start ?? boundary);
+        if (selectedStart >= boundary) break;
+        boundary = selectedStart;
+      }
+    }
     if (coordinationConnectorKind(normalizeTokenLower(context.tokens[memberStart - 1])) !== "disjunction") continue;
     const leftEnd = memberStart - 1;
     const bound = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS,
@@ -1806,14 +1930,15 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       if (!ownerEvent) continue;
       const contained = qualifiedEventAdviceWithinFrameAt(context, ownerStart, ownerMember);
       if (contained?.alternative && contained.end > index) {
-        // The recursive owner previously tried its earlier seams before this
-        // containing-frame fallback. Keep that precedence without re-entering it.
+        // Retain the earlier-seam precedence and the actual opaque source
+        // operand that made this containing fallback available.
         earlier = contained;
+        boundary = Math.min(boundary, contained.start);
         break;
       }
     }
   }
-  return earlier ?? qualifiedEventAdviceWithinFrameAt(context, index, member);
+  return earlier ?? (fallbackRead ? fallback : qualifiedEventAdviceWithinFrameAt(context, index, member));
 }
 
 const BASE_MEAL_EVENTS = new Set<EventTiming>([
@@ -2015,19 +2140,12 @@ function relatedEventSpanAt(
     let tailStart = cursor;
     const separator = context.tokens[tailStart];
     const separatorLower = separator ? normalizeTokenLower(separator) : "";
-    if (separator && !context.state?.consumed.has(separator.index) &&
-        (LIST_SEPARATORS.has(separatorLower) ||
-         isCompactDaypartListSeparator(separator, members[members.length - 1], context.tokens[tailStart + 1]))) {
+    if (separator && relatedEventListSeparatorAt(context, tailStart, members[members.length - 1])) {
       if (coordinationConnectorKind(separatorLower) === "disjunction") break;
       connectors.push(separator);
       tailStart += 1;
-      const followingConnector = context.tokens[tailStart];
-      const followingLower = followingConnector
-        ? normalizeTokenLower(followingConnector)
-        : "";
-      if (separator.original === "," && followingConnector &&
-          !context.state?.consumed.has(followingConnector.index) &&
-          coordinationConnectorKind(followingLower) === "conjunction") {
+      const followingConnector = relatedEventFollowingConjunctionAt(context, tailStart - 1);
+      if (followingConnector) {
         connectors.push(followingConnector);
         tailStart += 1;
       }
@@ -2059,11 +2177,10 @@ function relatedEventSpanAt(
       : direct ? direct.length + relationLength : 0;
     let timing = direct?.timing;
     if (qualifiedEnd === undefined && !timing && sharedHead.length && eventParts.length) {
-      const synthetic = [...sharedHead, eventParts[0]];
-      const resolved = relatedEventTimingExpression(synthetic, tailRelation);
-      if (resolved?.length === synthetic.length) {
+      const resolved = relatedSharedEventTimingExpression(sharedHead, eventParts, tailRelation);
+      if (resolved) {
         timing = resolved.timing;
-        consumed = 1 + relationLength;
+        consumed = resolved.length + relationLength;
       }
     }
     if (consumed < 1 || (qualifiedEnd === undefined && (!timing || timings.indexOf(timing) !== -1))) break;
@@ -2263,6 +2380,28 @@ export function eventOffsetQuantityAt(
     bound: minimumLead ? "minimum" : maximumLead ? "maximum" : undefined,
     next: unitIndex + 1
   };
+}
+
+/** Ending lookup delegates every admission branch to the current offset
+ * reader, including its legacy values and branch-specific seconds behavior. */
+function eventOffsetQuantityStartsEndingAt(context: QuantityLexicalContext, end: number): number[] {
+  const starts = clinicalDurationStartsEndingAt(context, end, true);
+  // The older scalar arm may admit a value declined by clinicalDurationNumber.
+  for (const start of [end - 3, end - 2]) if (start >= 0 && starts.indexOf(start) < 0) starts.push(start);
+  const baseCount = starts.length;
+  for (let index = 0; index < baseCount; index++) {
+    const base = starts[index];
+    for (const start of doseComparatorPrefixStartsEndingAt(
+      context.tokens, base, context.limit ?? context.tokens.length))
+      if (starts.indexOf(start) < 0) starts.push(start);
+    for (const sequences of [EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES])
+      for (const sequence of sequences) {
+        const start = base - sequence.length;
+        if (start >= 0 && eventOffsetLeadLength(context, start, sequences) === sequence.length &&
+            starts.indexOf(start) < 0) starts.push(start);
+      }
+  }
+  return starts.filter(start => eventOffsetQuantityAt(context, start)?.next === end);
 }
 
 /** Preserve an understood event constituent whose quantified bound has no

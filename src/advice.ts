@@ -1520,6 +1520,11 @@ function canonicalCompoundAdviceNominal(
   return CONCEPTS_BY_SURFACE[surface] ? resolveAdviceNominalArgument(surface) : undefined;
 }
 
+/** The exact registered grammar extent, without an input-dependent search limit. */
+export function compoundAdviceNominalSpanLimit(): number {
+  return MAX_CONCEPT_WORDS;
+}
+
 /** A complete compound nominal retains its lexical owner when its final word
  * also names a generic event. Only declared compounds ending at that word are checked. */
 export function resolveCompoundAdviceNominalEndingAt(

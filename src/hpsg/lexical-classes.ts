@@ -966,6 +966,19 @@ for (const comparator of Object.keys(source.doseComparatorWordings) as DoseCompa
 export const DOSE_COMPARATOR_SYMBOLS =
   source.doseComparatorSymbols as Record<string, DoseComparator>;
 
+// These are exact arities of the unscaled numeric productions below. Repeated
+// unit-complement connectors are a separate constituent and are never bounded
+// by these finite numeric-head extents.
+const UNSCALED_ADDITIVE_NUMBER_PARTS = 1 + 1 + 1 + 2;
+let DOSE_COMPARATOR_PREFIX_PARTS = 1;
+for (const candidates of DOSE_COMPARATOR_PREFIXES.values())
+  for (const candidate of candidates)
+    DOSE_COMPARATOR_PREFIX_PARTS = Math.max(DOSE_COMPARATOR_PREFIX_PARTS, candidate.words.length);
+const DURATION_NUMERIC_HEAD_PARTS = Math.max(
+  1 + UNSCALED_ADDITIVE_NUMBER_PARTS + 1 + UNSCALED_ADDITIVE_NUMBER_PARTS,
+  DOSE_COMPARATOR_PREFIX_PARTS + 1 + UNSCALED_ADDITIVE_NUMBER_PARTS
+);
+
 /** Shared WHOLE + connector + optional article + fraction head. The
  * caller still owns its medication unit; this cannot swallow two independently
  * unit-bearing coordinated doses. Returns the last number token it owns. */
@@ -1084,6 +1097,19 @@ export function doseComparatorPrefixAt(
   if (comparator === "~" && tokens[numericIndex]?.kind === LexKind.Separator &&
       tokens[numericIndex].original === ".") numericIndex++;
   return numericIndex < limit ? { comparator, numericIndex } : undefined;
+}
+
+/** Ending discovery validates the same registered prefix owner. */
+export function doseComparatorPrefixStartsEndingAt(
+  tokens: readonly LexToken[], numericIndex: number, limit: number
+): number[] {
+  const starts: number[] = [];
+  for (let start = Math.max(0, numericIndex - DOSE_COMPARATOR_PREFIX_PARTS - 1);
+      start < numericIndex; start++) {
+    const prefix = doseComparatorPrefixAt(tokens, start, limit, normalizeTokenLower(tokens[start]));
+    if (prefix?.numericIndex === numericIndex) starts.push(start);
+  }
+  return starts;
 }
 
 export function doseComparatorNumberAt(
@@ -1305,6 +1331,15 @@ export interface ClinicalDurationMatch {
   end: number;
 }
 
+/** Both orientations consume the same actual unit-complement constituent. */
+function clinicalDurationUnitComplementBoundary(
+  context: QuantityLexicalContext, index: number, direction: 1 | -1
+): number {
+  while (quantityTokenAvailable(context, index) &&
+      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[index]))) index += direction;
+  return index;
+}
+
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
 export function clinicalDurationAt(
   context: QuantityLexicalContext, start: number, allowRange = false,
@@ -1321,8 +1356,7 @@ export function clinicalDurationAt(
     let unitIndex = ranged.numericIndex + 1;
     // The upper fractional endpoint selects the same unit complement as a scalar.
     if (DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[ranged.numericIndex]))) {
-      while (quantityTokenAvailable(context, unitIndex) &&
-          DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[unitIndex]))) unitIndex++;
+      unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
     }
     for (let index = start + 1; index <= unitIndex; index++) {
       if (!quantityTokenAvailable(context, index)) return undefined;
@@ -1362,8 +1396,7 @@ export function clinicalDurationAt(
   if (!rawUnit && value > 0 &&
       (value < 1 || mixed !== undefined || denominator !== undefined || qualified &&
         DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[qualified.numericIndex])))) {
-    while (quantityTokenAvailable(context, unitIndex) &&
-        DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[unitIndex]))) unitIndex++;
+    unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
   }
   const unitToken = context.tokens[unitIndex];
   const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
@@ -1373,6 +1406,48 @@ export function clinicalDurationAt(
   const lower = { value, unit, unitSurface, comparator: qualified?.comparator, end };
   const range = allowRange ? clinicalDurationRangeAfter(context, lower, unitForSurface, pairedConnector) : undefined;
   return range ?? (pairedConnector ? undefined : lower);
+}
+
+/** Discover complete ending durations; the forward owner remains the sole
+ * admission/value/span authority. This does not truncate a connector run. */
+export function clinicalDurationStartsEndingAt(
+  context: QuantityLexicalContext, end: number, allowRange = false,
+  unitForSurface = clinicalDurationUnit
+): number[] {
+  if (!context.tokens[end - 1]) return [];
+  // A rawUnit can belong to an earlier attached head whose additive/fractional
+  // numeric continuation ends here, so this window is always considered.
+  let first = Math.max(0, end - DURATION_NUMERIC_HEAD_PARTS);
+  const finalToken = context.tokens[end - 1];
+  if (quantityTokenAvailable(context, end - 1) && unitForSurface(normalizeTokenLower(finalToken))) {
+    const headEnd = clinicalDurationUnitComplementBoundary(context, end - 2, -1) + 1;
+    first = Math.max(0, Math.min(first, headEnd - DURATION_NUMERIC_HEAD_PARTS));
+  }
+  const starts: number[] = [], scalarStarts: number[] = [];
+  for (let start = first; start < end; start++) {
+    const scalar = clinicalDurationAt(context, start, false, unitForSurface);
+    if (scalar?.end === end) scalarStarts.push(start);
+    const complete = allowRange ? clinicalDurationAt(context, start, true, unitForSurface) : scalar;
+    if (complete?.end === end) starts.push(start);
+  }
+  if (allowRange) for (const upperStart of scalarStarts) {
+    const connectorIndex = upperStart - 1, connector = context.tokens[connectorIndex];
+    if (!connector) continue;
+    const lowerConnector = normalizeTokenLower(connector);
+    let paired = false;
+    for (const value of RANGE_HEAD_CONNECTORS.values()) if (value === lowerConnector) { paired = true; break; }
+    if (!RANGE_CONNECTORS.has(lowerConnector) && !paired) continue;
+    // Only one lower/upper pair exists in the original range production.
+    for (const lowerStart of clinicalDurationStartsEndingAt(context, connectorIndex, false, unitForSurface)) {
+      for (const start of [lowerStart - 1, lowerStart]) {
+        if (start < 0 || start === lowerStart - 1 &&
+            RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(context.tokens[start])) !== lowerConnector) continue;
+        const complete = clinicalDurationAt(context, start, true, unitForSurface);
+        if (complete?.end === end && starts.indexOf(start) < 0) starts.push(start);
+      }
+    }
+  }
+  return starts;
 }
 
 /** Compare fixed elapsed measures without replacing the authored unit. */
