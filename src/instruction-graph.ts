@@ -439,9 +439,25 @@ function availableInstructionSourceSpan(span: TextRange | undefined, sourceLengt
   return Boolean(span && span.start >= 0 && span.end > span.start && span.end <= sourceLength);
 }
 
+/** An omitted head still has an actual selected administration endpoint.
+ * Project its source only when every such endpoint identifies the same daughter. */
+function selectedAdministrationRange(
+  relations: readonly HpsgInstructionRelation[] | undefined
+): TextRange | undefined {
+  let range: TextRange | undefined;
+  for (const relation of relations ?? []) for (const endpoint of [relation.from, relation.to]) {
+    if (!endpoint.administration) continue;
+    const source = endpoint.sourceRange;
+    if (range && (range.start !== source.start || range.end !== source.end)) return undefined;
+    range = source;
+  }
+  return range;
+}
+
 /** Projection indexes endpoints selected by the main-chart construction. */
 function projectInstructionRelations(
-  input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined
+  input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined,
+  administrationRange: TextRange | undefined
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
   const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number => endpoint.action
@@ -453,7 +469,8 @@ function projectInstructionRelations(
       fromActionIndex: from, toActionIndex: to,
       span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
     else if (from >= 0 && relation.to.administration &&
-        (relation.kind === AdviceRelation.Before || relation.kind === AdviceRelation.After))
+        (relation.kind === AdviceRelation.Before || relation.kind === AdviceRelation.After ||
+          relation.kind === AdviceRelation.Then && administrationRange))
       result.push({ kind: relation.kind, toActionIndex: from, administrationTarget: true,
         ...(relation.implicit ? { implicit: true } : {}),
         span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
@@ -824,7 +841,10 @@ export function buildInstructionGraph(
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   lowerSelectedAdviceCodings(clause, fullInputFrames, input, sourceLocale);
-  const primaryAdministrationSpan = selection.primaryAdministrationSpan;
+  const relationAdministrationRange = selectedAdministrationRange(selection.relations);
+  const primaryAdministrationSpan = selection.primaryAdministrationSpan ?? relationAdministrationRange;
+  const projectedAdministrationRange = primaryAdministrationSpan === relationAdministrationRange
+    ? relationAdministrationRange : undefined;
   const administrationHead = selection.administrationHeadSpan;
   const selectedHeadOrigin = selection.administrationHead && selectedActionOrigin(selection.administrationHead);
   const selectedPrimaryAction = fullInputFrames.find(frame => selectedHeadOrigin
@@ -855,7 +875,7 @@ export function buildInstructionGraph(
     return { start: primaryAdministrationSpan.end, end: amount.span!.start, owner };
   })();
   const temporalEndpoints = new Set<AdviceFrame>();
-  for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations)) {
+  for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations, projectedAdministrationRange)) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
     temporalEndpoints.add(fullInputFrames[relation.fromActionIndex]);
     temporalEndpoints.add(fullInputFrames[relation.toActionIndex]);
@@ -1005,7 +1025,7 @@ export function buildInstructionGraph(
     sourceLocale
   };
   const conditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
-  const actionRelations = projectInstructionRelations(input, actions, selection.relations);
+  const actionRelations = projectInstructionRelations(input, actions, selection.relations, projectedAdministrationRange);
   const selectedRelations = conditionRelations.concat(actionRelations);
   // Both projection owners retain source ranges; their combined graph uses
   // that same source order without changing any selected edge.

@@ -8313,6 +8313,35 @@ describe("measured preparatory accompaniments beside an independent dose", () =>
       expect(JSON.stringify(parsed)).toBe(saved);
     });
 
+  it("preserves selected preparation order before a headless administration in native and fresh views", () => {
+    const source = "Rinse mouth with 15 mL water then 1 g topically BID";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth"]);
+      expect(graph.primaryOwnership?.administrationActionIndex).toBeUndefined();
+      expect(graph.primaryAdministrationSpan).toEqual({ start: 34, end: 37 });
+      expect(graph.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.Then,
+        toActionIndex: 0, administrationTarget: true, span: { start: 29, end: 33 } }));
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const preparation = text.toLowerCase().indexOf(locale === "en" ? "rinse mouth" : "บ้วนปาก");
+        const administration = text.indexOf("1 g");
+        expect(preparation).toBeGreaterThanOrEqual(0);
+        expect(administration).toBeGreaterThan(preparation);
+      }
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(course.instruction).toBe(source);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
   it.each(["Rinse mouth with 15 mL water at 08:00", "Gargle with 15 mL water at 08:00"])(
     "preserves the same measured nominal as an independently selected standalone dose: %s", source => {
       const parsed = parseBatch(source);
