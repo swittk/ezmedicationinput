@@ -215,6 +215,10 @@ describe("fresh graph wording ownership", () => {
           expect(en).toContain("unless your clinician clears you and your symptoms resolve");
           expect(en.match(/unless/gu)).toHaveLength(1);
           expect(th).toContain("เว้นแต่");
+          // No complete translated Boolean group was supplied: retain its authored AND.
+          expect(th).toContain("เว้นแต่your clinician clears you and your symptoms resolve");
+          expect(hasUntranslatedText(value, "th")).toBe(true);
+          expect(th.match(/เว้นแต่/gu)).toHaveLength(1);
         } else {
           expect(en).toMatch(/if you develop a rash/iu);
           expect(en).toContain("unless your clinician clears you");

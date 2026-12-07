@@ -140,6 +140,16 @@ describe("coordinated lateral-site ellipsis", () => {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("left eye"); expect(en).toContain("right eye");
         expect(th).toContain("ตาซ้าย"); expect(th).toContain("ตาขวา");
+        // A shared clause may own both sides; otherwise each direction owns its clock.
+        const enDirections = en.split(/[;\n]/u), thDirections = th.split(/[;\n]/u);
+        for (const side of ["left eye", "right eye"]) {
+          const direction = enDirections.find(value => value.includes(side));
+          expect(direction).toMatch(/(?:08:00|8(?::00)?\s*a\.?m\.?)/iu);
+        }
+        for (const side of ["ตาซ้าย", "ตาขวา"]) {
+          const direction = thDirections.find(value => value.includes(side));
+          expect(direction).toContain("08:00");
+        }
         expect(en).toMatch(/1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/(?<![\d.])1\s+drops?(?:(?!right eye|[;.\n]).)*left eye/iu);
         expect(en).toMatch(/2\s+drops?(?:(?!left eye|[;.\n]).)*right eye/iu);
@@ -177,6 +187,20 @@ describe("coordinated lateral-site ellipsis", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
         expect(text).toContain(locale === "en" ? "right eye" : "ตาขวา");
+        const directions = text.split(/[;.\n]/u);
+        const expected = locale === "en"
+          ? [{ amount: /(?<![\d.])1\s+drops?/iu, side: "left eye", time: "morning" },
+            { amount: /(?<![\d.])2\s+drops?/iu, side: "right eye", time: "morning" },
+            { amount: /(?<![\d.])1\s+drops?/iu, side: "left eye", time: "bedtime" }]
+          : [{ amount: /(?<![\d.])1\s*หยด/u, side: "ตาซ้าย", time: "เช้า" },
+            { amount: /(?<![\d.])2\s*หยด/u, side: "ตาขวา", time: "เช้า" },
+            { amount: /(?<![\d.])1\s*หยด/u, side: "ตาซ้าย", time: "ก่อนนอน" }];
+        for (const { amount, side, time } of expected) {
+          const otherSide = locale === "en" ? side === "left eye" ? "right eye" : "left eye"
+            : side === "ตาซ้าย" ? "ตาขวา" : "ตาซ้าย";
+          expect(directions.some(direction => amount.test(direction) && direction.includes(side) &&
+            direction.includes(time) && !direction.includes(otherSide))).toBe(true);
+        }
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

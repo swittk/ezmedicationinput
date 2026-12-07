@@ -202,6 +202,8 @@ it.each(["native", "r5", "r6"] as const)(
       const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
       const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("call the clinic");
+      const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*100";
+      expect(en).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
       expect(en.toLowerCase()).toContain("swallow whole");
     }
     expect(JSON.stringify(input)).toBe(saved);
@@ -701,6 +703,8 @@ describe("bare pair targets over mutually exclusive event positions", () => {
       expect(members.map(member => member.schedule?.recurrence?.anchors))
         .toEqual([["HS"], ["ACM", "ACV"], ["PCM", "PCV"]]);
       expect(members.every(member => member.predicate === undefined)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/hold both doses[^.]*if[^.]*dizzy/iu);
       expect(JSON.stringify(input)).toBe(saved);
     }
   });

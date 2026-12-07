@@ -2207,7 +2207,7 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
   return argumentTextFallback(arg);
 }
 
-function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
+export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
   return localizedValue(arg.i18n, locale) ?? argumentTextFallback(arg);
 }
 
@@ -3033,6 +3033,12 @@ function sameCountedInstructionConditionScope(
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
 }
 
+/** Only the same coded finding supplies the realizer's registered finite form. */
+export function codedInstructionConditionDefinition(condition: AdviceArgument) {
+  const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
+  return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
+}
+
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
@@ -3053,9 +3059,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);
-  const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
-  const registeredForm = definition && codingEquivalent(definition.coding, condition.coding)
-    ? localizedValue(definition.conditionI18n, locale) : undefined;
+  const definition = codedInstructionConditionDefinition(condition);
+  const registeredForm = definition ? localizedValue(definition.conditionI18n, locale) : undefined;
   // The selected finite condition form is not the nominal that an aspect
   // modifies. Recover that registered noun only for the same coded finding
   // and exact retained form; independently supplied wording stays selected.

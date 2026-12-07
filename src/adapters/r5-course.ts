@@ -18,7 +18,7 @@ import type {
   CanonicalSigClause,
 } from "../types";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalMeasure } from "../canonical/course";
-import { administrationHasAmountFacts } from "../canonical/course";
+import { administrationHasAmountFacts, courseNeedsAuthoredHeader } from "../canonical/course";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   administrationToR5,
@@ -370,7 +370,8 @@ export function projectNativeR5Course(
     if (kept.length) header.extension = kept;
     else delete header.extension;
   }
-  const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false;
+  const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false &&
+    (course.instruction === undefined || !courseNeedsAuthoredHeader(course, course.instruction));
   let rowSources: Array<DosageSourceTextBaseline | undefined> | undefined;
   const hasHeader = Object.keys(header).length > 0;
   let hasAdministrations = false, hasSourceText = false;

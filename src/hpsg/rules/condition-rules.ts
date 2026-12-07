@@ -406,7 +406,7 @@ function withholdsMedicationAdministration(
     const relation = argument.relation;
     if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
     const eventTiming = argumentEventTiming(argument);
-    if (!eventTiming) continue;
+    if (!eventTiming) return false;
     // A selected measured event already carries both its complete anchor and
     // quantity. Its source includes that measurement before the governor.
     if (argument.quantity && eventTiming && MEAL_TIMING_BY_RELATION.get(relation)?.get(eventTiming)) continue;

@@ -873,6 +873,20 @@ describe("authored headers and safety wording coverage", () => {
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("Take");
     }
+    const coordinated = parseSig("Instill 1 drop in the left eye and right 2 drops daily, at 8 am");
+    const directR5 = fresh(coordinated.fhir), before = JSON.stringify(directR5);
+    for (const locale of ["en", "th"] as const) {
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(directR5, style, { locale, realizationMode: "normalized" });
+        expect(text).not.toMatch(/Current:|original directions:|ปัจจุบัน:|ข้อความเดิม:/u);
+        expect(text).toMatch(locale === "th" ? /1 หยด/u : /1 drop/u);
+        expect(text).toMatch(locale === "th" ? /2 หยด/u : /2 drop/u);
+        expect(text).toContain(locale === "th" ? "ตาซ้าย" : "left eye");
+        expect(text).toContain(locale === "th" ? "ตาขวา" : "right eye");
+      }
+    }
+    expect(hasUntranslatedText(directR5, "th")).toBe(false);
+    expect(JSON.stringify(directR5)).toBe(before);
   });
 
   it.each([
@@ -901,6 +915,27 @@ describe("authored headers and safety wording coverage", () => {
       const retained = policies.find(policy => policy?.ifExceeded === "Contact the clinic");
       expect(retained?.ifExceeded).toBe("Contact the clinic");
       if (translated) expect(getPrimitiveTranslation(retained?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+      // R6 dosdet-2 lifts sole-step safety; its retained owner must reopen as the same stage.
+      for (const recovered of [course, importCanonicalCourse(fresh(wire))]) {
+        expect(recovered.safety?.ifExceeded).toBe(owner === "course" ? "Contact the clinic" : undefined);
+        expect(recovered.stages[0].safety?.ifExceeded).toBe(owner === "step" ? "Contact the clinic" : undefined);
+        expect(recovered.stages[0].administrations[0].safety?.ifExceeded)
+          .toBe(owner === "component" ? "Contact the clinic" : undefined);
+        const member = recovered.stages[0].administrations[0];
+        const ownedSource = (owner === "course" ? recovered.provenance?.data.safety
+          : owner === "step" ? recovered.stages[0].provenance?.safety
+          : member.provenance?.data.safety ?? member.provenance?.retained?.safety) as typeof policy | undefined;
+        if (translated) expect(getPrimitiveTranslation(ownedSource?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+        if (translated) expect(formatSig(recovered, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("ติดต่อคลินิก");
+      }
+      if (owner === "course") {
+        expect(th).toContain("ตลอดแผนการใช้ยานี้:");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Across this course:");
+      } else if (owner === "step") {
+        expect(th).toContain("ในขั้นตอนนี้:");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Within this stage:");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });

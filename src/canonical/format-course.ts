@@ -15,7 +15,8 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -951,15 +952,6 @@ export function administrationOwnsSourceDirections(
   return sourceText !== undefined && graph.coverage?.complete === true &&
     (graph.sourceText === sourceText || sourceText === administration.text && administration.provenance?.sourceTextAgreed === true);
 }
-export function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
-  if (course.provenance?.sourceTextAgreed === true) return false;
-  for (const stage of course.stages) for (const administration of stage.administrations) {
-    const graph = administration.syntax?.instructionGraph;
-    if (administration.text === selectedHeader ||
-        graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
-  }
-  return true;
-}
 function courseHasClinicalFacts(course: CanonicalCourse): boolean {
   if (course.cycleInterval || course.cycleCount !== undefined || course.cycleCountUnresolved || safetyHasClinicalFacts(course.safety)) return true;
   for (const stage of course.stages) {
@@ -1461,8 +1453,8 @@ export function formatCanonicalCourse(
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter);
-    const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
-      headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
+    const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+      ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
     return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
   }
@@ -1478,8 +1470,7 @@ export function formatCanonicalCourse(
   }
   // A timing-only component cannot replace dose/manner directions owned only
   // by the header. Matching member text already carries those directions.
-  const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
-    headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+  const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
     ? headerInstruction : undefined;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;

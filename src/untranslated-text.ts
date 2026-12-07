@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, administrationOwnsSourceDirections } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
 import { registeredMethodManner } from "./format";
 import { instructionArgumentNeedsAuthoredDirections } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -26,7 +26,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
@@ -231,8 +231,11 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if ("operator" in condition)
     return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
-  return condition.measurement ? untranslatedCondition(condition.measurement, locale, sourceLocale) :
-    untranslatedArgument(condition, locale, sourceLocale);
+  if (condition.measurement) return untranslatedCondition(condition.measurement, locale, sourceLocale);
+  if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
+  const definition = codedInstructionConditionDefinition(condition);
+  const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
+  return !finiteForm && Boolean(translatedArgumentConcept(condition, locale).trim());
 }
 
 function untranslatedFrame(
@@ -454,12 +457,9 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
   // directions beside a timing-only member, or be the entire native course.
   const untranslatedHeader = Boolean(course.instruction?.trim() && courseNeedsAuthoredHeader(course, course.instruction) &&
     !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
-  // Independent imported headers are rendered beside structured directions,
-  // including the single-administration path. A dose does not cover that text.
-  const sourceReplayAllowed = course.provenance?.format !== "r6" &&
-    course.provenance?.sourceTextVerified !== false;
-  if (untranslatedHeader && !sourceReplayAllowed) return true;
-  let hasAdministration = false;
+  // The shared header owner excludes parser/member replay; every remaining
+  // independent header is rendered beside the structured directions.
+  if (untranslatedHeader) return true;
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;
@@ -467,9 +467,6 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     if (untranslatedBoundary(stage.start, target) || untranslatedBoundary(stage.end, target) ||
         untranslatedSafety(stage.safety, stage.provenance?.safety, target)) return true;
     for (const administration of stage.administrations) {
-      hasAdministration = true;
-      if (untranslatedHeader && !administrationOwnsSourceDirections(administration,
-          administration.syntax?.instructionGraph, course.instruction)) return true;
       if (untranslatedAdministration(administration, target)) return true;
       if (batchLeftover)
         batchSourceCompatible = (batchSourceCompatible ?? true) &&
@@ -477,5 +474,5 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: str
     }
   }
   // Every source owner must agree; absent and mixed source evidence remain unknown.
-  return untranslatedHeader && !hasAdministration || Boolean(batchLeftover && !batchSourceCompatible);
+  return Boolean(batchLeftover && !batchSourceCompatible);
 }
