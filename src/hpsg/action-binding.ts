@@ -1526,7 +1526,10 @@ function bindEvent(
     // An exact schedule resolves an untyped nominal such as "1 hour". A
     // selected Time/Duration remains a source daughter of its authored action;
     // canonical schedule coverage decides only whether its wording is emitted.
-    if (supersededArguments?.indexOf(argument) !== undefined && supersededArguments.indexOf(argument) >= 0 ||
+    const retainedActivity = argument.role === AdviceArgumentRole.Activity &&
+      event.representation === "schedule" && (event.timing?.arguments.indexOf(argument) ?? -1) >= 0;
+    if (supersededArguments?.indexOf(argument) !== undefined && supersededArguments.indexOf(argument) >= 0 &&
+        !retainedActivity ||
         argument !== selectedAmount && argument.span && overlaps(argument.span, event.source) &&
         (event.representation !== "schedule" || provisionalScheduleNominal)) {
       insertion = Math.min(insertion, args.length);
