@@ -2202,7 +2202,7 @@ function administrationToWire(
       item.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL)) {
     output.extension = [
       ...((output.extension as FhirDosage["extension"]) ?? []),
-      infusionCarrierMaterialExtension(carrierMaterial),
+      infusionCarrierMaterialExtension(carrierMaterial, clause?.raw.start ?? 0),
     ];
   }
   if (a.cycleDays || (source && getCycleDayConstraint(source as FhirDosage))) {

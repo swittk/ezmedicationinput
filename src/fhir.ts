@@ -805,17 +805,19 @@ export function buildInfusionCarrierMaterialStructureDefinition() {
 /** Preserve a clinically named vehicle without claiming it has a verified
  * terminology identity. This describes the volume-owned material and never
  * changes dose/rate scheduling or converts a vehicle into the active drug.
+ * Authored spans are lowered from document coordinates into this source row.
  */
 export function infusionCarrierMaterialExtension(
-  material: NonNullable<HpsgClinicalQuantityFeature["carrierMaterial"]>
+  material: NonNullable<HpsgClinicalQuantityFeature["carrierMaterial"]>,
+  sourceStart = 0
 ): FhirExtension {
   return {
     url: INFUSION_CARRIER_MATERIAL_EXTENSION_URL,
     extension: [
       { url: "material", valueString: material.text },
       ...(material.range ? [
-        { url: "start", valueInteger: material.range.start },
-        { url: "end", valueInteger: material.range.end }
+        { url: "start", valueInteger: material.range.start - sourceStart },
+        { url: "end", valueInteger: material.range.end - sourceStart }
       ] : [])
     ]
   };
@@ -2245,7 +2247,7 @@ export function canonicalToFhir(
   // HPSG produces the dimensional meaning; FHIR simply lowers that typed
   // value. Safety checks must never reparse and overwrite clinical dosage.
   if (clause.clinicalQuantity)
-    projectHpsgClinicalQuantityToFhir(dosage, clause.clinicalQuantity);
+    projectHpsgClinicalQuantityToFhir(dosage, clause.clinicalQuantity, clause.raw.start);
   const unresolvedLimits = unresolvedMaximumLimits(clause);
   if (unresolvedLimits || clause.dose?.comparator || clause.clinicalQuantity?.numerator.comparator ||
       clause.clinicalQuantity?.projectedDose?.comparator || clause.clinicalQuantity?.rateNumerator?.comparator ||
@@ -2964,7 +2966,8 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
  */
 function projectHpsgClinicalQuantityToFhir(
   dosage: FhirDosage,
-  quantity: HpsgClinicalQuantityFeature
+  quantity: HpsgClinicalQuantityFeature,
+  sourceStart: number
 ): void {
   if (quantity.status !== "resolved") {
     // Preserve a recognized daily total even when no per-administration split
@@ -2993,7 +2996,7 @@ function projectHpsgClinicalQuantityToFhir(
         ...volume, ...getStandardDoseUnitCoding(volume.unit),
         ...(volume.system ? { system: volume.system } : {}), ...(volume.code ? { code: volume.code } : {})
       }) },
-      ...(quantity.carrierMaterial ? [infusionCarrierMaterialExtension(quantity.carrierMaterial)] : [])
+      ...(quantity.carrierMaterial ? [infusionCarrierMaterialExtension(quantity.carrierMaterial, sourceStart)] : [])
     ];
   }
   if (quantity.representation === "dose") {
@@ -3064,7 +3067,7 @@ function projectHpsgClinicalQuantityToFhir(
     dosage.extension = [
       ...(dosage.extension ?? []).filter(part =>
         part.url !== INFUSION_CARRIER_MATERIAL_EXTENSION_URL),
-      infusionCarrierMaterialExtension(quantity.carrierMaterial)
+      infusionCarrierMaterialExtension(quantity.carrierMaterial, sourceStart)
     ];
   }
 }
