@@ -4691,11 +4691,17 @@ function constraintIsPending(active: HpsgActiveConstraint): boolean {
 }
 function leafOwnedSourceBounds(
   sign: HpsgSign, context: HpsgClauseContext
-): { ownCore: number; ownFull: number; external: boolean } {
+): { ownCore?: number; ownFull?: number; external: boolean } {
   const tokens = context.tokens;
   const leafStart = tokens[sign.span.start]?.sourceStart ?? 0;
   const leafEnd = tokens[sign.span.end - 1]?.sourceEnd ?? 0;
   const synsem = sign.synsem;
+  // A later withholding condition owns its whole selected target hull, whose
+  // endpoints are not limited to this primitive head or medication nominal.
+  const withholding = synsem.valence.instructionWithholding;
+  if (withholding) for (const member of withholding) {
+    if (!member.adviceOnly && !member.calendarAdviceOnly) return { external: false };
+  }
   const excludeProcRoute = sign.type === "utterance-adjunct-phrase" &&
     synsem.head.route?.attachmentClass === "procedure" &&
     Boolean(synsem.head.route.sourceRange || synsem.head.route.sourceRanges?.length);
