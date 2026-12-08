@@ -2683,7 +2683,10 @@ function selectedActionEventDaughters(
   for (const side of ["left", "right"] as const) {
     const source = side === "left" ? selectedLeft : selectedRight;
     for (const event of source.cont.eventSelections ?? []) {
-      if (!event.owner || event.daughters.length !== 1) continue;
+      if (!event.owner || event.daughters.length !== 1 ||
+          // The selected WITHOUT governor owns the whole Activity. A measured
+          // argument inside that body does not license an outer administration.
+          event.daughters[0].relation === "without") continue;
       const nominal = event.daughters[0].nominal, inner = nominal.actionSynsem;
       const innerAction = nominal.action, binding = inner?.head.dose?.actionBinding;
       if (!inner || !innerAction || !inner.head.method ||

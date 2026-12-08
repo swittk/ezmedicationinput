@@ -738,6 +738,10 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   // it cannot collapse an Activity/calendar choice into one instruction row.
   if (syntax.kind === "phrase" && syntax.selection.kind === "coordination" &&
       syntax.selection.coordination === "disjunction" &&
+      // A completed WITHOUT list is one governed Activity, not an executable
+      // alternative schedule. Its actual Action daughters retain that scope.
+      !syntax.selection.daughters.every(daughter => daughter.relation === "without" &&
+        completedActivityAction(daughter.nominal)) &&
       syntax.selection.daughters.some(daughter => daughter.nominal.temporalActivity) &&
       !syntax.selection.daughters.every((daughter, index, daughters) =>
         daughter.nominal.kind === "activity" && daughter.relation === daughters[0].relation &&
@@ -889,9 +893,12 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             rule: "hpsg.cx.site.nominal-article", tokenIndices: consumedTokenIndices
           }], score: left.score + right.score + 1 };
       }
-      const selectedNominal = l.kind === "nominal" ? l.nominal
-        : l.kind === "phrase" && l.selection.daughters.length === 1
-          ? l.selection.daughters[0].nominal : undefined;
+      const withoutBody = l.kind === "phrase" &&
+        l.selection.daughters.every(daughter => daughter.relation === "without");
+      const selectedDaughter = l.kind === "phrase" &&
+        (l.selection.daughters.length === 1 || withoutBody)
+          ? l.selection.daughters[l.selection.daughters.length - 1] : undefined;
+      const selectedNominal = l.kind === "nominal" ? l.nominal : selectedDaughter?.nominal;
       // An unbound direct nominal or unknown location can be the Activity's
       // complement without a separate action head. Explicit route and action
       // ownership keep an independently selected administration target outside.
@@ -903,7 +910,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
           selectedNominal.siteValence !== "action" &&
           (selectedNominal.kind === "activity" ||
-            selectedNominal.kind === "opaque" && selectedNominal.adjuncts?.length)) {
+            selectedNominal.kind === "opaque" && (selectedNominal.adjuncts?.length || withoutBody))) {
         const nominal: HpsgEventNominal = { ...completedActivityNominal(context, selectedNominal, right.span.end, {
           role: AdviceArgumentRole.Site, text: site.text ?? source(context, right.span.start, right.span.end),
           coding: site.coding, span: site.range
@@ -913,7 +920,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         if (l.kind === "phrase")
           return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
             selection: selection(context, left.span.start, right.span.end,
-              [{ ...l.selection.daughters[0], end: right.span.end, nominal }], l.selection.kind, l.selection.coordination) });
+              l.selection.daughters.map(daughter => daughter === selectedDaughter
+                ? { ...daughter, end: right.span.end, nominal } : daughter),
+              l.selection.kind, l.selection.coordination) });
       }
     }
     // BEFORE/AFTER can select an already completed action constituent. Its
