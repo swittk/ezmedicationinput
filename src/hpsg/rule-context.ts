@@ -95,6 +95,8 @@ export interface HpsgClauseContext {
     prnNominalLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */
     routeLookahead?: Map<number, HpsgSign[]>;
+    /** Prefix inventory of this parse's caller-registered route aliases. */
+    customRoutePrefixes?: Readonly<Record<string, true>>;
     /** Product signs requested early by a competing instruction head. */
     productLookahead?: Map<number, HpsgSign[]>;
     /** Complete administration schedules already admitted by the lexical chart.

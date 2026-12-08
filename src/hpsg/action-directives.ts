@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { composedAdviceCodingDefinition, hasAdviceArgumentFacts, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
@@ -41,17 +42,22 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
 /** An actual independent THEN closes the command boundary. Its right action
  * cannot await a shared negative directive from outside that selected sequence.
  * Actual coordination still supplies its own shared-directive possibility. */
-export function selectedInstructionDirectivesCompatible(synsem: HpsgSynsem): boolean {
-  const relations = synsem.cont.instructionRelations;
-  if (!relations?.length) return true;
+export function selectedInstructionDirectivesCompatible(
+  synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
+): boolean {
+  const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+  if (!relationSlots) return true;
   for (const directive of synsem.valence.instructionDirectives ?? []) {
     if (!directive.requiredPolarity) continue;
     const origin = selectedActionOrigin(directive.frame);
     const action = synsem.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
     if (!action || (action.polarity ?? AdvicePolarity.Affirm) === directive.requiredPolarity) continue;
     if (synsem.valence.instructionCoordinations?.some(edge => selectedActionOrigin(edge.right) === origin)) continue;
-    if (relations.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action && selectedActionOrigin(relation.to.action) === origin)) return false;
+    for (let index = 0; index < relationSlots; index++) {
+      const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
+      if (relation?.kind === AdviceRelation.Then && !relation.implicit &&
+          relation.from.action && relation.to.action && selectedActionOrigin(relation.to.action) === origin) return false;
+    }
   }
   return true;
 }

@@ -843,6 +843,7 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
+  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
   combine(context, left, right) {
     const l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
     // A selected procedural location completes its activity nominal. Anatomical

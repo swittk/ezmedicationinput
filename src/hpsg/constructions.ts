@@ -83,11 +83,8 @@ interface ConstructionSchema {
   forbidRight?: readonly SignTrait[];
 }
 
-const SIGN_TRAIT_CACHE = new WeakMap<HpsgSign, number>();
 
 function signTraits(sign: HpsgSign): number {
-  const cached = SIGN_TRAIT_CACHE.get(sign);
-  if (cached !== undefined) return cached;
   let traits = SIGN_TRAIT_BITS.any;
   if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
   if (sign.type === "connector-sign") traits |= SIGN_TRAIT_BITS["marker"];
@@ -146,7 +143,6 @@ function signTraits(sign: HpsgSign): number {
   if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
     traits |= SIGN_TRAIT_BITS["marked"];
   }
-  SIGN_TRAIT_CACHE.set(sign, traits);
   return traits;
 }
 
@@ -483,12 +479,17 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
     right.synsem.valence.instructionActions?.some(frame => frame.span.start >= range.end));
 }
 
+/** Generic construction cannot discharge an unfinished Event head or nominal.
+ * The same intrinsic obligation is available to staged daughter restriction. */
+export function generalEventOperandClosed(sign: HpsgSign): boolean {
+  return !sign.synsem.cont.eventSyntax || sign.synsem.cont.eventSyntax.kind === "phrase";
+}
+
 export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
   if (left.synsem.valence.instructionSiteEllipsis || right.synsem.valence.instructionSiteEllipsis) return undefined;
   // Event heads and nominal daughters discharge their valence in dedicated
   // main-chart phrase rules; generic adjacency cannot execute a partial event.
-  if (left.synsem.cont.eventSyntax && left.synsem.cont.eventSyntax.kind !== "phrase" ||
-      right.synsem.cont.eventSyntax && right.synsem.cont.eventSyntax.kind !== "phrase") return undefined;
+  if (!generalEventOperandClosed(left) || !generalEventOperandClosed(right)) return undefined;
   // An adjustment head selects its following amount. A prior selected dose
   // is an independent administration, not a left-hand argument of that head.
   if (right.synsem.cont.regimenAdjustment && left.synsem.head.dose) return undefined;

@@ -1105,13 +1105,10 @@ export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   return signs;
 }
 
-const CONDITIONAL_PRN_DAUGHTERS = new WeakMap<HpsgSign, HpsgSign>();
 
 /** Preserve the existing intrinsic PRN lookup as one reading of this typed
  * predicate. Only its actual administration mother may make it executable. */
 function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
-  const cached = CONDITIONAL_PRN_DAUGHTERS.get(sign);
-  if (cached) return cached;
   const prn = sign.synsem.valence.prn, range = prn?.sourceRange;
   if (!prn?.conditional || !range || !sign.tokens.length) return sign;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
@@ -1148,7 +1145,6 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
     construction: { kind: "head-complement", operation: "unify", headSide: "left",
       leftType: marker.type, rightType: selected.sign.type },
     evidence: [...marker.evidence, ...selected.sign.evidence, ...sign.evidence] };
-  CONDITIONAL_PRN_DAUGHTERS.set(sign, result);
   return result;
 }
 

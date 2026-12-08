@@ -26,7 +26,6 @@ export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDir
   return actionDirectives.get(selectedActionOrigin(frame));
 }
 
-const eventBindings = new WeakMap<AdviceFrame, WeakMap<HpsgEventSelection, AdviceFrame>>();
 const actionLexicalValences = new WeakMap<AdviceFrame, {
   dose?: HpsgDoseFeature; localDuration?: AdviceArgument }>();
 
@@ -1433,8 +1432,6 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
-  const cached = eventBindings.get(frame)?.get(event);
-  if (cached) return cached;
   const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
     (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
   const selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
@@ -1495,12 +1492,8 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   const selectedEvents = (prior?.events ?? []).filter(value => value !== previous);
   bindings.set(next, { origin: prior?.origin ?? frame, events: selectedEvents,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
-  // Finish this new binding before publishing it through the original input
-  // cache key. Its row and action now retain the same completed event identity.
+  // The row and actual Action retain the same completed Event identity.
   selectedEvents.push(completeBoundEvent(next, event, actionEvent));
-  let cache = eventBindings.get(frame);
-  if (!cache) eventBindings.set(frame, cache = new WeakMap());
-  cache.set(event, next);
   return next;
 }
 
@@ -1601,6 +1594,22 @@ export function selectedActionEventsCompatible(
   return true;
 }
 
+/** The actual current owner has already discharged this exact Event. A local
+ * clock reading remains open only where the original Time selector can refine it. */
+function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventSelection): boolean {
+  if (event.owner !== frame) return false;
+  const prior = bindings.get(frame);
+  if (!prior || prior.events.indexOf(event) < 0) return false;
+  if (event.representation === "instruction" && event.arguments?.length === event.daughters.length) {
+    for (let index = 0; index < event.arguments.length; index++) {
+      const argument = event.arguments[index], daughter = event.daughters[index];
+      if (argument.role === AdviceArgumentRole.Time && argument.span && !daughter.timing &&
+          daughter.nominal.event) return false;
+    }
+  }
+  return true;
+}
+
 /** Discharge completed event valence against the selected enclosing command.
  * Bare event instructions retain their adjunct carrier; they create no head. */
 export function bindSelectedActionEvents(
@@ -1633,10 +1642,11 @@ export function bindSelectedActionEvents(
     }
     if (ownerIndex < 0) continue;
     const owner = selected[ownerIndex];
-    const reading = selectEventTimeReading(owner, event);
+    const closedBinding = selectedEventBindingClosed(owner, event);
+    const reading = closedBinding ? event : selectEventTimeReading(owner, event);
     const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
-    const bound = bindEvent(owner, reading, sourceText);
+    const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText);
     // A changed or cached frame ends with the event completed by bindEvent.
     const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
