@@ -1684,6 +1684,25 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** An actual filled command is a separate daughter beside opaque advice. */
+function independentInstructionHeadAt(context: HpsgClauseContext, index: number): AdviceFrame | undefined {
+  const token = context.tokens[index];
+  if (!token) return undefined;
+  return getProceduralFrames(context).find(frame => {
+    if (frame.span.start !== token.sourceStart || frame.polarity === AdvicePolarity.Negate) return false;
+    const directive = intrinsicActionDirective(frame);
+    if (!directive || directive.dependent || directive.activityForm === "nonfinite") return false;
+    return directive.implicitComplement || frame.args.some(argument => {
+      if (!argument.span || argument.span.start < directive.head.end || argument.span.end > frame.span.end) return false;
+      if (argument.role === AdviceArgumentRole.Amount) return Boolean(argument.quantity?.unit);
+      return [AdviceArgumentRole.Object, AdviceArgumentRole.Substance, AdviceArgumentRole.Site,
+        AdviceArgumentRole.Theme, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
+        argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+        argument.conceptId !== "medication-administration";
+    });
+  });
+}
+
 function matchLicensedInstructionBody(
   context: HpsgClauseContext,
   start: number,
@@ -1864,6 +1883,8 @@ function matchLicensedInstructionBody(
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
+    const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
+      FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
@@ -1878,6 +1899,13 @@ function matchLicensedInstructionBody(
       // The selected action already owns a complete argument boundary.
       // Leave a following coordinator to its ordinary chart daughter.
       if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
+      // The opaque body cannot consume a complete independent Action or its
+      // conjunction. A disjoined head remains inside the authored opaque scope.
+      if (opaqueBody && bodyTokens.length &&
+          (coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction" &&
+            independentInstructionHeadAt(context, cursor + 1) ||
+          coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor - 1])) !== "disjunction" &&
+            independentInstructionHeadAt(context, cursor))) break;
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
@@ -1904,8 +1932,6 @@ function matchLicensedInstructionBody(
         // inside an opaque directive; it is not a new independent command.
         const directive = intrinsicActionDirective(selectedHead);
         const governor = bodyTokens[bodyTokens.length - 1];
-        const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
-          FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
         const nominal = opaqueBody && directive?.activityForm === "nonfinite" && !directive.explicit &&
           governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal")
           ? activityEventNominalAt(context, cursor) : undefined;
