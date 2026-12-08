@@ -889,9 +889,9 @@ function safetyHasClinicalFacts(safety: CanonicalSafety | undefined): boolean {
 }
 
 function administrationHasClinicalFacts(a: CanonicalAdministration, includeMemberBounds = true, includeSafety = true, includeAdvice = true): boolean {
-  if (administrationHasAmountFacts(a)) return true;
+  if (a.syntax?.instructionGraph?.actions.length || administrationHasAmountFacts(a)) return true;
   if (a.asNeeded === true || a.target || a.targetCount !== undefined || a.siteReference || a.siteSpatialRelation ||
-      a.route || a.method || a.predicate || a.calendarPredicate || a.syntax?.instructionGraph?.actions.length ||
+      a.route || a.method || a.predicate || a.calendarPredicate ||
       (includeAdvice && (a.patientInstruction || a.additionalInstructions?.length)) ||
       a.excludedDates?.length || a.excludedWeekdays?.length ||
       (includeSafety && (a.limits?.length || safetyHasClinicalFacts(a.safety))) || a.phaseOrigin ||
@@ -935,6 +935,10 @@ export function administrationOwnsSourceDirections(
   graph: CanonicalSigClause["instructionGraph"],
   sourceText: string | undefined
 ): boolean {
+  if (graph?.actions.length && (graph.primaryOwnership?.dose !== undefined ||
+      sourceText !== undefined && graph.coverage?.complete === true &&
+        (graph.sourceText === sourceText ||
+          sourceText === administration.text && administration.provenance?.sourceTextAgreed === true))) return true;
   const recurrence = administration.schedule?.recurrence;
   // A rate without an occurrence duration cannot replace authored infusion
   // directions. Preserve that text as source without inferring a duration.
@@ -949,10 +953,7 @@ export function administrationOwnsSourceDirections(
       administration.provenance?.sourceTextAgreed === true &&
       (!graph || graph.coverage?.complete === true || administrationRetainsOpaqueAdvice(administration, graph)) &&
       !administrationHasAmountFacts(administration)) return true;
-  if (!graph?.actions.length) return false;
-  if (graph.primaryOwnership?.dose !== undefined) return true;
-  return sourceText !== undefined && graph.coverage?.complete === true &&
-    (graph.sourceText === sourceText || sourceText === administration.text && administration.provenance?.sourceTextAgreed === true);
+  return false;
 }
 function courseHasClinicalFacts(course: CanonicalCourse): boolean {
   if (course.cycleInterval || course.cycleCount !== undefined || course.cycleCountUnresolved || safetyHasClinicalFacts(course.safety)) return true;
