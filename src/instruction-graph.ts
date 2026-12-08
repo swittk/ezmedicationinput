@@ -2373,7 +2373,7 @@ function localizeConditionRelationText(
   sourceLocale: string,
   targetLocale: string,
   selectedInlineBody?: string
-): string | undefined {
+): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
@@ -2407,28 +2407,33 @@ function localizeConditionRelationText(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
   const rawBody = conditionRelationBody(text, relation.kind);
-  if (!rawBody) return undefined;
-  const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
-  const parsed = sourceAdapter.parseConditionPersistence(rawBody);
-  const definition = resolveSymptomDefinition(parsed.body);
   let body: string | undefined;
-  if (definition) {
-    const symptom = localizedValue(definition.i18n, targetLocale) ??
-      definition.text ?? definition.coding?.display;
-    if (!symptom) return undefined;
-    const conditionForm = localizedValue(definition.conditionI18n, targetLocale);
-    body = targetAdapter.renderConditionBody(symptom, conditionForm, parsed.persists);
-  } else {
-    const concept = resolveMedicationInstructionConcept(parsed.body);
-    const action = concept ? undefined : resolveMedicationInstructionAction(parsed.body);
-    if (!concept && !action) return undefined;
-    body = localizedValue(concept?.i18n, targetLocale) ??
-      localizedValue(action?.i18n, targetLocale) ??
-      concept?.display ?? action?.display;
+  if (rawBody) {
+    const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
+    const parsed = sourceAdapter.parseConditionPersistence(rawBody);
+    const definition = resolveSymptomDefinition(parsed.body);
+    if (definition) {
+      const symptom = localizedValue(definition.i18n, targetLocale) ??
+        definition.text ?? definition.coding?.display;
+      if (symptom) {
+        const conditionForm = localizedValue(definition.conditionI18n, targetLocale);
+        body = targetAdapter.renderConditionBody(symptom, conditionForm, parsed.persists);
+      }
+    } else {
+      const concept = resolveMedicationInstructionConcept(parsed.body);
+      const action = concept ? undefined : resolveMedicationInstructionAction(parsed.body);
+      if (concept || action) body = localizedValue(concept?.i18n, targetLocale) ??
+        localizedValue(action?.i18n, targetLocale) ??
+        concept?.display ?? action?.display;
+    }
   }
-  if (!body) return undefined;
-  const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
-  return targetAdapter.joinConditionLead(lead, body);
+  if (body) {
+    const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
+    return targetAdapter.joinConditionLead(lead,
+      separateTiming ? joinLocalizedTokens(targetLocale, [body, separateTiming]) : body);
+  }
+  // Authored wording retains its source language while the actual separate Time is consumed once.
+  return text ? { authored: separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text } : undefined;
 }
 
 /** A graph condition whose primary action is rendered by the clause formatter. */
@@ -2603,10 +2608,11 @@ function instructionGraphCondition(
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);
-  const text = localized ?? trimSemanticText(relation.text ?? "");
+  const text = typeof localized === "string" ? localized
+    : localized?.authored ?? trimSemanticText(relation.text ?? "");
   return text ? {
     text,
-    ...(localized === undefined ? { sourceLocale } : {}),
+    ...(typeof localized !== "string" ? { sourceLocale } : {}),
     position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
@@ -3185,7 +3191,7 @@ function realizeInstructionGraphInternal(
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
     if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
         relationHasGrammarFeature(relation.kind, "conditionScope") &&
-        localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
+        typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string" &&
         graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
         graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
         prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
