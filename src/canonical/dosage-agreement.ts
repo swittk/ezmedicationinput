@@ -352,8 +352,12 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path));
       case "state": {
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
-        return a.finding || b.finding
-          ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
+        // Selected condition wording already carries the underlying typed finding.
+        // Keep explicit finding authority without requiring duplicate storage.
+        const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
+        const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : undefined);
+        return first || second
+          ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));

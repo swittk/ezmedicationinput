@@ -561,10 +561,23 @@ describe("FULL622901 selected persistence finding identity", () => {
         const member = importCanonicalCourse(input).stages[0].administrations[0];
         expect(member.predicate).toMatchObject({ kind: connector === "or" ? "any" : "all", conditions: [
           { kind: "state", name: "rash persists", expected: true,
-            finding: { system: "http://snomed.info/sct", code: "271807003" } },
+            wording: { aspect: "persists", coding: { system: "http://snomed.info/sct",
+              code: "271807003", display: "Eruption of skin" } } },
           { kind: "state", name: "itching persists", expected: true,
-            finding: { system: "http://snomed.info/sct", code: "418363000" } }
+            wording: { aspect: "persists", coding: { system: "http://snomed.info/sct",
+              code: "418363000", display: "Itching of skin" } } }
         ] });
+        if (!member.predicate || !("conditions" in member.predicate))
+          throw new Error("Expected selected Boolean persistence guard");
+        // Preserve the established storage contract while comparing its typed meaning.
+        expect(member.predicate.conditions.map(condition => {
+          if (condition.kind !== "state") throw new Error("Expected selected persistence state");
+          return { present: Object.prototype.hasOwnProperty.call(condition, "finding"),
+            value: condition.finding };
+        })).toStrictEqual(input === left.inputs[index] ? [
+          { present: true, value: { system: "http://snomed.info/sct", code: "271807003", display: "Eruption of skin" } },
+          { present: false, value: undefined }
+        ] : [{ present: false, value: undefined }, { present: false, value: undefined }]);
         for (const first of [false, true]) for (const second of [false, true]) {
           expect(evaluateMedicationCondition(member.predicate!, { "rash persists": first, "itching persists": second }))
             .toBe(connector === "or" ? first || second : first && second);
