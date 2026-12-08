@@ -2326,6 +2326,10 @@ function removeClosedTemporalDelimiter(
   return remaining?.length ? remaining : undefined;
 }
 
+// Native values are immutable after construction. Empty nonlocal records carry
+// no daughter, owner or source identity and can share one construction shell.
+const EMPTY_UNIFIED_NONLOCAL: NonNullable<HpsgSynsem["nonlocal"]> = { scopeRequirements: undefined };
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -2606,37 +2610,87 @@ export function unifySynsem(
     if (!selectedSupportConditionsCompatible(supports.supports, instructionConditionAntecedents)) return undefined;
     instructionActions = supports.actions;
   }
-  let temporal = mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal);
+  // Both merges depend only on immutable selected daughter values. Reuse the
+  // already computed temporal construction when their identities did not change.
+  let temporal = leftTemporal === left.valence.temporal && rightTemporal === right.valence.temporal
+    ? temporalContext
+    : mergeTemporalValence(mergeTemporalValence(leftTemporal, rightTemporal), selectedDoseTemporal);
   if (constraints?.length || clocks?.length || eventAnchors?.length) {
-    // The selected temporal value may be a shared daughter. Override only a
-    // fresh record, retaining the existing presence of all three fields.
-    temporal = { ...temporal };
-    temporal.constraints = constraints;
-    temporal.clocks = clocks;
-    temporal.eventAnchors = eventAnchors;
+    // Selected absence still clears the corresponding prior feature. Only the
+    // record shell can be shared; every selected daughter remains exact.
+    if (!temporal || temporal.constraints !== constraints || temporal.clocks !== clocks ||
+        temporal.eventAnchors !== eventAnchors) {
+      temporal = Object.assign({}, temporal);
+      temporal.constraints = constraints;
+      temporal.clocks = clocks;
+      temporal.eventAnchors = eventAnchors;
+    }
   }
-  const valence: HpsgSynsem["valence"] = {
-    site,
-    prn,
-    temporal,
-    instructionActions,
-    instructionDirectives: mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives),
-    instructionCoordinations: mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations),
-    instructionAmounts,
-    instructionReferences,
-    instructionCondition,
-    instructionConditionAntecedents,
-    instructionWithholding
-  };
-  if (supports?.supports?.length) valence.instructionSupports = supports.supports;
-  if (manners?.manners?.length) valence.instructionManners = manners.manners;
-  if (relative?.interval) valence.relativeInterval = relative.interval;
-  valence.opaqueInstruction = left.valence.opaqueInstruction ?? right.valence.opaqueInstruction;
-  valence.instructions = bound.instructions;
-  valence.patientInstruction = mergePatientInstruction(
-    left.valence.patientInstruction,
-    right.valence.patientInstruction
-  );
+  const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);
+  const instructionCoordinations = mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations);
+  const instructionSupports = supports?.supports?.length ? supports.supports : undefined;
+  const instructionManners = manners?.manners?.length ? manners.manners : undefined;
+  const relativeInterval = relative?.interval;
+  const opaqueInstruction = left.valence.opaqueInstruction ?? right.valence.opaqueInstruction;
+  const instructions = bound.instructions;
+  const patientInstruction = mergePatientInstruction(
+    left.valence.patientInstruction, right.valence.patientInstruction);
+  let valence: HpsgSynsem["valence"];
+  // Nominal, maximum and Site-ellipsis obligations are consumed by this
+  // construction, so a daughter carrying one cannot supply the result shell.
+  if (left.valence.nominalArgument === undefined && left.valence.maximumBound === undefined &&
+      left.valence.instructionSiteEllipsis === undefined &&
+      left.valence.site === site &&
+      left.valence.prn === prn &&
+      left.valence.temporal === temporal &&
+      left.valence.instructionActions === instructionActions &&
+      left.valence.instructionDirectives === instructionDirectives &&
+      left.valence.instructionCoordinations === instructionCoordinations &&
+      left.valence.instructionAmounts === instructionAmounts &&
+      left.valence.instructionReferences === instructionReferences &&
+      left.valence.instructionCondition === instructionCondition &&
+      left.valence.instructionConditionAntecedents === instructionConditionAntecedents &&
+      left.valence.instructionWithholding === instructionWithholding &&
+      left.valence.instructionSupports === instructionSupports &&
+      left.valence.instructionManners === instructionManners &&
+      left.valence.relativeInterval === relativeInterval &&
+      left.valence.opaqueInstruction === opaqueInstruction &&
+      left.valence.instructions === instructions &&
+      left.valence.patientInstruction === patientInstruction) {
+    valence = left.valence;
+  } else if (right.valence.nominalArgument === undefined && right.valence.maximumBound === undefined &&
+      right.valence.instructionSiteEllipsis === undefined &&
+      right.valence.site === site &&
+      right.valence.prn === prn &&
+      right.valence.temporal === temporal &&
+      right.valence.instructionActions === instructionActions &&
+      right.valence.instructionDirectives === instructionDirectives &&
+      right.valence.instructionCoordinations === instructionCoordinations &&
+      right.valence.instructionAmounts === instructionAmounts &&
+      right.valence.instructionReferences === instructionReferences &&
+      right.valence.instructionCondition === instructionCondition &&
+      right.valence.instructionConditionAntecedents === instructionConditionAntecedents &&
+      right.valence.instructionWithholding === instructionWithholding &&
+      right.valence.instructionSupports === instructionSupports &&
+      right.valence.instructionManners === instructionManners &&
+      right.valence.relativeInterval === relativeInterval &&
+      right.valence.opaqueInstruction === opaqueInstruction &&
+      right.valence.instructions === instructions &&
+      right.valence.patientInstruction === patientInstruction) {
+    valence = right.valence;
+  } else {
+    valence = {
+      site, prn, temporal, instructionActions, instructionDirectives, instructionCoordinations,
+      instructionAmounts, instructionReferences, instructionCondition,
+      instructionConditionAntecedents, instructionWithholding
+    };
+    if (instructionSupports !== undefined) valence.instructionSupports = instructionSupports;
+    if (instructionManners !== undefined) valence.instructionManners = instructionManners;
+    if (relativeInterval !== undefined) valence.relativeInterval = relativeInterval;
+    valence.opaqueInstruction = opaqueInstruction;
+    valence.instructions = instructions;
+    valence.patientInstruction = patientInstruction;
+  }
   const content: HpsgSynsem["cont"] = {
     clauseKind: left.cont.clauseKind ?? right.cont.clauseKind,
     administrationTechnique: left.cont.administrationTechnique ?? right.cont.administrationTechnique,
@@ -2658,22 +2712,20 @@ export function unifySynsem(
     content.instructionRelationMarkers = removeClosedTemporalDelimiter(
       content.instructionRelationMarkers, closedTemporalDelimiter);
   }
+  const finalDose = selectPreparedDoseAdministration(dose, instructionActions);
+  const head: HpsgSynsem["head"] =
+    left.head.method === method && left.head.route === route &&
+      left.head.dose === finalDose && left.head.schedule === schedule ? left.head
+    : right.head.method === method && right.head.route === route &&
+      right.head.dose === finalDose && right.head.schedule === schedule ? right.head
+    : { method, route, dose: finalDose, schedule };
+  const scopeRequirements = mergeScopeLists(
+    left.nonlocal?.scopeRequirements, right.nonlocal?.scopeRequirements, sameCondition);
   const result: HpsgSynsem = {
-    head: {
-      method,
-      route,
-      dose: selectPreparedDoseAdministration(dose, instructionActions),
-      schedule
-    },
+    head,
     valence,
     cont: content,
-    nonlocal: {
-      scopeRequirements: mergeScopeLists(
-        left.nonlocal?.scopeRequirements,
-        right.nonlocal?.scopeRequirements,
-        sameCondition
-      )
-    }
+    nonlocal: scopeRequirements !== undefined ? { scopeRequirements } : EMPTY_UNIFIED_NONLOCAL
   };
   // Keep absent optional features absent. Otherwise every ordinary chart key
   // and semantic comparison pays to walk three unused site-relative fields.
