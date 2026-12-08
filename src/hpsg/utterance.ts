@@ -4935,6 +4935,13 @@ function isElementaryLexicalFamily(signs: readonly HpsgSign[]): boolean {
         valence.site?.coordination || valence.site?.lateralComplement || valence.site?.actionOwner || valence.site?.administrationOwner)
       return false;
     const schedule = head.schedule;
+    // Fixed-clock meal qualification can add an instruction during composition.
+    // Those declared meal values require the general feature envelope.
+    if (schedule?.when?.length) {
+      for (const values of MEAL_TIMING_BY_RELATION.values())
+        for (const value of values.values())
+          if (schedule.when.indexOf(value) >= 0) return false;
+    }
     if (schedule?.repeatCycle || schedule?.calendarEvents?.length || schedule?.dayOfWeek?.length ||
         schedule?.dayOfMonth?.length || schedule?.boundsStart || schedule?.boundsEnd || schedule?.activityTiming?.length ||
         schedule?.eventAlternatives?.length || schedule?.cycleDayConstraint ||
