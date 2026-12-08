@@ -1199,19 +1199,15 @@ export function equalNativeRelationMeaning(
   // The admission bucket hash omits markers and relations; verify them first so
   // relation-differing candidates reject before traversing head/valence trees.
   const markers = existing.cont.instructionRelationMarkers;
-  const expectedMarkers = view.markerCount;
-  if (expectedMarkers === 0) {
-    if (markers !== undefined) return false;
-  } else {
-    if (!markers || markers.length !== expectedMarkers) return false;
-    let count = 0;
-    for (let slot = 0; slot < view.markerSlots; slot++) {
-      const marker = view.markerAtSlot(slot);
-      if (marker === undefined) continue;
-      if (!equalRelationMarker(markers[count], marker)) return false;
-      count++;
-    }
+  let markerCount = 0;
+  for (let slot = 0; slot < view.markerSlots; slot++) {
+    const marker = view.markerAtSlot(slot);
+    if (marker === undefined) continue;
+    if (!markers || markerCount >= markers.length ||
+        !equalRelationMarker(markers[markerCount], marker)) return false;
+    markerCount++;
   }
+  if (markerCount ? markerCount !== markers!.length : markers !== undefined) return false;
   const relations = existing.cont.instructionRelations;
   if (relations && relations.length > view.relationSlots) return false;
   let count = 0;
