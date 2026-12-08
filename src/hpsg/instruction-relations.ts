@@ -323,7 +323,7 @@ export function prepareInstructionRelationView(
   if (events) for (const event of events) {
     if (!event.owner) continue;
     for (const daughter of event.daughters) {
-      const action = daughter.nominal.action;
+      const action = daughter.nominal.action ?? daughter.nominal.administrationRange;
       if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
       let owner: AdviceFrame | undefined;
       if (actions) for (const current of actions) if (selectedActionOrigin(current) === selectedActionOrigin(event.owner)) {
@@ -359,7 +359,7 @@ export function composeInstructionRelations(
   let nestedEvents: NonNullable<typeof selections>[number][] | undefined;
   if (selections) for (let index = 0; index < selections.length; index++) {
     const event = selections[index];
-    if (event.owner && event.daughters.some(daughter => daughter.nominal.action))
+    if (event.owner && event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange))
       (nestedEvents ??= []).push(event);
   }
   if (!left.synsem.cont.instructionRelationMarkers?.length && !right.synsem.cont.instructionRelationMarkers?.length &&
@@ -439,15 +439,15 @@ export function composeInstructionRelations(
       sourceRange, ...(marker.implicit ? { implicit: true } : {}) });
   }
   for (const event of nestedEvents ?? []) for (const daughter of event.daughters) {
-    const action = daughter.nominal.action;
+    const action = daughter.nominal.action ?? daughter.nominal.administrationRange;
     if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
     const owner = synsem.valence.instructionActions?.find(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(event.owner!));
     if (!owner) continue;
     appendRelation(relations, { kind: daughter.relation as AdviceRelation,
       from: { action: owner, sourceRange: selectedActionOrigin(owner).span },
-      to: { action, sourceRange: selectedActionOrigin(action).span },
-      sourceRange: { start: event.source.start, end: action.span.start } });
+      to: materializeNativeEndpoint(action),
+      sourceRange: { start: event.source.start, end: nativeEndpointRange(action).start } });
   }
   const selected = relations.filter(relation => permitted(relation, synsem));
   return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, {

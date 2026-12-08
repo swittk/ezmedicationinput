@@ -2684,7 +2684,7 @@ function completeReferencedLocationHead(
 function selectedActionEventDaughters(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext,
   leftSign: HpsgSign, rightSign: HpsgSign
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   let selectedLeft = left, selectedRight = right, changed = false;
   for (const side of ["left", "right"] as const) {
     const source = side === "left" ? selectedLeft : selectedRight;
@@ -2695,13 +2695,15 @@ function selectedActionEventDaughters(
           event.daughters[0].relation === "without") continue;
       const nominal = event.daughters[0].nominal, inner = nominal.actionSynsem;
       const innerAction = nominal.action, binding = inner?.head.dose?.actionBinding;
-      if (!inner || !innerAction || !inner.head.method ||
+      const headless = nominal.administrationRange && inner?.head.dose && !binding &&
+        !innerAction && !inner.valence.instructionActions?.length;
+      if (!inner || !headless && (!innerAction || !inner.head.method ||
           (binding
             ? selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(innerAction)
             : inner.head.method.headClass !== "administration" || inner.head.method.procedureHead) ||
-          !selectedActionOwnsMethod(innerAction, inner.head.method)) continue;
+          !selectedActionOwnsMethod(innerAction, inner.head.method))) continue;
       const origin = selectedActionOrigin(event.owner);
-      if (origin === selectedActionOrigin(innerAction)) continue;
+      if (innerAction && origin === selectedActionOrigin(innerAction)) continue;
       const sources = [selectedLeft, selectedRight];
       if (sources.some(daughter => daughter.valence.temporal?.recurrenceRanges?.some(range =>
           origin.span.start <= range.start && range.end <= event.source.start))) continue;
@@ -2736,13 +2738,13 @@ function selectedActionEventDaughters(
       const nextAction = nextBinding?.administration ?? nextBinding?.frame;
       const currentSign = side === "left" ? leftSign : rightSign;
       const nextSign = side === "left" ? rightSign : leftSign;
-      const innerOrigin = selectedActionOrigin(innerAction), site = inner.valence.site;
+      const innerOrigin = innerAction && selectedActionOrigin(innerAction), site = inner.valence.site;
       const nextSite = other.valence.site;
       // An unmeasured governed Action refers to its actual following measured
       // same-head daughter. Both complete constituent boundaries are required;
       // a separator, independent head or unresolved site tail cannot fill this
       // valence. The nested Action remains the full source of the Activity.
-      if (!binding && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
+      if (!binding && innerAction && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
           site.range?.end === innerOrigin.span.end && nextAction && nextSite &&
           nextAction.predicate.lemma === innerAction.predicate.lemma &&
           event.source.end <= nextAction.span.start &&
@@ -2813,11 +2815,11 @@ function selectedActionEventDaughters(
           continue;
         }
       }
-      if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
+      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
       // A complete nested administration keeps its local Amount when the
       // selected phrase continues with a separately measured administration.
       // Its Activity relation does not make it a second primary head.
-      if (binding && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
+      if (binding && innerAction && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
           selectedActionOrigin(currentBinding.administration ?? currentBinding.frame) === selectedActionOrigin(innerAction) &&
           selectedActionOrigin(nextAction) !== origin &&
           selectedActionOrigin(nextAction) !== selectedActionOrigin(innerAction) &&
@@ -2834,7 +2836,7 @@ function selectedActionEventDaughters(
       // This is the exact selected inner constituent, not a reconstructed dose.
       const merged = unifySynsem({ ...adjunct, cont: { ...adjunct.cont,
         eventSelections: adjunct.cont.eventSelections?.filter(value => value !== event) } }, inner, context);
-      if (!merged) return undefined;
+      if (!merged) return null;
       const bound = { ...merged, cont: { ...merged.cont,
         eventSelections: [...merged.cont.eventSelections ?? [], event] } };
       if (side === "left") selectedLeft = bound; else selectedRight = bound;
@@ -3462,6 +3464,9 @@ export function combineSigns(
     ? selectedActionEventDaughters(
       eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,
       eventHead?.right ?? treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right, context, left, right) : undefined;
+  // An attempted selected inner administration must satisfy the actual mother.
+  // Its failed unification cannot fall back to an unpromoted event-only reading.
+  if (actionEvent === null) return undefined;
   const recurringProcedure = selectedConstruction.construction.operation === "unify"
     ? recurringProcedureDaughters(left, right,
       actionEvent?.left ?? eventHead?.left ?? treatment?.left ?? preparation?.left ?? directives?.left ?? refinement.left,

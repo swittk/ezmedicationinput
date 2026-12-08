@@ -642,6 +642,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
     ACTION: { valueType: "selected-action-feature" }, ACTION_SYNSEM: { valueType: "synsem" },
+    ADMINISTRATION_RANGE: { valueType: "json" },
     SITE_VALENCE: { valueType: "string" },
     ROLE: { valueType: "string" }, CONCEPT: { valueType: "string" }, VALUE: { valueType: "string" }
   } },

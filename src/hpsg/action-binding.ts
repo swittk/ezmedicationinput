@@ -1469,7 +1469,7 @@ function bindEvent(
   sourceText?: (start: number, end: number) => string,
   ownerInstruction?: CanonicalAdditionalInstructionExpr
 ): AdviceFrame {
-  const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
+  const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
   const prior = bindings.get(frame);
@@ -1507,7 +1507,13 @@ function bindEvent(
         argument !== selectedAmount && argument.span && overlaps(argument.span, event.source) &&
         (event.representation !== "schedule" || provisionalScheduleNominal)) {
       insertion = Math.min(insertion, args.length);
-    } else args.push(argument);
+      if (event.daughters.some(daughter => daughter.nominal.administrationRange))
+        dischargedRelation ||= !!frame.relation && argument.relation === frame.relation;
+    } else {
+      if (event.daughters.some(daughter => daughter.nominal.administrationRange))
+        retainedRelation ||= !!frame.relation && argument.relation === frame.relation;
+      args.push(argument);
+    }
   }
   args.splice(insertion, 0, ...selected);
   if (boundMaterialComplement(frame, event) && frame.span.start <= event.source.start &&
@@ -1524,8 +1530,16 @@ function bindEvent(
     (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
       ? event.daughters[0].relation as AdviceRelation : undefined;
   const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation ?? eventRelation;
-  const span = actionEvent && !withoutActivity ? frame.span : { start: Math.min(frame.span.start, event.source.start),
+  let span = actionEvent && !withoutActivity ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
+  const head = intrinsicActionDirective(frame)?.head;
+  // The selected anonymous administration now owns its Amount. The current
+  // procedure ends at its actual remaining arguments; its lexical origin keeps
+  // the provisional full envelope and the Event retains the complete daughter.
+  if (event.daughters.some(daughter => daughter.nominal.administrationRange) &&
+      head && head.start === frame.span.start && head.end <= event.source.start &&
+      args.every(argument => argument.span && argument.span.end <= event.source.start))
+    span = { start: head.start, end: args.reduce((end, argument) => Math.max(end, argument.span!.end), head.end) };
   const provenance = sourceText ?? prior?.sourceText;
   const next: AdviceFrame = {
     ...frame, args, span, relation,
@@ -1663,14 +1677,14 @@ export function bindSelectedActionEvents(
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
   if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule" ||
-      event.daughters.some(daughter => daughter.nominal.action) || hasRegisteredEventAdvice(event)))
+      event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange) || hasRegisteredEventAdvice(event)))
     return { actions, instructions, events };
   let selected = actions;
   let rows = instructions;
   let selectedEvents = events;
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
-    const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
+    const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
     if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" &&
         !hasRegisteredEventAdvice(event)) continue;
     let ownerIndex = event.owner ? selected.findIndex(frame =>
@@ -1715,7 +1729,8 @@ export function bindSelectedActionEvents(
     }
     if (actionEvent) {
       rows = rows?.filter(row => row !== event.instruction);
-      if (bound !== owner && event.daughters.every(daughter => daughter.relation === "without"))
+      if (bound !== owner && event.daughters.every(daughter =>
+          daughter.relation === "without" || daughter.nominal.administrationRange))
         rows = rows?.map(row => {
           const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
           if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(owner) ||
