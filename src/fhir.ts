@@ -1,3 +1,4 @@
+import { anchoredScheduleDurationEnd } from "./regimen/regimen";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -358,6 +359,54 @@ export function getAdministrationOffsetMinutes(dosage: FhirDosage | FhirR6Dosage
 /** Modifier retaining a course duration alongside its absolute calendar bounds. */
 export const ANCHORED_COURSE_DURATION_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration";
 
+/** Project an exact calendar end without adding a second native constraint.
+ * The existing duration carrier owns this projection; an edited end remains
+ * an independently authored bound when it no longer matches that projection. */
+export function projectAnchoredCourseCalendarEnd(
+  schedule: CanonicalSigClause["schedule"], bounds: FhirTimingRepeat["boundsPeriod"], marker: FhirExtension | undefined
+): { bounds: NonNullable<FhirTimingRepeat["boundsPeriod"]>; marker: FhirExtension } | undefined;
+export function projectAnchoredCourseCalendarEnd(
+  schedule: CanonicalSigClause["schedule"], bounds: FhirR6TimingRepeat["boundsPeriod"], marker: FhirR6Extension | undefined
+): { bounds: NonNullable<FhirR6TimingRepeat["boundsPeriod"]>; marker: FhirR6Extension } | undefined;
+export function projectAnchoredCourseCalendarEnd(
+  schedule: CanonicalSigClause["schedule"], bounds: FhirR6TimingRepeat["boundsPeriod"], marker: FhirR6Extension | undefined
+): { bounds: NonNullable<FhirR6TimingRepeat["boundsPeriod"]>; marker: FhirR6Extension } | undefined {
+  if (!bounds?.start || bounds.end || !marker) return undefined;
+  const end = anchoredScheduleDurationEnd({ ...schedule, boundsStart: bounds.start });
+  if (!end) return undefined;
+  const wrapped = marker.extension?.some(child => child.url === "courseLength" || child.url === "anchoredLength");
+  const { valueQuantity, valueRange, extension, ...metadata } = marker;
+  const children = wrapped ? extension!.filter(child => child.url !== "projectedEnd") : [{
+    url: "anchoredLength", ...(valueQuantity ? { valueQuantity } : {}), ...(valueRange ? { valueRange } : {}),
+    ...(extension ? { extension } : {})
+  }];
+  return { bounds: { ...bounds, end }, marker: { ...metadata, extension: [
+    ...children, { url: "projectedEnd", valueDateTime: end }
+  ] } };
+}
+
+/** Read the authored calendar window, leaving a duration-derived end with
+ * its actual duration owner. Changed end values retain their own authority. */
+export function authoredCourseCalendarBounds(dosage: {
+  timing?: { repeat?: { boundsPeriod?: FhirTimingRepeat["boundsPeriod"] } };
+  modifierExtension?: readonly FhirExtension[];
+}): FhirTimingRepeat["boundsPeriod"];
+export function authoredCourseCalendarBounds(dosage: {
+  timing?: { repeat?: { boundsPeriod?: FhirR6TimingRepeat["boundsPeriod"] } };
+  modifierExtension?: readonly FhirR6Extension[];
+}): FhirR6TimingRepeat["boundsPeriod"];
+export function authoredCourseCalendarBounds(dosage: {
+  timing?: { repeat?: { boundsPeriod?: FhirR6TimingRepeat["boundsPeriod"] } };
+  modifierExtension?: readonly FhirR6Extension[];
+}): FhirR6TimingRepeat["boundsPeriod"] {
+  const bounds = dosage.timing?.repeat?.boundsPeriod;
+  const marker = dosage.modifierExtension?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
+  const projected = marker?.extension?.find(child => child.url === "projectedEnd")?.valueDateTime;
+  if (!projected || bounds?.end !== projected) return bounds;
+  const { end: _projectedEnd, ...authored } = bounds;
+  return authored;
+}
+
 /** Read the authored temporal quantity without reconstructing it from dates or text.
  * @param dosage R5/R6-compatible dosage containing the known duration modifier.
  * @returns The retained duration quantity or range, when supplied.
@@ -372,7 +421,7 @@ export function getAnchoredCourseDuration(
   if (!source) return undefined;
   // A native recurrence length keeps its member origin when calendar bounds
   // occupy the core bounds[x] slot. The outer modifier retains that ownership.
-  const marker = source.extension?.find(child => child.url === "courseLength") ?? source;
+  const marker = source.extension?.find(child => child.url === "courseLength" || child.url === "anchoredLength") ?? source;
   const repeat = dosage.timing?.repeat;
   const projectedMarker = marker.extension?.find(child => child.url === "projectedRange");
   const low = marker.extension?.find(child => child.url === "low")?.valueQuantity;
@@ -2043,6 +2092,15 @@ export function serializeCanonicalSchedule(
     hasRepeat = true;
   }
 
+  if (repeat.boundsPeriod?.start && !repeat.boundsPeriod.end) {
+    const durationMarker = dosage.modifierExtension?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
+    const projected = projectAnchoredCourseCalendarEnd(schedule, repeat.boundsPeriod, durationMarker);
+    if (projected) {
+      repeat.boundsPeriod = projected.bounds;
+      dosage.modifierExtension = dosage.modifierExtension!.map(item => item === durationMarker ? projected.marker : item);
+    }
+  }
+
   if (!asNeeded) normalizeClockFrequency(repeat);
   if (hasRepeat) {
     dosage.timing = {
@@ -2524,7 +2582,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       durationComparator: timingBounds.durationComparator,
       durationMaxComparator: timingBounds.durationMaxComparator,
       boundsStart: repeat?.boundsPeriod?.start,
-      boundsEnd: repeat?.boundsPeriod?.end,
+      boundsEnd: authoredCourseCalendarBounds(dosage)?.end,
       administrationDuration: administrationDuration?.range ? undefined : repeat?.duration ?? administrationDuration?.value,
       administrationDurationMax: administrationDuration?.range ? undefined : repeat?.durationMax,
       administrationDurationRange: administrationDuration?.range,
@@ -2650,7 +2708,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     state.primaryClause.schedule = {
       ...(state.primaryClause.schedule ?? {}),
       boundsStart: dosage.timing.repeat.boundsPeriod.start,
-      boundsEnd: dosage.timing.repeat.boundsPeriod.end
+      boundsEnd: authoredCourseCalendarBounds(dosage)?.end
     };
   }
   const repeat = dosage.timing?.repeat;

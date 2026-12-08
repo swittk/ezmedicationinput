@@ -144,7 +144,7 @@ import {
   CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL,
   buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
-  ANCHORED_COURSE_DURATION_EXTENSION_URL,
+  ANCHORED_COURSE_DURATION_EXTENSION_URL, projectAnchoredCourseCalendarEnd, authoredCourseCalendarBounds,
   CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
 } from "../fhir";
 import {
@@ -811,6 +811,9 @@ function baseAdministration(
   const duration = anchored ? getAnchoredCourseDuration(raw) : undefined;
   const memberLength = anchored?.extension?.some(child => child.url === "courseLength");
   let schedule = timing(raw.timing, format === "r5");
+  const authoredCalendar = anchored ? authoredCourseCalendarBounds(raw) : raw.timing?.repeat?.boundsPeriod;
+  if (schedule?.recurrence && authoredCalendar !== raw.timing?.repeat?.boundsPeriod)
+    schedule.recurrence.calendarWindow = authoredCalendar;
   if (memberLength && duration) {
     schedule ??= {};
     const recurrence = schedule.recurrence ??= {};
@@ -1786,6 +1789,7 @@ function administrationToWire(
   const modifiers = output.modifierExtension as FhirR6Extension[] | undefined;
   const oldDuration = modifiers?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
   const oldMemberLength = oldDuration?.extension?.find(child => child.url === "courseLength");
+  const oldAnchoredLength = oldDuration?.extension?.find(child => child.url === "anchoredLength");
   const memberLength = calendarBounds && !a.anchoredLength &&
     (a.schedule?.recurrence?.courseLength || a.schedule?.recurrence?.courseLengthRange);
   const projection = currentRange ? projectCourseDurationRange(currentRange) : undefined;
@@ -1803,7 +1807,7 @@ function administrationToWire(
           : undefined;
     const next = modifiers?.filter(item => item !== oldDuration) ?? [];
     if (replacement) {
-      const { valueRange: _oldRange, valueQuantity: _oldQuantity, extension: priorChildren, ...metadata } = oldMemberLength ?? oldDuration ?? {};
+      const { valueRange: _oldRange, valueQuantity: _oldQuantity, extension: priorChildren, ...metadata } = oldMemberLength ?? oldAnchoredLength ?? oldDuration ?? {};
       const unknown = priorChildren?.filter(child => child.url !== "low" && child.url !== "high" &&
         child.url !== "projectedRange" && child.url !== "rangeMetadata");
       let children = replacement.extension;
@@ -1824,7 +1828,10 @@ function administrationToWire(
         const siblings = oldMemberLength ? oldDuration!.extension!.filter(child => child !== oldMemberLength) : [];
         next.push({ ...(oldMemberLength ? oldDuration : {}), url: ANCHORED_COURSE_DURATION_EXTENSION_URL,
           extension: [{ ...length, url: "courseLength" }, ...siblings] });
-      } else next.push(length);
+      } else if (oldAnchoredLength) next.push({ ...oldDuration!, extension: [
+        { ...length, url: "anchoredLength" }, ...oldDuration!.extension!.filter(child => child !== oldAnchoredLength)
+      ] });
+      else next.push(length);
     } else if (oldDuration) output.extension = [...((output.extension as FhirExtension[] | undefined) ?? []),
       { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [oldDuration] }];
     assign(output, "modifierExtension", next.length ? next : undefined);
@@ -1837,6 +1844,23 @@ function administrationToWire(
     wireTiming = { ...wireTiming, repeat };
   } else if (projection && wireTiming?.repeat?.boundsRange && projection.range !== currentRange)
     wireTiming = { ...wireTiming, repeat: { ...wireTiming.repeat, boundsRange: projection.range } };
+  if (wireTiming?.repeat?.boundsPeriod?.start && (anchoredQuantity || anchoredRange)) {
+    const marker = (output.modifierExtension as FhirR6Extension[] | undefined)
+      ?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
+    const projected = !wireTiming.repeat.boundsPeriod.end
+      ? projectAnchoredCourseCalendarEnd(clause?.schedule ?? clauseForAdministration(a).schedule,
+          wireTiming.repeat.boundsPeriod, marker) : undefined;
+    if (projected) {
+      wireTiming = { ...wireTiming, repeat: { ...wireTiming.repeat, boundsPeriod: projected.bounds } };
+      output.modifierExtension = (output.modifierExtension as FhirR6Extension[]).map(item =>
+        item === marker ? projected.marker : item);
+    } else if (marker?.extension?.some(child => child.url === "projectedEnd")) {
+      // A replacement bound or non-exact duration no longer has that derived
+      // endpoint. Do not let its old projection claim a later authored edit.
+      output.modifierExtension = (output.modifierExtension as FhirR6Extension[]).map(item => item === marker
+        ? { ...marker, extension: marker.extension!.filter(child => child.url !== "projectedEnd") } : item);
+    }
+  }
   // A qualified carrier duration can leave no core Timing fields after its
   // existing annotation projection. Keep supplied Timing metadata intact.
   if (wireTiming?.repeat && !a.schedule?.recurrence?.provenance &&

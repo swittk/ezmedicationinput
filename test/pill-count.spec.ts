@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parserStateFromFhir } from "../src/fhir";
+import { parserStateFromFhir, ANCHORED_COURSE_DURATION_EXTENSION_URL } from "../src/fhir";
+import { importCanonicalCourse, projectCanonicalCourse, type CanonicalCourse } from "../src/index";
+import type { FhirR6DosageInstruction } from "../src/types";
 import { calculateTotalUnits, formatSig, getDosageCondition, parseSig as parseBatch, nextDueDoses, toDosageDetails, toFhirR5Dosages, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { EventTiming, FhirDosage, FhirPeriodUnit, FhirDayOfWeek } from "../src/types";
@@ -1611,5 +1613,125 @@ describe("monthly day membership supply", () => {
       expect(JSON.stringify(value)).toBe(before);
     }
     expect(toFhirR5Dosages(reopened)[0].timing?.repeat?.extension).toContainEqual(note);
+  });
+});
+
+
+describe("editable derived calendar course endpoints", () => {
+  const kinds = ["native", "r5", "r6"] as const;
+  type Kind = (typeof kinds)[number];
+  type View = CanonicalCourse | FhirDosage[] | FhirR6DosageInstruction;
+  const source = "1 tab PO QD from 2027-01-31 for 1 month";
+  const query = { from: "2027-01-31T00:00:00Z", orderedAt: "2027-01-31T00:00:00Z",
+    timeZone: "UTC", durationValue: 90, durationUnit: FhirPeriodUnit.Day };
+  const make = (kind: Kind, text = source): View => {
+    const parsed = parseBatch(text);
+    return JSON.parse(JSON.stringify(kind === "native" ? parsed.meta.canonical.course
+      : kind === "r5" ? parsed.fhir : parsed.fhirNext)) as View;
+  };
+  const row = (kind: Kind, view: View) => kind === "r5" ? (view as FhirDosage[])[0]
+    : (view as FhirR6DosageInstruction).step![0].component![0];
+  const duration = (kind: Kind, view: View) => {
+    if (kind === "native") return (view as CanonicalCourse).stages[0].administrations[0].anchoredLength!.quantity!;
+    const marker = row(kind, view).modifierExtension!.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL)!;
+    return (marker.extension?.find(child => child.url === "anchoredLength" || child.url === "courseLength") ?? marker).valueQuantity!;
+  };
+  const bounds = (kind: Kind, view: View) => kind === "native"
+    ? (view as CanonicalCourse).stages[0].administrations[0].schedule!.recurrence!.calendarWindow!
+    : row(kind, view).timing!.repeat!.boundsPeriod!;
+
+  it.each(kinds)("recalculates an edited duration across fresh JSON %s views", kind => {
+    const view = make(kind);
+    duration(kind, view).value = 2;
+    const before = JSON.stringify(view), native = importCanonicalCourse(view);
+    expect(native.stages[0].administrations[0].schedule!.recurrence!.calendarWindow!.end).toBeUndefined();
+    const projected = projectCanonicalCourse(native);
+    expect(projected.fhir[0].timing!.repeat!.boundsPeriod!.end).toBe("2027-03-30");
+    expect(toFhirR5Dosages(projected.fhirNext)[0].timing!.repeat!.boundsPeriod!.end).toBe("2027-03-30");
+    for (const input of [view, native, projected.fhir, projected.fhirNext]) {
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(59);
+      expect(nextDueDoses(input, { ...query, from: "2027-03-31T00:00:00Z", limit: 2 })).toEqual([]);
+    }
+    expect(formatSig(native, "long", { locale: "en", realizationMode: "normalized" })).toContain("2 months");
+    expect(JSON.stringify(view)).toBe(before);
+  });
+
+  it.each(kinds)("recalculates the endpoint after an edited start in %s", kind => {
+    const view = make(kind);
+    bounds(kind, view).start = "2027-02-28";
+    const before = JSON.stringify(view), native = importCanonicalCourse(view);
+    expect(projectCanonicalCourse(native).fhir[0].timing!.repeat!.boundsPeriod!.end).toBe("2027-03-27");
+    expect(JSON.stringify(view)).toBe(before);
+  });
+
+  it.each(kinds)("retains an explicitly authored end equal to the calculated day in %s", kind => {
+    const view = make(kind, "1 tab PO QD from 2027-01-31 until 2027-02-27 for 1 month");
+    duration(kind, view).value = 2;
+    const before = JSON.stringify(view), native = importCanonicalCourse(view);
+    expect(native.stages[0].administrations[0].schedule!.recurrence!.calendarWindow!.end).toBe("2027-02-27");
+    expect(projectCanonicalCourse(native).fhir[0].timing!.repeat!.boundsPeriod!.end).toBe("2027-02-27");
+    expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(28);
+    expect(JSON.stringify(view)).toBe(before);
+  });
+
+  it.each(kinds)("retains a caller replacement for the projected end in %s", kind => {
+    const view = make(kind);
+    bounds(kind, view).end = "2027-03-10";
+    const before = JSON.stringify(view), native = importCanonicalCourse(view);
+    expect(native.stages[0].administrations[0].schedule!.recurrence!.calendarWindow!.end).toBe("2027-03-10");
+    expect(projectCanonicalCourse(native).fhir[0].timing!.repeat!.boundsPeriod!.end).toBe("2027-03-10");
+    expect(JSON.stringify(view)).toBe(before);
+  });
+
+  it.each(["r5", "r6"] as const)("preserves caller annotations when editing an imported native duration from %s", kind => {
+    const view = make(kind), wire = row(kind, view);
+    const marker = wire.modifierExtension!.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL)!;
+    marker.id = "duration-owner";
+    const length = marker.extension!.find(child => child.url === "anchoredLength")!;
+    length.id = "length-owner";
+    length.valueQuantity!.extension = [{ url: "urn:clinic:quantity-note", valueString: "keep quantity" }];
+    marker.extension!.push({ url: "clinic-note", valueString: "keep marker" });
+    const window = wire.timing!.repeat!.boundsPeriod!;
+    window.id = "calendar-owner";
+    window._end = { id: "end-owner" };
+    const before = JSON.stringify(view), imported = importCanonicalCourse(view);
+    expect(JSON.stringify(view)).toBe(before);
+    const native = structuredClone(imported);
+    native.stages[0].administrations[0].anchoredLength!.quantity!.value = 2;
+    const nativeBefore = JSON.stringify(native), projected = projectCanonicalCourse(native);
+    for (const output of [projected.fhir[0], projected.fhirNext.step![0].component![0]]) {
+      expect(output.timing!.repeat!.boundsPeriod).toMatchObject({ id: "calendar-owner", end: "2027-03-30", _end: { id: "end-owner" } });
+      const retained = output.modifierExtension!.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL)!;
+      expect(retained.id).toBe("duration-owner");
+      expect(retained.extension).toContainEqual({ url: "clinic-note", valueString: "keep marker" });
+      expect(retained.extension!.find(child => child.url === "anchoredLength")).toMatchObject({
+        id: "length-owner", valueQuantity: { value: 2, extension: [{ url: "urn:clinic:quantity-note", valueString: "keep quantity" }] }
+      });
+    }
+    expect(JSON.stringify(view)).toBe(before);
+    expect(JSON.stringify(native)).toBe(nativeBefore);
+  });
+
+  it.each(["r5", "r6"] as const)("retires the derived endpoint when an exact duration becomes a range in %s", kind => {
+    const view = make(kind), marker = row(kind, view).modifierExtension!
+      .find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL)!;
+    const length = marker.extension!.find(child => child.url === "anchoredLength")!;
+    delete length.valueQuantity;
+    length.valueRange = { low: { value: 1, unit: "mo" }, high: { value: 2, unit: "mo" } };
+    const before = JSON.stringify(view), native = importCanonicalCourse(view), projected = projectCanonicalCourse(native);
+    for (const output of [projected.fhir[0], projected.fhirNext.step![0].component![0]]) {
+      expect(output.timing!.repeat!.boundsPeriod!.end).toBeUndefined();
+      const retained = output.modifierExtension!.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL)!;
+      expect(retained.extension?.some(child => child.url === "projectedEnd")).toBe(false);
+    }
+    for (const input of [structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const edited = Array.isArray(input) ? input[0] : input.step![0].component![0];
+      edited.timing!.repeat!.boundsPeriod!.end = "2027-02-27";
+      const editedBefore = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(current.stages[0].administrations[0].schedule!.recurrence!.calendarWindow!.end).toBe("2027-02-27");
+      expect(JSON.stringify(input)).toBe(editedBefore);
+    }
+    expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(59);
+    expect(JSON.stringify(view)).toBe(before);
   });
 });
