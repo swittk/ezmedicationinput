@@ -829,6 +829,40 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
 
 /** The condition and its target are opposite daughters. No source program or
  * preassigned target interval participates in this selection. */
+/** An unframed instruction head owns its selected timing suffix as opaque
+ * source. It cannot acquire an omitted medication head from that suffix.
+ * Require complete actual source coverage and no other semantic owner. */
+export function selectedOpaqueConditionTarget(target: HpsgSign) {
+  const { head, valence, cont } = target.synsem;
+  const instructions = valence.instructions, schedule = head.schedule;
+  if (head.method || head.route || head.dose || !schedule?.sourceRanges?.length ||
+      instructions?.length !== 1) return undefined;
+  const instruction = instructions[0];
+  if (!instruction.text || instruction.coding || instruction.i18n ||
+      instruction.frames?.length || instruction.unresolvedMaximum) return undefined;
+  for (const key of Object.keys(valence) as (keyof typeof valence)[])
+    if (key !== "instructions" && key !== "temporal" && valence[key] !== undefined) return undefined;
+  for (const key of Object.keys(cont) as (keyof typeof cont)[])
+    if (key !== "clauseKind" && cont[key] !== undefined) return undefined;
+  if (target.synsem.nonlocal?.scopeRequirements?.length) return undefined;
+  const consumed = new Set(target.consumedTokenIndices);
+  if (consumed.size !== target.span.end - target.span.start) return undefined;
+  for (let index = target.span.start; index < target.span.end; index++)
+    if (!consumed.has(index)) return undefined;
+  const tokens = target.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
+  if (!tokens.length) return undefined;
+  const ranges: TextRange[] = [];
+  for (const evidence of instruction.evidence ?? []) ranges.push(...evidence.spans);
+  if (!ranges.length || Math.min(...ranges.map(range => range.start)) !== tokens[0].sourceStart) return undefined;
+  const end = Math.max(...ranges.map(range => range.end));
+  if (schedule.sourceRanges.some(range => range.start < end ||
+      range.end > tokens[tokens.length - 1].sourceEnd)) return undefined;
+  ranges.push(...schedule.sourceRanges);
+  if (tokens.some(token => !ranges.some(range =>
+      range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
+  return instruction;
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
   sourceText?: (start: number, end: number) => string
@@ -880,11 +914,12 @@ export function selectedInstructionCondition(
       !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
+  const opaqueTarget = sourceText && selectedOpaqueConditionTarget(targetSign);
   if (!actions.length && !targetSign.synsem.head.dose) {
     // A fronted predicate may form a guarded timing daughter for coordination.
     // A postfix condition still requires its action or Amount; an adjacent
     // procedure clock alone cannot become a medication target.
-    if (!conditionTargetIsAdministration(targetSign.synsem, actions) ||
+    if (!opaqueTarget && !conditionTargetIsAdministration(targetSign.synsem, actions) ||
         daughter.sourceEnd > first.sourceStart) return undefined;
     // With no overt medication head, an actual consequent delimiter separates
     // its timing from an event still inside the predicate ("if fever after dinner").
@@ -956,7 +991,7 @@ export function selectedInstructionCondition(
       selectedActionOrigin(binding.administration ?? binding.frame) &&
       !targetSign.synsem.valence.instructionReferences?.some(reference =>
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
-  const administration = conditionTargetIsAdministration(targetSign.synsem, frames);
+  const administration = !opaqueTarget && conditionTargetIsAdministration(targetSign.synsem, frames);
   const prn = targetSign.synsem.valence.prn;
   if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
       frames.every(frame => prn.sourceRange!.end <= frame.span.start)) return undefined;

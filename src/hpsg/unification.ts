@@ -3,7 +3,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -1637,6 +1637,17 @@ function scopeSynsem(
       target.valence.instructionConditionAntecedents), closedDaughter ? [closedDaughter] : undefined);
   if (!selectedSupportConditionsCompatible(target.valence.instructionSupports, conditionAntecedents) ||
       !selectedSupportConditionsCompatible(conditionSign.synsem.valence.instructionSupports, conditionAntecedents)) return undefined;
+  const opaqueTarget = predicateDaughter && !condition.frames.length && selectedOpaqueConditionTarget(targetSign);
+  if (opaqueTarget) return {
+    ...target, head: { ...target.head, schedule: undefined },
+    valence: { ...target.valence, temporal: undefined,
+      instructions: [{ ...opaqueTarget, text: condition.fullText,
+        evidence: [...(opaqueTarget.evidence ?? []), { rule: "hpsg.cx.condition.opaque",
+          lexicalCategory: "instruction", spans: [{ start: condition.sourceStart,
+            end: condition.targetEnd, text: condition.fullText }] }] }],
+      instructionConditionAntecedents: conditionAntecedents },
+    cont: { ...target.cont, scopeClosed: true }
+  };
   const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
@@ -3801,7 +3812,11 @@ export function combineSigns(
   const scopedGuardEvidence = selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
     conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []);
-  const unresolvedSource = opaque?.sourceOwned ?? directives?.sourceOwned;
+  const opaqueCondition = selectedConstruction.construction.operation === "scope" &&
+    nonHead.synsem.valence.instructionCondition && !nonHead.synsem.cont.condition?.frames.length &&
+    selectedOpaqueConditionTarget(target) ? nonHead.synsem.cont.condition : undefined;
+  const unresolvedSource = opaque?.sourceOwned ?? directives?.sourceOwned ?? (opaqueCondition
+    ? { start: opaqueCondition.sourceStart, end: opaqueCondition.targetEnd } : undefined);
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
   if (acceptMother && !acceptMother(selectedConstruction.motherType,

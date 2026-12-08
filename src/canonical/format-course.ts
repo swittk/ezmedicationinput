@@ -1047,7 +1047,8 @@ function formatCanonicalBaseNative(
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
   const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
-  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() && sourceOnlyAdministrationText(source);
+  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() && sourceOnlyAdministrationText(source) &&
+    !administrationOwnsSourceDirections(source, source.syntax?.instructionGraph, a.text);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const env = environment ?? courseEnvironment(options),
     words = env.words;
