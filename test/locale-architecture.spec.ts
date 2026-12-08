@@ -3194,3 +3194,57 @@ describe("FULL622901 complete selected wording and audit obligations", () => {
     }
   });
 });
+
+
+describe("explicit locale for anatomical modifiers", () => {
+  const sourceR5: FhirDosage[] = [{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}];
+  const sourceR6: FhirR6DosageInstruction = {"step":[{"component":[{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"concept":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}}]}]};
+  for (const locale of ["th", "th-TH"]) {
+    for (const available of [true, false]) {
+      it(`uses selected ${locale} wording and preserves focus with modifier capability=${available}`, () => {
+        const original = getInstructionActionLocaleAdapter("th");
+        const calls: Array<{ head: string; modifiers: readonly string[] }> = [];
+        registerInstructionActionLocaleAdapter({ ...original,
+          bodySiteNominalModifiers: available ? (head, modifiers) => {
+            calls.push({ head, modifiers: [...modifiers] });
+            return `[${modifiers.join(", ")}] ${head}`;
+          } : undefined
+        });
+        try {
+          const views = [importCanonicalCourse(structuredClone(sourceR5)),
+            structuredClone(sourceR5), structuredClone(sourceR6)];
+          for (const input of views) {
+            const before = structuredClone(input), course = importCanonicalCourse(input);
+            const member = course.stages[0].administrations[0];
+            expect(member.target).toMatchObject({ text: "hand only", coding: [{ code: "85562004" }] });
+            expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+            expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+            const options = { locale, i18n: { inherit: "en", locale }, realizationMode: "normalized" as const };
+            const savedOptions = structuredClone(options);
+            for (const style of ["short", "long"] as const) {
+              const rendered = formatSig(input, style, options);
+              expect(rendered).toContain(available ? "[only] hand" : "hand only");
+              expect(rendered.split("only")).toHaveLength(2);
+              expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain("the hand only");
+            }
+            expect(input).toStrictEqual(before);
+            expect(options).toStrictEqual(savedOptions);
+          }
+          if (available) expect(calls.some(call => call.head === "hand" &&
+            call.modifiers.length === 1 && call.modifiers[0] === "only")).toBe(true);
+        } finally { registerInstructionActionLocaleAdapter(original); }
+      });
+    }
+  }
+
+  it.each(["hand only", "clinic treatment area"])("retains complete selected site wording: %s", translation => {
+    const input = structuredClone(sourceR5);
+    input[0].site!._text!.extension![0].extension![1].valueString = translation;
+    const before = structuredClone(input);
+    const options = { locale: "th", i18n: { inherit: "en", locale: "th" }, realizationMode: "normalized" as const };
+    for (const style of ["short", "long"] as const) {
+      expect(formatSig(input, style, options)).toContain(translation);
+    }
+    expect(input).toStrictEqual(before);
+  });
+});

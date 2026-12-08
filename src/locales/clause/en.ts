@@ -928,10 +928,23 @@ function formatSite(
   const compactNoun = pairedScope ? undefined : perTargetNoun;
   // A stock label must not replace an already authored English synonym.
   const stockTranslation = authoredTranslation && clause.site?.coding &&
-    inferMedicationLocale(normalizedText) === "en" &&
+    baseLanguageTag(locale) === "en" && inferMedicationLocale(normalizedText) === "en" &&
     authoredTranslation === getBodySiteText(clause.site.coding) &&
     bodySiteWordingIncludesTarget(normalizedText, clause.site.coding, resolvedSite?.coding);
-  const selectedTranslation = stockTranslation ? undefined : authoredTranslation;
+  let selectedTranslation = stockTranslation ? undefined : authoredTranslation;
+  if (selectedTranslation && selectedTranslation !== text && resolvedSite?.nominalModifiers?.length) {
+    const translatedSite = resolveBodySitePhrase(selectedTranslation, undefined, { allowTerminalModifierInheritance: true });
+    // Only a translation of this same nominal head inherits its selected modifiers.
+    // Complete provider wording retains its own scope and selected locale.
+    if (translatedSite?.resolutionCanonical === resolvedSite.resolutionCanonical) {
+      const remaining: string[] = [];
+      for (const modifier of resolvedSite.nominalModifiers) {
+        if ((translatedSite.nominalModifiers?.indexOf(modifier) ?? -1) < 0) remaining.push(modifier);
+      }
+      if (remaining.length) selectedTranslation = getInstructionActionLocaleAdapter(locale)
+        .bodySiteNominalModifiers?.(selectedTranslation, remaining) ?? text;
+    }
+  }
   let noun = compactNoun ?? selectedTranslation ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   // Coding-only wording is supplemental when the complete authored nominal
   // has no translation of its own; keep every authored qualifier.
