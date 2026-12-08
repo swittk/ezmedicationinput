@@ -1124,13 +1124,46 @@ function refinedAdministrationSchedule(
 ): { schedule: HpsgScheduleFeature; actions: AdviceFrame[];
   originalTemporal: HpsgSynsem["valence"]["temporal"]; temporal: HpsgSynsem["valence"]["temporal"];
   events: HpsgSynsem["cont"]["eventSelections"];
-  anchor: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number] } | undefined {
-  if (!target?.when?.length || refinement?.when?.length !== 1 || !dose?.actionBinding || !actions?.length)
-    return undefined;
+  anchors: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]> } | undefined {
+  const eventChoice = !target?.when?.length && !target?.eventAlternatives?.length &&
+    Boolean(refinement?.eventAlternatives?.length);
+  if (!dose?.actionBinding || !actions?.length ||
+      !eventChoice && (!target?.when?.length || refinement?.when?.length !== 1)) return undefined;
   const sameRange = (left: TextRange | undefined, right: TextRange | undefined) =>
     Boolean(left && right && left.start === right.start && left.end === right.end);
   const amountOwner = selectedActionOrigin(dose.actionBinding.frame);
   const administration = actions.find(action => selectedActionOrigin(action) === amountOwner);
+  // A later unquantified head can supply an exact Event choice to this Amount.
+  // Both the comma construction and a marked temporal adjunct use this same
+  // binding. The Event daughters retain the Time discharged from their head.
+  if (eventChoice && refinement) {
+    const selected = events?.filter(event => event.representation === "schedule" && event.owner &&
+      event.administration?.head && refinement.sourceRanges?.some(range =>
+        range.start <= event.source.start && event.source.end <= range.end));
+    const origin = selected?.length ? selectedActionOrigin(selected[0].owner!) : undefined;
+    const frame = origin && actions.find(action => selectedActionOrigin(action) === origin);
+    if (selected?.length && origin && frame && administration && frame !== administration &&
+        administration.predicate.semanticClass === "administration" &&
+        frame.predicate.semanticClass === "administration" && frame.predicate.lemma === administration.predicate.lemma &&
+        administration.polarity !== "negate" && frame.polarity !== "negate" &&
+        !administration.modality && !frame.modality && frame.force !== "warning" && frame.force !== "caution" &&
+        !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+        amountOwner.span.end <= origin.span.start && selected.every(event =>
+          selectedActionOrigin(event.owner!) === origin && sameRange(event.administration!.head, origin.span))) {
+      const schedule = mergeSchedule(target, refinement);
+      if (schedule) {
+        const selectedActions = selectRefiningActionTime(actions, frame, selected);
+        const owner = selectedActions.find(action => selectedActionOrigin(action) === origin)!;
+        const ownership = { head: origin.span, refines: amountOwner.span };
+        const anchors = refinementTemporal?.eventAnchors?.map(value =>
+          sameRange(value.administration?.head, origin.span) ? { ...value, administration: ownership } : value) ?? [];
+        return { schedule, actions: selectedActions, originalTemporal: refinementTemporal,
+          temporal: refinementTemporal && { ...refinementTemporal, eventAnchors: anchors },
+          events: selected.map(event => ({ ...event, owner, administration: ownership })), anchors };
+      }
+    }
+  }
+  if (!target?.when?.length || refinement?.when?.length !== 1) return undefined;
   const anchor = refinementTemporal?.eventAnchors?.find(candidate =>
     candidate.event === refinement.when![0] && candidate.nominalEvent === EventTiming.Meal &&
     candidate.relation && candidate.administration?.head);
@@ -1171,7 +1204,7 @@ function refinedAdministrationSchedule(
     temporal: { ...refinementTemporal, eventAnchors: refinementTemporal!.eventAnchors!.map(value =>
       value === anchor ? selectedAnchor : value) },
     events: selectedEvents?.map(event => ({ ...event, administration: selectedAdministration })),
-    anchor: selectedAnchor };
+    anchors: [selectedAnchor] };
 
 }
 
@@ -2272,10 +2305,11 @@ export function unifySynsem(
   }
   if (eventRefinement) {
     instructionActions = eventRefinement.actions;
-    const selectedAnchor = eventRefinement.anchor;
-    eventAnchors = eventAnchors?.map(anchor => anchor.event === selectedAnchor.event &&
-      anchor.sourceRange.start === selectedAnchor.sourceRange.start && anchor.sourceRange.end === selectedAnchor.sourceRange.end
-      ? { ...anchor, administration: selectedAnchor.administration } : anchor);
+    eventAnchors = eventAnchors?.map(anchor => {
+      const selected = eventRefinement.anchors.find(value => anchor.event === value.event &&
+        anchor.sourceRange.start === value.sourceRange.start && anchor.sourceRange.end === value.sourceRange.end);
+      return selected ? { ...anchor, administration: selected.administration } : anchor;
+    });
     if (eventRefinement.originalTemporal === leftTemporal) leftTemporal = eventRefinement.temporal;
     else rightTemporal = eventRefinement.temporal;
     if (eventRefinement.events?.length && eventSelections) eventSelections = eventSelections.map(event =>
