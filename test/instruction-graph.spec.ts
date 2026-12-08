@@ -467,7 +467,7 @@ describe("procedural instruction graph", () => {
 
   it("exposes the package-owned action CodeSystem vocabulary and exact external mappings", () => {
     const actions = listMedicationInstructionActions();
-    expect(actions.length).toBeGreaterThan(10);
+    expect(actions).toContainEqual(expect.objectContaining({ code: "pour", semanticClass: "transfer" }));
     expect(getMedicationInstructionAction("pour")).toMatchObject({
       code: "pour",
       semanticClass: "transfer",
@@ -679,7 +679,7 @@ describe("procedural instruction graph", () => {
   });
 
   it("publishes the package-owned concept terminology as a FHIR CodeSystem", () => {
-    expect(listMedicationInstructionConcepts().length).toBeGreaterThan(10);
+    expect(listMedicationInstructionConcepts()).toContainEqual(expect.objectContaining({ code: "water", role: "substance" }));
     expect(getMedicationInstructionConcept("water")).toMatchObject({
       code: "water",
       role: "substance",

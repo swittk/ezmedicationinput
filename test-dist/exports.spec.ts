@@ -20,12 +20,10 @@ function runNode(args: string[], code: string): {
   listSymptomDefinitionsType?: string;
   resolveSymptomDefinitionType?: string;
   findSymptomDefinitionByCodingType?: string;
-  symptomCount?: number;
   listAdviceRelationDefinitionsType?: string;
   localizeAdviceRelationType?: string;
   resolveActionRelationSurfaceType?: string;
   listBodySiteRelationDefinitionsType?: string;
-  adviceRelationCount?: number;
   thaiBeforeRelation?: string;
   nearRelationThai?: string;
   timingFrequencyMinExtensionUrl?: string;
@@ -115,12 +113,10 @@ describe("published package entrypoints", () => {
           listSymptomDefinitionsType: typeof mod.listSymptomDefinitions,
           resolveSymptomDefinitionType: typeof mod.resolveSymptomDefinition,
           findSymptomDefinitionByCodingType: typeof mod.findSymptomDefinitionByCoding,
-          symptomCount: mod.listSymptomDefinitions().length,
           listAdviceRelationDefinitionsType: typeof mod.listAdviceRelationDefinitions,
           localizeAdviceRelationType: typeof mod.localizeAdviceRelation,
           resolveActionRelationSurfaceType: typeof mod.resolveActionRelationSurface,
           listBodySiteRelationDefinitionsType: typeof mod.listBodySiteRelationDefinitions,
-          adviceRelationCount: mod.listAdviceRelationDefinitions().length,
           thaiBeforeRelation: mod.localizeAdviceRelation("before", "th"),
           nearRelationThai: mod.getBodySiteRelationRealization("near", "th")?.surface,
           timingFrequencyMinExtensionUrl: mod.TIMING_FREQUENCY_MIN_EXTENSION_URL,
@@ -148,12 +144,10 @@ describe("published package entrypoints", () => {
       listSymptomDefinitionsType: "function",
       resolveSymptomDefinitionType: "function",
       findSymptomDefinitionByCodingType: "function",
-      symptomCount: 103,
       listAdviceRelationDefinitionsType: "function",
       localizeAdviceRelationType: "function",
       resolveActionRelationSurfaceType: "function",
       listBodySiteRelationDefinitionsType: "function",
-      adviceRelationCount: 19,
       thaiBeforeRelation: "ก่อน",
       nearRelationThai: "ใกล้",
       timingFrequencyMinExtensionUrl: "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min",

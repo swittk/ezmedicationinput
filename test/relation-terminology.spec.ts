@@ -185,7 +185,10 @@ describe("declarative relation terminology", () => {
       code: "49370004",
       display: "Lateral"
     });
-    expect(listBodySiteRelationDefinitions().length).toBeGreaterThan(10);
+    expect(listBodySiteRelationDefinitions()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ canonical: "under", coding: expect.objectContaining({ code: "351726001" }) }),
+      expect.objectContaining({ canonical: "side", coding: expect.objectContaining({ code: "49370004" }) })
+    ]));
   });
 
   it("forbids legacy duplicate relation registries from reappearing", () => {
