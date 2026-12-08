@@ -739,9 +739,10 @@ function matchProceduralActionAt(
           }]
           : frame.predicate.semanticClass === "medical_advice"
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
-      // A completed preparation can own a registered instruction code without
-      // an overt directive marker. Uncoded preparations keep their graph only.
-      if (!directiveInstructions.length && frame.predicate.semanticClass === "prepare") {
+      // A completed preparation or storage instruction can own a registered
+      // code without an overt directive marker. Uncoded frames keep their graph only.
+      if (!directiveInstructions.length &&
+          (frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "storage")) {
         const instruction = selectAdditionalInstructionFromFrames(text, directiveFrames);
         if (instruction.coding?.code) directiveInstructions.push(instruction);
       }
