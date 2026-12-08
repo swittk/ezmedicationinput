@@ -6,7 +6,7 @@ import { argumentEventTiming } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
-import { memberSigns, utteranceAdjunctSigns, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
+import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
@@ -2413,12 +2413,99 @@ function fuseTimedMembers(
   memberSigns.set(value, sign);
   return value;
 }
+function unqualifiedRecipient(synsem: HpsgSynsem): boolean {
+  return !synsem.cont.guard && !synsem.cont.condition && !synsem.cont.clinicalAdjunct &&
+    !synsem.cont.scopedAdministrations?.length && !synsem.valence.prn;
+}
+/** The actual locative Object can close as a measured recipient coordination.
+ * Unlike head ellipsis alone, this has one selected governor and complete
+ * nominal coverage through the actual Site, conjunction, side and Amount. */
+function lateralRecipientDomain(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, connector: HpsgSign
+): HpsgRecipientDomain | undefined {
+  const first = left.synsem, second = right.synsem, method = first.head.method;
+  const a = first.head.dose, b = second.head.dose, binding = a?.actionBinding;
+  const site = first.valence.site, lateral = second.valence.site;
+  const marker = connector.synsem.cont.coordinationMarker;
+  if (!binding || binding.preparation || !method || method.headClass === "procedure" ||
+      !a || !b || b.defaulted || b.attachmentClass === "procedure" || a.unit !== b.unit ||
+      !site?.range || !lateral?.range || !lateral.lateralComplement || site.lateralComplement ||
+      marker?.coordination !== "conjunction" || marker.implicit ||
+      second.head.method || second.valence.instructionActions?.length || b.actionBinding ||
+      left.choice || right.choice || !unqualifiedRecipient(first) || !unqualifiedRecipient(second)) return undefined;
+  const owner = first.valence.instructionActions?.find(action =>
+    selectedActionOrigin(action) === selectedActionOrigin(binding.administration ?? binding.frame));
+  if (!owner || owner.polarity === AdvicePolarity.Negate || owner.modality ||
+      owner.force !== AdviceForce.Sequence || !selectedActionOwnsMethod(owner, method) ||
+      !owner.args.some(argument => argument === binding.argument)) return undefined;
+  const leftSign = memberSigns.get(left)!, rightSign = memberSigns.get(right)!;
+  const amount = doseSource(rightSign), ownAmount = binding.argument.span;
+  const nominalSite = site.nominalRange ?? site.range, link = marker.sourceRange;
+  if (!amount || !ownAmount || !link || ownAmount.end > nominalSite.start ||
+      nominalSite.end > link.start || link.end > lateral.range.start ||
+      amount.start < right.sourceRange.start || amount.end > right.sourceRange.end) return undefined;
+  const candidates = owner.args.filter(argument => {
+    const span = argument.span;
+    if ((argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) ||
+        !span || argument.coding || argument.codings?.length || argument.conceptId || argument.components?.length ||
+        argument.quantity || argument.relationAlternatives?.length ||
+        (argument.relation !== AdviceRelation.In && argument.relation !== AdviceRelation.Into &&
+         argument.relation !== AdviceRelation.On && argument.relation !== AdviceRelation.To) ||
+        span.start !== nominalSite.start || span.end !== Math.max(lateral.range!.end, amount.end)) return false;
+    const ranges = [nominalSite, link, lateral.range!, amount];
+    const tokens = [...leftSign.tokens, ...connector.tokens, ...rightSign.tokens]
+      .filter(token => token.sourceStart >= span.start && token.sourceEnd <= span.end);
+    return Boolean(tokens.length && tokens[0].sourceStart === span.start &&
+      tokens[tokens.length - 1].sourceEnd === span.end &&
+      tokens.every(token => ranges.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end)));
+  });
+  return candidates.length === 1 ? {
+    owner, nominal: candidates[0], leftSite: site, rightSite: lateral, leftAmount: a, rightAmount: b
+  } : undefined;
+}
+
+/** The selected recipient constituent, rather than an inherited Method, owns
+ * this actual trailing Clock. Local anchors and independently owned Times stay
+ * local; the source Clock/argument objects remain the selected daughters. */
+function closeRecipientDomainTimes(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending) return value;
+  let members = value.members;
+  for (const link of value.links) {
+    const domain = link.recipientDomain;
+    if (!domain || link.kind !== "coordination" || link.phaseBoundary) continue;
+    const target = members[link.from], donor = members[link.to];
+    if (target.phase !== donor.phase || target.choice || donor.choice ||
+        !unqualifiedRecipient(target.synsem) || !unqualifiedRecipient(donor.synsem) ||
+        target.synsem.head.dose !== domain.leftAmount || donor.synsem.head.dose !== domain.rightAmount ||
+        hasAnchors(target.synsem.head.schedule)) continue;
+    const clocks = donor.synsem.valence.temporal?.clocks, schedule = donor.synsem.head.schedule;
+    if (!clocks?.length || !schedule?.timeOfDay?.length ||
+        clocks.some(clock => clock.owner || clock.selectedScope === "procedure" ||
+          clock.relation && clock.relation !== AdviceRelation.On ||
+          clock.sourceRange.start < domain.nominal.span!.end) ||
+        schedule.timeOfDay.some(time => !clocks.some(clock => clock.values.indexOf(time) >= 0)) ||
+        hasScheduleKeys(schedule, TIME.filter(key => key !== "timeOfDay"))) continue;
+    const proof = { rule: "hpsg.cx.recipient-domain.trailing-clock",
+      tokenIndices: memberSigns.get(donor)!.tokens.filter(token => clocks.some(clock =>
+        clock.sourceRange.start <= token.sourceStart && token.sourceEnd <= clock.sourceRange.end)).map(token => token.index) };
+    const shared = shareSchedule(target, donor, ["timeOfDay"], context, proof);
+    if (shared === target) continue;
+    const selected = changedMember(shared, { ...shared.synsem, valence: { ...shared.synsem.valence,
+      temporal: { ...shared.synsem.valence.temporal, clocks }
+    } });
+    if (members === value.members) members = members.slice();
+    (members as HpsgUtteranceMember[])[link.from] = selected;
+  }
+  return members === value.members ? value : { ...value, members };
+}
+
 /** Actual adjacent daughters close a reference valence or coordinate one Amount
  * with multiple Time daughters before the whole utterance can be selected. */
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
   if (completeSource) {
+    value = closeRecipientDomainTimes(value, context);
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
@@ -3193,6 +3280,7 @@ function join(
         successor.synsem.cont.eventSelections?.some(event => event.representation !== "schedule")) return undefined;
   }
   const lateral = successor.synsem.valence.site;
+  let recipientDomain: HpsgRecipientDomain | undefined;
   if (lateral?.lateralComplement) {
     const source = predecessor.synsem.valence.site;
     if (connective.kind !== "coordination" || connector?.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
@@ -3202,6 +3290,7 @@ function join(
         lateral.range.start < connective.sourceRange.end) return undefined;
     const definition = lateralBodySiteDefinition(source, lateral.lateralComplement);
     if (!definition) return undefined;
+    recipientDomain = lateralRecipientDomain(predecessor, successor, connector!);
     const { lateralComplement: _side, lateralComplementRequired: _pending, ...site } = lateral;
     successor = changedMember(successor, { ...successor.synsem, valence: {
       ...successor.synsem.valence, site: { ...site, text: definition.text,
@@ -3314,7 +3403,8 @@ function join(
   const offset = leftMembers.length;
   const link: HpsgUtteranceLink = { ...connective, from: predecessorIndex, to: offset,
     ...(condition ? { condition } : {}), ...(separate ? { phaseBoundary: true } : {}),
-    ...(cadenceDonor !== undefined ? { cadenceDonor: offset + cadenceDonor } : {}) };
+    ...(cadenceDonor !== undefined ? { cadenceDonor: offset + cadenceDonor } : {}),
+    ...(recipientDomain ? { recipientDomain } : {}) };
   if (connector) connectiveSigns.set(link, connector);
   const continuedAlternative = a.adjuncts?.find(scope =>
     scope.alternativeGroup && scope.to === a.members.length - 1);

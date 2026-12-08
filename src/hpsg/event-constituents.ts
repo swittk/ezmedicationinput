@@ -861,10 +861,13 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           site.range.start === context.tokens[right.span.start].sourceStart) {
         const type = "head-marker-phrase", tokens = left.tokens.concat(right.tokens);
         const registered = registeredArticleSiteSynsem(context, tokens);
-        const synsem = registered ? { ...right.synsem,
-          head: { ...right.synsem.head, route: registered.head.route },
-          valence: { ...right.synsem.valence, site: registered.valence.site }
-        } : right.synsem;
+        const nominalSite = registered?.valence.site ?? site;
+        const synsem: HpsgSynsem = { ...right.synsem,
+          ...(registered ? { head: { ...right.synsem.head, route: registered.head.route } } : {}),
+          valence: { ...right.synsem.valence, site: { ...nominalSite,
+            nominalRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }
+          } }
+        };
         const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
         if (!fs) return undefined;
         const consumedTokenIndices = Array.from(new Set([

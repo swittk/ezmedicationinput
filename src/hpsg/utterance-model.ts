@@ -1,6 +1,6 @@
 import type { CanonicalChoice } from "../canonical/course";
-import type { CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
-import type { HpsgInstructionConditionDaughter, HpsgSign, HpsgSynsem } from "./signature";
+import type { AdviceArgument, AdviceFrame, CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
+import type { HpsgDoseFeature, HpsgInstructionConditionDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 
 /** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
 export interface HpsgUtteranceMember {
@@ -18,6 +18,15 @@ export interface HpsgUtteranceMember {
   daughterLinks?: readonly HpsgUtteranceLink[];
   choice?: CanonicalChoice;
 }
+/** One actual locative complement coordinates independently measured recipients. */
+export interface HpsgRecipientDomain {
+  owner: AdviceFrame;
+  nominal: AdviceArgument;
+  leftSite: HpsgSiteFeature;
+  rightSite: HpsgSiteFeature;
+  leftAmount: HpsgDoseFeature;
+  rightAmount: HpsgDoseFeature;
+}
 export interface HpsgUtteranceLink {
   from: number;
   to: number;
@@ -27,6 +36,8 @@ export interface HpsgUtteranceLink {
   phaseBoundary?: true;
   /** Actual right-daughter member whose cadence can close this shared head. */
   cadenceDonor?: number;
+  /** A selected coordinated recipient nominal owns its following Time. */
+  recipientDomain?: HpsgRecipientDomain;
   /** The actual OTHERWISE marker, with its selected antecedent after closure. */
   condition?: HpsgInstructionConditionDaughter;
 }
@@ -56,7 +67,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor" | "recipientDomain">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();

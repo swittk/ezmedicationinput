@@ -479,7 +479,17 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true }, FROM: { valueType: "number" }, TO: { valueType: "number" },
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" },
-    CONDITION: { valueType: "instruction-condition-daughter-feature" }, CADENCE_DONOR: { valueType: "number" }
+    CONDITION: { valueType: "instruction-condition-daughter-feature" }, CADENCE_DONOR: { valueType: "number" },
+    RECIPIENT_DOMAIN: { valueType: "recipient-domain-feature" }
+  } },
+  { name: "recipient-domain-feature", parents: ["top"], features: {
+    OWNER: { valueType: "selected-action-feature", required: true },
+    NOMINAL: { valueType: "action-argument-feature", required: true },
+    LEFT_AMOUNT: { valueType: "dose-feature", required: true },
+    RIGHT_AMOUNT: { valueType: "dose-feature", required: true },
+    SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
+    LEFT_START: { valueType: "number", required: true }, LEFT_END: { valueType: "number", required: true },
+    RIGHT_START: { valueType: "number", required: true }, RIGHT_END: { valueType: "number", required: true }
   } },
   { name: "method-feature", parents: ["top"], features: {
     PROCEDURE_HEAD: { valueType: "boolean" },
@@ -510,7 +520,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     TREATMENT_LOCUS: { valueType: "boolean" },
     LOCATION_ONLY: { valueType: "boolean" },
     LATERAL_COMPLEMENT: { valueType: "string" },
-    LATERAL_COMPLEMENT_REQUIRED: { valueType: "boolean" }
+    LATERAL_COMPLEMENT_REQUIRED: { valueType: "boolean" },
+    NOMINAL_START: { valueType: "number" }, NOMINAL_END: { valueType: "number" }
   } },
   { name: "prn-feature", parents: ["top"] },
   { name: "temporal-valence-feature", parents: ["top"], features: {

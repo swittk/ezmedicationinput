@@ -274,6 +274,8 @@ export interface HpsgSiteCoordinationFeature {
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
+  /** Complete anatomical nominal selected by an actual article daughter. */
+  nominalRange?: TextRange;
   /** Registered side available to the anatomical head of its selected conjunction. */
   lateralComplement?: string;
   /** A bare side cannot close as a Site without that selected anatomical head. */

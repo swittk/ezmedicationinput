@@ -532,7 +532,21 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
       ...("cadenceDonor" in link && link.cadenceDonor !== undefined
         ? { CADENCE_DONOR: featureAtom(link.cadenceDonor, "number") } : {}),
-      ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {})
+      ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {}),
+      ...("recipientDomain" in link && link.recipientDomain ? {
+        RECIPIENT_DOMAIN: featureNode("recipient-domain-feature", {
+          OWNER: selectedActionFeature(link.recipientDomain.owner),
+          NOMINAL: selectedActionArgumentFeature(link.recipientDomain.nominal),
+          SOURCE_START: featureAtom(link.recipientDomain.nominal.span!.start, "number"),
+          SOURCE_END: featureAtom(link.recipientDomain.nominal.span!.end, "number"),
+          LEFT_AMOUNT: selectedDoseFeature(link.recipientDomain.leftAmount),
+          RIGHT_AMOUNT: selectedDoseFeature(link.recipientDomain.rightAmount),
+          LEFT_START: featureAtom(link.recipientDomain.leftSite.range!.start, "number"),
+          LEFT_END: featureAtom(link.recipientDomain.leftSite.range!.end, "number"),
+          RIGHT_START: featureAtom(link.recipientDomain.rightSite.range!.start, "number"),
+          RIGHT_END: featureAtom(link.recipientDomain.rightSite.range!.end, "number")
+        })
+      } : {})
     });
   const linkList = (values: typeof value.links): HpsgFeatureNode => {
     let links = featureNode("utterance-link-list-end");
@@ -588,7 +602,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     instructionDirectives: undefined, instructionCoordinations: undefined,
      instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
     temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
-    site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined } : undefined },
+    site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined, nominalRange: undefined } : undefined },
     cont: { ...synsem.cont, utterance: undefined, condition: undefined, scopedAdministrations: undefined,
       guard: synsem.cont.guard ? { ...synsem.cont.guard, nominalComplements: undefined } : undefined,
       eventSyntax: undefined, eventSelections: undefined,
@@ -605,7 +619,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       ...(synsem.head.dose?.actionBinding || synsem.head.dose?.allocation
         ? { DOSE: selectedDoseFeature(synsem.head.dose) } : {})
     }) } : {}),
-    VALENCE: synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner ? featureNode("valence", {
+    VALENCE: synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange ? featureNode("valence", {
       ...valence.features,
       ...(synsem.valence.instructionCondition ? { INSTRUCTION_CONDITION: instructionConditionFeature(synsem.valence.instructionCondition) } : {}),
       ...(synsem.valence.instructionConditionAntecedents?.length ? { CONDITION_ANTECEDENTS: instructionConditionDaughtersFeature(synsem.valence.instructionConditionAntecedents) } : {}),
@@ -623,9 +637,13 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
         SOURCE_START: featureAtom(synsem.valence.instructionSiteEllipsis.span.start, "number"),
         SOURCE_END: featureAtom(synsem.valence.instructionSiteEllipsis.span.end, "number")
       }) } : {}),
-      ...(synsem.valence.site?.actionOwner ? { SITE: featureNode("site-feature", {
+      ...(synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.nominalRange) ? { SITE: featureNode("site-feature", {
         ...(valence.features.SITE as HpsgFeatureNode).features,
-        OWNER: selectedActionFeature(synsem.valence.site.actionOwner),
+        ...(synsem.valence.site.actionOwner ? { OWNER: selectedActionFeature(synsem.valence.site.actionOwner) } : {}),
+        ...(synsem.valence.site.nominalRange ? {
+          NOMINAL_START: featureAtom(synsem.valence.site.nominalRange.start, "number"),
+          NOMINAL_END: featureAtom(synsem.valence.site.nominalRange.end, "number")
+        } : {}),
         ...(synsem.valence.site.administrationOwner
           ? { ADMINISTRATION_OWNER: selectedActionFeature(synsem.valence.site.administrationOwner) } : {}),
         ...(synsem.valence.site.preparationHeads?.length
@@ -666,7 +684,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
       synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
@@ -763,7 +781,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 }
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique || synsem.cont.guard?.nominalComplements?.length) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
