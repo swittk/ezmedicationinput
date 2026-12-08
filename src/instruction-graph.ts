@@ -3914,7 +3914,7 @@ function realizeInstructionGraphInternal(
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
             previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
-          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, explicitRelation?.implicit) : sentence ? ". " : "; ";
+          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, preview ? explicitRelation?.implicit : undefined) : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
             : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&
