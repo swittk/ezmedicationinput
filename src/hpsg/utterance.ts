@@ -19,7 +19,7 @@ import { selectEventDaughters, selectedMethodScope } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence } from "./duration-valence";
+import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -1045,6 +1045,24 @@ function inheritHead(
       dose: amount?.unit || !source.head.dose?.unit ? amount : { ...amount, unit: source.head.dose.unit } },
     valence: { ...targetSynsem.valence,
       site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined) } };
+  const temporal = targetSynsem.valence.temporal;
+  if (headCompatible && source.head.method?.headClass !== "procedure" &&
+      source.head.method?.durationValence && temporal?.durations?.some(value => !value.selectedScope)) {
+    const original = synsem.head.schedule;
+    const schedule = bindAdministrationDuration(original, temporal, {
+      valence: source.head.method.durationValence,
+      end: source.head.method.sourceRange?.end ?? target.sourceRange.start,
+      inherited: true, hasDose: Boolean(synsem.head.dose), asNeeded: Boolean(synsem.valence.prn),
+      interval: original?.relativeAdministrationInterval
+    });
+    if (schedule !== original) {
+      const kind = original?.administrationOffsetMinutes !== undefined &&
+        schedule?.administrationOffsetMinutes === undefined ? "relative-interval" : "duration";
+      synsem.head.schedule = schedule;
+      synsem.valence.temporal = { ...temporal, durations: temporal.durations?.map(value =>
+        value.kind === kind ? { ...value, selectedScope: "administration" as const } : value) };
+    }
+  }
   return changedMember(target, synsem);
 }
 /** A disjunctive Time complement reuses the actual selected head and Amount.
