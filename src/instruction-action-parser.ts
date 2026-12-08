@@ -5450,11 +5450,12 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // An authored separator leaves a complete temporal daughter outside the
-      // preceding affirmative Action. Whole registered nominals were selected
-      // above; a negative directive retains its own complement scope.
+      // An authored punctuation separator leaves a complete temporal daughter
+      // outside the preceding affirmative Action; a conjunction can still
+      // coordinate that Action's own Time arguments. Whole registered nominals
+      // and negative directives retain their existing complement scope.
       const detachedTime = index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate &&
-          LIST_SEPARATORS.has(key(parts[index - 1])) &&
+          isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1])) &&
           relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
         ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
       if (detachedTime) {
