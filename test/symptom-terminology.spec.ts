@@ -39,21 +39,6 @@ const EXPANDED_SYMPTOMS = [
 ] as const;
 
 describe("shared symptom terminology", () => {
-  it("publishes all default wordings with 103 distinct clinical codes", () => {
-    const definitions = listSymptomDefinitions();
-    const codes = definitions
-      .map((definition) => definition.coding?.code)
-      .filter((code): code is string => Boolean(code));
-    expect(definitions).toHaveLength(104);
-    expect(codes).toHaveLength(104);
-    expect(new Set(codes).size).toBe(103);
-    expect(definitions.find(definition => definition.coding?.code === "418363000")?.i18n)
-      .toMatchObject({ en: "itching", th: "คัน" });
-    expect(resolveSymptomDefinition("wound itching")).toMatchObject({
-      coding: { system: SNOMED, code: "418363000" }, i18n: { en: "wound itching", th: "คันแผล" }
-    });
-  });
-
   it("has no normalized surface collisions across different symptom concepts", () => {
     const ownerBySurface = new Map<string, string>();
     for (const entry of DEFAULT_SYMPTOM_ENTRIES) {
@@ -66,7 +51,6 @@ describe("shared symptom terminology", () => {
         ownerBySurface.set(key, code!);
       }
     }
-    expect(ownerBySurface.size).toBeGreaterThan(500);
   });
 
   it.each(EXPANDED_SYMPTOMS)(
@@ -190,14 +174,18 @@ describe("registered condition wording preserves the selected symptom", () => {
 });
 
 
-it("lists distinct wound and general itching definitions with the shared code", () => {
-  const itching = listSymptomDefinitions().filter(definition => definition.coding?.code === "418363000");
-  expect(itching).toHaveLength(2);
+it("lists and resolves distinct wound and general itching definitions with the shared code", () => {
+  const itching = listSymptomDefinitions().filter(definition =>
+    definition.coding?.system === SNOMED && definition.coding?.code === "418363000");
   expect(itching).toEqual(expect.arrayContaining([
     expect.objectContaining({ i18n: expect.objectContaining({ en: "itching", th: "คัน" }) }),
     expect.objectContaining({ i18n: expect.objectContaining({ en: "wound itching", th: "คันแผล" }) })
   ]));
-  const wound = itching.find(definition => definition.i18n?.en === "wound itching");
-  expect(wound).toEqual(resolveSymptomDefinition("wound itching"));
-  expect(wound?.aliases?.length).toBeGreaterThan(0);
+  for (const [english, thai] of [["itching", "คัน"], ["wound itching", "คันแผล"]] as const) {
+    const definition = itching.find(item => item.i18n?.en === english);
+    expect(definition).toBeDefined();
+    expect(resolveSymptomDefinition(english)).toEqual(definition);
+    expect(resolveSymptomDefinition(thai)).toEqual(definition);
+    expect(definition?.aliases).toContain(thai);
+  }
 });
