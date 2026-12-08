@@ -42,7 +42,8 @@ export function medicationDoseSlotNominalLabels(event: string): Readonly<Record<
 
 /** Wording for a complete cadence whose standard coding the caller has selected. */
 export function localizedCadenceArgument(value: string, locale: string | undefined): string | undefined {
-  return localizedValue(CADENCE_ARGUMENTS[value], locale) ?? localizedValue(CADENCE_ARGUMENTS[value], "en");
+  const labels = CADENCE_ARGUMENTS[value.toUpperCase()];
+  return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }
 
 export function localizedTimeArgument(value: string, locale: string | undefined): string | undefined {
