@@ -1,3 +1,4 @@
+import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
@@ -2090,7 +2091,7 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
     const candidate = normalizedSurface.toLowerCase();
     if (!source.startsWith(candidate)) continue;
     const remainder = body.slice(normalizedSurface.length);
-    const wordSurface = /[\p{L}\p{N}]$/u.test(normalizedSurface);
+    const wordSurface = ENDS_LETTER_OR_NUMBER.test(normalizedSurface);
     if (wordSurface && remainder && !/^[\s,;:()]/u.test(remainder) &&
         !shouldJoinAdjacentSourceTokens(normalizedSurface, remainder)) continue;
     body = remainder.trim();
@@ -2201,7 +2202,7 @@ function selectedConditionCoversRelationSource(
     const lead = surface.trim();
     if (!lead || !prefix.toLowerCase().endsWith(lead.toLowerCase())) continue;
     const before = prefix.slice(0, -lead.length);
-    if (before && /^[\p{L}\p{N}]/u.test(lead) && !/[\s,;:()]$/u.test(before) &&
+    if (before && STARTS_LETTER_OR_NUMBER.test(lead) && !/[\s,;:()]$/u.test(before) &&
         !shouldJoinAdjacentSourceTokens(before, lead)) continue;
     const predicate = conditionRelationBody(before, relation.kind);
     if (predicate && selectedConditionCoversBody(selected, predicate, sourceLocale)) return true;

@@ -1,3 +1,4 @@
+import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
@@ -556,7 +557,7 @@ function slashOperandDoseEvidence(
   const following = surfaces[index];
   const selected = adjacent[0];
   const mixed = DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(selected?.canonical ?? selected?.lower ?? following.lower) ||
-    /^\p{Nd}/u.test(following.original) &&
+    STARTS_DECIMAL.test(following.original) &&
       (following.original.includes("/") || surfaces[index + 1]?.original.startsWith("/"));
   // A measured continuation licenses the boundary. Leave its constituents
   // for the same numeric completion that handles the fully spaced form.
@@ -644,7 +645,7 @@ function localizedSlashDose(
         hasAdjacentDoseUnit(surfaces, unitIndex, input, locale, options)) return tokens;
     // Expose the original digit surfaces when the provider needs a
     // boundary before it can select their numeric meanings.
-    const range = head.kind === LexKind.Word ? /^(\p{Nd}+)([-–—])(\p{Nd}+)$/u.exec(head.original) : undefined;
+    const range = head.kind === LexKind.Word ? DECIMAL_RANGE.exec(head.original) : undefined;
     if (!range) return undefined;
     const surface: SurfaceToken = { original: head.original, lower: head.lower, kind: SurfaceTokenKind.Text,
       index: head.surfaceIndices[0], start: head.sourceStart + start, end: head.sourceEnd + start };
@@ -681,7 +682,7 @@ function hasSlashDoseRange(
   for (let cursor = index; cursor < limit;) {
     const surface = surfaces[cursor];
     if (!isSurfaceText(surface)) break;
-    const separated = /^\p{Nd}/u.test(surface.original)
+    const separated = STARTS_DECIMAL.test(surface.original)
       ? separatedFractionSurfaces(surface, surfaces, cursor + 1) : undefined;
     if (separated && separated.nextIndex <= limit) {
       const parts = buildFractionTokens(separated.numerator, separated.divider, separated.denominator, input, options);
@@ -757,7 +758,7 @@ function separatedSlashFractionDose(
   const parts = separatedFractionSurfaces(left, surfaces, index);
   if (!parts) return undefined;
   const { numerator, divider, denominator, nextIndex } = parts;
-  if (!/^\p{Nd}+$/u.test(numerator.original) || !/^\p{Nd}/u.test(denominator.original)) return undefined;
+  if (!ALL_DECIMAL.test(numerator.original) || !STARTS_DECIMAL.test(denominator.original)) return undefined;
 
   const raw = buildFractionTokens(numerator, divider, denominator, input, options);
   if (raw?.[0]?.fractionNumeral) {
@@ -801,7 +802,7 @@ function continuedSlashDose(
   const detached = { tokens: [whole], nextIndex: index };
   if (paired) return hasSlashDoseRange([whole], surfaces, index, input, locale, options) ? detached : undefined;
 
-  if (!/^\p{Nd}/u.test(following.original)) {
+  if (!STARTS_DECIMAL.test(following.original)) {
     const next = buildToken(following.original, [following], input);
     const canContinue = (key: string) =>
       DOSE_FRACTION_DENOMINATOR_WORDS.has(key) || DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(key) || RANGE_CONNECTORS.has(key);
@@ -895,7 +896,7 @@ function tryNumericSlashToken(
       tokens.push(separator);
       start++;
     }
-    const trailingNumerator = parts.length > 2 && !parts[parts.length - 1] && /^\p{Nd}+$/u.test(parts[parts.length - 2]);
+    const trailingNumerator = parts.length > 2 && !parts[parts.length - 1] && ALL_DECIMAL.test(parts[parts.length - 2]);
     if (!parts[parts.length - 1] && !trailingNumerator) {
       const following = surfaces[index + 1];
       if (!isSurfaceText(following)) return undefined;
@@ -948,7 +949,7 @@ function tryNumericSlashToken(
       if (!part && operand === parts.length - 1) break;
       const endsWithDivider = trailingNumerator && operand === parts.length - 2;
       if ((endsWithDivider || operand === parts.length - 1 && slash?.original.startsWith("/")) &&
-          (explicitClockCount > 0 || !parts[0]) && /^\p{Nd}+$/u.test(part)) {
+          (explicitClockCount > 0 || !parts[0]) && ALL_DECIMAL.test(part)) {
         const original = endsWithDivider ? part + "/" : part;
         const numerator = { ...left, original, lower: original, start, end: start + original.length };
         const fraction = separatedSlashFractionDose(numerator, surfaces, index + 1, input, locale, options);
@@ -959,7 +960,7 @@ function tryNumericSlashToken(
           break;
         }
       }
-      if (operand < parts.length - 1 && parts[operand + 1] && (explicitClockCount > 0 || !parts[0]) && /^\p{Nd}+$/u.test(part)) {
+      if (operand < parts.length - 1 && parts[operand + 1] && (explicitClockCount > 0 || !parts[0]) && ALL_DECIMAL.test(part)) {
         const original = left.original.slice(start - left.start);
         const surface = { ...left, original, lower: original.toLowerCase(), start };
         const amountTokens: LexToken[] = [];

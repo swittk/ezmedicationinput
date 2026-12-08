@@ -1,3 +1,4 @@
+import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetBoundLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
@@ -2227,6 +2228,8 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
   });
 }
 
+const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
+
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start);
   if (!header) return undefined;
@@ -2299,7 +2302,7 @@ export function durationNominalAt(
     start + 1, compactPrefixed.value, courseDurationUnit(compactPrefixed.unitSurface),
     "hpsg.lex.schedule.duration.compactQuantity", 20
   );
-  const compact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$/u);
+  const compact = lower.match(COMPACT_DURATION);
   if (compact) return make(
     start + 1, Number(compact[1]), courseDurationUnit(compact[2]),
     "hpsg.lex.schedule.duration.compact", 8

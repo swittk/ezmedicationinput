@@ -1,3 +1,4 @@
+import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import type { Token } from "../parser-state";
 import type { QuantityLexicalContext } from "./quantity-lexicon";
@@ -65,10 +66,11 @@ function routeCodeSet(labels: readonly string[]): Set<RouteCode> {
   );
 }
 
+declare const process: { env?: { NODE_ENV?: string } } | undefined;
+
 function eventTimingMap(record: Record<string, string>): Map<string, EventTiming> {
   const map = new Map<string, EventTiming>();
-  const nodeEnv = (globalThis as { process?: { env?: { NODE_ENV?: string } } })
-    .process?.env?.NODE_ENV;
+  const nodeEnv = typeof process === "undefined" ? undefined : process.env?.NODE_ENV;
   const shouldWarn = nodeEnv !== "production";
   for (const key in record) {
     if (Object.prototype.hasOwnProperty.call(record, key)) {
@@ -1299,7 +1301,7 @@ export function parseClockAt<T extends LexToken>(
     if (!clock) {
       const wholeHour = token.value;
       if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
-          !/^\p{Nd}{1,2}$/u.test(normalizeTokenLower(token))) return undefined;
+          !SHORT_DECIMAL.test(normalizeTokenLower(token))) return undefined;
       clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
     }
     for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
