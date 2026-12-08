@@ -2301,7 +2301,13 @@ export function unifySynsem(
   let site = distinctSiteHeads
     ? ownsMethod(leftSite) ? leftSite : ownsMethod(rightSite) ? rightSite : undefined
     : mergeSite(leftSite, rightSite, context);
-  if (site === undefined && leftSite && rightSite) return undefined;
+  // A prepared support head can cover steps with distinct procedural Sites.
+  // Their actual Actions retain the Sites without selecting a recipient for use.
+  if (site === undefined && leftSite && rightSite &&
+      !(distinctSiteHeads && leftSite.attachmentClass === "procedure" &&
+        rightSite.attachmentClass === "procedure" && method?.supportVerb &&
+        dose?.actionBinding?.preparation && dose.actionBinding.administration &&
+        selectedActionOwnsMethod(dose.actionBinding.administration, method))) return undefined;
   const sharedRecipient = shareSelectedEventRecipient(method, route, site, eventSelections, context);
   if (sharedRecipient) { site = sharedRecipient.site; route = sharedRecipient.route; }
   if (!selectedSiteAcceptsDose(site, dose, route)) return undefined;

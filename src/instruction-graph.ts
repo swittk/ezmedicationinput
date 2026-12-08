@@ -1000,7 +1000,8 @@ export function buildInstructionGraph(
         actions[index], selectedClockArguments)
     );
     if (
-      !consumesSelectedPreparation(actions[index]) && !ownsTemporalEdge(actions[index]) && (
+      (!consumesSelectedPreparation(actions[index]) ||
+        !opaqueSpans.length && definition?.supportVerb && redundantCanonicalAdministration) && !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
         actionContainedInCanonicalNominal(actions[index], clause)
       )

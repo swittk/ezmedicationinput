@@ -364,15 +364,26 @@ export function preparationUseDaughters(
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
   const preparation = selectedActionOrigin(binding.frame);
+  const use = method?.sourceRange && rightSynsem.valence.instructionActions?.find(action => {
+    const origin = selectedActionOrigin(action);
+    return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
+  });
+  // A selected support head can consume the whole preparation/application
+  // procedure. Its intervening unmeasured actions retain their own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
-    action.predicate.semanticClass === "prepare" && action.polarity !== "negate" && !action.modality &&
+    (action.predicate.semanticClass === "prepare" || method?.supportVerb === true &&
+      (action.predicate.semanticClass === "apply" || action.predicate.semanticClass === "cleanse") &&
+      action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution) &&
+    action.polarity !== "negate" && !action.modality &&
     !action.args.some(argument => argument.quantity &&
       (argument.role === "amount" || argument.role === "theme" || argument.role === "object" ||
        argument.role === "substance" || argument.role === "material"));
   const preparationActions = leftSynsem.valence.instructionActions;
   if (!preparationActions?.some(action => selectedActionOrigin(action) === preparation) ||
       preparationActions.some(action => selectedActionOrigin(action) !== preparation &&
-        preparation.span.end <= selectedActionOrigin(action).span.start && !continuesPreparation(action))) return undefined;
+        preparation.span.end <= selectedActionOrigin(action).span.start &&
+        (!use || selectedActionOrigin(action).span.start < use.span.start) &&
+        !continuesPreparation(action))) return undefined;
   if (!method?.sourceRange) {
     const independent = rightSynsem.head.dose, route = rightSynsem.head.route;
     const amounts = rightSynsem.valence.temporal?.doseRanges, source = binding.argument.span;
@@ -401,10 +412,6 @@ export function preparationUseDaughters(
       temporal: local && { ...local, doseRanges: local.doseRanges?.filter(range =>
         range.start !== source.start || range.end !== source.end) } } }, right: rightSynsem };
   }
-  const use = rightSynsem.valence.instructionActions?.find(action => {
-    const origin = selectedActionOrigin(action);
-    return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
-  });
   const course = rightSynsem.head.schedule;
   // The complete consuming daughter may own a medication course. Its actual
   // Duration must remain distinct from an elapsed Activity/administration.
