@@ -10881,7 +10881,7 @@ describe("declared event source-day execution", () => {
         "2027-01-03T00:30:00+00:00", "2027-01-04T01:30:00+00:00",
         "2027-01-05T01:30:00+00:00", "2027-01-06T01:30:00+00:00"
       ]);
-      expect(calculateTotalUnits(input, { ...options, durationValue: 3, durationUnit: "d" }).totalUnits).toBe(3);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }).totalUnits).toBe(3);
     }
     expect(JSON.stringify(course)).toBe(before);
   });
