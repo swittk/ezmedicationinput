@@ -3241,7 +3241,11 @@ function join(
   const pauseBoundary = Boolean(pause && amount && pause.range.end <= connective.sourceRange.start &&
     connective.sourceRange.end <= amount.start && (connective.kind === "sequence" ||
       connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment === "replace"));
-  if (pauseBoundary && connective.kind !== "sequence") {
+  const followingCourse = connective.kind !== "alternative" &&
+    next.synsem.valence.temporal?.durations?.some(duration => duration.followsCourse &&
+      connective.sourceRange.end <= duration.sourceRange.start &&
+      next.sourceRange.start <= duration.sourceRange.start && duration.sourceRange.end <= next.sourceRange.end);
+  if ((pauseBoundary || followingCourse) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = { ...connective, kind: "sequence" };
     if (source) connectiveSigns.set(connective, source);
@@ -3570,21 +3574,28 @@ function extend(
   // authored complements, including beside an administration with an omitted head.
   if (!closure.closed && !patternHead) return undefined;
   if (value.pending && headSide === "right") {
-    const s = adjunct.synsem, actions = s.valence.instructionActions;
+    const pending = value.pending, s = adjunct.synsem, actions = s.valence.instructionActions;
+    // A fronted course owns its comma before the selected administration.
+    // The actual duration daughter closes that local delimiter, not a new phase.
+    const frontedCourse = pending.kind === "coordination" && pending.implicit &&
+      scheduleAdjunct(adjunct) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
+      s.valence.temporal?.durations?.some(duration => duration.kind === "duration" &&
+        duration.relation === AdviceRelation.For && duration.sourceRange.end <= pending.sourceRange.start);
     // An affirmed, complete preparation owns its local procedural Time. The
     // actual sentence delimiter marks the following administration daughter;
     // ordinary adjunct composition then retains both authored Actions.
-    if (value.pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
+    if (!frontedCourse && (value.pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
         s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
         s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length ||
         actions.some(action => action.predicate.semanticClass !== "prepare" ||
           action.polarity === AdvicePolarity.Negate || action.modality ||
-          action.force === AdviceForce.Warning || action.force === AdviceForce.Caution)) return undefined;
+          action.force === AdviceForce.Warning || action.force === AdviceForce.Caution))) return undefined;
     const connector = connectiveSigns.get(value.pending), prior = value.members[0], target = memberSigns.get(prior)!;
     if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
         connector.span.end !== target.span.start) return undefined;
-    const synsem = unifySynsem(connector.synsem, target.synsem, context.deps);
-    const marked = synsem && clauseMother(connector, target, synsem, "hpsg.cx.utterance.prepared-sentence-head");
+    const synsem = frontedCourse ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
+    const marked = synsem && clauseMother(connector, target, synsem, frontedCourse
+      ? "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
     if (!marked) return undefined;
     value = { ...value, pending: undefined,
       members: [changedMember(prior, marked.synsem, marked), ...value.members.slice(1)] };

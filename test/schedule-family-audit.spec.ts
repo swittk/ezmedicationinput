@@ -10751,3 +10751,53 @@ describe("selected course-end nominal retains its own clock", () => {
     }
   });
 });
+
+describe("selected fronted course boundaries", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const views = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))
+  ];
+  it("closes a plain fronted course comma within its administration", () => {
+    const source = "For 2 days, take 1 tablet at 08:00", parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    for (const dosage of views(parsed)) {
+      const before = JSON.stringify(dosage), course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(1);
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it("keeps two ordinary fronted courses independent without a following modifier", () => {
+    const source = "For 2 days take 1 tablet at 08:00. For 3 days, take 2 tablets at 08:00.", parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    for (const dosage of views(parsed)) {
+      const before = JSON.stringify(dosage), course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(2);
+      const due = nextDueDoses(dosage, query);
+      expect(due).toContain("2027-01-01T08:00:00+00:00");
+      expect(due).toContain("2027-01-03T08:00:00+00:00");
+      expect(due.every(value => value < "2027-01-04")).toBe(true);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it("lets the selected following course order an explicit conjunction", () => {
+    const source = "For 2 days take 1 tablet at 08:00 and for another 3 days take 2 tablets at 08:00", parsed = parseSig(source);
+    for (const dosage of views(parsed)) {
+      const before = JSON.stringify(dosage), course = importCanonicalCourse(dosage);
+      expect(course.stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+      expect(nextDueDoses(dosage, query)).toEqual(Array.from({ length: 5 }, (_, day) =>
+        "2027-01-0" + (day + 1) + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});

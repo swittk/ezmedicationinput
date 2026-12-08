@@ -2244,6 +2244,7 @@ export function durationNominalAt(
   const lower = normalizeTokenLower(first);
   const headed = DURATION_LEAD_TOKENS.has(lower);
   const marked = COUNT_MARKER_TOKENS.has(lower);
+  const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
   const make = (
     end: number, value: number | undefined, unit: FhirPeriodUnit | undefined,
     rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit },
@@ -2270,7 +2271,8 @@ export function durationNominalAt(
         sourceRange: { start: first.sourceStart, end: tokens[end - 1].sourceEnd },
         ...(headed || marked ? { introducer: lower,
           relation: resolveActionRelationSurface(lower, ["temporal"]) } : {}),
-        ...(pairedRange ? { pairedRange } : {})
+        ...(pairedRange ? { pairedRange } : {}),
+        ...(following?.prospective ? { followsCourse: true } : {})
       }] } }, cont: { clauseKind: "administration" } },
       score
     });
@@ -2316,7 +2318,6 @@ export function durationNominalAt(
       "hpsg.lex.schedule.duration.indefiniteQuantity", 21);
   }
   if (headed && tokens[cursor] && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(tokens[cursor]))) cursor += 1;
-  const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
   if (following?.implicitSingle) {
     const unit = tokens[following.valueIndex];
     return make(following.tokenEnd, 1,

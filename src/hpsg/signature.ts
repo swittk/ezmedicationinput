@@ -152,6 +152,8 @@ export interface HpsgDurationComplement {
   relation?: AdviceRelation;
   pairedRange?: true;
   treatmentOrigin?: true;
+  /** This selected duration starts after the preceding authored course. */
+  followsCourse?: true;
 }
 
 /** Selected source order for duration valence; these facts are consumed before canonical projection. */
