@@ -10822,3 +10822,67 @@ describe("selected fronted course boundaries", () => {
     }
   });
 });
+
+describe("declared event source-day execution", () => {
+  const markerUrl = "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference";
+  it.each(["r5", "r6"] as const)("edits the declared horizon while retaining unknown markers: %s", version => {
+    const unknown = { url: markerUrl, valueCode: "future-reference", id: "unknown-reference" };
+    const sibling = { url: "urn:example:source-note", valueString: "retain this supplied fact" };
+    const row: FhirDosage = {
+      timing: { repeat: {
+        frequency: 1, period: 1, periodUnit: "d", when: ["PCV"],
+        boundsDuration: { value: 1, unit: "d", code: "d" },
+        extension: [{ url: markerUrl, valueCode: "event-source-day" }, unknown, sibling]
+      } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    const input = version === "r5" ? [row] : { step: [{ component: [row] }] } as FhirR6DosageInstruction;
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input), recurrence = course.stages[0].administrations[0].schedule!.recurrence!;
+    expect(recurrence.courseLengthReference).toBe("event-source-day");
+    delete recurrence.courseLengthReference;
+    const projected = projectCanonicalCourse(course);
+    for (const wire of [projected.fhir, projected.fhirNext]) {
+      const reopened = importCanonicalCourse(wire);
+      expect(reopened.stages[0].administrations[0].schedule!.recurrence!.courseLengthReference).toBeUndefined();
+      const extension = Array.isArray(wire)
+        ? wire[0].timing!.repeat!.extension
+        : wire.step[0].component[0].timing!.repeat!.extension;
+      expect(extension).toContainEqual(unknown);
+      expect(extension).toContainEqual(sibling);
+      expect(extension?.some(value => value.url === markerUrl && value.valueCode === "event-source-day")).toBe(false);
+    }
+    recurrence.courseLengthReference = "event-source-day";
+    const restored = projectCanonicalCourse(course);
+    for (const wire of [restored.fhir, restored.fhirNext])
+      expect(importCanonicalCourse(wire).stages[0].administrations[0].schedule!.recurrence!.courseLengthReference)
+        .toBe("event-source-day");
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it("retains accepted occupancy when a supplied native source-day event crosses midnight", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { explicitEvents: ["2027-01-02"], recurrence: {
+          frequency: 1, period: 1, periodUnit: "d", anchors: [EventTiming["After Dinner"]],
+          courseLength: { value: 1, unit: "d" }, courseLengthReference: "event-source-day",
+          occurrenceDuration: 2, occurrenceDurationUnit: "h"
+        } } }] },
+      { start: { anchor: "previous-phase-end" }, administrations: [
+        { kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }],
+          schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["01:30:00"] } } }
+      ] }
+    ] };
+    const options = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z",
+      timeZone: "UTC", limit: 4, eventClock: { CV: "23:30" }, mealOffsets: { PCV: 60 } };
+    const before = JSON.stringify(course), projection = projectCanonicalCourse(course);
+    for (const input of [course, projection.fhir, projection.fhirNext]) {
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-03T00:30:00+00:00", "2027-01-04T01:30:00+00:00",
+        "2027-01-05T01:30:00+00:00", "2027-01-06T01:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits(input, { ...options, durationValue: 3, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+    expect(JSON.stringify(course)).toBe(before);
+  });
+});
