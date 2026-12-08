@@ -805,8 +805,19 @@ export function publishSelectedAdministrationAction(
   };
   const primary = dose(first.head.dose);
   const rows = (values: HpsgSynsem["valence"]["instructions"]) =>
-    values?.map(value => value.frames?.some(action => current(action) !== action)
-      ? { ...value, frames: value.frames.map(current) } : value);
+    values?.map(value => {
+      const local = value.frames?.length === 1 ? value.frames[0] : undefined;
+      // The actual Event row projects only its local arguments. Its OWNER,
+      // rather than that local frame, carries the complete current Action.
+      if (local && value.attachment === "administration" && first.cont.eventSelections?.some(event =>
+        event.instruction === value && event.owner && local !== event.owner &&
+        selectedActionOrigin(event.owner) === origin && selectedActionOrigin(local) === origin &&
+        event.arguments?.length && local.args.length === event.arguments.length &&
+        local.args.every((argument, index) => argument === event.arguments![index]) &&
+        local.span.start === event.source.start && local.span.end === event.source.end)) return value;
+      return value.frames?.some(action => current(action) !== action)
+        ? { ...value, frames: value.frames.map(current) } : value;
+    });
   const site = first.valence.site, temporal = first.valence.temporal, reference = method?.doseReference;
   const selectedMethod = method && reference && current(reference.frame) !== reference.frame
     ? { ...method, doseReference: { ...reference, frame: current(reference.frame) } } : method;
