@@ -2669,6 +2669,11 @@ function unifySelectedScheduleAndRelative(
       refinedAdministrationSchedule(rightSchedule, leftSchedule, rightTemporal, leftTemporal,
         instructionActions, dose, left.cont.eventSelections)
     : undefined;
+  // The explicit target is a domain constraint, not another occurrence
+  // beside an incompatible selected Event (including standalone Immediate).
+  if (left.cont.regimenAdjustment === "replace-target" && (left.head.dose || right.head.dose) &&
+      leftSchedule?.when?.length === 1 && rightSchedule?.when?.some(event => event !== leftSchedule!.when![0]))
+    return undefined;
   const adjustmentSchedule = left.cont.regimenAdjustment === "replace-target"
     ? selectedAdjustmentEventSchedule(left, right, leftSchedule, rightSchedule) : undefined;
   let schedule = eventRefinement?.schedule ?? adjustmentSchedule ?? mergeSchedule(leftSchedule, rightSchedule);
