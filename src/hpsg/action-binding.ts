@@ -914,7 +914,26 @@ function coordinatedSiteNominal(
 }
 
 /** A necessary argument shape only; the selected daughters still prove coverage. */
-function candidateCoordinatedArgument(argument: AdviceArgument, isDisjunction: boolean, link: TextRange): boolean {
+/** A closed selected relation choice retains each governor in its actual
+ * Event daughters; its one authored Time has no single summary relation. */
+function coordinatedRelationChoice(
+  argument: AdviceArgument, isDisjunction: boolean, events: readonly HpsgEventSelection[]
+): boolean {
+  return Boolean(
+    argument.role === AdviceArgumentRole.Time && argument.relation && argument.span &&
+    isDisjunction &&
+    events.some(event => event.kind === "relation-coordination" && event.coordination === "disjunction" &&
+      event.timing!.schedule.eventAlternatives?.length &&
+      event.source.start <= argument.span!.start && argument.span!.start < event.source.end &&
+      event.timing!.arguments.some(time => time.authoredPhrase &&
+        time.span?.start === event.source.start && time.span.end === event.source.end) &&
+      event.daughters.some(daughter => daughter.nominal.kind === "event" && daughter.nominal.event &&
+        daughter.relation === argument.relation)));
+}
+
+function candidateCoordinatedArgument(
+  argument: AdviceArgument, isDisjunction: boolean, link: TextRange, relationChoice: boolean
+): boolean {
   const span = argument.span;
   if (!span) return false;
   const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
@@ -923,7 +942,7 @@ function candidateCoordinatedArgument(argument: AdviceArgument, isDisjunction: b
   const maybeActivity = argument.role === AdviceArgumentRole.Activity &&
     span.start < link.start && link.end < span.end &&
     (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
-  if (!nominal && !disjunctiveTime && !maybeActivity) return false;
+  if (!nominal && !disjunctiveTime && !maybeActivity && !relationChoice) return false;
   return !(argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
     argument.quantity || argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
     argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
@@ -1003,7 +1022,10 @@ export function selectCoordinatedAdministrationComplements(
   if (!sameHead) {
     let candidate = false;
     for (const argument of owner.args) {
-      if (candidateCoordinatedArgument(argument, isDisjunction, link)) { candidate = true; break; }
+      if (candidateCoordinatedArgument(argument, isDisjunction, link,
+          isDisjunction && argument.role === AdviceArgumentRole.Time && Boolean(argument.relation))) {
+        candidate = true; break;
+      }
     }
     if (!candidate) return undefined;
   }
@@ -1098,7 +1120,8 @@ export function selectCoordinatedAdministrationComplements(
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
-    if (!candidateCoordinatedArgument(argument, isDisjunction, link)) continue;
+    const relationChoice = coordinatedRelationChoice(argument, isDisjunction, events);
+    if (!candidateCoordinatedArgument(argument, isDisjunction, link, relationChoice)) continue;
     const span = argument.span!;
     // A selected registered Event can close a provisional Activity at this
     // same governor/nominal occurrence. Its remaining source must belong to
@@ -1133,12 +1156,12 @@ export function selectCoordinatedAdministrationComplements(
       discharged.push(argument); continue;
     }
     let overlapsTime = false;
-    for (const time of actualTime) {
+    if (!relationChoice) for (const time of actualTime) {
       if (time.span && overlaps(time.span, span) && (!argument.relation || time.relation === argument.relation)) {
         overlapsTime = true; break;
       }
     }
-    if (overlapsTime && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges))
+    if ((relationChoice || overlapsTime) && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges))
       discharged.push(argument);
   }
   if (!discharged.length && owner === originalOwner) return undefined;
@@ -1173,7 +1196,11 @@ export function selectCoordinatedAdministrationComplements(
     let end = selectedSite ? Math.max(method.sourceRange.end, selectedSite.end) : method.sourceRange.end;
     for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
     const span = { start: owner.span.start, end };
+    const relation = refined.relation && discharged.some(argument => coordinatedRelationChoice(argument, isDisjunction, events) &&
+      argument.relation === refined.relation) && !args.some(argument => argument.relation === refined.relation)
+      ? undefined : refined.relation;
     frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
+      ...(relation !== refined.relation ? { relation } : {}),
       ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
   }
   const selected = actions.slice();
