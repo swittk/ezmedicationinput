@@ -3,7 +3,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -1686,6 +1686,17 @@ function scopeSynsem(
       target.valence.instructionConditionAntecedents), closedDaughter ? [closedDaughter] : undefined);
   if (!selectedSupportConditionsCompatible(target.valence.instructionSupports, conditionAntecedents) ||
       !selectedSupportConditionsCompatible(conditionSign.synsem.valence.instructionSupports, conditionAntecedents)) return undefined;
+  const opaqueTarget = predicateDaughter && !condition.frames.length && selectedOpaqueConditionTarget(targetSign);
+  if (opaqueTarget) return {
+    ...target, head: { ...target.head, schedule: undefined },
+    valence: { ...target.valence, temporal: undefined,
+      instructions: [{ ...opaqueTarget, text: condition.fullText,
+        evidence: [...(opaqueTarget.evidence ?? []), { rule: "hpsg.cx.condition.opaque",
+          lexicalCategory: "instruction", spans: [{ start: condition.sourceStart,
+            end: condition.targetEnd, text: condition.fullText }] }] }],
+      instructionConditionAntecedents: conditionAntecedents },
+    cont: { ...target.cont, scopeClosed: true }
+  };
   const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
@@ -4397,6 +4408,7 @@ interface FinalizedCombinedSynsem {
   consumedCount: number | undefined;
   relativePoint: boolean;
   scopedGuardEvidence: boolean;
+  unresolvedSource: TextRange | undefined;
   score: number;
 }
 
@@ -4526,9 +4538,14 @@ function finalizeCombinedSynsem(
   const scopedGuardEvidence = Boolean(selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
     conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []));
+  const opaqueCondition = selectedConstruction.construction.operation === "scope" &&
+    nonHead.synsem.valence.instructionCondition && !nonHead.synsem.cont.condition?.frames.length &&
+    selectedOpaqueConditionTarget(target) ? nonHead.synsem.cont.condition : undefined;
+  const unresolvedSource = prepared.unresolvedSource ?? (opaqueCondition
+    ? { start: opaqueCondition.sourceStart, end: opaqueCondition.targetEnd } : undefined);
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  return { synsem, relationView, consumed, consumedCount, relativePoint, scopedGuardEvidence, score };
+  return { synsem, relationView, consumed, consumedCount, relativePoint, scopedGuardEvidence, unresolvedSource, score };
 }
 
 function materializeCombinedSign(
@@ -4549,7 +4566,7 @@ function materializeCombinedSign(
     right.fs,
     selectedConstruction.motherType,
     selectedConstruction.construction.headSide,
-    relativePoint || prepared.hasOpaque || Boolean(prepared.unresolvedSource) ||
+    relativePoint || prepared.hasOpaque || Boolean(finalized.unresolvedSource) ||
     left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
     operation === "scope" ||
       operation === "form-site-relative" ||
@@ -4584,8 +4601,8 @@ function materializeCombinedSign(
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
       tokenIndices: prepared.qualifiedDaypartTokens });
   }
-  if (prepared.unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
-    tokenIndices: unresolvedSourceTokenIndices(left, right, prepared.unresolvedSource) });
+  if (finalized.unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
+    tokenIndices: unresolvedSourceTokenIndices(left, right, finalized.unresolvedSource) });
   evidence.push({ rule, tokenIndices });
   return {
     type: selectedConstruction.motherType,
@@ -4687,7 +4704,7 @@ export function combineSigns(
       finalized.consumedCount!, finalized.score,
       left.evidence.length + right.evidence.length + 1 + (finalized.scopedGuardEvidence ? 1 : 0) +
         (prepared.hasPreparation ? 1 : 0) + (prepared.qualifiedDaypartTokens ? 1 : 0) +
-        (prepared.unresolvedSource ? 1 : 0) + (finalized.relativePoint ? 1 : 0),
+        (finalized.unresolvedSource ? 1 : 0) + (finalized.relativePoint ? 1 : 0),
       finalized.relationView)) return undefined;
   return materializeCombinedSign(left, right, selectedLeftSign, selectedRightSign, selectedConstruction, prepared, finalized, rule);
 }

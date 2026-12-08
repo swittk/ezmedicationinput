@@ -324,7 +324,8 @@ export function administrationFromClause(
   if (text !== undefined && (unresolvedLimits !== undefined ||
       nativeDefaultText && clause.sourceProjectionVerified === false ||
       (clause.instructionGraph?.actions.length ||
-        nativeDefaultText && !clause.instructionGraph && !clause.leftovers.length) &&
+        nativeDefaultText && !clause.leftovers.length &&
+        (!clause.instructionGraph || clause.instructionGraph.opaqueSpans?.length)) &&
       !administrationHasAmountFacts(administration)))
     administration.provenance = {
       format: "syntax", data: {},
