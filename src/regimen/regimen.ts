@@ -1077,11 +1077,10 @@ export function expandRegimenAdjustmentPhases(
           target.schedule.when = [exact];
           const donor = previous.find(state =>
             (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0)?.primaryClause.schedule;
-          if (donor) for (const field of ["offset", "offsetMin", "offsetMax"] as const) {
-            if (target.schedule[field] === undefined && donor[field] !== undefined) {
-              target.schedule[field] = donor[field];
-            }
-          }
+          if (donor && target.schedule.offset === undefined &&
+              target.schedule.offsetMin === undefined && target.schedule.offsetMax === undefined)
+            for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+              if (donor[field] !== undefined) target.schedule[field] = donor[field];
         } else {
           // A restricted nominal can identify one member in every option of
           // the same authored choice. Preserve each option's relation/offset
@@ -1101,10 +1100,17 @@ export function expandRegimenAdjustmentPhases(
             replacedAlternativeDonor = selected.state;
             replacedAlternativeEvents = selected.events;
             const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
+            const hasTargetOffset = target.schedule.offset !== undefined ||
+              target.schedule.offsetMin !== undefined || target.schedule.offsetMax !== undefined;
             target.schedule.eventAlternatives = alternatives.map((option, index) => {
               // An old finite option count belongs to the preceding phase.
               const { count: _count, ...continued } = option;
               const replacement = { ...continued, when: [selected.events[index]] };
+              if (hasTargetOffset) {
+                delete replacement.offset;
+                delete replacement.offsetMin;
+                delete replacement.offsetMax;
+              }
               for (const field of ["offset", "offsetMin", "offsetMax"] as const)
                 if (target.schedule![field] !== undefined) replacement[field] = target.schedule![field];
               return replacement;

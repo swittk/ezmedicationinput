@@ -994,3 +994,364 @@ describe("FULL623865 complete selected timing owners", () => {
     expect(parsed).toStrictEqual(parsedBefore);
   });
 });
+
+
+const q624627Cases = [
+  {
+    "id": "I05-choice-minimum",
+    "source": "Take 1 tablet 30 minutes or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets at least 2 hours after dinner for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": true,
+      "policy": "minimum"
+    }
+  },
+  {
+    "id": "I05-choice-maximum",
+    "source": "Take 1 tablet 30 minutes or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets at most 2 hours after dinner for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": true,
+      "policy": "maximum"
+    }
+  },
+  {
+    "id": "I05-choice-zero",
+    "source": "Take 1 tablet 30 minutes or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets immediately after dinner for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": true,
+      "policy": "zero"
+    }
+  },
+  {
+    "id": "I05-choice-inherited",
+    "source": "Take 1 tablet 30 minutes or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": true,
+      "policy": "inherited"
+    }
+  },
+  {
+    "id": "I05-exact-minimum",
+    "source": "Take 1 tablet 30 minutes after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets at least 2 hours after dinner for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": false,
+      "policy": "minimum"
+    }
+  },
+  {
+    "id": "I05-exact-inherited",
+    "source": "Take 1 tablet 30 minutes after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "choice": false,
+      "policy": "inherited"
+    }
+  },
+  {
+    "id": "I06-distributive-daily-cap",
+    "source": "ไม่เกิน 4 เม็ด วัน ละ",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cap",
+      "canonical": "daily"
+    }
+  },
+  {
+    "id": "I06-per-day-cap-control",
+    "source": "ไม่เกิน 4 เม็ด ต่อ วัน",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cap",
+      "canonical": "daily"
+    }
+  },
+  {
+    "id": "I06-every-day-cadence-control",
+    "source": "รับประทาน 1 เม็ด ทุก วัน เวลา 08:00",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cadence",
+      "canonical": "daily"
+    }
+  },
+  {
+    "id": "I06-once-daily-longer-phrase-control",
+    "source": "รับประทาน 1 เม็ด วัน ละ ครั้ง เวลา 08:00",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cadence",
+      "canonical": "daily"
+    }
+  },
+  {
+    "id": "B08-standing-clock-1",
+    "source": "Take 1 tablet at 08:00 daily for 2 days. Hold 08:00:00.0 if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "standingClock",
+      "matched": true,
+      "clock": "08:00:00"
+    }
+  },
+  {
+    "id": "B08-standing-clock-2",
+    "source": "Take 1 tablet at 08:00:00.5 daily for 2 days. Hold 08:00:00.500 if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "standingClock",
+      "matched": true,
+      "clock": "08:00:00.500"
+    }
+  },
+  {
+    "id": "B08-standing-clock-3",
+    "source": "Take 1 tablet at 08:00:00.5 daily for 2 days. Hold 08:00:00.125 if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "standingClock",
+      "matched": false,
+      "clock": "08:00:00.500"
+    }
+  },
+  {
+    "id": "B08-standing-clock-4",
+    "source": "Take 1 tablet at 08:00 daily for 2 days. Hold 08:00:30 if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "standingClock",
+      "matched": false,
+      "clock": "08:00:00"
+    }
+  },
+  {
+    "id": "B10-swimming-belongs-to-call",
+    "source": "Take 1 tablet daily, after swimming call your doctor",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "procedureActivity"
+    }
+  },
+  {
+    "id": "B13-no-affirmative-dose-271939006",
+    "source": "Take 1 tablet daily; do not take if you have vaginal discharge",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "negativeCondition",
+      "code": "271939006",
+      "english": "vaginal discharge",
+      "thai": "ตกขาว"
+    }
+  },
+  {
+    "id": "B13-no-affirmative-dose-34363003",
+    "source": "Take 1 tablet daily; do not take if you have vaginal itching",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "negativeCondition",
+      "code": "34363003",
+      "english": "vaginal itching",
+      "thai": "คันช่องคลอด"
+    }
+  },
+  {
+    "id": "B13-no-affirmative-dose-301822002",
+    "source": "Take 1 tablet daily; do not take if you have abnormal vaginal bleeding",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "negativeCondition",
+      "code": "301822002",
+      "english": "abnormal vaginal bleeding",
+      "thai": "เลือดออกผิดปกติทางช่องคลอด"
+    }
+  }
+] as const;
+const q624627Query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 2, eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" } };
+function q624627TimingRequired(operation: () => unknown) {
+  let failure: unknown;
+  try { operation(); } catch (error) { failure = error; }
+  expect(failure).toMatchObject({ code: "timing-required" });
+}
+describe("FULL624627 clinical offset, denominator and wording boundaries", () => {
+  for (const row of q624627Cases) it(row.id, () => {
+    const parsed = parseSig(row.source, row.parseOptions), parsedBefore = structuredClone(parsed);
+    const expected = row.expected;
+    if (expected.kind === "cap" || expected.kind === "cadence") {
+      const token = q589LexInput(row.source, row.parseOptions).find(value => value.canonical === expected.canonical)!;
+      expect(token).toBeDefined();
+      expect(token.unitDenominator === true).toBe(expected.kind === "cap");
+      expect(row.source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+    }
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      if (expected.kind === "replacement") {
+        expect(course.stages).toHaveLength(2);
+        const first = course.stages[0].administrations, final = course.stages[1].administrations;
+        expect(first).toHaveLength(expected.choice ? 2 : 1);
+        expect(final).toHaveLength(expected.choice ? 4 : 2);
+        expect(first.map(member => member.schedule?.recurrence?.offset)).toEqual(expected.choice ? [30, 60] : [30]);
+        for (const member of first) {
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.schedule?.recurrence?.anchors).toEqual(["PCM", "PCV"]);
+        }
+        const breakfast = final.filter(member => member.schedule?.recurrence?.anchors?.some(anchor => anchor === "PCM"));
+        const dinner = final.filter(member => member.schedule?.recurrence?.anchors?.some(anchor => anchor === "PCV"));
+        expect(breakfast).toHaveLength(expected.choice ? 2 : 1);
+        expect(dinner).toHaveLength(expected.choice ? 2 : 1);
+        for (const [index, original] of first.entries()) {
+          const selectedBreakfast = expected.choice ? breakfast.find(member => member.choice?.branchId === original.choice?.branchId) : breakfast[0];
+          const selectedDinner = expected.choice ? dinner.find(member => member.choice?.branchId === original.choice?.branchId) : dinner[0];
+          expect(selectedBreakfast).toBeDefined(); expect(selectedDinner).toBeDefined();
+          const morning = selectedBreakfast!, evening = selectedDinner!, recurrence = evening.schedule?.recurrence;
+          expect(morning.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(evening.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+          expect(morning.schedule?.recurrence).toMatchObject({ anchors: ["PCM"], offset: index ? 60 : 30 });
+          expect(recurrence?.anchors).toEqual(["PCV"]);
+          if (expected.choice) {
+            expect(original.choice).toBeDefined();
+            expect(morning.choice).toStrictEqual(original.choice);
+            expect(evening.choice).toStrictEqual(original.choice);
+          } else {
+            expect(morning.choice).toBeUndefined(); expect(evening.choice).toBeUndefined();
+          }
+          if (expected.policy === "minimum" || expected.policy === "maximum") {
+            expect(recurrence?.offset).toBeUndefined();
+            expect(recurrence?.offsetMin).toBe(expected.policy === "minimum" ? 120 : undefined);
+            expect(recurrence?.offsetMax).toBe(expected.policy === "maximum" ? 120 : undefined);
+          } else {
+            expect(recurrence?.offset).toBe(expected.policy === "zero" ? 0 : index ? 60 : 30);
+            expect(recurrence?.offsetMin).toBeUndefined(); expect(recurrence?.offsetMax).toBeUndefined();
+          }
+          const options = { ...q624627Query, from: "2027-01-08T00:00:00Z",
+            ...(original.choice ? { alternativeChoices: { [original.choice.groupId]: original.choice.branchId } } : {}) };
+          if (expected.policy === "minimum" || expected.policy === "maximum") {
+            q624627TimingRequired(() => nextDueDoses(input, options));
+            q624627TimingRequired(() => nextDueDosesDetailed(input, options));
+            q624627TimingRequired(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }));
+          } else {
+            const clocks = [index ? "09:00" : "08:30", expected.policy === "zero" ? "18:00" : index ? "19:00" : "18:30"];
+            const times = clocks.map(clock => "2027-01-08T" + clock + ":00+00:00");
+            expect(nextDueDoses(input, options)).toEqual(times);
+            expect(nextDueDosesDetailed(input, options).map(value => ({ time: value.time, amount: value.administration.amounts?.[0].quantity?.value })))
+              .toEqual(times.map((time, i) => ({ time, amount: i ? 2 : 1 })));
+            expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+              .toMatchObject({ totalUnits: 21, unit: "tab" });
+          }
+        }
+      } else if (expected.kind === "cap") {
+        expect(members).toHaveLength(1); expect(members[0].amounts).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+        expect(members[0].limits).toMatchObject([{ scope: "period", amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+        expect(nextDueDoses(input, q624627Query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...q624627Query, durationValue: 2, durationUnit: "d" }))
+          .toThrow("prescribed quantity per administration is missing");
+      } else if (expected.kind === "cadence") {
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
+        expect(members[0].limits?.length ?? 0).toBe(0);
+        expect(nextDueDoses(input, q624627Query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...q624627Query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      } else if (expected.kind === "standingClock") {
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(Boolean(members[0].predicate)).toBe(expected.matched);
+        for (const dizzy of [false, true]) {
+          const options = { ...q624627Query,
+            evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
+          const times = expected.matched && dizzy ? [] : [1, 2].map(day => "2027-01-0" + day + "T" + expected.clock + "+00:00");
+          expect(nextDueDoses(input, options)).toEqual(times);
+          expect(nextDueDosesDetailed(input, options).map(value => value.time)).toEqual(times);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: expected.matched && dizzy ? 0 : 2, unit: "tab" });
+        }
+      } else if (expected.kind === "procedureActivity") {
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+        expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []).some(action => action.predicate.lemma === "call")).toBe(true);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const clauses = text.split(/[.;\n]+/u);
+        const call = clauses.filter(clause => /\bcall your doctor\b/iu.test(clause));
+        const administration = clauses.filter(clause => /\btake\b[^.;\n]*\btablet\b/iu.test(clause));
+        expect(call).toHaveLength(1); expect(administration).toHaveLength(1);
+        expect(call[0]).toMatch(/\bafter swimming\b/iu);
+        expect(administration[0]).not.toMatch(/\bswimming\b/iu);
+      } else if (expected.kind === "negativeCondition") {
+        expect(members).toHaveLength(1);
+        const member = members[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.predicate).toMatchObject({ kind: "not", condition: {
+          kind: "state", expected: true, finding: { system: "http://snomed.info/sct", code: expected.code }
+        } });
+        const observation = "you have " + expected.english;
+        expect(q589Evaluate(member.predicate!, { [observation]: true })).toBe(false);
+        expect(q589Evaluate(member.predicate!, { [observation]: false })).toBe(true);
+        expect(member.asNeeded).not.toBe(true);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en.toLowerCase()).toContain(expected.english); expect(th).toContain(expected.thai);
+        expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + expected.english, "iu"));
+        expect(th).toMatch(new RegExp("(?:เว้นแต่|ห้าม[^.]*ถ้า|ห้าม[^.]*หาก)[^.]*" + expected.thai, "u"));
+        expect(th).not.toMatch(new RegExp(
+          "(?:^|[.;\\n])\\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|เว้นแต่)[^.;\\n])*(?:ถ้า|หาก)\\s*(?:มี(?:อาการ)?\\s*)?" + expected.thai, "u"));
+        expect(th).not.toMatch(new RegExp(
+          "(?:^|[.;\\n])\\s*(?:ถ้า|หาก)\\s*(?:มี(?:อาการ)?\\s*)?" + expected.thai +
+          "(?:(?!ห้าม|อย่า|งด|ไม่|เว้นแต่)[^.;\\n])*รับประทาน", "u"));
+        expect(th).not.toContain("you have"); expect(th.toLowerCase()).not.toContain(expected.english);
+      }
+      expect(course.instruction).toBe(row.source);
+      expect(input).toStrictEqual(before); expect(course).toStrictEqual(courseBefore);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+});
