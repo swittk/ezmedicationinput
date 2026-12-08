@@ -1445,6 +1445,29 @@ function inheritCalendarAdjunct(
   const selected = synsem && clauseMother(head, adjunct, synsem, "hpsg.cx.utterance.anatomical-calendar-recipient");
   return selectCalendarTargets(selected, targets);
 }
+/** Views of the same bound Amount retain the selected calendar warning.
+ * Its executable target remains on the recipient selected by the calendar. */
+function shareCalendarAdvice(
+  target: HpsgSynsem, source: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgClauseContext
+): HpsgSynsem | undefined {
+  const selected = adjunct.valence.instructionActions;
+  const instructions = source.valence.instructions?.filter(instruction => instruction.frames?.length &&
+    instruction.frames.every(frame => (source.valence.instructionActions?.indexOf(frame) ?? -1) >= 0 &&
+      selected?.some(action => action.predicate.semanticClass === "withhold-administration" &&
+        selectedActionOrigin(action) === selectedActionOrigin(frame))));
+  if (!instructions?.length) return target;
+  const actions: AdviceFrame[] = [];
+  for (const instruction of instructions) for (const frame of instruction.frames!)
+    if (actions.indexOf(frame) < 0) actions.push(frame);
+  if (instructions.every(instruction => (target.valence.instructions?.indexOf(instruction) ?? -1) >= 0) &&
+      actions.every(action => (target.valence.instructionActions?.indexOf(action) ?? -1) >= 0)) return target;
+  const composed = unifySynsem(target, { head: {}, valence: { instructions, instructionActions: actions }, cont: {} }, context.deps);
+  if (!composed) return undefined;
+  // This view shares only already closed Actions and rows. Its existing target
+  // and temporal features retain their selected scope and object identities.
+  return { ...target, valence: { ...target.valence,
+    instructions: composed.valence.instructions, instructionActions: composed.valence.instructionActions } };
+}
 function selectCalendarTargets(
   selected: HpsgSign | undefined, targets: readonly SelectedCalendarTarget[] | undefined
 ): HpsgSign | undefined {
@@ -3816,20 +3839,31 @@ function extend(
     for (let index = 0; index < members.length; index++) {
       const prior = value.members[index], binding = prior.synsem.head.dose?.actionBinding;
       if (!binding) continue;
-      const source = members.find((member, at) => {
+      const member = members[index];
+      let source: HpsgUtteranceMember | undefined, synsem = member.synsem;
+      for (let at = 0; at < members.length; at++) {
         const original = value.members[at], other = original.synsem.head.dose?.actionBinding;
-        return at !== index && other && other.argument === binding.argument &&
-          selectedActionOrigin(other.administration ?? other.frame) ===
-            selectedActionOrigin(binding.administration ?? binding.frame) &&
-          original.sourceRange.start === prior.sourceRange.start && original.sourceRange.end === prior.sourceRange.end &&
-          (member.sourceRange.start < prior.sourceRange.start || member.sourceRange.end > prior.sourceRange.end);
-      });
-      if (!source) continue;
-      const member = members[index], retained = { ...member, sourceRange: {
+        if (at === index || !other || other.argument !== binding.argument ||
+            selectedActionOrigin(other.administration ?? other.frame) !==
+              selectedActionOrigin(binding.administration ?? binding.frame) ||
+            original.sourceRange.start !== prior.sourceRange.start || original.sourceRange.end !== prior.sourceRange.end)
+          continue;
+        const recipient = members[at];
+        if (!source && (recipient.sourceRange.start < prior.sourceRange.start || recipient.sourceRange.end > prior.sourceRange.end))
+          source = recipient;
+        // Refinement may already retain the whole source extent. Its actual
+        // selected warning still belongs to each view of this same Amount.
+        const shared = shareCalendarAdvice(synsem, recipient.synsem, adjunct.synsem, context);
+        if (!shared) return undefined;
+        synsem = shared;
+      }
+      if (!source && synsem === member.synsem) continue;
+      const selected = synsem === member.synsem ? member : changedMember(member, synsem);
+      const retained = source ? { ...selected, sourceRange: {
         start: Math.min(member.sourceRange.start, source.sourceRange.start),
         end: Math.max(member.sourceRange.end, source.sourceRange.end)
-      } };
-      memberSigns.set(retained, memberSigns.get(member)!);
+      } } : selected;
+      memberSigns.set(retained, memberSigns.get(selected)!);
       members[index] = retained;
     }
   }

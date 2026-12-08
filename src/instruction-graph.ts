@@ -1,7 +1,7 @@
 import type { HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
-import { rememberDisplayedWarning } from "./instruction-occurrence";
+import { authoredWarningOccurrence, rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
@@ -3100,8 +3100,8 @@ function realizeInstructionGraphInternal(
     let displayed = 0;
     for (const index of binding.actionIndices) {
       const action = graph.actions[index];
-      if (action.force === AdviceForce.Warning && action.authoredOccurrenceId !== undefined &&
-          options?.displayedWarnings?.has(action.authoredOccurrenceId)) displayed++;
+      const occurrence = authoredWarningOccurrence(action);
+      if (occurrence !== undefined && options?.displayedWarnings?.has(occurrence)) displayed++;
       if (binding.stockComposite) continue;
       if (!rowByAction) rowByAction = new Map();
       const rows = rowByAction.get(index);
@@ -3157,8 +3157,8 @@ function realizeInstructionGraphInternal(
   let displayedWarningActions: Set<number> | undefined;
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex += 1) {
     const sourceFrame = graph.actions[actionIndex];
-    if (sourceFrame.force === AdviceForce.Warning && sourceFrame.authoredOccurrenceId !== undefined &&
-        options?.displayedWarnings?.has(sourceFrame.authoredOccurrenceId)) {
+    const occurrence = authoredWarningOccurrence(sourceFrame);
+    if (occurrence !== undefined && options?.displayedWarnings?.has(occurrence)) {
       (displayedWarningActions ??= new Set()).add(actionIndex);
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);

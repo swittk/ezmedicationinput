@@ -16,8 +16,15 @@ export function bindAuthoredInstructionOccurrences(clause: CanonicalSigClause, s
     for (const frame of instruction.frames ?? []) bindAuthoredOccurrence(frame, sourceOffset);
 }
 
+/** Registered withholding may retain sequence force. Its selected authored
+ * occurrence is still the same advisory action across recipient views. */
+export function authoredWarningOccurrence(action: AdviceFrame): string | undefined {
+  return action.force === AdviceForce.Warning || action.predicate.semanticClass === "withhold-administration"
+    ? action.authoredOccurrenceId : undefined;
+}
+
 /** Emission records only the selected authored warning, never its proof graph. */
 export function rememberDisplayedWarning(displayed: Set<string>, action: AdviceFrame): void {
-  if (action.force === AdviceForce.Warning && action.authoredOccurrenceId !== undefined)
-    displayed.add(action.authoredOccurrenceId);
+  const occurrence = authoredWarningOccurrence(action);
+  if (occurrence !== undefined) displayed.add(occurrence);
 }
