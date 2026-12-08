@@ -2,8 +2,8 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
-import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
+import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, localizedMedicationMeasurementName } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -149,7 +149,7 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   const text = (measure?.unit ?? measure?.code)?.trim();
   if (!text || suppliedTranslation(locale,
       (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit)) return false;
-  return untranslatedVerbatimUnitLabel(text, locale);
+  return untranslatedDurationEndpoint(measure, locale);
 }
 
 function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
@@ -160,13 +160,22 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
     const label = labels[key];
     if (text === label.long.trim() || text === label.short.trim()) return false;
   }
-  return getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
+  // The existing temporal quantity owner recognizes English words and
+  // abbreviations that are not dosage-unit aliases. A physical code alone
+  // never covers a different retained foreign label.
+  const temporal = getQuantityDurationUnit({ unit: text });
+  if (temporal && (text === temporal || baseLanguageTag(locale) === "en")) return false;
+  const coded = getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
     const kind = getDoseUnitKind(canonical);
     return (authoredLabel.toLowerCase() === canonical.toLowerCase() || isMetricDoseUnitAbbreviation(authoredLabel)) &&
       (kind === "metric" || kind === "biologic_unit") &&
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
-  })?.system !== "http://unitsofmeasure.org";
+  })?.system === "http://unitsofmeasure.org";
+  if (coded) return false;
+  // Apply the same wording proof to each retained rate factor, including
+  // temporal aliases such as hr; no normalized label replaces its source.
+  return !text.includes("/") || text.split("/").some(factor => untranslatedVerbatimUnitLabel(factor.trim(), locale));
 }
 
 /** Short occurrence-duration ranges retain their endpoint labels verbatim. */
@@ -334,6 +343,7 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
+  if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
   let source = role?.text?.trim() || undefined;
   for (const coding of role?.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
@@ -476,8 +486,14 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         locale, "activity", activity.i18n, sourceLocale)) return true;
   }
   if (a.cycleDays) {
-    const wording = selectedCycleDayOneWording(a.cycleDays, locale, resolveCourseLanguage(locale));
-    if (untranslatedWording({ text: wording.retainedText }, locale, "concept", undefined, sourceLocale)) return true;
+    const words = resolveCourseLanguage(locale);
+    const wording = selectedCycleDayOneWording(a.cycleDays, locale, words);
+    const concept = a.cycleDays.cycleConcept;
+    const named = concept?.code ? getMedicationInstructionConcept(concept.code, concept.system) : undefined;
+    const qualifier = selectedCycleQualifierWording(a.cycleDays, locale, words,
+      a.provenance?.sourceTextVerified ?? syntax?.sourceProjectionVerified, named);
+    if (untranslatedWording({ text: wording.retainedText }, locale, "concept", undefined, sourceLocale) ||
+        untranslatedWording({ text: qualifier.retainedText }, locale, "concept", undefined, sourceLocale)) return true;
   }
   for (const amount of a.amounts ?? [])
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||

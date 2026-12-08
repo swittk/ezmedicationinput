@@ -765,6 +765,39 @@ export function selectedCycleDayOneWording(
     retainedText: definitionText ? translated === undefined ? label : undefined : sourceText };
 }
 
+/** Keep the complete source qualifier separate from the translated day-one
+ * definition; the audit uses precisely the qualifier selected for rendering. */
+export function selectedCycleQualifierWording(
+  cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>, locale: string, words: CourseLanguage,
+  sourceProjectionVerified?: boolean,
+  named?: ReturnType<typeof getMedicationInstructionConcept>
+): { text: string; retainedText?: string } {
+  const namedTiming = named && words.namedCycleTiming;
+  const sourceQualifier = sourceProjectionVerified === false ? "" : cycle.sourceText.trim();
+  let qualifier = "";
+  if (namedTiming || !sourceQualifier) {
+    let days = "";
+    for (let index = 0; index < cycle.days.length;) {
+      const first = cycle.days[index++];
+      let last = first;
+      while (index < cycle.days.length && cycle.days[index] === last + 1)
+        last = cycle.days[index++];
+      days += (days ? ", " : "") + first + (last === first ? "" : "-" + last);
+    }
+    if (namedTiming && named) {
+      const label = localizedValue(named.i18n, locale) ?? named.display;
+      qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
+      if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
+        qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);
+    }
+    if (!qualifier && !sourceQualifier)
+      qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);
+  }
+  const retainedText = !qualifier && sourceQualifier || undefined;
+  qualifier ||= sourceQualifier;
+  return { text: qualifier, retainedText };
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -820,26 +853,8 @@ export function formatNativeCanonicalClause(
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
       }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote);
-      let qualifier = "";
-      if (namedTiming || !sourceQualifier) {
-        let days = "";
-        for (let index = 0; index < cycle.days.length;) {
-          const first = cycle.days[index++];
-          let last = first;
-          while (index < cycle.days.length && cycle.days[index] === last + 1)
-            last = cycle.days[index++];
-          days += (days ? ", " : "") + first + (last === first ? "" : "-" + last);
-        }
-        if (namedTiming && named) {
-          const label = localizedValue(named.i18n, localization?.locale ?? "en") ?? named.display;
-          qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
-          if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
-            qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);
-        }
-        if (!qualifier && !sourceQualifier)
-          qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);
-      }
-      qualifier ||= sourceQualifier;
+      const qualifier = selectedCycleQualifierWording(cycle, localization?.locale ?? "en", words,
+        clause.sourceProjectionVerified, named || undefined).text;
       const withCycle = !namedTiming && alreadyRealized ? rendered
         : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
       return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;

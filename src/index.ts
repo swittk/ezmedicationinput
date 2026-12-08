@@ -176,7 +176,7 @@ import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingTe
 import { preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
+import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -1588,7 +1588,7 @@ function provisionalFhirDisplay(
   showIncompleteLabel = true
 ): string {
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
-  const locale=options?.i18n?.locale ?? options?.locale ?? localization?.locale ?? "en";
+  const locale=resolveSigWordingLocale(options?.locale, options?.i18n);
   const prefix=words.incompleteInterpretation;
   const maximums: string[] = [];
   const limits: CanonicalDoseLimit[] = [];

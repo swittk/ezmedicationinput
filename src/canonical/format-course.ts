@@ -964,6 +964,21 @@ function courseHasClinicalFacts(course: CanonicalCourse): boolean {
   return false;
 }
 
+/** A supplied role translation covers the whole role or its selected Coding
+ * display, never an independently qualified role text. Both rendering and
+ * audit consume this same selection without copying the role or its Coding. */
+export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?: string): string | undefined {
+  if (!role) return undefined;
+  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
+  const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
+  if (whole !== undefined) return whole;
+  const coding = role.coding?.find(item => item.display?.trim() || item.code) as FhirCoding | undefined;
+  const text = role.text?.trim();
+  if (!text || text === coding?.display?.trim())
+    return localizedValue(coding?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale);
+  return undefined;
+}
+
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
 function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string): string {
@@ -971,15 +986,14 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
+  const translated = suppliedAmountRoleWording(role, locale);
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole)
-      return words.amountRoleLabel(kind, standardRole, source ?? coding.display ?? standardRole);
+      return words.amountRoleLabel(kind, standardRole, translated ?? source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
-  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
-  const text = source ? localizedValue(authored.i18n, locale) ??
-    getPrimitiveTranslation(authored._text, locale) ?? source : undefined;
+  const text = source ? translated ?? source : undefined;
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
