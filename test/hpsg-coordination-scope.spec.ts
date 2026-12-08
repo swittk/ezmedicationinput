@@ -1193,11 +1193,12 @@ describe('HPSG coordination cadence scope', () => {
       'twice daily instill 1 drop in left eye and 2 drops in right eye and 1 drop in both eyes'
     );
     expect(cadence.items.map(item => item.fhir.timing?.repeat?.frequency)).toEqual([2, 2, 2]);
-    expect(cadence.items.slice(1).every(item =>
-      item.meta.canonical.clauses[0].evidence.some(evidence =>
-        evidence.rule === 'hpsg.cx.coordination.leading-shared-adjuncts'
-      )
-    )).toBe(true);
+    for (const item of cadence.items) {
+      const schedule = item.meta.canonical.clauses[0].schedule;
+      expect(schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: 'd' });
+      expect(schedule?.evidence?.flatMap(evidence => evidence.spans))
+        .toContainEqual({ start: 0, end: 11, text: 'twice daily' });
+    }
 
     const duration = parseSig(
       'for 3 days instill 1 drop in left eye and 2 drops in right eye'
