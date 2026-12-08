@@ -42,12 +42,31 @@ export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
 }
 
 /** The selected method may contain several actual source heads of one method. */
+function originOwnsSourceRange(origin: AdviceFrame, source: TextRange): boolean {
+  if (!(origin.span.start <= source.start && source.end <= origin.span.end)) return false;
+  const args = origin.args;
+  for (let i = 0, length = args.length; i < length; i++) {
+    if (!(i in args)) continue;
+    const argument = args[i];
+    if (argument.role === AdviceArgumentRole.Activity && argument.span &&
+        argument.span.start <= source.start && source.end <= argument.span.end) return false;
+  }
+  return true;
+}
+
+function originOwnsMethod(origin: AdviceFrame, method: HpsgMethodFeature): boolean {
+  const ranges = method.sourceRanges;
+  if (ranges) {
+    for (let i = 0, length = ranges.length; i < length; i++) {
+      if (i in ranges && originOwnsSourceRange(origin, ranges[i])) return true;
+    }
+    return false;
+  }
+  return method.sourceRange ? originOwnsSourceRange(origin, method.sourceRange) : false;
+}
+
 export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
-  const origin = selectedActionOrigin(frame);
-  const sources = method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []);
-  return sources.some(source => origin.span.start <= source.start && source.end <= origin.span.end &&
-    !origin.args.some(argument => argument.role === AdviceArgumentRole.Activity && argument.span &&
-      argument.span.start <= source.start && source.end <= argument.span.end));
+  return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
 /** Intrinsic Duration valence belongs to the selected authored head. */
@@ -71,9 +90,15 @@ export function selectedActionAttachment(
     if (selectedActionOrigin(binding.frame) === origin && bound !== origin) return "procedure";
     // The complete elapsed Activity remains local to the actual prepared-use
     // head while an independently selected cadence schedules its consumption.
-    if (bound === origin && argument?.role === AdviceArgumentRole.Activity &&
-        owner.args.some(value => value.role === AdviceArgumentRole.Duration && value.quantity &&
-          value.relation === argument.relation)) return "procedure";
+    if (bound === origin && argument?.role === AdviceArgumentRole.Activity) {
+      const args = owner.args;
+      for (let i = 0, length = args.length; i < length; i++) {
+        if (!(i in args)) continue;
+        const value = args[i];
+        if (value.role === AdviceArgumentRole.Duration && value.quantity &&
+            value.relation === argument.relation) return "procedure";
+      }
+    }
   }
   // A selected medication reference continues the same measured dose. Its
   // original administration retains its own authored temporal complements;

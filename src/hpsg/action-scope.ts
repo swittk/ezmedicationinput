@@ -50,76 +50,177 @@ export function recurringProcedureDaughters(
 
 /** An unmeasured selected head cannot acquire another head's measured daughter.
  * An explicit preparation/reference construction names the consuming head. */
-export function selectedMethodScope(
-  method: HpsgMethodFeature | undefined, doses: readonly (HpsgDoseFeature | undefined)[],
+export function selectedMethodScopePair(
+  method: HpsgMethodFeature | undefined,
+  leftDose: HpsgDoseFeature | undefined,
+  rightDose: HpsgDoseFeature | undefined,
   actions: readonly AdviceFrame[] | undefined
 ): HpsgMethodFeature | undefined {
-  if (!method?.sourceRange) return method;
-  const action = actions?.find(frame => selectedActionOwnsMethod(selectedActionOrigin(frame), method));
-  if (!action) {
-    const sources = method.sourceRanges ?? [method.sourceRange];
-    const governed = actions?.some(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
-      argument.span && sources.every(source => source && argument.span!.start <= source.start && source.end <= argument.span!.end)));
-    return governed ? { ...method, headClass: "procedure" } : method;
+  if (!method?.sourceRange || !actions?.length) return method;
+  let action: AdviceFrame | undefined;
+  let actionOrigin: AdviceFrame | undefined;
+  for (let i = 0; i < actions.length; i++) {
+    const frame = actions[i];
+    const origin = selectedActionOrigin(frame);
+    if (selectedActionOwnsMethod(origin, method)) {
+      action = frame;
+      actionOrigin = origin;
+      break;
+    }
   }
+  if (!action) {
+    const ranges = method.sourceRanges;
+    const single = method.sourceRange;
+    for (let i = 0; i < actions.length; i++) {
+      const args = actions[i].args;
+      for (let j = 0; j < args.length; j++) {
+        const argument = args[j];
+        if (argument.role !== AdviceArgumentRole.Activity || !argument.span) continue;
+        const aStart = argument.span.start, aEnd = argument.span.end;
+        if (ranges) {
+          let allCovered = true;
+          for (let k = 0; k < ranges.length; k++) {
+            const s = ranges[k];
+            if (!s || !(aStart <= s.start && s.end <= aEnd)) { allCovered = false; break; }
+          }
+          if (allCovered) return { ...method, headClass: "procedure" };
+        } else if (aStart <= single.start && single.end <= aEnd) {
+          return { ...method, headClass: "procedure" };
+        }
+      }
+    }
+    return method;
+  }
+  const b0 = leftDose?.actionBinding;
+  const b1 = rightDose?.actionBinding;
   // The selected directive owns polarity. A lexical Amount binding may still
   // name the original affirmative head beneath that completed warning.
   if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
       action.force === AdviceForce.Caution) {
     // A completed warning keeps its own method on the action. It cannot occupy
     // the primary slot of a different selected affirmative Amount owner.
-    if (doses.some(dose => {
-      const binding = dose?.actionBinding;
-      if (!binding) return false;
+    for (let bi = 0; bi < 2; bi++) {
+      const binding = bi === 0 ? b0 : b1;
+      if (!binding) continue;
       const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-      return owner !== selectedActionOrigin(action) && actions?.some(frame =>
-        selectedActionOrigin(frame) === owner && frame.polarity !== AdvicePolarity.Negate &&
-        frame.force !== AdviceForce.Warning && frame.force !== AdviceForce.Caution);
-    })) return undefined;
+      if (owner === actionOrigin) continue;
+      for (let i = 0; i < actions.length; i++) {
+        const frame = actions[i];
+        if (selectedActionOrigin(frame) === owner && frame.polarity !== AdvicePolarity.Negate &&
+            frame.force !== AdviceForce.Warning && frame.force !== AdviceForce.Caution) return undefined;
+      }
+    }
     return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
   }
-  const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
+  const hasBinding = Boolean(b0 || b1);
   if (action.predicate.semanticClass === "ingest") {
     // A registered manner modifies the sole selected ingestion head. An
     // unbound Amount has no competing authored head from which to take it.
-    if (!bindings.length && doses.some(dose => dose && dose.attachmentClass !== "procedure") &&
-        action.args.length && action.args.every(argument => argument.role === AdviceArgumentRole.Manner &&
-          Boolean(argument.coding?.code || argument.conceptId)) &&
-        actions?.every(frame => selectedActionOrigin(frame) === selectedActionOrigin(action)))
-      return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+    if (!hasBinding &&
+        ((leftDose && leftDose.attachmentClass !== "procedure") ||
+         (rightDose && rightDose.attachmentClass !== "procedure")) &&
+        action.args.length) {
+      let allManner = true;
+      for (let i = 0; i < action.args.length; i++) {
+        const argument = action.args[i];
+        if (argument.role !== AdviceArgumentRole.Manner || !(argument.coding?.code || argument.conceptId)) {
+          allManner = false;
+          break;
+        }
+      }
+      if (allManner) {
+        let sameOwner = true;
+        for (let i = 0; i < actions.length; i++) {
+          if (selectedActionOrigin(actions[i]) !== actionOrigin) { sameOwner = false; break; }
+        }
+        if (sameOwner)
+          return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+      }
+    }
     // An uncoded registered reference is bound only by the actual selected
     // earlier medication Amount, with no intervening distinct material.
-    const reference = !method.doseReference && action.args.find(argument => registeredMedicationMaterialReference(argument));
-    const binding = bindings[0], owner = binding && (binding.administration ?? binding.frame);
-    if (reference && owner && (!binding.preparation || binding.administration) &&
+    let reference: AdviceArgument | undefined;
+    if (!method.doseReference) {
+      for (let i = 0; i < action.args.length; i++) {
+        if (registeredMedicationMaterialReference(action.args[i])) { reference = action.args[i]; break; }
+      }
+    }
+    const firstBinding = b0 || b1;
+    const owner = firstBinding && (firstBinding.administration ?? firstBinding.frame);
+    if (reference && owner && (!firstBinding.preparation || firstBinding.administration) &&
         owner.polarity !== AdvicePolarity.Negate && owner.force !== AdviceForce.Warning &&
-        owner.force !== AdviceForce.Caution && owner.span.end <= action.span.start &&
-        bindings.every(value => selectedActionOrigin(value.administration ?? value.frame) === selectedActionOrigin(owner)) &&
-        actions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner)) &&
-        action.args.every(argument => argument === reference || argument.role === AdviceArgumentRole.Time ||
-          argument.role === AdviceArgumentRole.Manner) &&
-        !actions.some(frame => frame !== action && selectedActionOrigin(frame) !== selectedActionOrigin(owner) &&
-          owner.span.end <= frame.span.start && frame.span.end <= action.span.start &&
-          frame.args.some(argument => [AdviceArgumentRole.Object, AdviceArgumentRole.Theme,
-            AdviceArgumentRole.Material, AdviceArgumentRole.Substance, AdviceArgumentRole.Site,
-            AdviceArgumentRole.Amount].indexOf(argument.role) >= 0 && !registeredMedicationMaterialReference(argument))))
-      return { ...method, headClass: "administration", doseReference: { frame: action, argument: reference } };
+        owner.force !== AdviceForce.Caution && owner.span.end <= action.span.start) {
+      const ownerOrigin = selectedActionOrigin(owner);
+      const secondMatches = !b0 || !b1 || selectedActionOrigin(b1.administration ?? b1.frame) === ownerOrigin;
+      if (secondMatches) {
+        let ownerInActions = false;
+        for (let i = 0; i < actions.length; i++) {
+          if (selectedActionOrigin(actions[i]) === ownerOrigin) { ownerInActions = true; break; }
+        }
+        if (ownerInActions) {
+          let argsValid = true;
+          for (let i = 0; i < action.args.length; i++) {
+            const argument = action.args[i];
+            if (argument !== reference && argument.role !== AdviceArgumentRole.Time &&
+                argument.role !== AdviceArgumentRole.Manner) { argsValid = false; break; }
+          }
+          if (argsValid) {
+            let blocked = false;
+            for (let i = 0; i < actions.length && !blocked; i++) {
+              const frame = actions[i];
+              if (frame === action || selectedActionOrigin(frame) === ownerOrigin ||
+                  !(owner.span.end <= frame.span.start && frame.span.end <= action.span.start)) continue;
+              const fArgs = frame.args;
+              for (let j = 0; j < fArgs.length; j++) {
+                const role = fArgs[j].role;
+                if ((role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme ||
+                     role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance ||
+                     role === AdviceArgumentRole.Site || role === AdviceArgumentRole.Amount) &&
+                    !registeredMedicationMaterialReference(fArgs[j])) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+            if (!blocked) {
+              return { ...method,
+                headClass: "administration",
+                doseReference: { frame: action, argument: reference }
+              };
+            }
+          }
+        }
+      }
+    }
   }
-  if (bindings.some(binding => selectedActionOwnsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
+  if ((b0 && selectedActionOwnsMethod(selectedActionOrigin(b0.administration ?? b0.frame), method)) ||
+      (b1 && selectedActionOwnsMethod(selectedActionOrigin(b1.administration ?? b1.frame), method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   // An actual affirmative administration keeps its method even when a
   // different selected procedure owns the only measured Amount.
   if (method.headClass === "administration" && action.predicate.semanticClass === "administration") return method;
   const repeatedAdministration = action.predicate.semanticClass === "administration" &&
-    bindings.some(binding => binding.frame.predicate.lemma === action.predicate.lemma &&
-      binding.frame.predicate.semanticClass === action.predicate.semanticClass);
-  if (repeatedAdministration || method.doseReference || action.args.some(argument =>
-      argument.role === AdviceArgumentRole.Amount && argument.quantity)) return method;
-  if (doses.some(Boolean) && !bindings.length && action.predicate.semanticClass !== "administration" ||
-      bindings.some(binding => actions?.some(candidate =>
-      selectedActionOrigin(candidate) === selectedActionOrigin(binding.frame)) &&
-      selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)))
+    ((b0 && b0.frame.predicate.lemma === action.predicate.lemma &&
+      b0.frame.predicate.semanticClass === action.predicate.semanticClass) ||
+     (b1 && b1.frame.predicate.lemma === action.predicate.lemma &&
+      b1.frame.predicate.semanticClass === action.predicate.semanticClass));
+  if (repeatedAdministration || method.doseReference) return method;
+  for (let i = 0; i < action.args.length; i++) {
+    if (action.args[i].role === AdviceArgumentRole.Amount && action.args[i].quantity) return method;
+  }
+  if ((leftDose || rightDose) && !hasBinding && action.predicate.semanticClass !== "administration")
     return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+  for (let bi = 0; bi < 2; bi++) {
+    const binding = bi === 0 ? b0 : b1;
+    if (!binding) continue;
+    const bOrigin = selectedActionOrigin(binding.frame);
+    if (bOrigin === actionOrigin) continue;
+    for (let i = 0; i < actions.length; i++) {
+      if (selectedActionOrigin(actions[i]) === bOrigin) {
+        return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+      }
+    }
+  }
   return method;
 }
 

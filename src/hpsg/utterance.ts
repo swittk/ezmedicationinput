@@ -15,7 +15,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, temporalArgument } from "./action-directives";
-import { selectEventDaughters, selectedMethodScope } from "./action-scope";
+import { selectEventDaughters, selectedMethodScopePair } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -3651,7 +3651,7 @@ function join(
       !next.synsem.cont.clinicalAdjunct) {
     const pActs = prior.synsem.valence.instructionActions, nActs = next.synsem.valence.instructionActions;
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
-    if (selectedMethodScope(nextMethod, [prior.synsem.head.dose], combinedActs)?.headClass === "procedure") return undefined;
+    if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") return undefined;
   }
   const pause = selectedTreatmentPause(prior), amount = doseSource(memberSigns.get(next)!);
   const pauseBoundary = Boolean(pause && amount && pause.range.end <= connective.sourceRange.start &&
