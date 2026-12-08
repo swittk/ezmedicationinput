@@ -333,9 +333,9 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
 function withOrdinalWeekStageBoundaries(
   input: string,
   tokens: Token[],
-  sites: readonly BoundarySite[]
+  sites: readonly BoundarySite[],
+  headers: ReturnType<typeof ordinalWeekStageSequence>
 ): BoundarySite[] {
-  const headers = ordinalWeekStageSequence(tokens);
   if (!headers.length) return [...sites];
   const boundaries: BoundarySite[] = [];
   const replacedSiteIndices = new Set<number>();
@@ -697,13 +697,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };
   const dateSpans = findMedicationDateListSpans(input, options);
   const { claims, clockEnds } = recognizeStructures({ input, options, tokens, dateSpans });
-  let sites = withOrdinalWeekStageBoundaries(
-    input,
-    tokens,
-    candidateSites(input, tokens, options, clockEnds)
-  );
+  const boundarySites = candidateSites(input, tokens, options, clockEnds);
+  const ordinalWeekStages = ordinalWeekStageSequence(tokens);
+  let sites = withOrdinalWeekStageBoundaries(input, tokens, boundarySites, ordinalWeekStages);
   const ordinalWeekStageByToken = new Map(
-    ordinalWeekStageSequence(tokens).slice(1).map(header => [header.tokenStart, header] as const)
+    ordinalWeekStages.slice(1).map(header => [header.tokenStart, header] as const)
   );
   // The conditional grammar owns both alternative scope and a fronted
   // administration after a sentence boundary. Reuse the existing boundary scan.
