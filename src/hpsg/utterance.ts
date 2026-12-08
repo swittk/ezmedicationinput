@@ -399,7 +399,8 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
 function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, method = s.head.method, actions = s.valence.instructionActions;
   const events = s.cont.eventSelections;
-  const measuredChoice = events?.some(event => event.coordination === "disjunction" &&
+  if (!events?.length) return false;
+  const measuredChoice = events.some(event => event.coordination === "disjunction" &&
     event.daughters.some(daughter => daughter.quantity));
   const genericMeal = events?.length === 1 && events[0].kind === "complement" &&
     events[0].representation === "schedule" && !events[0].coordination &&
