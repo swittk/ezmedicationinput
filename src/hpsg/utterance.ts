@@ -509,6 +509,8 @@ function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
+  const consumed = new Set(left.consumedTokenIndices);
+  for (const index of right.consumedTokenIndices) consumed.add(index);
   // The complete utterance closes cross-clause temporal valence after every
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
@@ -524,15 +526,13 @@ function makeMother(
     value = closeIncompatibleEventTargets(value);
     value = closeAmbiguousClockTargets(value);
     value = closeIncompatibleQuantifiedTargets(value);
-    value = closeRelativePointDaughters(value);
+    if (consumed.size === context.limit) value = closeRelativePointDaughters(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
   const score = left.score + right.score + UTTERANCE_SCORE_INCREMENT;
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
   const evidenceCount = left.evidence.length + right.evidence.length + UTTERANCE_EVIDENCE_INCREMENT;
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem, consumed.size, score, evidenceCount))
     return undefined;

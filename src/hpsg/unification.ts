@@ -3296,7 +3296,7 @@ export function combineSigns(
   context: HpsgUnificationContext,
   rule: string,
   acceptMother?: HpsgMotherAcceptance,
-  completeSource = false
+  completeSourceLimit?: number
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
   if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
@@ -3544,7 +3544,14 @@ export function combineSigns(
   }
   if (synsem.valence.instructionConditionAntecedents?.length &&
       !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;
-  const completed = completeSource ? closeRelativeAdministrationPoint(synsem) : synsem;
+  // Reuse the exact selected evidence union for completion and admission,
+  // including overlaps and local count evidence outside either daughter span.
+  const consumed = acceptMother || completeSourceLimit !== undefined
+    ? nativeConsumedTokenCount(left.consumedTokenIndices, right.consumedTokenIndices,
+      actionAdjunct?.consumedTokenIndices) : undefined;
+  const consumedCount = typeof consumed === "number" ? consumed : consumed?.size;
+  const completed = completeSourceLimit !== undefined && consumedCount === completeSourceLimit
+    ? closeRelativeAdministrationPoint(synsem) : synsem;
   const relativePoint = completed !== synsem;
   synsem = completed;
   const scopedGuardEvidence = selectedConstruction.construction.operation === "scope" &&
@@ -3553,13 +3560,9 @@ export function combineSigns(
   const unresolvedSource = opaque?.sourceOwned ?? directives?.sourceOwned;
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  // A selected local count argument contributes its actual source coverage
-  // to rank even when that evidence lies outside either daughter's span.
-  const consumed = acceptMother ? nativeConsumedTokenCount(left.consumedTokenIndices,
-    right.consumedTokenIndices, actionAdjunct?.consumedTokenIndices) : undefined;
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
-      typeof consumed === "number" ? consumed : consumed!.size, score,
+      consumedCount!, score,
       left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
         (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0) +
         (relativePoint ? 1 : 0), relationView)) return undefined;
