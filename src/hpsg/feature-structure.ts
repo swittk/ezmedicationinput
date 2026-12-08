@@ -575,6 +575,8 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
       ...("cadenceDonor" in link && link.cadenceDonor !== undefined
         ? { CADENCE_DONOR: featureAtom(link.cadenceDonor, "number") } : {}),
+      ...("prnAmountEllipsis" in link && link.prnAmountEllipsis
+        ? { PRN_AMOUNT_ELLIPSIS: featureAtom(true, "boolean") } : {}),
       ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {}),
       ...("recipientDomain" in link && link.recipientDomain ? {
         RECIPIENT_DOMAIN: featureNode("recipient-domain-feature", {

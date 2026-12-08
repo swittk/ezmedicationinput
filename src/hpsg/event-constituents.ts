@@ -193,7 +193,7 @@ function governedEventNominal(
 const CADENCE_MODIFIER_WORDS = new Set(ALTERNATE_EVENT_CADENCES.reduce<string[]>((words, entry) =>
   words.concat(entry.parts.slice(1, -1)), []));
 
-function opaqueNominalWord(context: HpsgClauseContext, index: number): boolean {
+export function opaqueNominalWord(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
   if (!token || !quantityTokenAvailable(context, index) || token.kind !== LexKind.Word) return false;
   const lower = normalizeTokenLower(token);
@@ -492,7 +492,8 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       ...(localTimes ?? [])];
   }
   if (daughters.some(daughter => daughter.unresolved || daughter.cadence && !selectedTiming(daughter) || daughter.quantity ||
-      (daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
+      (daughter.nominal.kind === "qualified-meal" && !daughter.nominal.argument ||
+        daughter.nominal.kind === "activity" && (!daughter.nominal.argument ||
           daughter.nominal.adjuncts?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
       (daughter.relation === "before" || daughter.relation === "after"))) return [{
@@ -557,10 +558,19 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     span: sourceRange(context, first.nominal.start, selection.end) }];
 }
 
-function instructionForSelectedNominal(text: string, frame: AdviceFrame): CanonicalAdditionalInstructionExpr {
+function instructionForSelectedNominal(
+  text: string, frame: AdviceFrame, event?: HpsgEventSelection
+): CanonicalAdditionalInstructionExpr {
   const selected = selectAdditionalInstructionFromFrames(text, [frame]);
-  return { ...selected, text: selected.coding ? selected.text : realizeSelectedInstructionAction(frame, "en") || text,
-    attachment: "administration" };
+  // Whole-action terminology keeps the actual authored frame. An uncoded
+  // nominal row owns only its completed Event arguments and source.
+  const local = !selected.coding && event?.arguments?.length
+    ? preserveSelectedActionOrigin(frame, { ...frame, args: event.arguments.slice(),
+        relation: event.arguments.find(argument => argument.relation)?.relation,
+        span: event.source, sourceText: text })
+    : frame;
+  return { ...selected, text: selected.coding ? selected.text : realizeSelectedInstructionAction(local, "en") || text,
+    ...(local !== frame ? { frames: [local] } : {}), attachment: "administration" };
 }
 
 function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSelection): CanonicalAdditionalInstructionExpr {
@@ -587,7 +597,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   if (daughters.length === 1 && first.nominal.argument &&
       (first.nominal.kind === "qualified-meal" || first.relation === "without")) {
     const frame = selectedNominalFrame(context, first);
-    if (frame) return instructionForSelectedNominal(text, frame);
+    if (frame) return instructionForSelectedNominal(text, frame, first.nominal.kind === "qualified-meal" ? selection : undefined);
   }
   const sameMaterialRelation = (first.relation === "with" || first.relation === "without") &&
     daughters.every(daughter => daughter.relation === first.relation &&

@@ -753,6 +753,37 @@ function closesMixedTemporalCoordination(
       (owner ? selectedActionOrigin(owner) : undefined));
 }
 
+/** Actual authored Time and another selected Event complement share a conjunction
+ * only when both retain the same selected owner and condition. */
+function closesInstructionEventCoordination(
+  left: HpsgSynsem, right: HpsgSynsem,
+  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  selected: HpsgSynsem["cont"]["eventSelections"]
+): boolean {
+  const range = marker.sourceRange, before = left.cont.eventSelections, after = right.cont.eventSelections;
+  if (!range || marker.coordination !== "conjunction" || !before?.length || !after?.length ||
+      left.cont.coordinationMarker && right.cont.coordinationMarker ||
+      right.head.method || right.head.dose || right.valence.instructionActions?.length) return false;
+  let authoredTime = false;
+  let first: NonNullable<typeof selected>[number] | undefined;
+  for (const side of [before, after]) for (const event of side) {
+    if (side === before ? event.source.end > range.start : range.end > event.source.start) return false;
+    const current = selected?.find(value => value.source === event.source);
+    if (!current) return false;
+    if (!current.timing) {
+      if (current.representation !== "instruction" || !current.arguments?.length ||
+          !current.daughters.every(daughter => daughter.relation === "before" || daughter.relation === "after"))
+        return false;
+      authoredTime ||= current.arguments.some(argument => argument.role === AdviceArgumentRole.Time && argument.authoredPhrase);
+    }
+    if (first && (current.condition !== first.condition ||
+        (current.owner ? selectedActionOrigin(current.owner) : undefined) !==
+        (first.owner ? selectedActionOrigin(first.owner) : undefined))) return false;
+    first ??= current;
+  }
+  return authoredTime;
+}
+
 function mergeCoordinationMarker(
   left: HpsgSynsem["cont"]["coordinationMarker"],
   right: HpsgSynsem["cont"]["coordinationMarker"]
@@ -2609,6 +2640,10 @@ export function unifySynsem(
   if (coordinationMarker && closesMixedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
     coordinationMarker = undefined;
   let closedTemporalDelimiter: TextRange | undefined;
+  if (coordinationMarker && closesInstructionEventCoordination(left, right, coordinationMarker, eventSelections)) {
+    if (coordinationMarker.implicit) closedTemporalDelimiter = coordinationMarker.sourceRange;
+    coordinationMarker = undefined;
+  }
   const elapsedJoin = coordinationMarker?.sourceRange;
   const beforeDuration = left.valence.temporal?.durations;
   const afterDuration = right.valence.temporal?.durations;
@@ -3811,6 +3846,18 @@ export function combineSigns(
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
   if (implicitBoundaryBlocksDaughter(left, right) || implicitBoundaryBlocksDaughter(right, left)) return undefined;
+  // A later PRN administration head after an actual Then cannot turn the
+  // earlier measured course into a PRN procedure. Its utterance link selects
+  // the omitted Amount while preserving the two authored administration phases.
+  if (right.synsem.valence.prn?.enabled && left.synsem.head.dose &&
+      !left.synsem.head.dose.actionBinding?.preparation && right.synsem.head.method?.headClass === "administration" &&
+      right.synsem.head.method.sourceRange) {
+    const amount = left.synsem.head.dose.actionBinding?.argument.span ?? left.synsem.valence.temporal?.doseRanges?.[0];
+    const head = right.synsem.head.method.sourceRange;
+    if (amount && [left.synsem, right.synsem].some(daughter =>
+        daughter.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then && !marker.implicit &&
+          amount.end <= marker.sourceRange.start && marker.sourceRange.end <= head.start))) return undefined;
+  }
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
   // Independent actual heads join only after each daughter owns its authored

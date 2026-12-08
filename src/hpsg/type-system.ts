@@ -519,6 +519,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" },
     CONDITION: { valueType: "instruction-condition-daughter-feature" }, CADENCE_DONOR: { valueType: "number" },
+    PRN_AMOUNT_ELLIPSIS: { valueType: "boolean" },
     RECIPIENT_DOMAIN: { valueType: "recipient-domain-feature" }
   } },
   { name: "recipient-domain-feature", parents: ["top"], features: {

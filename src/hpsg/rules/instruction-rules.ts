@@ -1,6 +1,7 @@
 import { directActionNominalSign } from "./core-rules";
 import { otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
+import { opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
@@ -65,6 +66,7 @@ import {
   INSTRUCTION_START_WORDS,
   LIST_SEPARATORS,
   MEAL_RELATION_BY_TOKEN,
+  MEAL_TIMING_BY_RELATION,
   RELATIVE_TIME_END_LEADS,
   SITE_ANCHORS,
   SITE_TRAILING_INSTRUCTION_WORDS,
@@ -941,6 +943,14 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
       ? activityEventNominalAt(context, first.index + 1) : undefined;
     if (activityNominal?.end === bodyTokens[bodyTokens.length - 1].index + 1) return [];
+    // A temporal governor and its modifiers are not a closed workflow while
+    // their selected meal noun remains to the right. The Event construction
+    // owns that complete qualified nominal.
+    if ((temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After) &&
+        bodyTokens.length > 1 && context.tokens[cursor] &&
+        MEAL_TIMING_BY_RELATION.get("with")?.has(EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[cursor])]) &&
+        bodyTokens.slice(1).every(token => INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(token)) ||
+          opaqueNominalWord(context, token.index))) return [];
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).trim()

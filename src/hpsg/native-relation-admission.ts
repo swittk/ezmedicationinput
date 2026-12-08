@@ -118,7 +118,7 @@ type CompleteUtteranceMemberFields = AssertNoMissingFields<
 type CompleteUtteranceLinkFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceLink,
     "from" | "to" | "kind" | "sourceRange" | "implicit" | "phaseBoundary" | "cadenceDonor" |
-    "recipientDomain" | "condition">
+    "recipientDomain" | "condition" | "prnAmountEllipsis">
 >;
 type CompleteUtteranceAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceAdjunct,
@@ -317,6 +317,7 @@ const K_SYNSEM = hashKey("synsem"), K_PHASE = hashKey("phase"), K_AUTHORED = has
 const K_ADMIN_GROUP = hashKey("administrationGroup"), K_ALLOWANCE = hashKey("allowance");
 const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLinks"), K_CHOICE = hashKey("choice");
 const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
+const K_PRN_AMOUNT_ELLIPSIS = hashKey("prnAmountEllipsis");
 const K_RECIPIENT_DOMAIN = hashKey("recipientDomain"), K_CONDITION = hashKey("condition");
 const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("boundaryPending");
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
@@ -1035,7 +1036,7 @@ function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean
   if (a === b) return true;
   if (a.from !== b.from || a.to !== b.to || a.kind !== b.kind ||
       a.implicit !== b.implicit || a.phaseBoundary !== b.phaseBoundary ||
-      a.cadenceDonor !== b.cadenceDonor ||
+      a.cadenceDonor !== b.cadenceDonor || a.prnAmountEllipsis !== b.prnAmountEllipsis ||
       a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
   if (a.recipientDomain !== b.recipientDomain && !equalStructuredValues(a.recipientDomain, b.recipientDomain)) return false;
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
@@ -2169,6 +2170,7 @@ export class NativeRelationAdmissionHash {
       if (l.implicit !== undefined) { lh = (lh + Math.imul(K_IMPLICIT ^ hashBool(l.implicit), 0x01000193)) >>> 0; cnt++; }
       if (l.phaseBoundary !== undefined) { lh = (lh + Math.imul(K_PHASE_BOUNDARY ^ hashBool(l.phaseBoundary), 0x01000193)) >>> 0; cnt++; }
       if (l.cadenceDonor !== undefined) { lh = (lh + Math.imul(K_CADENCE_DONOR ^ hashInt(l.cadenceDonor), 0x01000193)) >>> 0; cnt++; }
+      if (l.prnAmountEllipsis !== undefined) { lh = (lh + Math.imul(K_PRN_AMOUNT_ELLIPSIS ^ hashBool(l.prnAmountEllipsis), 0x01000193)) >>> 0; cnt++; }
       if (l.recipientDomain !== undefined) { lh = (lh + Math.imul(K_RECIPIENT_DOMAIN ^ hashStructuredValue(l.recipientDomain, this.values), 0x01000193)) >>> 0; cnt++; }
       if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(lh ^ cnt, 0x01000193) >>> 0), 0x01000193);
