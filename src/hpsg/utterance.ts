@@ -805,6 +805,10 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     const donor = members[link.from], source = donor.synsem.head.schedule;
     if (!source || source.attachmentClass === "procedure" || !hasScheduleKeys(source, CONTINUATION_TIME) ||
         (source.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) continue;
+    // A one-time clock does not establish an implicit continuation. An explicit
+    // previous-time reference still selects that actual authored clock.
+    const singleOccurrence = source.count === 1 && source.countMax === undefined &&
+      !hasScheduleKeys(source, CADENCE);
     // A coordinated predecessor supplies a Time only when its actual members
     // agree. No one branch or last-listed clock chooses for the whole phase.
     let common = true;
@@ -819,6 +823,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
       if (target.phase !== phase || target.choice ||
           !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
+          singleOccurrence && schedule?.timingReference !== "previous" ||
           hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
       if (temporal.independentFrequency && CADENCE_VALUES.some(key =>
           !equalStructuredValues(source[key], schedule?.[key]))) continue;
