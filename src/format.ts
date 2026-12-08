@@ -10,7 +10,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
-import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
@@ -570,7 +570,11 @@ export function richGraphAdministrationTail(
   appendLongAdministrationTiming(result, timing, parts);
   if (parts.asNeeded) result.push(parts.asNeeded);
   const actionHasSite = !canonicalSiteOwnsPrimaryPhrase(clause) &&
-    action.args.some((arg) => arg.role === AdviceArgumentRole.Site);
+    action.args.some((arg) => arg.role === AdviceArgumentRole.Site ||
+      // A Destination can already render this same current anatomical label.
+      // A changed label or a canonical spatial/count qualifier keeps its tail.
+      arg.role === AdviceArgumentRole.Destination && clause.site?.text &&
+      normalizeActionSurface(arg.normalized ?? arg.text) === normalizeActionSurface(clause.site.text));
   if (parts.site && !actionHasSite) result.push(parts.site);
   // Finish this administration's regimen/site before an event's own wording,
   // so the cadence cannot be read as modifying the preparatory activity.

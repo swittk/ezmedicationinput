@@ -17,6 +17,7 @@ import {
   realizeAdviceFramesText
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
+import { getBodySiteText } from "./body-site-lookup";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
@@ -1299,7 +1300,9 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
-  if (arg.role === AdviceArgumentRole.Site) {
+  if (arg.role === AdviceArgumentRole.Site ||
+      arg.role === AdviceArgumentRole.Destination && arg.coding &&
+      codingSystemWithSnomedDefault(arg.coding) === SNOMED_SYSTEM && getBodySiteText(arg.coding)) {
     // The provider must see the complete authored anatomy, including a finer
     // spatial target that a retained normalized label or code may not express.
     const translated = getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(
