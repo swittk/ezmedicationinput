@@ -3218,6 +3218,17 @@ function ownsAntecedent(item: HpsgUtteranceMember, condition: HpsgInstructionCon
     (antecedent.sourceEnd <= antecedent.targetStart ||
       selected.targetStart === antecedent.targetStart && selected.targetEnd === antecedent.targetEnd)));
 }
+/** A selected withholding consequent suppresses an existing administration.
+ * Its inverse permits that administration and the alternate consequent together. */
+function withholdingContinuation(
+  condition: HpsgInstructionConditionDaughter, members: readonly HpsgUtteranceMember[]
+): boolean {
+  const antecedent = condition.antecedent;
+  return Boolean(condition.clinicalCondition && antecedent?.frames.length &&
+    antecedent.frames.every(frame => frame.predicate.semanticClass === "withhold-administration") &&
+    members.every(item => equalStructuredValues(
+      item.synsem.cont.clinicalAdjunct?.condition, condition.clinicalCondition)));
+}
 /** Sharing this actual predicate does not transfer the recipient's local guard. */
 function localRangesOutsideSharedPredicate(original: HpsgSign, adjunct: HpsgSign): TextRange[] {
   const predicate = adjunct.synsem.valence.instructionCondition;
@@ -4312,6 +4323,7 @@ function join(
   }
   let alternativeScope: HpsgUtteranceAdjunct | undefined;
   if (connective.kind === "alternative") {
+    const concurrentWithholding = condition && withholdingContinuation(condition, leftMembers);
     let flatLeft = !condition && a.kind === "alternative";
     if (flatLeft) {
       for (let i = 0; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
@@ -4324,12 +4336,14 @@ function join(
     for (let index = 0; index < leftMembers.length; index++) {
       if (condition && !ownsAntecedent(leftMembers[index], condition) ||
           !condition && continuedAlternative && leftMembers[index].choice?.groupId !== groupId) continue;
-      leftMembers[index] = makeBranchMember(leftMembers[index], flattenLeft, groupId, leftBranch);
+      if (!concurrentWithholding)
+        leftMembers[index] = makeBranchMember(leftMembers[index], flattenLeft, groupId, leftBranch);
     }
     const end = condition ? alternateDomainEnd(b) : b.members.length - 1;
     const flattenRight = b.kind === "alternative";
     for (let index = 0; index <= end; index++) {
-      rightMembers[index] = makeBranchMember(rightMembers[index], flattenRight, groupId, rightBranch);
+      if (!concurrentWithholding)
+        rightMembers[index] = makeBranchMember(rightMembers[index], flattenRight, groupId, rightBranch);
     }
     if (condition) {
       const predicate = selectedAlternativeMarker(connector!, condition);
@@ -4339,7 +4353,7 @@ function join(
         rightMembers[index] = selected;
       }
       alternativeScope = { synsem: predicate.synsem, sourceRange: connective.sourceRange,
-        from: offset, to: offset + end, alternativeGroup: groupId };
+        from: offset, to: offset + end, ...(!concurrentWithholding ? { alternativeGroup: groupId } : {}) };
       utteranceAdjunctSigns.set(alternativeScope, predicate);
     }
   }
