@@ -1,8 +1,10 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
+import { normalizeClock } from "../execution/calendar";
+import { eventAlternativeScheduleProjections } from "./coordination-scope";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
-import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
+import { hasRecurringSchedule as hasIndependentRecurrence, selectedAdministrationTargetIndex } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
 import type { BoundaryPlan, BoundaryRelation } from '../hpsg/signature';
@@ -1053,9 +1055,12 @@ export function expandRegimenAdjustmentPhases(
       const replacedClock = target.regimenAdjustment === "replace-target" &&
         target.schedule?.timeOfDay?.length === 1
         ? target.schedule.timeOfDay[0] : undefined;
+      const replacedClockValue = replacedClock ? normalizeClock(replacedClock) : undefined;
       const eventTarget = target.regimenAdjustment === "replace-target" &&
         target.schedule?.when?.length === 1 && !replacedClock ? target.schedule.when[0] : undefined;
       let replacedEvent: SequenceEventTiming | undefined;
+      let replacedAlternativeDonor: ParserState | undefined;
+      let replacedAlternativeEvents: SequenceEventTiming[] | undefined;
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
           [...DOSE_TARGET_EVENT_MEMBERS.values()].find(members => members.indexOf(eventTarget) >= 0) ?? [eventTarget];
@@ -1075,101 +1080,153 @@ export function expandRegimenAdjustmentPhases(
               target.schedule[field] = donor[field];
             }
           }
+        } else {
+          // A restricted nominal can identify one member in every option of
+          // the same authored choice. Preserve each option's relation/offset
+          // and its source identity rather than choosing one branch.
+          const candidates: Array<{ state: ParserState; events: SequenceEventTiming[] }> = [];
+          for (const state of previous) {
+            const alternatives = state.primaryClause.schedule?.eventAlternatives;
+            if (!alternatives?.length) continue;
+            const hasExact = alternatives.some(option => (option.when ?? []).indexOf(eventTarget) >= 0);
+            const selected = alternatives.map(option => (option.when ?? []).filter(event =>
+              hasExact ? event === eventTarget : eventFamily.indexOf(event) >= 0));
+            if (selected.every(events => events.length === 1))
+              candidates.push({ state, events: selected.map(events => events[0]) });
+          }
+          if (candidates.length === 1) {
+            const selected = candidates[0];
+            replacedAlternativeDonor = selected.state;
+            replacedAlternativeEvents = selected.events;
+            const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
+            target.schedule.eventAlternatives = alternatives.map((option, index) => {
+              // An old finite option count belongs to the preceding phase.
+              const { count: _count, ...continued } = option;
+              const replacement = { ...continued, when: [selected.events[index]] };
+              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                if (target.schedule![field] !== undefined) replacement[field] = target.schedule![field];
+              return replacement;
+            });
+            delete target.schedule.when;
+            states[adjustments[0]].eventAlternativeSource =
+              selected.state.eventAlternativeSource ?? alternatives[0];
+          }
         }
       }
       // ADD continues every predecessor administration even when its new dose
       // has no unique antecedent. REPLACE may partition only a matched target.
       const continuesPredecessor = target.regimenAdjustment === "add" ||
-        Boolean(replacedEvent) ||
-        Boolean(replacedClock && previous.some(state =>
-          (state.primaryClause.schedule?.timeOfDay?.indexOf(replacedClock) ?? -1) >= 0));
+        Boolean(replacedEvent) || Boolean(replacedAlternativeDonor) ||
+        Boolean(replacedClockValue && previous.some(state =>
+          state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)));
       if (continuesPredecessor) {
         for (const donorIndex of prior.members) {
           const donor = outputStates[donorIndex];
-          const clone = new ParserState(donor.input, donor.tokens, donor.customSiteHints);
-          Object.assign(clone.primaryClause, cloneStructuredValue(donor.primaryClause));
-          clone.consumed = new Set(donor.consumed);
-          clone.methodVerb = donor.methodVerb;
-          clone.productFormKey = donor.productFormKey;
-          clone.eventAlternativeSource = donor.eventAlternativeSource;
-          clone.eventAlternativeProjection = donor.eventAlternativeProjection;
-          // Continuing the same administration retains its selected choice.
-          // The array shell is local; immutable alternative daughters identify
-          // the original group across both phases before projection.
-          if (donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
-            clone.primaryClause.schedule.eventAlternatives = [...donor.primaryClause.schedule.eventAlternatives];
-          clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
-          clone.warnings = [...donor.warnings];
-          delete clone.primaryClause.regimenAdjustment;
-          const schedule = clone.primaryClause.schedule;
-          if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {
-            const oldClocks = schedule.timeOfDay ?? [];
-            if (oldClocks.indexOf(replacedClock) >= 0) {
-              const remaining = oldClocks.filter(clock => clock !== replacedClock);
-              if (!remaining.length && !schedule.when?.length && !schedule.eventAlternatives?.length) continue;
-              schedule.timeOfDay = remaining;
-              if (!schedule.when?.length && !schedule.eventAlternatives?.length &&
-                  schedule.frequency === oldClocks.length && schedule.period === 1 && schedule.periodUnit === 'd') {
-                schedule.frequency = remaining.length;
-                // The surviving partition has its own cadence; the donor's
-                // coded frequency no longer describes this administration.
-                delete schedule.timingCode;
+          const alternatives = donor.primaryClause.schedule?.eventAlternatives;
+          const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
+          const continuedOptions = donor === replacedAlternativeDonor && alternatives && replacedAlternativeEvents
+            ? eventAlternativeScheduleProjections({
+              ...donor.primaryClause.schedule!,
+              eventAlternatives: alternatives.map((option, index) => ({
+                ...option, when: option.when!.filter(event => event !== replacedAlternativeEvents![index])
+              }))
+            }, `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause))
+            : undefined;
+          for (const projection of continuedOptions ?? [undefined]) {
+            // Empty options contribute no unaffected administration; surviving
+            // daughters retain the original alternative index, including gaps.
+            if (projection && !projection.schedule.when?.length && !projection.schedule.timeOfDay?.length) continue;
+            const clone = new ParserState(donor.input, donor.tokens, donor.customSiteHints);
+            Object.assign(clone.primaryClause, cloneStructuredValue(donor.primaryClause));
+            clone.consumed = new Set(donor.consumed);
+            clone.methodVerb = donor.methodVerb;
+            clone.productFormKey = donor.productFormKey;
+            clone.eventAlternativeSource = donor.eventAlternativeSource;
+            clone.eventAlternativeProjection = donor.eventAlternativeProjection;
+            // Continuing the same administration retains its selected choice.
+            // The array shell is local; immutable alternative daughters identify
+            // the original group across both phases before projection.
+            if (donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
+              clone.primaryClause.schedule.eventAlternatives = [...donor.primaryClause.schedule.eventAlternatives];
+            if (projection) {
+              clone.primaryClause.schedule = cloneStructuredValue(projection.schedule);
+              clone.primaryClause.sourceProjectionVerified = false;
+              clone.eventAlternativeProjection = { source: alternativeSource!,
+                alternativeIndex: projection.alternativeIndex };
+            }
+            clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
+            clone.warnings = [...donor.warnings];
+            delete clone.primaryClause.regimenAdjustment;
+            const schedule = clone.primaryClause.schedule;
+            if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {
+              const oldClocks = schedule.timeOfDay ?? [];
+              const remaining = oldClocks.filter(clock => normalizeClock(clock) !== replacedClockValue);
+              if (remaining.length !== oldClocks.length) {
+                if (!remaining.length && !schedule.when?.length && !schedule.eventAlternatives?.length) continue;
+                schedule.timeOfDay = remaining;
+                if (!schedule.when?.length && !schedule.eventAlternatives?.length &&
+                    schedule.frequency === oldClocks.length && schedule.period === 1 && schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length;
+                  // The surviving partition has its own cadence; the donor's
+                  // coded frequency no longer describes this administration.
+                  delete schedule.timingCode;
+                }
               }
             }
-          }
-          if (schedule && replacedEvent && target.regimenAdjustment === "replace-target") {
-            const oldEvents = schedule.when ?? [];
-            if (oldEvents.indexOf(replacedEvent) >= 0) {
-              const remaining = oldEvents.filter(event => event !== replacedEvent);
-              if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
-              schedule.when = remaining;
-              if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length && schedule.period === 1 &&
-                  schedule.periodUnit === 'd') {
-                schedule.frequency = remaining.length;
-                // The surviving partition has its own cadence; the donor's
-                // coded frequency no longer describes this administration.
-                delete schedule.timingCode;
+            if (schedule && replacedEvent && target.regimenAdjustment === "replace-target") {
+              const oldEvents = schedule.when ?? [];
+              if (oldEvents.indexOf(replacedEvent) >= 0) {
+                const remaining = oldEvents.filter(event => event !== replacedEvent);
+                if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
+                schedule.when = remaining;
+                if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length && schedule.period === 1 &&
+                    schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length;
+                  // The surviving partition has its own cadence; the donor's
+                  // coded frequency no longer describes this administration.
+                  delete schedule.timingCode;
+                }
               }
             }
-          }
-          if (schedule) {
-            // The new phase keeps prior recurrence but owns its complete
-            // course window, including open ranges and endpoint qualifiers.
-            Object.assign(schedule, {
-              duration: target.schedule?.duration,
-              durationMax: target.schedule?.durationMax,
-              durationUnit: target.schedule?.durationUnit,
-              durationMaxUnit: target.schedule?.durationMaxUnit,
-              durationComparator: target.schedule?.durationComparator,
-              durationMaxComparator: target.schedule?.durationMaxComparator,
-              durationIsRange: target.schedule?.durationIsRange,
-              courseLengthReference: target.schedule?.courseLengthReference,
+            if (schedule) {
+              // The new phase keeps prior recurrence but owns its complete
+              // course window, including open ranges and endpoint qualifiers.
+              Object.assign(schedule, {
+                duration: target.schedule?.duration,
+                durationMax: target.schedule?.durationMax,
+                durationUnit: target.schedule?.durationUnit,
+                durationMaxUnit: target.schedule?.durationMaxUnit,
+                durationComparator: target.schedule?.durationComparator,
+                durationMaxComparator: target.schedule?.durationMaxComparator,
+                durationIsRange: target.schedule?.durationIsRange,
+                courseLengthReference: target.schedule?.courseLengthReference,
+              });
+              delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
+              // Cloned continuation daughters take the explicit onset of THIS
+              // phase, not the donor's old onset. Step.start is executable
+              // only when all new phase members agree on that source feature.
+              delete schedule.treatmentStartOffsetDays;
+              delete schedule.phaseStartReference;
+              if (target.schedule?.treatmentStartOffsetDays !== undefined) {
+                schedule.treatmentStartOffsetDays = target.schedule.treatmentStartOffsetDays;
+              }
+              if (target.schedule?.phaseStartReference)
+                schedule.phaseStartReference = target.schedule.phaseStartReference;
+              if (target.schedule?.boundsStart) schedule.boundsStart = target.schedule.boundsStart;
+              if (target.schedule?.boundsEnd) schedule.boundsEnd = target.schedule.boundsEnd;
+            }
+            clone.primaryClause.evidence.push({
+              rule: target.regimenAdjustment === "replace-target"
+                ? "hpsg.regimen.targeted-replacement-continuation"
+                : "hpsg.regimen.explicit-addition-continuation",
+              spans: [],
+              note: target.regimenAdjustment === "replace-target"
+                ? "The typed restricted adjustment retains this unaffected predecessor administration."
+                : "The typed ADD operation continues this preceding administration in the new phase."
             });
-            delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
-            // Cloned continuation daughters take the explicit onset of THIS
-            // phase, not the donor's old onset. Step.start is executable
-            // only when all new phase members agree on that source feature.
-            delete schedule.treatmentStartOffsetDays;
-            delete schedule.phaseStartReference;
-            if (target.schedule?.treatmentStartOffsetDays !== undefined) {
-              schedule.treatmentStartOffsetDays = target.schedule.treatmentStartOffsetDays;
-            }
-            if (target.schedule?.phaseStartReference)
-              schedule.phaseStartReference = target.schedule.phaseStartReference;
-            if (target.schedule?.boundsStart) schedule.boundsStart = target.schedule.boundsStart;
-            if (target.schedule?.boundsEnd) schedule.boundsEnd = target.schedule.boundsEnd;
+            members.push(outputStates.length);
+            outputStates.push(clone); outputSegments.push(outputSegments[donorIndex]);
           }
-          clone.primaryClause.evidence.push({
-            rule: target.regimenAdjustment === "replace-target"
-              ? "hpsg.regimen.targeted-replacement-continuation"
-              : "hpsg.regimen.explicit-addition-continuation",
-            spans: [],
-            note: target.regimenAdjustment === "replace-target"
-              ? "The typed restricted adjustment retains this unaffected predecessor administration."
-              : "The typed ADD operation continues this preceding administration in the new phase."
-          });
-          members.push(outputStates.length);
-          outputStates.push(clone); outputSegments.push(outputSegments[donorIndex]);
         }
       }
     }

@@ -3181,7 +3181,9 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
     return joinLocalizedTokens(locale, [
       translatedQuantity(timing.quantity, locale) || translatedArgument(timing, locale),
       localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
-      translatedArgumentConcept(timing, locale)
+      localizedValue(timing.i18n, locale) ??
+        (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined) ??
+        translatedArgumentConcept(timing, locale)
     ]);
   }
   return realizeTimeArgument({
@@ -3251,7 +3253,7 @@ function localizeConditionRelationText(
   }
   if (!body) return undefined;
   const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
-  return targetAdapter.joinConditionLead(lead, body);
+  return targetAdapter.joinConditionLead(lead, separateTiming ? joinLocalizedTokens(targetLocale, [body, separateTiming]) : body);
 }
 
 /** A graph condition whose primary action is rendered by the clause formatter. */

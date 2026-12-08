@@ -1631,7 +1631,7 @@ function qualifiedEventAdviceForwardAt(
       const nominalEnd = qualifiedMealStateNominalEnd(
         context.tokens, followingIndex + 1, context.options, context.state.input);
       const expression = eventExpressionPartsAt(context, followingIndex + 1);
-      const event = nominalEnd === undefined ? relatedEventTimingExpression(expression.parts, followingRelation) : undefined;
+      const event = nominalEnd === undefined ? resolveEventTimingExpression(expression.parts) : undefined;
       const end = nominalEnd ?? (event ? followingIndex + 1 + event.length : undefined);
       const tokens = end === undefined ? undefined : tokensAvailable(context, index, end - index);
       if (tokens?.length) {
@@ -2823,17 +2823,11 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     if ((EVENT_PREPOSITIONS.has(firstLower) || EVERY_INTERVAL_TOKENS.has(firstLower)) && secondLower) {
-      const third = context.tokens[start + 2];
-      const thirdLower = third && !context.state.consumed.has(third.index)
-        ? normalizeTokenLower(third)
-        : undefined;
-      const direct = EVENT_TIMING_TOKENS[secondLower];
-      const withArticle = secondLower && EVENT_ARTICLE_TOKENS.has(secondLower) && thirdLower
-        ? EVENT_TIMING_TOKENS[thirdLower]
-        : undefined;
-      const when = direct ?? withArticle;
-      if (when) {
-        const tokens = withArticle && third ? [first, second, third] : [first, second];
+      const expression = eventExpressionPartsAt(context, start + 1);
+      const event = resolveEventTimingExpression(expression.parts);
+      const when = event?.timing;
+      if (when && event) {
+        const tokens = [first, ...expression.members.slice(0, event.length)];
         signs.push(
           lexicalSign({
             type: "schedule-sign",
