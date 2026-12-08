@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vitest";
+import { calculateTotalUnits, formatSig, nextDueDoses, parseSig } from "../src/index";
+import * as chartParser from "../src/hpsg/chart";
+import { tokenize } from "../src/parser";
+import { memberSigns } from "../src/hpsg/utterance-model";
+import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
+import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
+
+describe("native PRN sequence Amount references", () => {
+  it.each([
+    "Take 1 tablet daily for 7 days then take as needed.",
+    "รับประทาน 1 เม็ดวันละครั้ง 7 วัน จากนั้นเมื่อมีอาการปวด"
+  ])("executes fresh native, R5 and R6 inputs without inventing PRN cadence: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", limit: 20 };
+    let expected: { due: unknown; wording: string[] } | undefined;
+    for (const original of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const input: typeof original = JSON.parse(JSON.stringify(original));
+      const before = JSON.stringify(input);
+      const due = nextDueDoses(input, query);
+      expect(due).toHaveLength(7);
+      expect(nextDueDoses(input, { ...query, from: "2026-12-08T00:00:00Z" })).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 14, durationUnit: "d" }))
+        .toThrow(/frequency|timing|dosing time/i);
+      const wording = ["en", "th"].map(locale => formatSig(input, "long", { locale, realizationMode: "normalized" }));
+      const actual = { due, wording };
+      if (expected) expect(actual).toEqual(expected);
+      else expected = actual;
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily for 7 days then take as needed.", ambiguous: false },
+    { source: "Take 1 tablet at 08:00 and half a tablet at 20:00 for 7 days then as needed.", ambiguous: true }
+  ])("keeps native Amount and owner references in every complete utterance: $source", ({ source, ambiguous }) => {
+    const chart = vi.spyOn(chartParser, "parseHpsgChart");
+    try {
+      parseSig(source);
+      const limit = tokenize(source).length;
+      const full = chart.mock.results.flatMap(result => result.type === "return"
+        ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit && sign.synsem.cont.utterance)
+        : []);
+      expect(full.length).toBeGreaterThan(0);
+      for (const sign of full) {
+        expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+        const value = sign.synsem.cont.utterance!;
+        expect(value.pending).toBeUndefined();
+        const target = value.members[value.members.length - 1];
+        expect(target.phase).toBe(1);
+        expect(target.synsem.valence.prn?.enabled).toBe(true);
+        expect(target.synsem.head.schedule?.frequency).toBeUndefined();
+        const native = memberSigns.get(target)!;
+        expect(native.synsem).toBe(target.synsem);
+        expect(native.fs.features.SYNSEM).toBe(synsemFeatureStructure(target.synsem));
+        if (ambiguous) expect(target.synsem.head.dose).toBeUndefined();
+        else {
+          const first = value.members[0].synsem.head.dose!.actionBinding!;
+          const selected = target.synsem.head.dose!.actionBinding!;
+          expect(selected.frame).toBe(first.frame);
+          expect(selected.argument).toBe(first.argument);
+          expect(target.synsem.valence.instructionActions).toContain(selected.administration);
+          expect(selected.administration).not.toBe(first.frame);
+        }
+      }
+    } finally { chart.mockRestore(); }
+  });
+});

@@ -131,6 +131,70 @@ function cadenceFragment(sign: HpsgSign): boolean {
   return !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
     hasScheduleKeys(s.head.schedule, CADENCE) && closed(sign);
 }
+/** An authored PRN can select an omitted Amount through its actual Then link.
+ * The ordinary adjunct reading remains available outside that sequence. */
+function prnSequenceFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  const condition = s.valence.instructionCondition;
+  if (condition && (!condition.prnReading?.enabled || condition.clinicalGuard)) return false;
+  if (s.cont.utterance || s.head.dose || s.valence.site || s.head.method?.headClass === "procedure" ||
+      !(s.valence.prn?.enabled || condition?.prnReading?.enabled && !condition.clinicalGuard)) return false;
+  return condition ? closed({ ...sign, synsem: { ...s,
+    valence: { ...s.valence, instructionCondition: undefined } } }) : closed(sign);
+}
+/** Only an agreed actual Amount is inherited. Distinct parallel Amount owners
+ * leave this successor's quantity open rather than selecting the last dose. */
+function selectPrnSequenceAmount(
+  target: HpsgUtteranceMember, antecedents: readonly HpsgUtteranceMember[], predecessor: HpsgUtteranceMember
+): HpsgUtteranceMember {
+  const source = predecessor.synsem, first = antecedents[0]?.synsem;
+  const amount = first?.head.dose;
+  const headCompatible = administrationHeadCompatible(target.synsem, source);
+  let sharedAmount = amount && headCompatible &&
+    antecedents.every(member => member.synsem.head.dose === amount) ? amount : undefined;
+  const method = target.synsem.head.method ?? (headCompatible ? source.head.method : undefined);
+  const selectedHead = target.synsem.head.method && target.synsem.valence.instructionActions?.find(action =>
+    selectedActionOwnsMethod(action, target.synsem.head.method!));
+  if (sharedAmount?.actionBinding && selectedHead &&
+      selectedActionOrigin(sharedAmount.actionBinding.administration ?? sharedAmount.actionBinding.frame) !==
+        selectedActionOrigin(selectedHead)) {
+    // The actual repeated head owns this administration; the referenced Amount
+    // and its original author stay on the existing binding's source side.
+    sharedAmount = { ...sharedAmount, actionBinding: { ...sharedAmount.actionBinding, administration: selectedHead } };
+  }
+  const head = { ...target.synsem.head, method,
+    route: target.synsem.head.route ?? (headCompatible ? source.head.route : undefined) };
+  if (sharedAmount) head.dose = sharedAmount;
+  else delete head.dose;
+  const condition = target.synsem.valence.instructionCondition;
+  const prnReading = condition?.clinicalGuard ? undefined : condition?.prnReading;
+  const prn = prnReading?.enabled
+    ? { ...prnReading, conditional: undefined } : target.synsem.valence.prn;
+  const synsem: HpsgSynsem = { ...target.synsem, head,
+    valence: { ...target.synsem.valence, prn,
+      instructionCondition: prnReading?.enabled ? undefined : condition,
+      site: target.synsem.valence.site ?? (headCompatible ? source.valence.site : undefined) } };
+  return changedMember(target, synsem);
+}
+/** The Amount reference is a native link obligation, closed only after the
+ * actual full predecessor phase is present, in every admitted bracketing. */
+function closePrnSequenceAmounts(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending || !value.links.some(link => link.prnAmountEllipsis)) return value;
+  let members = value.members;
+  for (const link of value.links) {
+    if (!link.prnAmountEllipsis) continue;
+    const predecessor = members[link.from], target = members[link.to];
+    const antecedents = members.filter((member, index) => index < link.to &&
+      member.phase === predecessor.phase && compatibleSequenceBranch(target, member));
+    const selected = selectPrnSequenceAmount(target, antecedents, predecessor);
+    if (selected !== target) {
+      const changed = members.slice();
+      changed[link.to] = selected;
+      members = changed;
+    }
+  }
+  return members === value.members ? value : { ...value, members };
+}
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
@@ -608,7 +672,7 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
           unboundedPoint(target));
       // A bare successor has no temporal valence to continue. Its own selected
       // Schedule can license cadence inheritance after local adjuncts close.
-      let selected = delayedPoint || !target.synsem.head.schedule
+      let selected = delayedPoint || !target.synsem.head.schedule || target.synsem.valence.prn?.enabled
         ? target : shareSchedule(target, donor, CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
@@ -2633,6 +2697,7 @@ function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
   if (completeSource) {
+    value = closePrnSequenceAmounts(value);
     value = closeRecipientDomainTimes(value, context);
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
@@ -3435,6 +3500,7 @@ function join(
       }
     } });
   }
+  const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
   const sequential = connective.kind === "sequence";
   // An actual sequence marker licenses a new cadence for the preceding Amount.
@@ -3446,7 +3512,7 @@ function join(
       successor.synsem.cont.eventSelections.every(event => event.timing));
   const recipientEllipsis = sequential && recipientFragment(memberSigns.get(successor)!) &&
     Boolean(selectedRecipientDelay(predecessor, connective));
-  if (eventEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !prnEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(memberSigns.get(successor)!))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -3459,7 +3525,9 @@ function join(
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
-    rightMembers[index] = inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
+    rightMembers[index] = prnEllipsis && index === 0
+      ? selectPrnSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
+      : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
   }
@@ -3536,6 +3604,7 @@ function join(
   const offset = leftMembers.length;
   const link: HpsgUtteranceLink = { ...connective, from: predecessorIndex, to: offset,
     ...(condition ? { condition } : {}), ...(separate ? { phaseBoundary: true } : {}),
+    ...(prnEllipsis ? { prnAmountEllipsis: true } : {}),
     ...(cadenceDonor !== undefined ? { cadenceDonor: offset + cadenceDonor } : {}),
     ...(recipientDomain ? { recipientDomain } : {}) };
   if (connector) connectiveSigns.set(link, connector);
@@ -4114,7 +4183,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (lateralSiteFragment(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
-        (cadenceFragment(sign) || recipientFragment(sign) ? 4 : 0),
+        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
@@ -4195,7 +4264,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "coordination" && lateralSiteFragment(right) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.

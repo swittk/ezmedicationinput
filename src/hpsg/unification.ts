@@ -3403,6 +3403,18 @@ export function combineSigns(
         synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate ||
           action.predicate.semanticClass === "withhold-administration")) return undefined;
   }
+  // A later PRN administration head after an actual Then cannot turn the
+  // earlier measured course into a PRN procedure. Its utterance link selects
+  // the omitted Amount while preserving the two authored administration phases.
+  if (right.synsem.valence.prn?.enabled && left.synsem.head.dose &&
+      !left.synsem.head.dose.actionBinding?.preparation && right.synsem.head.method?.headClass === "administration" &&
+      right.synsem.head.method.sourceRange) {
+    const amount = left.synsem.head.dose.actionBinding?.argument.span ?? left.synsem.valence.temporal?.doseRanges?.[0];
+    const head = right.synsem.head.method.sourceRange;
+    if (amount && [left.synsem, right.synsem].some(daughter =>
+        daughter.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then && !marker.implicit &&
+          amount.end <= marker.sourceRange.start && marker.sourceRange.end <= head.start))) return undefined;
+  }
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
   // Independent actual heads join only after each daughter owns its authored

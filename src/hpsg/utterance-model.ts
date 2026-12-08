@@ -36,6 +36,8 @@ export interface HpsgUtteranceLink {
   phaseBoundary?: true;
   /** Actual right-daughter member whose cadence can close this shared head. */
   cadenceDonor?: number;
+  /** This actual Then daughter selects an Amount from its complete predecessor phase. */
+  prnAmountEllipsis?: true;
   /** A selected coordinated recipient nominal owns its following Time. */
   recipientDomain?: HpsgRecipientDomain;
   /** The actual OTHERWISE marker, with its selected antecedent after closure. */
@@ -67,7 +69,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor" | "recipientDomain">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();
