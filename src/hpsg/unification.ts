@@ -1895,11 +1895,10 @@ function scopeSynsem(
       instructionCondition: undefined,
       instructionConditionAntecedents: conditionAntecedents,
       instructionActions: allActions,
-      // A condition does not discharge the target's polarity or nominal
-      // selection. Retain those obligations until actual selected daughters close them.
+      // Scope retains the target's authored head identity for later actual
+      // coordination, including its polarity and nominal selection obligations.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
-        target.valence.instructionDirectives?.filter(directive =>
-          directive.requiredPolarity || directive.directObjectCoordinations?.length)),
+        target.valence.instructionDirectives),
       instructionSupports: supports.supports,
       instructionManners: target.valence.instructionManners,
       relativeInterval: target.valence.relativeInterval,
@@ -3766,13 +3765,62 @@ function scheduleRefinementSynsems(
   return { left: left.synsem, right: right.synsem, refined: false };
 }
 
+/** An explicit conjunction extends the actual fronted procedural target.
+ * Either daughter can retain the coordinator; the selected predicate and
+ * completed right target still discharge the ordinary condition valence. */
 function actionCoordinationSynsem(
-  left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
+  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
-  return unifySynsem(
-    { ...left, cont: { ...left.cont, coordinationMarker: undefined } },
-    { ...right, cont: { ...right.cont, coordinationMarker: undefined } },
-    context);
+  const first = left.synsem, second = right.synsem;
+  const combined = unifySynsem({ ...first, cont: { ...first.cont, coordinationMarker: undefined } },
+    { ...second, cont: { ...second.cont, coordinationMarker: undefined } }, context);
+  if (!combined) return undefined;
+  const marker = first.cont.coordinationMarker ?? second.cont.coordinationMarker;
+  const rightFrames = second.valence.instructionActions;
+  if (marker?.coordination !== "conjunction" || marker.implicit || !marker.sourceRange ||
+      !rightFrames?.length || second.valence.instructionCondition ||
+      second.valence.instructionConditionAntecedents?.length || second.cont.scopedAdministrations?.length ||
+      second.cont.clinicalAdjunct || conditionTargetIsAdministration(second, rightFrames) ||
+      rightFrames.some(frame => frame.span.start < marker.sourceRange!.end)) return combined;
+  const scope = first.cont.scopedAdministrations?.find(value =>
+    value.condition.sourceEnd <= value.condition.targetStart &&
+    value.condition.targetEnd <= marker.sourceRange!.start &&
+    !first.valence.instructionActions?.some(frame =>
+      value.condition.targetEnd <= frame.span.start && frame.span.end <= marker.sourceRange!.start) &&
+    !left.tokens.some(token => value.condition.targetEnd <= token.sourceStart &&
+      token.sourceEnd <= marker.sourceRange!.start && /^[;.!?]$/u.test(token.original)));
+  if (!scope) return combined;
+  const condition = scope.condition;
+  const antecedent = first.valence.instructionConditionAntecedents?.find(value =>
+    !value.alternative && !value.clinicalGuard && value.predicate === condition.predicate &&
+    value.sourceStart === condition.sourceStart && value.sourceEnd === condition.sourceEnd &&
+    value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
+  const predicate = antecedent && CONDITION_PREDICATE_SIGNS.get(antecedent);
+  if (!antecedent || !predicate || conditionTargetIsAdministration(
+      { ...first, head: scope.head, valence: { ...first.valence, site: scope.site } }, condition.frames)) return combined;
+  const selected = selectedInstructionCondition(predicate,
+    { ...right, synsem: { ...second, cont: { ...second.cont, coordinationMarker: undefined } } }, context.sourceText);
+  if (!selected) return undefined;
+  const owners = condition.frames.concat(selected.frames).map(selectedActionOrigin);
+  const frames = combined.valence.instructionActions!.filter(frame => owners.indexOf(selectedActionOrigin(frame)) >= 0);
+  const targetEnd = Math.max(condition.targetEnd, selected.targetEnd);
+  const fullText = context.sourceText?.(condition.sourceStart, targetEnd) ??
+    left.tokens.concat(right.tokens).filter(token =>
+      condition.sourceStart <= token.sourceStart && token.sourceEnd <= targetEnd).map(token => token.original).join(" ");
+  const expanded = { ...condition, frames, targetEnd, fullText, safety: condition.safety || selected.safety };
+  const closed = { ...antecedent, frames, targetEnd };
+  CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+  const patientInstruction = combined.valence.patientInstruction;
+  return { ...combined, valence: { ...combined.valence,
+    instructionConditionAntecedents: combined.valence.instructionConditionAntecedents?.map(value =>
+      value === antecedent ? closed : value),
+    instructions: scopedInstruction(expanded, combined),
+    patientInstruction: patientInstruction?.text === condition.fullText
+      ? { ...patientInstruction, text: fullText } : patientInstruction
+  }, cont: { ...combined.cont, scopedAdministrations: combined.cont.scopedAdministrations?.map(value =>
+    value === scope ? { ...value, condition: expanded,
+      instructions: mergeInstructions(value.instructions, second.valence.instructions),
+      patientInstruction: mergePatientInstruction(value.patientInstruction, second.valence.patientInstruction) } : value) } };
 }
 
 /** A bare cardinal before a count-selecting cadence is an occurrence count.
@@ -4339,7 +4387,7 @@ function combineSpecialOperation(
   if (selectedConstruction.motherType === "site-coordination-phrase") {
     return siteCoordinationSynsem(selectedLeft, selectedRight, context);
   }
-  return actionCoordinationSynsem(selectedLeft, selectedRight, context);
+  return actionCoordinationSynsem({ ...left, synsem: selectedLeft }, { ...right, synsem: selectedRight }, context);
 }
 
 interface FinalizedCombinedSynsem {
