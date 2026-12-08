@@ -20,6 +20,7 @@ export default defineConfig({
     }
   }],
   minifyWhitespace: true,
+  minifySyntax: true,
   async onSuccess() {
     for (const path of ["dist/index.js", "dist/index.cjs"]) {
       const output = await readFile(path, "utf8");
