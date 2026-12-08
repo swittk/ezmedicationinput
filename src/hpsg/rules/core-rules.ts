@@ -1,4 +1,5 @@
 import { selectedRegimenEventNominal } from "../event-constituents";
+import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
@@ -1421,6 +1422,13 @@ export function selectedDoseArgumentBinding(
       ? { ...dose, unit } : dose;
   }
   const binding = action.dose?.actionBinding;
+  // A preparation's exact measured Theme already carries its lexical Dose
+  // license. Its numeric daughter cannot also become an unrelated Amount.
+  const preparedTheme = binding?.preparation === "theme" && binding.argument.role === AdviceArgumentRole.Theme &&
+    binding.argument.span?.start === sourceStart && binding.argument.span.end === sourceEnd &&
+    dose.value === action.dose?.value && dose.unit === action.dose?.unit &&
+    dose.comparator === action.dose?.comparator && equalStructuredValues(dose.range, action.dose?.range);
+  if (preparedTheme) return { ...dose, attachmentClass: action.dose!.attachmentClass, actionBinding: binding };
   if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
   // This actual Amount belongs to a procedure without an administration
   // dose license. Retain its selected quantity locally instead of admitting
