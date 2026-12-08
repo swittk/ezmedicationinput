@@ -52,6 +52,7 @@ import {
   COMPOUND_DOSE_UNITS,
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
+  HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
@@ -2080,7 +2081,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
       ? lexicalRelation : undefined;
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);
-    const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original);
+    const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
+      HARD_SEGMENT_BOUNDARY_TOKENS.has(lower);
     if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation && !compactList && !boundaryPunctuation) {
       return [];
     }
