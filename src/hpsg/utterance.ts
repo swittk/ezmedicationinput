@@ -256,7 +256,16 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
   const schedule = scheduleAdjunct(right);
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
-  const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
+  const clinical = right.synsem.cont.clinicalAdjunct;
+  // A complete calendar restriction selects its actual local delimiter just
+  // as a dated schedule does; it supplies no new condition or administration.
+  const exclusion = hasCalendarRestriction(right.synsem) && !clinical!.unresolved &&
+    !clinical!.condition && !clinical!.conditionTarget && !clinical!.calendarDayCondition &&
+    !clinical!.treatmentPause && !right.synsem.head.method && !right.synsem.head.dose &&
+    !right.synsem.valence.site && !right.synsem.valence.prn &&
+    !right.synsem.valence.instructionActions?.length && !right.synsem.cont.condition &&
+    !right.synsem.cont.guard && !right.synsem.cont.scopedAdministrations?.length;
+  const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length) || exclusion;
   const course = continuationCourseAdjunct(right);
   // An already closed administration instruction selects its local delimiter
   // without supplying a numeric limit or another administration Amount.
@@ -269,7 +278,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     schedule && (right.synsem.head.schedule!.duration !== undefined ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || (limit || course || instruction) && connective.implicit)) ||
+        (conditional || clock || temporal || (limit || course || instruction || exclusion) && connective.implicit)) ||
       !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
