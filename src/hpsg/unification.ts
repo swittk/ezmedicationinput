@@ -726,9 +726,9 @@ function mergePatientInstruction(
   return { text: `${left.text}; ${right.text}` };
 }
 
-/** A conjunction of actual Event and Clock daughters closes this marker.
+/** Actual Clock daughters, or Event and Clock daughters, close their conjunction.
  * Source order and selected ownership keep an outer connective unresolved. */
-function closesMixedTemporalCoordination(
+function closesSelectedTemporalCoordination(
   left: HpsgSynsem, right: HpsgSynsem,
   marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
@@ -737,7 +737,8 @@ function closesMixedTemporalCoordination(
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
   if (!range || marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker ||
-      !(a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
+      !(a?.clocks?.length && b?.clocks?.length ||
+        a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
     return false;
   const before = [...(a?.eventAnchors ?? []), ...(a?.clocks ?? [])];
   const after = [...(b?.eventAnchors ?? []), ...(b?.clocks ?? [])];
@@ -2838,7 +2839,7 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
-  if (coordinationMarker && closesMixedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
+  if (coordinationMarker && closesSelectedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
     coordinationMarker = undefined;
   let closedTemporalDelimiter: TextRange | undefined;
   if (coordinationMarker && closesInstructionEventCoordination(left, right, coordinationMarker, eventSelections)) {
