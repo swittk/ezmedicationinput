@@ -1377,15 +1377,9 @@ export function conditionTokens(
 /** The registered alternative cue is an unbound marker daughter. Its target
  * and antecedent are supplied only by actual chart composition. */
 export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
-  if (context.clinicalCache.alternativeConditionCue === false) return undefined;
   const lead = context.tokens[start];
   if (!lead || /^[,;.!?:]$/u.test(lead.original)) return undefined;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
-  if (context.clinicalCache.alternativeConditionCue === undefined) {
-    const present = lexicon.boundaries.alternative.test(" " + context.state.input);
-    context.clinicalCache.alternativeConditionCue = present;
-    if (!present) return undefined;
-  }
   // Token boundaries license the provider's lexical alternative cue in isolation.
   const cue = lexicon.boundaries.alternative.exec(" " + context.state.input.slice(lead.sourceStart));
   if (!cue || cue.index > 1) return undefined;

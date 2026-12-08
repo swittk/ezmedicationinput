@@ -88,7 +88,6 @@ export interface HpsgClauseContext {
     accompanimentEventLexemes?: boolean;
     boundedEventLexemes?: boolean;
     guardLeadCue?: boolean;
-    alternativeConditionCue?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
     /** PRN daughters after final conditional-owner admission. */

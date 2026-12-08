@@ -3248,3 +3248,39 @@ describe("explicit locale for anatomical modifiers", () => {
     expect(input).toStrictEqual(before);
   });
 });
+
+
+describe("registered alternative cue origin", () => {
+  it.each(["iyu", "giyu"])("keeps a later conditional alternative with a selected-origin provider (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en"), features = original.medicationConditions!;
+    const cue = new RegExp(features.boundaries.alternative.source, flags);
+    const source = "Only if SBP > 100, take 2 tablets; otherwise take 1 tablet.";
+    const predicate = { kind: "measurement", name: "sbp", operation: "gt", value: 100, text: "SBP > 100" };
+    const options = { locale: "en" }, optionsBefore = JSON.stringify(options);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...features,
+        boundaries: { ...features.boundaries, alternative: cue }
+      } });
+      const parsed = parseSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const before = JSON.stringify(input);
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.map(member => member.amounts?.[0].quantity))
+          .toMatchObject([{ value: 2, unit: "tab" }, { value: 1, unit: "tab" }]);
+        expect(members.map(member => member.predicate)).toEqual([predicate, { kind: "not", condition: predicate }]);
+        expect(members[0].choice?.groupId).toBeDefined();
+        expect(members[1].choice?.groupId).toBe(members[0].choice?.groupId);
+        expect(members[1].choice?.branchId).not.toBe(members[0].choice?.branchId);
+        expect(members.map(member => member.choice?.selectionBehavior)).toEqual(["exactly-one", "exactly-one"]);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(optionsBefore);
+      expect(cue.lastIndex).toBe(0);
+    } finally {
+      registerAdviceLocaleAdapter(original);
+    }
+  });
+});
