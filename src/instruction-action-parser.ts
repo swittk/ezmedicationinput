@@ -2366,9 +2366,17 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, amount } = c;
-  const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Theme, options));
+  const themeEnd = relIndex >= 0 ? relIndex : segmentEnd;
+  let theme = argumentFromParts(parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options);
   const amountIndex = amount?.span ? partIndexForAbsoluteSourceStart(parts, amount.span.start, offset) : undefined;
+  // The selected terminal Amount is a separate daughter of this valence.
+  // Complete terminology nominals and unknown material after the quantity
+  // retain their own full source instead of being cut at a numeric token.
+  if (amountIndex !== undefined && amountIndex > argumentStart && amountIndex < themeEnd &&
+      amount?.span && partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, amountIndex) === themeEnd &&
+      !theme?.conceptId && !theme?.coding && !theme?.components?.length)
+    theme = argumentFromParts(parts, argumentStart, amountIndex, input, AdviceArgumentRole.Theme, options);
+  const args = parsedArgs(theme);
   if (relIndex >= 0) {
     const targetEnd = amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd;
     pushArgument(args, governedActionComplement(argumentFromParts(parts, relIndex + 1,
