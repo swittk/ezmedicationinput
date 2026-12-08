@@ -401,6 +401,12 @@ export function scopeScheduleConstraints(
   schedule: HpsgScheduleFeature | undefined, constraints: readonly HpsgScheduleConstraintDaughter[] | undefined
 ): HpsgScheduleFeature | undefined {
   if (!schedule || !constraints?.length) return schedule;
+  // Procedure constraints can only remove these schedule values. Source ranges
+  // are adjusted only after a value was removed, so an unrelated schedule is
+  // already the exact result and needs no partition arrays.
+  if (!schedule.dayOfWeek?.length && schedule.count === undefined &&
+      schedule.countMax === undefined && schedule.occurrenceCap === undefined &&
+      schedule.maxDosePerPeriod === undefined) return schedule;
   const local = constraints.filter(value => value.selectedScope === "procedure");
   if (!local.length) return schedule;
   const admitted = constraints.filter(value => value.selectedScope !== "procedure");
