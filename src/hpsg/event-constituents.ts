@@ -99,6 +99,8 @@ export interface HpsgEventSelection {
   start: number;
   end: number;
   source: TextRange;
+  /** Authored text of this actual Event daughter, independent of diagnostic evidence. */
+  sourceText: string;
   daughters: readonly HpsgEventComplement[];
   /** Each alternative head selects the whole conjunctive nominal daughter. */
   alternativeDaughters?: readonly (readonly HpsgEventComplement[])[];
@@ -498,7 +500,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
           daughter.nominal.adjuncts?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
       (daughter.relation === "before" || daughter.relation === "after"))) return [{
-    role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+    role: AdviceArgumentRole.Time, text: selection.sourceText,
     authoredPhrase: true, span: selection.source
   }];
   if (daughters.some(daughter => !daughter.nominal.argument)) {
@@ -538,7 +540,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       }
       // Unlike a shared nominal, independently authored alternatives cannot be
       // flattened into simultaneous action arguments. Keep the complete phrase.
-      return [{ role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+      return [{ role: AdviceArgumentRole.Time, text: selection.sourceText,
         authoredPhrase: true, span: selection.source }];
     }
     const materialRelations = daughters.every(daughter => daughter.relation === "with" || daughter.relation === "without");
@@ -575,7 +577,7 @@ function instructionForSelectedNominal(
 }
 
 function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSelection): CanonicalAdditionalInstructionExpr {
-  const text = source(context, selection.start, selection.end);
+  const text = selection.sourceText;
   const registered = registeredRelationInstruction(context, selection);
   if (registered) return registered;
   const daughters = selection.daughters;
@@ -641,7 +643,7 @@ function localTimingArguments(context: HpsgClauseContext, selection: HpsgEventSe
   if (selection.daughters.some(daughter => daughter.quantity) ||
       selection.coordination === "disjunction" &&
       !selection.daughters.every(daughter => daughter.relation === first.relation)) {
-    return [{ role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+    return [{ role: AdviceArgumentRole.Time, text: selection.sourceText,
       authoredPhrase: true, span: selection.source }];
   }
   if (selection.coordination === "disjunction") return [{
@@ -667,7 +669,7 @@ function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelect
   const instruction = registered ?? nominalInstruction(context, { ...selection, arguments: arguments_ });
   return { ...instruction, evidence: [{
     rule: "hpsg.cx.event." + selection.kind, lexicalCategory: "instruction",
-    spans: [{ ...selection.source, text: source(context, selection.start, selection.end) }]
+    spans: [{ ...selection.source, text: selection.sourceText }]
   }] };
 }
 
@@ -809,6 +811,7 @@ function selection(context: HpsgClauseContext, start: number, end: number,
     };
   }
   return { kind, start, end, daughters: selected, source: sourceRange(context, start, end),
+    sourceText: source(context, start, end),
     ...(coordination ? { coordination } : {}) };
 }
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {

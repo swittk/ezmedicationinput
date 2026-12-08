@@ -704,6 +704,8 @@ function mergeTemporalValence(
     independentPhaseOrigin: left.independentPhaseOrigin ?? right.independentPhaseOrigin,
     weeklySelectorFrequency: left.weeklySelectorFrequency ?? right.weeklySelectorFrequency,
     independentFrequency: left.independentFrequency ?? right.independentFrequency,
+    dailyFrequencyDefault: left.dailyFrequencyDefault ?? right.dailyFrequencyDefault,
+    independentCadence: left.independentCadence ?? right.independentCadence,
     countCadences: left.countCadences && right.countCadences
       ? appendSourceRanges(left.countCadences, right.countCadences)
       : left.countCadences ?? right.countCadences
@@ -3179,20 +3181,10 @@ function selectedActionEventDaughters(
   return changed ? { left: selectedLeft, right: selectedRight } : undefined;
 }
 
-function hasDailyFrequencyDefaultEvidence(sign: HpsgSign): boolean {
-  return sign.evidence.some((item) => item.scheduleDefault === "daily-frequency");
-}
-
 function schedulePeriodMatches(left: HpsgScheduleFeature, right: HpsgScheduleFeature): boolean {
   return left.period !== undefined && right.period !== undefined &&
     left.period === right.period && left.periodUnit !== undefined &&
     left.periodUnit === right.periodUnit;
-}
-
-function hasIndependentCadenceEvidence(sign: HpsgSign): boolean {
-  return sign.evidence.some(item => item.scheduleDefault !== "weekday-recurrence" &&
-    item.scheduleFields?.some(field => field === "frequency" || field === "frequencyMax" ||
-      field === "period" || field === "periodMax" || field === "periodUnit" || field === "timingCode"));
 }
 
 function refinedDefaultCadenceSynsem(
@@ -3205,8 +3197,9 @@ function refinedDefaultCadenceSynsem(
   if (cadence.period === 1 && cadence.periodUnit === FhirPeriodUnit.Week && cadence.dayOfWeek?.length &&
       explicit.period !== undefined && explicit.periodUnit !== undefined &&
       (explicit.frequency !== 1 || !schedulePeriodMatches(cadence, explicit)) &&
-      cadenceSign.evidence.some(item => item.scheduleDefault === "weekday-recurrence") &&
-      !hasIndependentCadenceEvidence(cadenceSign) && hasIndependentCadenceEvidence(explicitSign)) {
+      cadenceSign.synsem.valence.temporal?.weeklySelectorFrequency &&
+      !cadenceSign.synsem.valence.temporal.independentCadence &&
+      explicitSign.synsem.valence.temporal?.independentCadence) {
     // The weekday remains a restriction; only its inferred weekly cadence yields.
     // Once an authored cadence owns this sign, later cadence conflicts stay conflicts.
     return {
@@ -3222,7 +3215,7 @@ function refinedDefaultCadenceSynsem(
       }
     };
   }
-  if (explicit.frequency === undefined || explicit.frequency === 1 || !hasDailyFrequencyDefaultEvidence(cadenceSign) ||
+  if (explicit.frequency === undefined || explicit.frequency === 1 || !cadenceSign.synsem.valence.temporal?.dailyFrequencyDefault ||
       !schedulePeriodMatches(cadence, explicit)) return undefined;
   return {
     ...cadenceSign.synsem,

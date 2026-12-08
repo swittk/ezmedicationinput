@@ -1451,14 +1451,13 @@ function completeBoundEvent(
   if (boundMaterialComplement(frame, event)) return event.owner === frame && !event.instruction
     ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
-  const source = instruction?.evidence?.[0]?.spans[0];
-  if (!event.arguments?.length || instruction?.attachment !== "administration" || !source) return event;
+  if (!event.arguments?.length || instruction?.attachment !== "administration") return event;
   const local: AdviceFrame = {
     ...frame,
     args: event.arguments.slice(),
     relation: event.arguments.find(argument => argument.relation)?.relation,
     span: { ...event.source },
-    sourceText: source.text
+    sourceText: event.sourceText
   };
   preserveSelectedActionOrigin(frame, local);
   return { ...event, instruction: { ...instruction, frames: [local] }, owner: frame };
@@ -1757,7 +1756,6 @@ export function bindSelectedActionEvents(
     if (event.arguments?.length && rows?.length) rows = rows.map(row => {
       if (row.attachment !== "administration") return row;
       if (row !== event.instruction) return row;
-      if (!event.instruction.evidence?.[0]?.spans[0]) return row;
       const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
       // Preserve the exact selected row, including its original source proof.
       if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>

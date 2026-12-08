@@ -288,7 +288,8 @@ function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
     ...(selection.condition ? { CONDITION_START: featureAtom(selection.condition.sourceStart, "number"),
       CONDITION_END: featureAtom(selection.condition.sourceEnd, "number") } : {}),
     KIND: featureAtom(selection.kind), SOURCE_START: featureAtom(selection.source.start, "number"),
-    SOURCE_END: featureAtom(selection.source.end, "number"), DAUGHTERS: eventHeadsFeature(selection.daughters),
+    SOURCE_END: featureAtom(selection.source.end, "number"), SOURCE_TEXT: featureAtom(selection.sourceText, "string"),
+    DAUGHTERS: eventHeadsFeature(selection.daughters),
     ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {}),
     ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {}),
     ...(selection.inheritedAdministration ? { INHERITED_ADMINISTRATION: featureAtom(true, "boolean") } : {}),
@@ -389,6 +390,9 @@ function temporalSourceDaughtersFeature(
 function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   const temporal = synsem.valence.temporal!;
   return featureNode("temporal-valence-feature", {
+    ...(temporal.dailyFrequencyDefault ? { DAILY_FREQUENCY_DEFAULT: featureAtom(true, "boolean") } : {}),
+    ...(temporal.weeklySelectorFrequency ? { WEEKLY_SELECTOR_FREQUENCY: featureAtom(true, "boolean") } : {}),
+    ...(temporal.independentCadence ? { INDEPENDENT_CADENCE: featureAtom(true, "boolean") } : {}),
     ...(temporal.constraints?.length ? { CONSTRAINTS: temporalSourceDaughtersFeature(temporal.constraints) } : {}),
     ...(temporal.clocks?.length ? { CLOCKS: clockDaughtersFeature(temporal.clocks) } : {}),
     ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {}),
@@ -425,7 +429,10 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.valence.site?.lateralComplement ?? "",
     synsem.valence.site?.lateralComplementRequired ? "R" : "",
     synsem.valence.prn ? "P" : "",
-    synsem.valence.temporal ? "E" : "",
+    synsem.valence.temporal ? "E" +
+      (synsem.valence.temporal.dailyFrequencyDefault ? "D" : "") +
+      (synsem.valence.temporal.weeklySelectorFrequency ? "W" : "") +
+      (synsem.valence.temporal.independentCadence ? "C" : "") : "",
     synsem.valence.instructions?.length ? "I" : "",
     synsem.valence.patientInstruction ? "U" : "",
     synsem.cont.condition ? "C" : "",
@@ -814,7 +821,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   const patientInstruction = optionalFeature(Boolean(synsem.valence.patientInstruction), "patient-instruction-feature");
   if (site) valenceFeatures.SITE = site;
   if (prn) valenceFeatures.PRN = prn;
-  if (synsem.valence.temporal) valenceFeatures.TEMPORAL = featureNode("temporal-valence-feature");
+  if (synsem.valence.temporal) valenceFeatures.TEMPORAL = temporalDaughtersFeature(synsem);
   if (instructions) valenceFeatures.INSTRUCTIONS = instructions;
   if (patientInstruction) valenceFeatures.PATIENT_INSTRUCTION = patientInstruction;
 

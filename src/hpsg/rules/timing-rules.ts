@@ -531,7 +531,7 @@ interface CadenceNominal {
   schedule: HpsgScheduleFeature;
   rule: string;
   score: number;
-  scheduleDefault?: HpsgSign["evidence"][number]["scheduleDefault"];
+  dailyFrequencyDefault?: true;
   countedIntervalStart?: number;
   /** The cadence head still selects its actual event nominal in the chart. */
   eventStart?: number;
@@ -553,7 +553,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       schedule: buildPeriodScheduleFeature(1, directUnit, DAYPART_INTERVAL_TOKENS.get(quantityLower)),
       rule: "hpsg.lex.schedule.separatedInterval",
       score: 9,
-      scheduleDefault: directUnit === FhirPeriodUnit.Day ? "daily-frequency" : undefined
+      dailyFrequencyDefault: directUnit === FhirPeriodUnit.Day ? true : undefined
     };
   }
   const unitSurface = quantityTokenAvailable(context, start + 2)
@@ -628,8 +628,10 @@ function cadenceSigns(tokens: readonly Token[], start: number, nominal: CadenceN
   if (!nominal) return [];
   const sign = lexicalSign({
     type: "schedule-sign", rule: nominal.rule, tokens: tokens.slice(start, nominal.end),
-    synsem: { head: { schedule: nominal.schedule }, valence: {}, cont: { clauseKind: "administration" } },
-    scheduleDefault: nominal.scheduleDefault, score: nominal.score
+    synsem: { head: { schedule: nominal.schedule },
+      valence: nominal.dailyFrequencyDefault ? { temporal: { dailyFrequencyDefault: true } } : {},
+      cont: { clauseKind: "administration" } },
+    score: nominal.score
   });
   if (nominal.countedIntervalStart !== undefined) sign.ownedScheduleDaughterStart = nominal.countedIntervalStart;
   return [sign];
@@ -1400,10 +1402,9 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 dayOfWeek: [weeklyWeekday]
               }
             },
-            valence: {},
+            valence: { temporal: { weeklySelectorFrequency: true } },
             cont: { clauseKind: "administration" }
           },
-          scheduleDefault: "weekday-recurrence",
           score: 18
         })
       ];

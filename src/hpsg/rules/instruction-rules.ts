@@ -775,6 +775,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
             kind: "complement" as const,
             start: nominalTokens[0].index, end: nominalEnd,
             source: { start: nominalTokens[0].sourceStart, end: complement.span.end },
+            sourceText: context.state.input.slice(nominalTokens[0].sourceStart, complement.span.end),
             daughters: [{ start: nominalTokens[0].index, end: nominalEnd,
               relation, nominal: nominalSyntax.nominal, connector: "" }],
             owner: frame, arguments: [complement], representation: "instruction" as const,

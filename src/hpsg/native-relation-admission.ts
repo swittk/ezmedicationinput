@@ -97,13 +97,13 @@ type CompleteCoordinationFields = AssertNoMissingFields<
 >;
 type CompleteTemporalFields = AssertNoMissingFields<
   Exclude<keyof HpsgTemporalValence,
-    "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "countCadences" |
+    "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "dailyFrequencyDefault" | "independentCadence" | "countCadences" |
     "eventAnchors" | "dayOnset" | "durations" | "doseRanges" | "recurrenceRanges" |
     "continuingOnset" | "singleDayOnset" | "independentPhaseOrigin">
 >;
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
-    "kind" | "start" | "end" | "source" | "daughters" | "alternativeDaughters" | "coordination" |
+    "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "alternativeDaughters" | "coordination" |
     "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
     "administration" | "inheritedAdministration">
 >;
@@ -304,6 +304,7 @@ const K_REL_INTERVAL = hashKey("relativeInterval"), K_SITE_ELLIPSIS = hashKey("i
 const K_INSTRUCTIONS = hashKey("instructions"), K_PATIENT_INST = hashKey("patientInstruction");
 const K_CONSTRAINTS = hashKey("constraints"), K_CLOCKS = hashKey("clocks");
 const K_WEEKLY_FREQ = hashKey("weeklySelectorFrequency"), K_INDEP_FREQ = hashKey("independentFrequency");
+const K_DAILY_FREQ_DEFAULT = hashKey("dailyFrequencyDefault"), K_INDEP_CADENCE = hashKey("independentCadence");
 const K_COUNT_CAD = hashKey("countCadences"), K_EVENT_ANCHORS = hashKey("eventAnchors");
 const K_DAY_ONSET = hashKey("dayOnset"), K_DURATIONS = hashKey("durations"), K_DOSE_RANGES = hashKey("doseRanges");
 const K_REC_RANGES = hashKey("recurrenceRanges"), K_CONT_ONSET = hashKey("continuingOnset");
@@ -978,6 +979,8 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
   if (!a || !b) return false;
   if (a.weeklySelectorFrequency !== b.weeklySelectorFrequency ||
       a.independentFrequency !== b.independentFrequency ||
+      a.dailyFrequencyDefault !== b.dailyFrequencyDefault ||
+      a.independentCadence !== b.independentCadence ||
       a.continuingOnset !== b.continuingOnset ||
       a.singleDayOnset !== b.singleDayOnset ||
       a.independentPhaseOrigin !== b.independentPhaseOrigin) return false;
@@ -996,7 +999,7 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
 function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
-      a.source.start !== b.source.start || a.source.end !== b.source.end ||
+      a.source.start !== b.source.start || a.source.end !== b.source.end || a.sourceText !== b.sourceText ||
       a.coordination !== b.coordination || a.representation !== b.representation ||
       a.inheritedAdministration !== b.inheritedAdministration) return false;
   if (a.administration !== b.administration) {
@@ -2013,6 +2016,8 @@ export class NativeRelationAdmissionHash {
     if (t.clocks !== undefined) { hash = (hash + Math.imul(K_CLOCKS ^ this.hashClockList(t.clocks), 0x01000193)) >>> 0; count++; }
     if (t.weeklySelectorFrequency !== undefined) { hash = (hash + Math.imul(K_WEEKLY_FREQ ^ hashBool(t.weeklySelectorFrequency), 0x01000193)) >>> 0; count++; }
     if (t.independentFrequency !== undefined) { hash = (hash + Math.imul(K_INDEP_FREQ ^ hashBool(t.independentFrequency), 0x01000193)) >>> 0; count++; }
+    if (t.dailyFrequencyDefault !== undefined) { hash = (hash + Math.imul(K_DAILY_FREQ_DEFAULT ^ hashBool(t.dailyFrequencyDefault), 0x01000193)) >>> 0; count++; }
+    if (t.independentCadence !== undefined) { hash = (hash + Math.imul(K_INDEP_CADENCE ^ hashBool(t.independentCadence), 0x01000193)) >>> 0; count++; }
     if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
     if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
     if (t.dayOnset !== undefined) {
@@ -2117,8 +2122,9 @@ export class NativeRelationAdmissionHash {
           Math.imul(K_START ^ hashInt(e.start), 0x01000193) +
           Math.imul(K_END ^ hashInt(e.end), 0x01000193) +
           Math.imul(K_SOURCE ^ hashRange(e.source), 0x01000193) +
+          Math.imul(K_SOURCE_TEXT ^ hashStr(e.sourceText), 0x01000193) +
           Math.imul(K_DAUGHTERS ^ this.hashEventComplementList(e.daughters), 0x01000193)) >>> 0;
-        let cnt = 5;
+        let cnt = 6;
         if (e.alternativeDaughters !== undefined) {
           let ah = 0x517cc1b7;
           for (let j = 0; j < e.alternativeDaughters.length; j++) ah = Math.imul(ah ^ this.hashEventComplementList(e.alternativeDaughters[j]), 0x01000193);
