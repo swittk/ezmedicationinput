@@ -3525,6 +3525,21 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
+/** An unmarked postposed predicate closes its selected recurrence clause.
+ * An earlier independently measured, locally recurring administration has
+ * already closed that domain; inherited or still-open cadence remains shared. */
+function postposedPredicateHasLocalRecurrence(
+  prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign
+): boolean {
+  const predicate = adjunct.synsem.valence.instructionCondition;
+  if (!predicate?.predicate || !predicate.clinicalGuard || !predicate.clinicalCondition) return false;
+  const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
+  if (!first || !last || first.end > last.start) return false;
+  return Boolean(prior.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+    first.end <= range.start && range.end <= last.start) &&
+    adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+      last.end <= range.start && range.end <= predicate.sourceStart));
+}
 function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
 ): HpsgUtterance | undefined {
@@ -3645,6 +3660,8 @@ function extend(
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    if (index !== edge && headSide === "left" && !entirePhrase &&
+        postposedPredicateHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
     if (index !== edge && calendarAmount) {
       const amount = doseSource(memberSigns.get(members[index])!);
       if (!amount || amount.start !== calendarAmount.start || amount.end !== calendarAmount.end) continue;
