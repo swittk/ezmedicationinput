@@ -1552,3 +1552,25 @@ describe("FULL621331 selected wording owners", () => {
     expect(source).toEqual(saved);
   });
 });
+
+describe("FULL621621 selected cycle-day translation coverage", () => {
+  it.each(["clinic", "registered"] as const)("audits the selected day-one event wording: %s", kind => {
+    const base = importCanonicalCourse(tablet());
+    const event = kind === "clinic"
+      ? { system: "urn:clinic:cycle", code: "full-flow", display: "First day of full menstrual flow" }
+      : { system: SNOMED, code: "769564007", display: "Onset of menstrual cycle (qualifier value)" };
+    const cycleDays = { days: [2, 3, 4], dayOneEvent: event, reason: "cycle-day eligibility", sourceText: "" };
+    const native = { ...base, stages: base.stages.map(stage => ({ ...stage,
+      administrations: stage.administrations.map(administration => ({ ...administration, cycleDays })) })) };
+    const projected = projectCanonicalCourse(native);
+    for (const value of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.cycleDays?.dayOneEvent).toMatchObject(event);
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(kind === "clinic" ? "First day of full menstrual flow" : "วันแรกที่ประจำเดือนมา");
+      expect(th).toContain("วันที่ในรอบ 2-4");
+      expect(hasUntranslatedText(value, "th")).toBe(kind === "clinic");
+      expect(value).toStrictEqual(saved);
+    }
+  });
+});

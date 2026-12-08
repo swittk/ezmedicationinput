@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, matchesDefaultSymptomWording, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -93,15 +93,18 @@ export function resolveWholePrnSymptom(text: string | undefined): SymptomDefinit
 /** A Coding label describes its focus, not an independently authored
  * complete reason. Only the same complete display/stock label can provide
  * fallback wording or translation. */
-function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
+export function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
   const coding = reason.coding;
   if (!coding) return false;
   const text = reason.text?.trim();
   if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
     return true;
   const definition = resolveWholePrnSymptom(text);
+  const system = codingSystemWithSnomedDefault(coding);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
-    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
+    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding) &&
+    system && coding.code && matchesDefaultSymptomWording(system, coding.code,
+      definition.text ?? definition.coding.display ?? ""));
 }
 
 export function getPrnReasonTextFallbackI18n(
@@ -109,9 +112,11 @@ export function getPrnReasonTextFallbackI18n(
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
   if (i18n && prnReasonCodingCoversText(reason)) return i18n;
-  if (!reason.coding?.code && reason.text) {
+  if (reason.text) {
     const registered = resolveWholePrnSymptom(reason.text);
-    if (registered?.i18n) return {
+    if (registered?.i18n && (!reason.coding?.code ||
+        registered.coding?.code === reason.coding.code &&
+        codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(reason.coding))) return {
       ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text
     };
   }

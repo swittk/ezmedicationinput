@@ -25,6 +25,7 @@ import { resolveMedicationInstructionActionForMethod } from "../instruction-acti
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
 import { getPrimitiveTranslation } from "../fhir-translations";
+import { localizedValue } from "../localization";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
@@ -986,7 +987,7 @@ function courseHasClinicalFacts(course: CanonicalCourse): boolean {
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
-function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage): string {
+function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string): string {
   const ordinary = kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
   const role = amount.role;
   if (!role) return ordinary;
@@ -997,7 +998,10 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
       return words.amountRoleLabel(kind, standardRole, source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
-  return source ? words.amountRoleLabel(kind, undefined, source) : ordinary;
+  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
+  const text = source ? localizedValue(authored.i18n, locale) ??
+    getPrimitiveTranslation(authored._text, locale) ?? source : undefined;
+  return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
 /** Transient renderer result for callers retaining independently authored text. */
@@ -1123,7 +1127,7 @@ function formatCanonicalBaseNative(
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
         ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
-      ranges.push(amountLabel(amount, "dose", words) +
+      ranges.push(amountLabel(amount, "dose", words, env.locale) +
         (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
@@ -1137,7 +1141,7 @@ function formatCanonicalBaseNative(
           const unit = low?.unit || getDoseQuantityUnit(low) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
-        ranges.push(amountLabel(amount, "dose", words) + (formatDose.call(env.localization, dose, style, scope) ??
+        ranges.push(amountLabel(amount, "dose", words, env.locale) + (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
       }
     }
@@ -1672,7 +1676,7 @@ export function formatCanonicalCourse(
               const rate = amount.rate;
               const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
               expressions.push(
-                amountLabel(amount, "rate", words) +
+                amountLabel(amount, "rate", words, environment.locale) +
                   (rate.value === undefined
                     ? words.unspecified
                     : (getQuantityComparator(rate) ?? "") + rate.value) +
@@ -1699,7 +1703,7 @@ export function formatCanonicalCourse(
                   ? unspecified
                   : (getQuantityComparator(denominator) ?? "") + denominator.value;
               expressions.push(
-                amountLabel(amount, "rate", words) +
+                amountLabel(amount, "rate", words, environment.locale) +
                   numeratorValue +
                   (numeratorUnit ? " " + numeratorUnit : "") +
                   (carrierMaterial ? " " + carrierMaterial : "") +
@@ -1709,12 +1713,12 @@ export function formatCanonicalCourse(
               );
             }
             const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
-            if (rateRange) expressions.push(amountLabel(amount, "rateRange", words) + rateRange);
+            if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale) + rateRange);
             if (amount.expression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words) : "") +
+              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale) : "") +
                 unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
             if (amount.rateExpression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words) : "") +
+              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words, environment.locale) : "") +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
           }
           if (component.carrierVolume) {

@@ -1388,3 +1388,1809 @@ describe("registered modal advice wording authority", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+// Proposed append only; Root is the sole test-file writer.
+import * as release622901 from "../src/index";
+
+describe("FULL622901 complete selected wording and audit obligations", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const fixtures: any[] = [
+    {
+      "id": "cycle-clinic-translated",
+      "finding": "B01",
+      "title": "selects the supplied cycle day-one wording: cycle-clinic-translated",
+      "newAssertion": true,
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "modifierExtension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+              "extension": [
+                {
+                  "url": "day",
+                  "valueInteger": 2
+                },
+                {
+                  "url": "day",
+                  "valueInteger": 3
+                },
+                {
+                  "url": "day",
+                  "valueInteger": 4
+                },
+                {
+                  "url": "dayOneEvent",
+                  "valueCoding": {
+                    "system": "urn:clinic:cycle",
+                    "code": "first-bleeding",
+                    "display": "First day of bleeding",
+                    "version": "clinic-2026",
+                    "_display": {
+                      "id": "clinic-translation",
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "วันแรกที่มีเลือดออกตามคลินิก"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "url": "reason",
+                  "valueCode": "cycle-day eligibility"
+                },
+                {
+                  "url": "source",
+                  "valueString": "Cycle days 2 to 4"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "modifierExtension": [
+                  {
+                    "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                    "extension": [
+                      {
+                        "url": "day",
+                        "valueInteger": 2
+                      },
+                      {
+                        "url": "day",
+                        "valueInteger": 3
+                      },
+                      {
+                        "url": "day",
+                        "valueInteger": 4
+                      },
+                      {
+                        "url": "dayOneEvent",
+                        "valueCoding": {
+                          "system": "urn:clinic:cycle",
+                          "code": "first-bleeding",
+                          "display": "First day of bleeding",
+                          "version": "clinic-2026",
+                          "_display": {
+                            "id": "clinic-translation",
+                            "extension": [
+                              {
+                                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                "extension": [
+                                  {
+                                    "url": "lang",
+                                    "valueCode": "th"
+                                  },
+                                  {
+                                    "url": "content",
+                                    "valueString": "วันแรกที่มีเลือดออกตามคลินิก"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "url": "reason",
+                        "valueCode": "cycle-day eligibility"
+                      },
+                      {
+                        "url": "source",
+                        "valueString": "Cycle days 2 to 4"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "วันแรกที่มีเลือดออกตามคลินิก"
+          ]
+        },
+        "audit": {
+          "th": false
+        },
+        "cycleDays": [
+          2,
+          3,
+          4
+        ],
+        "cycleQualifierByView": [
+          "Cycle days 2 to 4",
+          "Cycle days 2 to 4",
+          "ยังระบุเวลาในรอบไม่ได้ (วันที่ในรอบ 2-4)"
+        ]
+      }
+    },
+    {
+      "id": "cycle-registered-translated",
+      "finding": "B01",
+      "title": "selects the supplied cycle day-one wording: cycle-registered-translated",
+      "newAssertion": true,
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "modifierExtension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+              "extension": [
+                {
+                  "url": "day",
+                  "valueInteger": 2
+                },
+                {
+                  "url": "day",
+                  "valueInteger": 3
+                },
+                {
+                  "url": "day",
+                  "valueInteger": 4
+                },
+                {
+                  "url": "dayOneEvent",
+                  "valueCoding": {
+                    "system": "http://snomed.info/sct",
+                    "code": "769564007",
+                    "display": "Onset of menstrual cycle (qualifier value)",
+                    "version": "clinic-2026",
+                    "_display": {
+                      "id": "clinic-translation",
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "วันแรกที่มีเลือดออกตามคลินิก"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "url": "reason",
+                  "valueCode": "cycle-day eligibility"
+                },
+                {
+                  "url": "source",
+                  "valueString": "Cycle days 2 to 4"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "modifierExtension": [
+                  {
+                    "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                    "extension": [
+                      {
+                        "url": "day",
+                        "valueInteger": 2
+                      },
+                      {
+                        "url": "day",
+                        "valueInteger": 3
+                      },
+                      {
+                        "url": "day",
+                        "valueInteger": 4
+                      },
+                      {
+                        "url": "dayOneEvent",
+                        "valueCoding": {
+                          "system": "http://snomed.info/sct",
+                          "code": "769564007",
+                          "display": "Onset of menstrual cycle (qualifier value)",
+                          "version": "clinic-2026",
+                          "_display": {
+                            "id": "clinic-translation",
+                            "extension": [
+                              {
+                                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                "extension": [
+                                  {
+                                    "url": "lang",
+                                    "valueCode": "th"
+                                  },
+                                  {
+                                    "url": "content",
+                                    "valueString": "วันแรกที่มีเลือดออกตามคลินิก"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "url": "reason",
+                        "valueCode": "cycle-day eligibility"
+                      },
+                      {
+                        "url": "source",
+                        "valueString": "Cycle days 2 to 4"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "วันแรกที่มีเลือดออกตามคลินิก"
+          ]
+        },
+        "audit": {
+          "th": false
+        },
+        "cycleDays": [
+          2,
+          3,
+          4
+        ],
+        "cycleQualifierByView": [
+          "Cycle days 2 to 4",
+          "Cycle days 2 to 4",
+          "ยังระบุเวลาในรอบไม่ได้ (วันที่ในรอบ 2-4)"
+        ]
+      }
+    },
+    {
+      "id": "prn-concept-base",
+      "finding": "B07",
+      "title": "selects PRN translation sources before regional labels: prn-concept-base",
+      "newAssertion": true,
+      "formatOptions": {
+        "locale": "th-TH"
+      },
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Itching of skin",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000",
+                  "display": "Itching of skin",
+                  "version": "clinic-2026",
+                  "_display": {
+                    "id": "clinic-translation",
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th-TH"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "คันจากรหัสเฉพาะภูมิภาค"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "_text": {
+                "id": "clinic-translation",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "อาการคันตามข้อความคลินิก"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Itching of skin",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000",
+                        "display": "Itching of skin",
+                        "version": "clinic-2026",
+                        "_display": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "th-TH"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "คันจากรหัสเฉพาะภูมิภาค"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "_text": {
+                      "id": "clinic-translation",
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "อาการคันตามข้อความคลินิก"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "optionContains": "อาการคันตามข้อความคลินิก",
+        "optionExcluded": "คันจากรหัสเฉพาะภูมิภาค",
+        "reasonText": "Itching of skin",
+        "reasonCode": "418363000",
+        "asNeeded": true
+      }
+    },
+    {
+      "id": "prn-coding-fallback",
+      "finding": "B07",
+      "title": "selects PRN translation sources before regional labels: prn-coding-fallback",
+      "newAssertion": true,
+      "formatOptions": {
+        "locale": "th-TH"
+      },
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Itching of skin",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000",
+                  "display": "Itching of skin",
+                  "version": "clinic-2026",
+                  "_display": {
+                    "id": "clinic-translation",
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th-TH"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "คันจากรหัสเฉพาะภูมิภาค"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "_text": {
+                "id": "clinic-translation",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "fr"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "Prurit selon la clinique"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Itching of skin",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000",
+                        "display": "Itching of skin",
+                        "version": "clinic-2026",
+                        "_display": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "th-TH"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "คันจากรหัสเฉพาะภูมิภาค"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "_text": {
+                      "id": "clinic-translation",
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "fr"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "Prurit selon la clinique"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "optionContains": "คันจากรหัสเฉพาะภูมิภาค",
+        "optionExcluded": null,
+        "reasonText": "Itching of skin",
+        "reasonCode": "418363000",
+        "asNeeded": true
+      }
+    },
+    {
+      "id": "amount-translated",
+      "finding": "B08",
+      "title": "selects the authored amount-role wording: translated",
+      "newAssertion": true,
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "duration": 2,
+              "durationUnit": "h"
+            }
+          },
+          "doseAndRate": [
+            {
+              "type": {
+                "text": "Renal-adjusted rate",
+                "_text": {
+                  "id": "clinic-translation",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                      "extension": [
+                        {
+                          "url": "lang",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "content",
+                          "valueString": "อัตราที่ปรับตามการทำงานของไต"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "rateQuantity": {
+                "value": 10,
+                "unit": "mL/h",
+                "system": "http://unitsofmeasure.org",
+                "code": "mL/h",
+                "_unit": {
+                  "id": "clinic-translation",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                      "extension": [
+                        {
+                          "url": "lang",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "content",
+                          "valueString": "มล./ชั่วโมง"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "duration": 2,
+                    "durationUnit": "h"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "type": {
+                      "text": "Renal-adjusted rate",
+                      "_text": {
+                        "id": "clinic-translation",
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "อัตราที่ปรับตามการทำงานของไต"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "rateQuantity": {
+                      "value": 10,
+                      "unit": "mL/h",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "mL/h",
+                      "_unit": {
+                        "id": "clinic-translation",
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "มล./ชั่วโมง"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "อัตราที่ปรับตามการทำงานของไต"
+          ]
+        },
+        "audit": {
+          "th": false
+        },
+        "rate": {
+          "value": 10,
+          "unit": "mL/h"
+        }
+      }
+    },
+    {
+      "id": "amount-raw",
+      "finding": "B08",
+      "title": "selects the authored amount-role wording: raw",
+      "newAssertion": true,
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "duration": 2,
+              "durationUnit": "h"
+            }
+          },
+          "doseAndRate": [
+            {
+              "type": {
+                "text": "Renal-adjusted rate"
+              },
+              "rateQuantity": {
+                "value": 10,
+                "unit": "mL/h",
+                "system": "http://unitsofmeasure.org",
+                "code": "mL/h",
+                "_unit": {
+                  "id": "clinic-translation",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                      "extension": [
+                        {
+                          "url": "lang",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "content",
+                          "valueString": "มล./ชั่วโมง"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "duration": 2,
+                    "durationUnit": "h"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "type": {
+                      "text": "Renal-adjusted rate"
+                    },
+                    "rateQuantity": {
+                      "value": 10,
+                      "unit": "mL/h",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "mL/h",
+                      "_unit": {
+                        "id": "clinic-translation",
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "มล./ชั่วโมง"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "Renal-adjusted rate"
+          ]
+        },
+        "audit": {
+          "th": true
+        },
+        "rate": {
+          "value": 10,
+          "unit": "mL/h"
+        }
+      }
+    },
+    {
+      "id": "activity-clinic",
+      "finding": "B09",
+      "title": "audits the selected activity Coding wording: clinic",
+      "newAssertion": true,
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+                  "extension": [
+                    {
+                      "url": "relation",
+                      "valueCode": "before"
+                    },
+                    {
+                      "url": "activity",
+                      "valueCodeableConcept": {
+                        "text": "Exercise",
+                        "coding": [
+                          {
+                            "system": "urn:clinic:activity",
+                            "code": "exercise-at-clinic",
+                            "display": "Exercise"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+                        "extension": [
+                          {
+                            "url": "relation",
+                            "valueCode": "before"
+                          },
+                          {
+                            "url": "activity",
+                            "valueCodeableConcept": {
+                              "text": "Exercise",
+                              "coding": [
+                                {
+                                  "system": "urn:clinic:activity",
+                                  "code": "exercise-at-clinic",
+                                  "display": "Exercise"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "Exercise"
+          ]
+        },
+        "audit": {
+          "th": true
+        },
+        "activityText": "Exercise",
+        "activityCode": "exercise-at-clinic"
+      }
+    },
+    {
+      "id": "activity-translated",
+      "finding": "B09",
+      "title": "audits the selected activity Coding wording: translated",
+      "newAssertion": true,
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+                  "extension": [
+                    {
+                      "url": "relation",
+                      "valueCode": "before"
+                    },
+                    {
+                      "url": "activity",
+                      "valueCodeableConcept": {
+                        "text": "Exercise",
+                        "coding": [
+                          {
+                            "system": "urn:clinic:activity",
+                            "code": "exercise-at-clinic",
+                            "display": "Exercise"
+                          }
+                        ],
+                        "_text": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "th"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "กิจกรรมออกกำลังตามคลินิก"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+                        "extension": [
+                          {
+                            "url": "relation",
+                            "valueCode": "before"
+                          },
+                          {
+                            "url": "activity",
+                            "valueCodeableConcept": {
+                              "text": "Exercise",
+                              "coding": [
+                                {
+                                  "system": "urn:clinic:activity",
+                                  "code": "exercise-at-clinic",
+                                  "display": "Exercise"
+                                }
+                              ],
+                              "_text": {
+                                "id": "clinic-translation",
+                                "extension": [
+                                  {
+                                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                    "extension": [
+                                      {
+                                        "url": "lang",
+                                        "valueCode": "th"
+                                      },
+                                      {
+                                        "url": "content",
+                                        "valueString": "กิจกรรมออกกำลังตามคลินิก"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "contains": {
+          "th": [
+            "กิจกรรมออกกำลังตามคลินิก"
+          ]
+        },
+        "audit": {
+          "th": false
+        },
+        "activityText": "Exercise",
+        "activityCode": "exercise-at-clinic"
+      }
+    },
+    {
+      "id": "prn-fr-wound",
+      "finding": "B10",
+      "title": "audits whole wound wording independently from generic Coding translation: wound",
+      "newAssertion": true,
+      "formatOptions": {
+        "locale": "fr"
+      },
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Wound itching",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000",
+                  "display": "Itching of skin",
+                  "version": "clinic-2026",
+                  "_display": {
+                    "id": "clinic-translation",
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "fr"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Démangeaisons cutanées"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Wound itching",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000",
+                        "display": "Itching of skin",
+                        "version": "clinic-2026",
+                        "_display": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "fr"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Démangeaisons cutanées"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "optionContains": "Wound itching",
+        "audit": {
+          "fr": true
+        },
+        "reasonText": "Wound itching",
+        "reasonCode": "418363000",
+        "asNeeded": true
+      },
+      "wordingProvider": {
+        "locale": "fr",
+        "inherit": "en"
+      }
+    },
+    {
+      "id": "prn-fr-generic",
+      "finding": "B10",
+      "title": "audits whole wound wording independently from generic Coding translation: generic",
+      "newAssertion": true,
+      "formatOptions": {
+        "locale": "fr"
+      },
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Itching",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000",
+                  "display": "Itching of skin",
+                  "version": "clinic-2026",
+                  "_display": {
+                    "id": "clinic-translation",
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "fr"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Démangeaisons cutanées"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Itching",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000",
+                        "display": "Itching of skin",
+                        "version": "clinic-2026",
+                        "_display": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "fr"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Démangeaisons cutanées"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "optionContains": "Démangeaisons cutanées",
+        "audit": {
+          "fr": false
+        },
+        "reasonText": "Itching",
+        "reasonCode": "418363000",
+        "asNeeded": true
+      },
+      "wordingProvider": {
+        "locale": "fr",
+        "inherit": "en"
+      }
+    },
+    {
+      "id": "prn-fr-wound-text",
+      "finding": "B10",
+      "title": "audits whole wound wording independently from generic Coding translation: wound-text",
+      "newAssertion": true,
+      "formatOptions": {
+        "locale": "fr"
+      },
+      "r5": [
+        {
+          "id": "clinical-row",
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d"
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "mg"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Wound itching",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000",
+                  "display": "Itching of skin",
+                  "version": "clinic-2026",
+                  "_display": {
+                    "id": "clinic-translation",
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "fr"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Démangeaisons cutanées"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "_text": {
+                "id": "clinic-translation",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "fr"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "Prurit de la plaie"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "id": "clinical-row",
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d"
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "mg"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Wound itching",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000",
+                        "display": "Itching of skin",
+                        "version": "clinic-2026",
+                        "_display": {
+                          "id": "clinic-translation",
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "fr"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Démangeaisons cutanées"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "_text": {
+                      "id": "clinic-translation",
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "fr"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "Prurit de la plaie"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "optionContains": "Prurit de la plaie",
+        "audit": {
+          "fr": false
+        },
+        "reasonText": "Wound itching",
+        "reasonCode": "418363000",
+        "asNeeded": true
+      },
+      "wordingProvider": {
+        "locale": "fr",
+        "inherit": "en"
+      }
+    }
+  ];
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    timeZone: "UTC", limit: 7 };
+  for (const fixture of fixtures) it(fixture.title, () => {
+    const frozen = structuredClone(fixture);
+    if (fixture.wordingProvider) {
+      // Explicit fixture-local selection; registration lasts for this test process.
+      const wording = fixture.wordingProvider;
+      release622901.registerInstructionActionLocaleAdapter({
+        ...release622901.getInstructionActionLocaleAdapter(wording.inherit), locale: wording.locale
+      });
+      release622901.registerSigLocalization({ locale: wording.locale });
+      expect(release622901.getInstructionActionLocaleAdapter(wording.locale).locale).toBe(wording.locale);
+      expect(release622901.resolveSigLocalization(wording.locale)?.locale).toBe(wording.locale);
+    }
+    const stock = fixture.provider
+      ? release622901.getInstructionActionLocaleAdapter(fixture.provider.locale) : undefined;
+    const providerCalls: Array<{ head: string; modifiers: readonly string[] }> = [];
+    if (stock) release622901.registerInstructionActionLocaleAdapter({ ...stock,
+      bodySiteNominalModifiers: (head, modifiers) => {
+        providerCalls.push({ head, modifiers: [...modifiers] });
+        return fixture.provider.modifierMode === "prefix"
+          ? "[" + modifiers.join(", ") + "] " + head : undefined;
+      }
+    });
+    try {
+      let parsed: ReturnType<typeof release622901.parseSig> | undefined;
+      let parsedBefore: typeof parsed = undefined;
+      let views: any[];
+      if (fixture.source !== undefined) {
+        parsed = release622901.parseSig(fixture.source, fixture.parseOptions);
+        parsedBefore = structuredClone(parsed);
+        expect(parsed.input).toBe(fixture.source);
+        views = [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)];
+      } else if (fixture.r5) {
+        // The R6 literal is authored independently; no product projection constructs this fixture.
+        views = [release622901.importCanonicalCourse(fresh(fixture.r5)), fresh(fixture.r5), fresh(fixture.r6)];
+      } else {
+        views = [release622901.importCanonicalCourse(fresh(fixture.r6)),
+          fresh(release622901.toFhirR5Dosages(fresh(fixture.r6))), fresh(fixture.r6)];
+      }
+      for (const [viewIndex, input] of views.entries()) {
+        const inputBefore = structuredClone(input);
+        const course = release622901.importCanonicalCourse(input), courseBefore = structuredClone(course);
+        const member = course.stages[0].administrations[0], expected = fixture.expected;
+        const projection = release622901.projectCanonicalCourse(course);
+        const row = projection.fhir[0];
+        for (const locale of ["en", "th"] as const) {
+          const styles = fixture.finding === "B22" || fixture.finding === "B08"
+            ? ["short", "long"] as const : ["long"] as const;
+          for (const style of styles) {
+            const options = { locale, realizationMode: "normalized" as const }, optionsBefore = structuredClone(options);
+            const text = release622901.formatSig(input, style, options);
+            if (expected.exact?.[locale] !== undefined) expect(text).toBe(expected.exact[locale]);
+            for (const fragment of expected.contains?.[locale] ?? []) expect(text).toContain(fragment);
+            if (locale === "th" && expected.cycleQualifierByView)
+              expect(text).toContain(expected.cycleQualifierByView[viewIndex]);
+            for (const fragment of expected.excluded ?? []) expect(text).not.toContain(fragment);
+            if (expected.unique) expect(text.split(expected.unique)).toHaveLength(2);
+            expect(options).toStrictEqual(optionsBefore);
+            if (fixture.finding === "B08" || fixture.finding === "B22") {
+              let calls = 0, callbackDefault = "";
+              const callback = (context: Parameters<NonNullable<
+                release622901.SigLocalization["formatShort"] | release622901.SigLocalization["formatLong"]
+              >>[0]) => {
+                calls++;
+                callbackDefault = context.defaultText;
+                const clause = context.clause, savedClause = structuredClone(clause);
+                expect(context.clause).toBe(clause);
+                expect(context.style).toBe(style);
+                expect(context.defaultText).toBe(context.formatDefault(style));
+                context.formatDefault(style === "long" ? "short" : "long");
+                expect(clause).toStrictEqual(savedClause);
+                return context.defaultText;
+              };
+              const custom = release622901.formatSig(input, style, { ...options,
+                i18n: style === "short" ? { formatShort: callback } : { formatLong: callback }
+              });
+              expect(calls).toBe(1);
+              if (fixture.finding === "B22") {
+                const courseLabel = locale === "en" ? "Across this course: " : "ตลอดแผนการใช้ยานี้: ";
+                expect(custom).toBe(callbackDefault + "; " + courseLabel + expected.contains[locale][0]);
+              } else expect(custom).toBe(text);
+            }
+          }
+        }
+        if (fixture.formatOptions) {
+          for (const style of ["short", "long"] as const) {
+            const options = { ...structuredClone(fixture.formatOptions), realizationMode: "normalized" as const };
+            const savedOptions = structuredClone(options);
+            const text = release622901.formatSig(input, style, options);
+            if (expected.optionContains) expect(text).toContain(expected.optionContains);
+            if (expected.optionExcluded) expect(text).not.toContain(expected.optionExcluded);
+            expect(options).toStrictEqual(savedOptions);
+          }
+        }
+        for (const [locale, value] of Object.entries(expected.audit ?? {}))
+          expect(release622901.hasUntranslatedText(input, locale)).toBe(value);
+        if (expected.dose !== undefined) {
+          expect(course.stages).toHaveLength(1);
+          expect(course.stages[0].administrations).toHaveLength(1);
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: expected.dose,
+            ...(expected.unit === undefined ? {} : { unit: expected.unit }) });
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: expected.frequency, period: 1, periodUnit: "d" });
+          expect(member.asNeeded).not.toBe(true);
+          expect(row.additionalInstruction?.[0]).toMatchObject(fixture.r5[0].additionalInstruction[0]);
+        }
+        if (expected.time) {
+          expect(member.amounts).toBeUndefined();
+          expect(member.schedule).toBeUndefined();
+          expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject({
+            role: release622901.AdviceArgumentRole.Time, ...expected.time });
+          expect(release622901.nextDueDoses(input, query)).toEqual(expected.due);
+          expect(release622901.nextDueDosesDetailed(input, query)).toEqual(expected.detailed);
+          expect(() => release622901.calculateTotalUnits({ dosage: input, ...query,
+            durationValue: 7, durationUnit: release622901.FhirPeriodUnit.Day })).toThrow();
+        }
+        if (expected.cycleDays) {
+          expect(member.cycleDays?.days).toEqual(expected.cycleDays);
+          const sourceEvent = fixture.r5[0].modifierExtension[0].extension
+            .find((part: any) => part.url === "dayOneEvent").valueCoding;
+          expect(member.cycleDays?.dayOneEvent).toMatchObject(sourceEvent);
+        }
+        if (expected.siteText) {
+          expect(member.target).toMatchObject({ text: expected.siteText, coding: [{ code: expected.siteCode }] });
+        }
+        if (expected.reasonText) {
+          expect(member.asNeeded).toBe(true);
+          expect(row.asNeededFor?.[0]).toMatchObject({ text: expected.reasonText,
+            coding: [{ code: expected.reasonCode }] });
+        }
+        if (expected.rate) expect(member.amounts?.[0].rate).toMatchObject(expected.rate);
+        if (expected.activityText) expect(member.schedule?.recurrence?.activityTiming?.[0]).toMatchObject({
+          relation: "before", activity: { text: expected.activityText, coding: { code: expected.activityCode } } });
+        if (expected.noFlattenedBefore) {
+          const actions = course.stages.flatMap(stage => stage.administrations.flatMap(value =>
+            value.syntax?.instructionGraph?.actions ?? []));
+          expect(actions.flatMap(frame => frame.args).some(arg =>
+            arg.role === release622901.AdviceArgumentRole.Time && arg.normalized === "CM" &&
+            arg.relation === release622901.AdviceRelation.Before && arg.quantity?.value === 15)).toBe(false);
+        }
+        if (expected.limit) expect(course.safety?.limits?.[0]).toMatchObject(expected.limit);
+        expect(input).toStrictEqual(inputBefore);
+        expect(course).toStrictEqual(courseBefore);
+      }
+      if (parsed) expect(parsed).toStrictEqual(parsedBefore);
+      if (stock) {
+        expect(providerCalls.length).toBeGreaterThan(0);
+        expect(providerCalls.some(call => call.head === "hand" && call.modifiers.join(",") === "only")).toBe(true);
+      }
+      expect(fixture).toStrictEqual(frozen);
+    } finally {
+      if (stock) {
+        release622901.registerInstructionActionLocaleAdapter(stock);
+        expect(release622901.getInstructionActionLocaleAdapter(fixture.provider.locale)).toStrictEqual(stock);
+      }
+    }
+  });
+});

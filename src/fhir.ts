@@ -1292,10 +1292,10 @@ function codeableConceptTranslationI18n(
   const textFallback = fallback && display && (!concept?.text?.trim() ||
     coding?.display && normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display))
     ? { ...fallback, ...display } : fallback;
-  return {
-    text: getPrimitiveTranslations(concept?._text, textFallback),
-    display
-  };
+  // Keep whole-concept wording separate from Coding/stock fallback so its
+  // compatible base-locale label keeps precedence over a regional display.
+  const text = getPrimitiveTranslations(concept?._text);
+  return { text: text ?? textFallback, display };
 }
 
 /** Convert one coded reason without deciding whether its caller enables PRN. */
