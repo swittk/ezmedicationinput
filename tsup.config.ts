@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { lowerWidePatterns } from "./build/single-byte-patterns";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import ts from "typescript";
 import { defineConfig } from "tsup";
@@ -18,6 +19,13 @@ export default defineConfig({
       });
     }
   }],
+  minifyWhitespace: true,
+  async onSuccess() {
+    for (const path of ["dist/index.js", "dist/index.cjs"]) {
+      const output = await readFile(path, "utf8");
+      await writeFile(path, lowerWidePatterns(output));
+    }
+  },
   entry: ["src/index.ts"],
   format: ["esm", "cjs"],
   dts: false,
