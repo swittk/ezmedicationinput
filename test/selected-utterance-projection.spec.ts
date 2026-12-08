@@ -61,9 +61,9 @@ describe("selected transfer Theme and Amount daughters", () => {
       .toBe("blue compound 2 mL stock");
   });
 
-  it("retains an opaque head when the instruction provider declines it", () => {
+  it("retains an opaque head when no instruction concept is configured", () => {
     const [action] = parseInstructionActions("pour blue compound 2 mL into the cup", 0, {
-      instructionConceptMap: () => undefined
+      instructionConceptMap: {}
     });
     const theme = action.args.find(argument => argument.role === AdviceArgumentRole.Theme)!;
     expect(theme).toMatchObject({ text: "blue compound", normalized: "blue compound" });
