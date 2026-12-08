@@ -1551,8 +1551,8 @@ export function selectedActionEventsCompatible(
       return false;
     for (const action of actions) {
     if (!overlaps(action.span, event.source)) continue;
-    const localDuration = selectedActionLocalDuration(action);
     const measuredEvent = event.daughters.some(daughter => daughter.quantity);
+    const localDuration = measuredEvent ? selectedActionLocalDuration(action) : undefined;
     for (const argument of action.args) {
       if (!argument.span) continue;
       // Only the exact Duration licensed by the selected procedural head is
