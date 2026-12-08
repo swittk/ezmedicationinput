@@ -1068,11 +1068,13 @@ describe("032 selected temporal references and procedure PRN", () => {
       // separator; either keeps the complete authored connector at its source.
       const connector = graph!.relations![relations.length - 1];
       const sequenceStart = source.indexOf(row.sequence, indicationEnd);
-      expect(connector.span.start).toBeGreaterThanOrEqual(indicationEnd);
-      expect(connector.span.start).toBeLessThanOrEqual(sequenceStart);
-      expect(connector.span.end).toBeGreaterThanOrEqual(sequenceStart + row.sequence.length);
-      expect(connector.span.end).toBeLessThanOrEqual(source.lastIndexOf(row.disposal));
-      expect(connector.text).toBe(source.slice(connector.span.start, connector.span.end));
+      expect(connector.span).toBeDefined();
+      const connectorSpan = connector.span!;
+      expect(connectorSpan.start).toBeGreaterThanOrEqual(indicationEnd);
+      expect(connectorSpan.start).toBeLessThanOrEqual(sequenceStart);
+      expect(connectorSpan.end).toBeGreaterThanOrEqual(sequenceStart + row.sequence.length);
+      expect(connectorSpan.end).toBeLessThanOrEqual(source.lastIndexOf(row.disposal));
+      expect(connector.text).toBe(source.slice(connectorSpan.start, connectorSpan.end));
       const wording = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
       for (const phrase of [row.duration, row.count, row.reason, row.preview]) expect(wording.split(phrase)).toHaveLength(2);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
