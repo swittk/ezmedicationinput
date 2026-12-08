@@ -674,3 +674,131 @@ describe("FULL621331 weekly positions and daily complement", () => {
     }
   });
 });
+
+import * as review624627 from "../src/index";
+
+describe("FULL624627 Review complete Time measurement and condition siblings", () => {
+  const fixtures: any[] = [{"id":"clock-comma","finding":"I07","title":"retains the complete measured clock qualifier clock-comma","case":"clock","kind":"inline-condition","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"08:00","normalized":"08:00","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before 08:00, on dialysis days","th":"15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"},"sourceId":"selected-clock","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}],"span":{"start":0,"end":0},"sourceText":"","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}]},"expectedAnchor":"08:00","comma":true,"expectedEn":"15 minutes before 08:00, on dialysis days"},{"id":"clock-complete","finding":"I07","title":"retains the complete measured clock qualifier clock-complete","case":"clock","kind":"inline-condition","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"08:00","normalized":"08:00","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"15 minutes before 08:00, on dialysis days","th":"15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"},"sourceId":"selected-clock","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}],"span":{"start":0,"end":0},"sourceText":"","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}]},"expectedAnchor":"08:00","comma":true,"expectedEn":"15 minutes before 08:00, on dialysis days"},{"id":"clock-no-comma","finding":"I07","title":"retains the complete measured clock qualifier clock-no-comma","case":"clock","kind":"inline-condition","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"08:00","normalized":"08:00","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before 08:00 on dialysis days","th":"15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"},"sourceId":"selected-clock","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}],"span":{"start":0,"end":0},"sourceText":"","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}]},"expectedAnchor":"08:00","comma":false,"expectedEn":"15 minutes before 08:00 on dialysis days"},{"id":"event-comma","finding":"I07","title":"retains the complete measured clock qualifier event-comma","case":"clock","kind":"inline-condition","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"evening meal","normalized":"CV","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before the evening meal, on dialysis days","th":"15 นาทีก่อนอาหารเย็น เฉพาะวันที่ฟอกไต"},"sourceId":"selected-clock","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}],"span":{"start":0,"end":0},"sourceText":"","sourceExtensions":[{"url":"urn:clinic:review624627-note","valueString":"retain this source annotation"}]}]},"expectedAnchor":"the evening meal","comma":true,"expectedEn":"15 minutes before the evening meal, on dialysis days"}];
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (fixture: any): unknown[] => {
+    if (fixture.source) {
+      const parsed = review624627.parseSig(fixture.source);
+      return [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)];
+    }
+    if (fixture.r6) {
+      const wire = fresh(fixture.r6), saved = structuredClone(wire);
+      const result = [review624627.importCanonicalCourse(wire), fresh(review624627.toFhirR5Dosages(wire)), fresh(wire)];
+      expect(wire).toStrictEqual(saved);
+      return result;
+    }
+    const row = fresh(fixture.r5);
+    if (fixture.graph) (row.extension ??= []).push(review624627.buildInstructionGraphExtension(fresh(fixture.graph)));
+    const saved = structuredClone(row), course = review624627.importCanonicalCourse(row);
+    const projected = review624627.projectCanonicalCourse(course);
+    expect(row).toStrictEqual(saved);
+    return [course, fresh(row), fresh(projected.fhirNext)];
+  };
+  const exactPatchAmounts = (text: string): number[] =>
+    Array.from(text.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:patch(?:es)?\b|แผ่น(?:แปะ)?)/giu), match => Number(match[1]));
+  for (const fixture of fixtures) it(fixture.finding + " " + fixture.title, () => {
+    const fixtureBefore = structuredClone(fixture);
+    if (fixture.case === "patch") {
+      const actions = review624627.parseInstructionActions(fixture.source), saved = structuredClone(actions);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.filter(argument => argument.role === review624627.AdviceArgumentRole.Amount))
+        .toMatchObject([{ quantity: { value: 1, unit: "patch" } }]);
+      expect(actions[0].args.filter(argument => argument.role === review624627.AdviceArgumentRole.Object)).toEqual([]);
+      const graph = { sourceText: fixture.source, actions };
+      for (const locale of ["en", "th"]) {
+        const text = review624627.realizeInstructionGraph(graph, locale);
+        expect(typeof text).toBe("string");
+        expect(exactPatchAmounts(text!)).toStrictEqual([1]);
+      }
+      expect(actions).toStrictEqual(saved);
+    }
+    for (const input of views(fixture)) {
+      const before = structuredClone(input), course = review624627.importCanonicalCourse(input as Parameters<typeof review624627.importCanonicalCourse>[0]);
+      const courseBefore = structuredClone(course), member = course.stages[0].administrations[0];
+      const graph = member.syntax?.instructionGraph;
+      const text = (locale: string, style: "short" | "long" = "long") =>
+        review624627.formatSig(input as Parameters<typeof review624627.formatSig>[0], style, { locale, realizationMode: "normalized" });
+      if (fixture.case === "clock") {
+        const time = graph!.actions.find(action => action.predicate.lemma === "call")!.args.find(argument => argument.role === review624627.AdviceArgumentRole.Time)!;
+        expect(time).toMatchObject({ relation: "before", normalized: fixture.graph.actions[0].args[1].normalized, quantity: { value: 15, unit: "min" } });
+        expect(time.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        const en = text("en"), th = text("th");
+        expect(en.toLowerCase()).toContain(fixture.expectedEn);
+        expect(en.match(/\b15\s+minutes\b/giu)).toHaveLength(1);
+        expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
+        expect(th).toContain("เฉพาะวันที่ฟอกไต");
+      } else if (fixture.case === "measurement") {
+        const condition = graph!.relations![0].condition!;
+        expect(condition).toMatchObject({ measurement: fixture.expectedMeasurement });
+        expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        for (const locale of ["en", "th"]) {
+          const value = text(locale);
+          expect(value).toMatch(/(?<!\d)90\s*mmHg\b/iu);
+          if (fixture.id === "measurement-rendered") {
+            const complete = "SBP < 90 mmHg (SBP below 90 mmHg)";
+            expect(value).toContain(complete);
+            expect(value.split(complete)).toHaveLength(2);
+          } else expect(value.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+        }
+        if (fixture.id !== "measurement-rendered") expect(text("th")).toContain("ความดันตัวบนต่ำกว่า 90 mmHg");
+      } else if (fixture.case === "plain" || fixture.case === "persistence") {
+        const condition = graph!.relations![0].condition!;
+        expect(condition).toMatchObject({ text: "dizziness", ...(fixture.case === "persistence" ? { aspect: "persists" } : {}) });
+        const en = text("en"), th = text("th");
+        expect(en).toMatch(/do not drive/iu); expect(th).toContain("ห้ามขับรถ");
+        expect(en).toContain("dizziness"); expect(th).toContain("เวียนศีรษะ");
+        expect(en.match(/\bpersists\b/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
+        expect(th.match(/ยัง/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
+      } else if (fixture.case === "condition-time") {
+        const relation = graph!.relations![0];
+        expect(relation.text).toBe(fixture.authored);
+        expect(relation.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        const en = text("en"), th = text("th");
+        expect(en).toMatch(/contact the clinic/iu); expect(th).toContain("ติดต่อ");
+        if (!fixture.registered) {
+          expect(en).toContain(fixture.authored);
+          expect(th).toContain(fixture.authored);
+          expect(review624627.hasUntranslatedText(input as Parameters<typeof review624627.hasUntranslatedText>[0], "th")).toBe(true);
+        }
+        if (fixture.timed) {
+          expect(relation.conditionTiming).toMatchObject({ relation: "after", normalized: "CM" });
+          expect(en.toLowerCase().match(/after breakfast/gu)).toHaveLength(1);
+          if (fixture.contained) {
+            expect(th.match(/after breakfast/gu)).toHaveLength(1);
+            expect(th).not.toContain("หลังอาหารเช้า");
+          } else {
+            expect(th.match(/หลังอาหารเช้า/gu)).toHaveLength(1);
+          }
+        } else {
+          expect(relation.conditionTiming).toBeUndefined();
+          expect(en.toLowerCase()).not.toContain("breakfast"); expect(th).not.toContain("อาหารเช้า");
+        }
+      } else if (fixture.case === "patch") {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "patch" });
+        expect(member.schedule?.recurrence).toBeUndefined();
+        for (const locale of ["en", "th"]) expect(exactPatchAmounts(text(locale))).toStrictEqual([1]);
+      } else if (fixture.case === "choice") {
+        const members = course.stages[0].administrations;
+        expect(members.filter(item => item.schedule?.recurrence?.sharedCount?.groupId === "shared-three")).toHaveLength(4);
+        for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+          const value = text(locale, style);
+          const prefix = locale === "en" ? (style === "short" ? "1 tab 1x/d " : "Take 1 tablet once daily at ")
+            : (style === "short" ? "1 เม็ด วันละครั้ง " : "รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา ");
+          const clocks = locale === "en" && style === "long" ? ["8:00 am", "9:00 am", "6:00 pm", "7:00 pm"] : ["08:00", "09:00", "18:00", "19:00"];
+          for (const clock of clocks) expect(value.split("(1) " + prefix + clock)).toHaveLength(2);
+          const noon = prefix + (locale === "en" && style === "long" ? "12:00 pm" : "12:00");
+          expect(value).toContain((locale === "en" ? "or " : "หรือ ") + noon);
+          expect(value).not.toContain("(1) " + noon);
+          expect(value).toContain(locale === "en" ? "a total of 3 administrations: (1)" : "ให้ยา 3 ครั้งรวมทั้งชุด: (1)");
+        }
+      }
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
+  });
+});
