@@ -107,6 +107,11 @@ function resolveSymptomDefinitionFromMap(
   return undefined;
 }
 
+/** Internal stock read view; callers inspect immutable terminology and do not own it. */
+export function readDefaultSymptomDefinition(surface: string): Readonly<SymptomDefinition> | undefined {
+  return DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
+}
+
 export function resolveSymptomDefinition(
   surface: string,
   ...customMaps: Array<Record<string, SymptomDefinition> | undefined>
@@ -115,11 +120,12 @@ export function resolveSymptomDefinition(
     const custom = resolveSymptomDefinitionFromMap(surface, map);
     if (custom) return custom;
   }
-  const definition = DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
+  const definition = readDefaultSymptomDefinition(surface);
   return definition ? cloneDefinition(definition) : undefined;
 }
 
-function defaultSymptomDefinitionByCoding(system: string, code: string, display?: string): SymptomDefinition | undefined {
+/** Internal immutable stock read view; public lookup APIs still return their copies. */
+export function defaultSymptomDefinitionByCoding(system: string, code: string, display?: string): Readonly<SymptomDefinition> | undefined {
   for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
     const coding = symptom.definition.coding;
     if (coding?.system === system && coding.code === code &&

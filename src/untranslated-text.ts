@@ -18,7 +18,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
-import { findSymptomDefinitionByCoding } from "./symptom-terminology";
+import { defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
 import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
@@ -30,7 +30,7 @@ import { relationHasGrammarFeature } from "./relation-terminology";
 import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -63,12 +63,14 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
   let complete = false;
+  let prnWhole: Readonly<SymptomDefinition> | null | undefined;
   if (kind === "advice") {
     complete = adviceUsesStockWording(value);
     definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   } else if (kind === "prn") {
-    const wording = resolveCompletePrnWording({ text, coding });
-    definition = wording?.symptom ?? (coding?.code && system ? findSymptomDefinitionByCoding(system, coding.code) : undefined);
+    prnWhole = resolveWholePrnSymptom(text || coding?.display?.trim(), readDefaultSymptomDefinition) ?? null;
+    const wording = resolveCompletePrnWording({ text, coding }, prnWhole);
+    definition = wording?.symptom ?? (coding?.code && system ? defaultSymptomDefinitionByCoding(system, coding.code) : undefined);
     complete = Boolean(wording && (!wording.site ||
       registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
       Boolean(!text && !coding?.display?.trim() && definition);
@@ -107,7 +109,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   }
   if (complete && (registeredTranslation(locale, definition?.i18n) ||
       suppliedTranslation(locale, coding?._display, coding?.i18n) &&
-        (kind !== "prn" || prnReasonCodingCoversText({ text, coding })))) return false;
+        (kind !== "prn" || prnReasonCodingCoversText({ text, coding }, prnWhole)))) return false;
   // A display translation belongs to the complete display, never to an added qualifier.
   if ((!text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n) &&
