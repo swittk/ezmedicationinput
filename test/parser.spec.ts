@@ -9601,3 +9601,21 @@ describe("reviewb89 trailing prohibition source ownership", () => {
     for (const row of batch.fhir) expect(row.additionalInstruction?.some(instruction => instruction.text === "Do not drive")).toBe(true);
   });
 });
+
+// Keep the original hyphenated event cases explicit after locale recognition
+// moved from the shared semantic table to the registered English provider.
+describe("event timing token coverage", () => {
+  for (const [token, expected] of [
+    ["before-breakfast", EventTiming["Before Breakfast"]],
+    ["after-breakfast", EventTiming["After Breakfast"]],
+    ["before-lunch", EventTiming["Before Lunch"]],
+    ["after-lunch", EventTiming["After Lunch"]],
+    ["before-dinner", EventTiming["Before Dinner"]],
+    ["after-dinner", EventTiming["After Dinner"]]
+  ] as const) {
+    it(`maps ${token} to ${expected}`, () => {
+      const result = parseSig(token);
+      expect(result.fhir.timing?.repeat?.when).toEqual([expected]);
+    });
+  }
+});

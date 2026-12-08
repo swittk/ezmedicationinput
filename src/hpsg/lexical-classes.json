@@ -3323,6 +3323,7 @@
     ],
     "registeredStatePresenceLeads": [
       "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|(?:(?:am|is|are)\\s+)?having|is|are|experiences)\\s+(?:(?:a|an)\\s+)?",
+      "\\s+occurs?$",
       "^(?:มีอาการ|มี)\\s*"
     ],
     "stateLeads": [

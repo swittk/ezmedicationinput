@@ -116,8 +116,8 @@ export const THAI_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "ต้องตรวจสอบเวลาสิ้นสุด" + (source ? ": " + source : "")
     : (source ? "ต้องตรวจสอบช่วงเวลา: " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
-  dayRange: (first, last) => first === last
-    ? "เฉพาะวันที่ " + first
+  dayRange: (first, last, reference) => first === last
+    ? first === 2 && reference === "event-source-day" ? "ในวันถัดไป (เฉพาะวันที่ 2)" : "เฉพาะวันที่ " + first
     : `วันที่ ${first}–${last}`,
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,

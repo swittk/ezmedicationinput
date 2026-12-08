@@ -1394,18 +1394,30 @@ function formatStageScope(
       // Equal finite member lengths share this civil-day opening. Their
       // complete bound is valid for the common heading even without step.end.
       const memberDays = exactCourseDays(step.administrations[0]?.schedule?.recurrence?.courseLength);
+      let nextDaySourceWindow = false;
+      // Accumulate the existing typed source-day context within the same member
+      // proof. It becomes presentation context only after that whole proof passes.
+      let allEventSourceDays = index === 0 && !displayEnd && startDays === 1 && memberDays === 1;
       if (finiteEnd === undefined && startDays !== undefined && memberDays !== undefined && memberDays > 0 &&
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
             const repeat = member.schedule?.recurrence;
-            return !member.phaseStart && !member.phaseOrigin && member.delayMinutes === undefined &&
+            const fitsWindow = !member.phaseStart && !member.phaseOrigin && member.delayMinutes === undefined &&
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
               exactCourseDays(repeat?.courseLength) === memberDays;
-          })) finiteEnd = startDays + memberDays;
+            if (fitsWindow && allEventSourceDays)
+              allEventSourceDays = repeat?.courseLengthReference === "event-source-day";
+            return fitsWindow;
+          })) {
+        finiteEnd = startDays + memberDays;
+        nextDaySourceWindow = allEventSourceDays;
+      }
       timing = finiteEnd !== undefined && startDays !== undefined
-        ? words.dayRange(startDays + 1, finiteEnd)
+        ? nextDaySourceWindow
+          ? words.dayRange(startDays + 1, finiteEnd, "event-source-day")
+          : words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
       if (index > 0 && !step.start && startDays === undefined)
