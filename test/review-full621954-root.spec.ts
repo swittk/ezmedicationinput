@@ -1693,12 +1693,13 @@ describe("FULL623589 root source-date, onset and retained wording", () => {
       const leaf = graph?.relations?.find(edge => edge.kind === AdviceRelation.If)?.condition;
       expect(leaf).toBeDefined();
       if (!leaf || "operator" in leaf) throw new Error("Expected the complete procedural condition leaf");
+      expect(leaf.text).toBe(condition);
       expect(leaf.coding).toMatchObject({ system: "http://snomed.info/sct", code: "271807003" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(condition);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (condition === "rash develops") {
-        expect(thai).toContain("rash develops");
-        expect(Q901.hasUntranslatedText(input, "th")).toBe(true);
+        expect(thai).toBe("โทรติดต่อแพทย์ของคุณถ้ามีผื่น.");
+        expect(Q901.hasUntranslatedText(input, "th")).toBe(false);
       } else {
         expect(thai).toContain(condition === "rash persists" ? "ยัง" : "มีผื่น");
         expect(thai).not.toContain("rash");

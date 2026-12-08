@@ -1179,15 +1179,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       (!persistence.persists && !worsening && normalized && normalized !== surface && normalized !== body
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
     if (symptom) {
-      // A registered finding can identify the symptom without expressing every
-      // authored state qualifier. Keep that complete predicate when its meaning
-      // is not covered by the finding's presence wording.
-      const wordingCovered = Boolean(completeSymptom) ||
-        medicationConditionStateWordingCovered(authoredSurface, surface, lexicon);
       leaf = { role: AdviceArgumentRole.Condition, text: body,
-        normalized: wordingCovered ? symptom.text ?? symptom.coding?.display ?? surface : authoredSurface,
+        normalized: symptom.text ?? symptom.coding?.display ?? surface,
         ...(symptom.coding ? { coding: symptom.coding, codings: [symptom.coding] } : {}),
-        ...(wordingCovered ? { i18n: { ...symptom.i18n, ...symptom.conditionI18n } } : {}) };
+        i18n: { ...symptom.i18n, ...symptom.conditionI18n } };
     }
   }
   if (!leaf) return undefined;
