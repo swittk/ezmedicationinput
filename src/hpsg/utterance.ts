@@ -3723,11 +3723,82 @@ function applyJoinLateralSite(
   return { successor: changedMember(successor, nextSynsem), recipientDomain };
 }
 
+/** This phase's exact Amount fills an omitted occurrence of the actual
+ * preceding administration head. Both source daughters remain in the mother. */
+function bindAdjustmentEventHead(
+  target: HpsgSynsem, donor: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgSynsem {
+  const source = donor.synsem, amount = target.head.dose, method = target.head.method;
+  const binding = source.head.dose?.actionBinding, ranges = target.valence.temporal?.doseRanges;
+  if (!amount || amount.actionBinding || !amount.unit || amount.clinicalQuantity || amount.divisionCount !== undefined ||
+      !binding || binding.preparation || !method || method !== source.head.method ||
+      method.headClass !== "administration" || target.valence.instructionActions?.length ||
+      source.valence.prn || source.cont.condition || source.cont.clinicalAdjunct ||
+      target.valence.site && target.valence.site !== source.valence.site || ranges?.length !== 1) return target;
+  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  const head = source.valence.instructionActions?.find(action => selectedActionOrigin(action) === origin);
+  if (!head || head.polarity === AdvicePolarity.Negate || !selectedActionOwnsMethod(head, method)) return target;
+  const range = ranges[0];
+  const sameNominal = (argument: AdviceArgument, event: HpsgEventSelection): boolean =>
+    argument.role === AdviceArgumentRole.Time && Boolean(argument.span && event.daughters.some(daughter =>
+      context.tokens[daughter.nominal.start].sourceStart === argument.span!.start &&
+      context.tokens[daughter.nominal.end - 1].sourceEnd === argument.span!.end));
+  const previousEvents = source.cont.eventSelections?.filter(event => event.representation === "schedule" &&
+    event.owner && selectedActionOrigin(event.owner) === origin) ?? [];
+  let events = target.cont.eventSelections?.filter(event => event.timing && event.representation === "schedule");
+  if (!events?.length) {
+    const when = target.head.schedule?.when;
+    events = previousEvents.map(event => {
+      if (!event.timing) return undefined;
+      const branch = donor.choice?.groupId === "event-choice-" + event.source.start + "-" + event.source.end
+        ? event.alternativeDaughters?.find((_, index) => donor.choice!.branchId === "branch-" + (index + 1)) : undefined;
+      const daughters = (branch ?? event.daughters).filter(daughter => {
+        const nominal = daughter.nominal.event?.timing;
+        const relation = daughter.relation && MEAL_TIMING_BY_RELATION.get(daughter.relation as "before" | "after" | "with");
+        const selected = nominal && (relation?.get(nominal) ?? nominal);
+        return selected !== undefined && when?.some(value => value === selected);
+      });
+      if (!daughters.length) return undefined;
+      const projected = { ...event, daughters, alternativeDaughters: undefined,
+        coordination: daughters.length > 1 ? "conjunction" as const : undefined };
+      const arguments_ = head.args.filter(argument => sameNominal(argument, projected));
+      return { ...projected, timing: { ...event.timing,
+        schedule: { ...event.timing.schedule, eventAlternatives: undefined, when,
+          offset: target.head.schedule?.offset, offsetMin: target.head.schedule?.offsetMin,
+          offsetMax: target.head.schedule?.offsetMax },
+        arguments: arguments_,
+        anchors: event.timing.anchors?.filter(anchor => when?.some(value => value === anchor.event)) } };
+    }).filter((event): event is NonNullable<typeof event> => event !== undefined);
+  }
+  if (!events.length) return target;
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Amount,
+    text: context.state.input.slice(range.start, range.end), span: range, normalized: amount.unit,
+    quantity: { value: amount.value, range: amount.range, unit: amount.unit,
+      ...(amount.comparator ? { comparator: amount.comparator } : {}) } };
+  const args = head.args.filter(value => value !== binding.argument &&
+    !previousEvents.some(event => sameNominal(value, event)));
+  for (const event of events) for (const value of event.timing!.arguments)
+    if (args.indexOf(value) < 0) args.push(value);
+  args.push(argument);
+  const span = { start: head.span.start, end: Math.max(range.end,
+    ...events.map(event => event.source.end)) };
+  const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
+    sourceText: context.state.input.slice(span.start, span.end) });
+  const dose = { ...amount, actionBinding: { frame, argument } };
+  let selected: HpsgSynsem = { ...target, head: { ...target.head, dose },
+    valence: { ...target.valence, instructionActions: [frame], instructionAmounts: [{ dose, method }],
+      instructionDirectives: source.valence.instructionDirectives?.filter(value =>
+        selectedActionOrigin(value.frame) === origin).map(value => ({ ...value, frame })) },
+    cont: { ...target.cont, eventSelections: events } };
+  selected = selectEventDaughters(selected, [frame], dose, method, selected.cont.condition, source);
+  return publishSelectedAdministrationAction(selected, method, frame, [frame]);
+}
+
 /** A selected target inherits Time only from its actual preceding Event
  * branch. Any authored replacement bound, including zero, owns all offsets. */
 function adjustmentEventTargets(
   value: HpsgUtterance, predecessor: HpsgUtteranceMember,
-  target: HpsgUtteranceMember
+  target: HpsgUtteranceMember, context: HpsgClauseContext
 ): HpsgUtteranceMember[] | undefined {
   const after = target.synsem.head.schedule, amount = target.synsem.head.dose;
   if (!amount || typeof amount.value !== "number" || target.choice ||
@@ -3753,7 +3824,8 @@ function adjustmentEventTargets(
       for (const field of ["offset", "offsetMin", "offsetMax"] as const)
         if (before[field] !== undefined) schedule[field] = before[field];
     }
-    const synsem: HpsgSynsem = { ...target.synsem, head: { ...target.synsem.head, schedule } };
+    const synsem = bindAdjustmentEventHead(
+      { ...target.synsem, head: { ...target.synsem.head, schedule } }, donor, context);
     const selected = clauseMother(memberSigns.get(donor)!, memberSigns.get(target)!, synsem,
       "hpsg.cx.regimen.adjustment-selected-event");
     if (!selected) return undefined;
@@ -3794,7 +3866,7 @@ function applyJoinRegimenAdjustment(
         }));
       }
     }
-    const targets = operation === "replace-target" ? adjustmentEventTargets(a, predecessor, selected) : undefined;
+    const targets = operation === "replace-target" ? adjustmentEventTargets(a, predecessor, selected, context) : undefined;
     for (const target of targets ?? [selected])
       nextRight.push(changedMember(target, Object.assign({}, target.synsem, {
         cont: Object.assign({}, target.synsem.cont, { regimenAdjustment: undefined })
