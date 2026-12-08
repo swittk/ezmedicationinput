@@ -1,5 +1,5 @@
 import { directActionNominalSign } from "./core-rules";
-import { otherwiseConditionMarkerAt } from "../constructions";
+import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
@@ -521,8 +521,20 @@ function matchProceduralActionAt(
           frame.polarity !== AdvicePolarity.Negate &&
           !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
           (directNominal || preposedModifier)) {
+        // A registered support head selects its actual closed condition
+        // daughter. That same complete constituent is not an independent
+        // uncoded Object reading of the support command.
+        const supportCondition = head?.definition.supportVerb && frame.args.length &&
+          frame.args.every(argument => (argument.role === AdviceArgumentRole.Object ||
+            argument.role === AdviceArgumentRole.Theme) && !argument.conceptId && !argument.coding?.code &&
+            argument.span) && intrinsicConditionCandidatesAt(context, frameStart + head.length).some(sign => {
+            const condition = sign.synsem.valence.instructionCondition;
+            return condition?.clinicalGuard && condition.clinicalCondition &&
+              condition.sourceEnd === frame.span.end && frame.args.every(argument =>
+                condition.sourceStart <= argument.span!.start && argument.span!.end <= condition.sourceEnd);
+          });
         const members = frameTokens(context, frame);
-        if (members.length && members.every(token => !context.state.consumed.has(token.index))) {
+        if (!supportCondition && members.length && members.every(token => !context.state.consumed.has(token.index))) {
           // A complete non-medication object belongs to this independent
           // action. A medication nominal still needs its administration head
           // or a selected negative mother to discharge the instruction reading.

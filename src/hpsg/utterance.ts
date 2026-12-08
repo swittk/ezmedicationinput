@@ -436,6 +436,12 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const schedule = scheduleAdjunct(right);
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const clinical = right.synsem.cont.clinicalAdjunct;
+  const supports = right.synsem.valence.instructionSupports;
+  const support = right.synsem.head.method?.supportVerb === true &&
+    !right.synsem.head.dose && !right.synsem.head.schedule && !right.synsem.valence.site &&
+    !right.synsem.valence.prn && supports?.length === 1 && Boolean(supports[0].condition) &&
+    !supports[0].administration && right.synsem.valence.instructionActions?.length === 1 &&
+    selectedActionOrigin(right.synsem.valence.instructionActions[0]) === selectedActionOrigin(supports[0].frame);
   // A complete calendar restriction selects its actual local delimiter just
   // as a dated schedule does; it supplies no new condition or administration.
   const exclusion = hasCalendarRestriction(right.synsem) && !clinical!.unresolved &&
@@ -458,13 +464,13 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || (limit || course || instruction || exclusion) && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction || !closed(right)) return undefined;
+        (conditional || clock || temporal || (limit || course || instruction || exclusion || support) && connective.implicit)) ||
+      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
-  const type = calendar || course || instruction ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  const type = calendar || course || instruction || support ? "head-marker-phrase" : "utterance-adjunct-phrase";
   const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
@@ -473,7 +479,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
         : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
         : course ? "hpsg.cx.utterance.continuation-course-adjunct"
-        : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
+        : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct"
+        : support ? "hpsg.cx.utterance.support-condition-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
 }
 function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance

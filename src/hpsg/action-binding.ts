@@ -583,21 +583,28 @@ export function selectedEventImmediacyCompatible(
   if (!synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate) ||
       !synsem.cont.eventSelections?.length) return true;
   // An unmeasured head may still receive a prepared Amount whose actual
-  // consuming valence makes Immediate procedural. Keep that reading open.
+  // consuming valence makes Immediate procedural. Only its already owned
+  // directional Time argument can exclude that independent Immediate reading.
   const dose = synsem.head.dose, binding = dose?.actionBinding;
   const administration = binding?.administration ?? binding?.frame;
-  if (!administration || dose?.attachmentClass === "procedure") return true;
+  if (dose?.attachmentClass === "procedure") return true;
   for (const anchor of synsem.valence.temporal?.eventAnchors ?? []) {
     if (anchor.event !== EventTiming.Immediate || anchor.relation ||
         anchor.selectedScope !== "administration" || !anchor.owner) continue;
     const owner = selectedActionOrigin(anchor.owner);
-    if (owner !== selectedActionOrigin(administration)) continue;
+    if (administration ? owner !== selectedActionOrigin(administration) :
+        synsem.head.method?.headClass !== "administration" ||
+        !selectedActionOwnsMethod(anchor.owner, synsem.head.method)) continue;
     for (const event of synsem.cont.eventSelections) {
       if (event.representation !== "schedule" || !event.owner ||
           selectedActionOrigin(event.owner) !== owner) continue;
       const last = event.daughters[event.daughters.length - 1];
       if (!last?.nominal.event || last.quantity || last.end !== event.end ||
           last.relation !== "before" && last.relation !== "after") continue;
+      if (!administration && !anchor.owner.args.some(argument =>
+          argument.role === AdviceArgumentRole.Time && argument.normalized === EventTiming.Immediate &&
+          argument.relation === last.relation && argument.span?.start === anchor.sourceRange.start &&
+          argument.span.end === anchor.sourceRange.end)) continue;
       const begins = (token: HpsgSign["tokens"][number]) =>
         token.index === event.end && token.sourceStart === anchor.sourceRange.start;
       const ends = (token: HpsgSign["tokens"][number]) =>
