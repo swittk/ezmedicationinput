@@ -978,7 +978,8 @@ export function selectCoordinatedAdministrationComplements(
     ...(first.valence.temporal?.clocks ? { temporal: { ...first.valence.temporal,
       clocks: first.valence.temporal.clocks.map(clock =>
         clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock) } } : {}) } };
-  if (selectedSite) firstSelected = publishSelectedAdministrationAction(first, method, frame, selected);
+  if (selectedSite || frame !== originalOwner)
+    firstSelected = publishSelectedAdministrationAction(firstSelected, method, frame, selected);
   if (owner === originalOwner) return { left: firstSelected, right: second };
   // Publish the selected reading through the actual Amount/head references.
   // Original lexical daughters remain reachable as derivation provenance.
