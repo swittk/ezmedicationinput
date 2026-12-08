@@ -4112,7 +4112,10 @@ function join(
       }
     }
   }
-  if ((pauseBoundary || followingCourse) && connective.kind !== "sequence") {
+  const adjustmentOrigin = connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment &&
+    next.synsem.head.dose && next.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
+    next.synsem.valence.temporal?.independentPhaseOrigin;
+  if ((pauseBoundary || followingCourse || adjustmentOrigin) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);

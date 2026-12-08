@@ -15,7 +15,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, elapsedDurationInUnit } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -3889,11 +3889,47 @@ function nextDayClockAdjunctSynsem(
     schedule: { ...onset, when: when.length ? when : undefined } } };
 }
 
+/** A fronted interval selects the origin of its actual adjustment head.
+ * Ordinary administration intervals retain their own occurrence valence. */
+function frontedAdjustmentOriginSynsem(left: HpsgSign, right: HpsgSign): HpsgSynsem | undefined {
+  const source = left.synsem, interval = source.valence.relativeInterval, schedule = source.head.schedule;
+  const measure = schedule?.relativeAdministrationInterval, temporal = source.valence.temporal;
+  if (!right.synsem.cont.regimenAdjustment || !interval || !measure || !schedule ||
+      source.head.method || source.head.dose || source.valence.instructionActions?.length ||
+      source.valence.instructions?.length || source.valence.prn ||
+      interval.relation !== AdviceRelation.After && interval.relation !== AdviceRelation.In ||
+      measure.unit !== FhirPeriodUnit.Day && measure.unit !== FhirPeriodUnit.Week ||
+      schedule.count !== undefined || schedule.countMax !== undefined ||
+      schedule.treatmentStartOffsetDays !== undefined || schedule.phaseStartReference !== undefined ||
+      interval.sourceRange.start !== left.tokens[0]?.sourceStart ||
+      interval.sourceRange.end > right.tokens[0]?.sourceStart) return undefined;
+  const marker = source.cont.coordinationMarker, delimiter = marker?.sourceRange;
+  if (marker && (!marker.implicit || marker.coordination !== "conjunction" || !delimiter ||
+      delimiter.start < interval.sourceRange.end || delimiter.end > right.tokens[0].sourceStart)) return undefined;
+  if (left.tokens[left.tokens.length - 1]?.sourceEnd !== (delimiter?.end ?? interval.sourceRange.end)) return undefined;
+  const duration = temporal?.durations?.find(value => value.kind === "relative-interval" &&
+    value.sourceRange.start === interval.sourceRange.start && value.sourceRange.end === interval.sourceRange.end);
+  if (!duration) return undefined;
+  const days = elapsedDurationInUnit(measure.value, measure.unit, FhirPeriodUnit.Day);
+  if (days === undefined) return undefined;
+  const selected = { ...schedule, treatmentStartOffsetDays: days, phaseStartReference: "treatment-day-start" as const };
+  delete selected.administrationOffsetMinutes;
+  delete selected.relativeAdministrationInterval;
+  return { ...source, head: { ...source.head, schedule: selected },
+    valence: { ...source.valence, relativeInterval: undefined, temporal: { ...temporal,
+      durations: temporal!.durations!.filter(value => value !== duration),
+      independentPhaseOrigin: true, dayOnset: { sourceRange: interval.sourceRange } } },
+    cont: delimiter ? { ...source.cont, coordinationMarker: undefined,
+      instructionRelationMarkers: removeClosedTemporalDelimiter(source.cont.instructionRelationMarkers, delimiter) } : source.cont };
+}
+
 function scheduleRefinementSynsems(
   left: HpsgSign,
   right: HpsgSign,
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem; refined: boolean; qualifiedDaypartTokens?: number[] } {
+  const adjustmentOrigin = frontedAdjustmentOriginSynsem(left, right);
+  if (adjustmentOrigin) return { left: adjustmentOrigin, right: right.synsem, refined: true };
   const nextDayRight = nextDayClockAdjunctSynsem(left, right, context);
   if (nextDayRight) {
     const qualified = fixedClockEventAdjunctSynsem(left, right, context, nextDayRight);
@@ -4361,7 +4397,8 @@ interface PreparedCombineDaughters {
 /** Required typed operand classes of the existing schedule refinement constructors. */
 function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const leftSchedule = left.head.schedule, rightSchedule = right.head.schedule;
-  return Boolean(leftSchedule?.timeOfDay?.length || rightSchedule?.timeOfDay?.length ||
+  return Boolean(left.valence.relativeInterval && right.cont.regimenAdjustment ||
+    leftSchedule?.timeOfDay?.length || rightSchedule?.timeOfDay?.length ||
     leftSchedule?.when?.length === 1 && rightSchedule?.when?.length === 1 ||
     left.valence.temporal?.dailyFrequencyDefault || right.valence.temporal?.dailyFrequencyDefault ||
     left.valence.temporal?.weeklySelectorFrequency || right.valence.temporal?.weeklySelectorFrequency);
@@ -4826,6 +4863,7 @@ export function combineSigns(
   const needsPrepare = requiresPreparationUse || Boolean(
     ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
     ls.head.schedule?.timeOfDay?.length || rs.head.schedule?.timeOfDay?.length ||
+    ls.valence.relativeInterval && rs.cont.regimenAdjustment ||
     ls.valence.instructionActions?.length || rs.valence.instructionActions?.length ||
     ls.valence.instructionDirectives?.length || rs.valence.instructionDirectives?.length ||
     ls.valence.site?.treatmentLocus || ls.head.dose?.actionBinding?.preparation ||
