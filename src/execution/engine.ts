@@ -271,7 +271,7 @@ interface ExpandedTime {
   time: string;
   dayShift: number;
   origins?: DueDoseOrigin[];
-  /** An authored event offset is elapsed from its resolved local event. */
+  /** Original local event clock, retained for civil source-day ownership. */
   eventTime?: string;
   eventClock?: ClockParts;
   elapsedOffsetMinutes?: number;
@@ -287,7 +287,7 @@ function exactEventClock(time: string, minutes: number): ExpandedTime {
 }
 /** Source-day ownership stays civil; only an authored event offset is elapsed. */
 function resolveExpandedTime(day: Date, entry: ExpandedTime, zone: string): Date | null {
-  if (entry.eventTime !== undefined) {
+  if (entry.elapsedOffsetMinutes !== undefined) {
     const event = makeZonedDateFromDay(day, zone, entry.eventClock!);
     if (event) event.setTime(event.getTime() + entry.elapsedOffsetMinutes! * 60000);
     return event;
@@ -480,10 +480,12 @@ function applyOffset(clock: string, offsetMinutes: number): ExpandedTime {
   const remainder = totalSeconds % secondsPerHour;
   const adjustedMinute = Math.floor(remainder / SECONDS_PER_MINUTE);
   const adjustedSecond = remainder % SECONDS_PER_MINUTE;
-  return {
+  const result: ExpandedTime = {
     time: `${pad(adjustedHour)}:${pad(adjustedMinute)}:${pad(adjustedSecond)}${fraction}`,
     dayShift,
   };
+  if (offsetMinutes) result.eventTime = clock;
+  return result;
 }
 function parseBoundsDurationUnit(quantity: CanonicalMeasure | undefined): DurationUnit | undefined {
   return getQuantityDurationUnit(quantity);
