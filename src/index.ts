@@ -1680,28 +1680,34 @@ function fromFhirDosageInternal(
   const authored = typeof edit === "object" && options?.realizationMode === "roundtrip" ? edit.authored : undefined;
   const shortAuthored = authored ? { text: authored, rendered: false } : undefined;
   const longAuthored = authored ? { text: authored, rendered: false } : undefined;
+  let nativeDefault: ((target: "short" | "long") => string) | undefined;
+  if (!exactSource && !nativeCourse && !suppressMaximumDisplay) {
+    const condition = getDosageCondition(dosage);
+    const exclusions = getDosageExcludedDates(dosage);
+    const excludedWeekdays = getDosageExcludedWeekdays(dosage);
+    if (condition || exclusions.length || excludedWeekdays.length) nativeDefault = target => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (condition) body = appendMedicationConditionText(body, condition, options);
+        if (exclusions.length) body = appendMedicationExcludedDatesText(body, exclusions, options);
+        if (excludedWeekdays.length) body = appendMedicationExcludedWeekdaysText(body, excludedWeekdays, options);
+      }
+      return body;
+    };
+  }
   let shortText = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
     : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "short", localization, options));
+    : exactSource ?? formatCanonicalClause(clause, "short", localization, options, nativeDefault));
   let computedLong = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
     : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "long", localization, options));
+    : exactSource ?? formatCanonicalClause(clause, "long", localization, options, nativeDefault));
   if (!exactSource && !nativeCourse) {
-    const condition = getDosageCondition(dosage);
-    const exclusions = getDosageExcludedDates(dosage);
-    const excludedWeekdays = getDosageExcludedWeekdays(dosage);
-    if (!suppressMaximumDisplay) {
-      if (condition) shortText = appendMedicationConditionText(shortText, condition, options);
-      if (exclusions.length) shortText = appendMedicationExcludedDatesText(shortText, exclusions, options);
-      if (excludedWeekdays.length)
-        shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-    }
     const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
     shortText = appendSourceLessRateRanges(shortText, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
     computedLong = appendSourceLessRateRanges(computedLong, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");

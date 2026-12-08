@@ -27,7 +27,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -274,14 +274,16 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if (!condition.measurement && !condition.quantity && condition.aspect === "worsens" &&
       !compatibleLocale(sourceLocale, locale) && !getInstructionActionLocaleAdapter(locale).renderConditionWorsening)
     return true;
-  if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.measurement) {
+    if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale) &&
+        measurementConditionWordingCovered(condition, locale)) return false;
     if (untranslatedCondition(condition.measurement, locale, sourceLocale)) return true;
     if (compatibleLocale(sourceLocale, locale)) return false;
     const canonical = realizeMedicationMeasurement(condition.measurement);
     const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
     return retainedMedicationMeasurementWording(condition.measurement.text, canonical, comparison, condition.normalized) !== undefined;
   }
+  if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
@@ -314,7 +316,12 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  if (untranslatedWording(boundary.contextCode, locale, "concept", undefined, undefined, boundaryContextCoding(boundary))) return true;
+  const coding = boundaryContextCoding(boundary);
+  const display = !boundary.contextCode?.text && coding?.display?.trim();
+  const context = display && !instructionConceptDefinitionForWording(display, coding) &&
+      !suppliedTranslation(locale, coding?._display, coding?.i18n)
+    ? { ...boundary.contextCode, text: display } : boundary.contextCode;
+  if (untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
     boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());

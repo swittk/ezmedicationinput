@@ -378,7 +378,7 @@ function boundaryEventText(
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
   const selectedCoding = boundaryContextCoding(boundary);
   let context = localizedInstructionConceptText({
-    text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
+    text: boundary.contextCode?.text || selectedCoding?.display, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();

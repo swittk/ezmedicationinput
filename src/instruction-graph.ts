@@ -26,6 +26,7 @@ import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -2583,7 +2584,8 @@ function realizeAction(
       // prove that the typed amount is already visible to the reader.
       const objectDisplay = normalizedInstructionSurface(objectText ?? "");
       const amountDisplay = normalizedInstructionSurface(amount ?? "");
-      if (amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ")) amount = undefined;
+      if (amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ") ||
+          objectDisplay === normalizedInstructionSurface(objectArg.text)) amount = undefined;
       else if (amount && objectText && amountArg?.quantity?.unit) {
         const objectUnit = normalizeUnit(objectText);
         if (objectUnit && objectUnit === normalizeUnit(amountArg.quantity.unit)) objectText = undefined;
@@ -2857,16 +2859,22 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
  * Weekday wording must denote that complete selected calendar value. Head/relation
  * surfaces and retained connectors cover grammar, not independent directions. */
 function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
+  const weekdayCovered = (argument: AdviceArgument): boolean => {
+    const body = (adviceRelationBody(argument.text, AdviceRelation.On) ?? "").trim();
+    if (localizedWeekdayArgument(body, graph.sourceLocale, day => day) === argument.normalized) return true;
+    return medicationConditionLexicalFeatures(graph.sourceLocale).calendar.weekdays.some(definition =>
+      definition.day === argument.normalized && definition.patterns.some(pattern => {
+        // Reuse the registered expression with a private single-match cursor.
+        const match = new RegExp(pattern.source, pattern.flags.replace("g", "")).exec(body);
+        return match?.index === 0 && match[0].length === body.length;
+      }));
+  };
   if (!frame.sourceText) return frame.args.every(argument =>
-    argument.role !== AdviceArgumentRole.Time || !argument.text ||
-    localizedWeekdayArgument(adviceRelationBody(argument.text, AdviceRelation.On) ?? "",
-      graph.sourceLocale, day => day) === argument.normalized);
+    argument.role !== AdviceArgumentRole.Time || !argument.text || weekdayCovered(argument));
   if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
   const covered: TextRange[] = [];
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Time &&
-        localizedWeekdayArgument(adviceRelationBody(argument.text, AdviceRelation.On) ?? "",
-          graph.sourceLocale, day => day) !== argument.normalized) return false;
+    if (argument.role === AdviceArgumentRole.Time && !weekdayCovered(argument)) return false;
     const local = argument.span ? undefined : instructionSourceRange(frame, argument.text);
     const span = argument.span ?? (local && {
       start: frame.span.start + local.start, end: frame.span.start + local.end
@@ -3118,6 +3126,26 @@ export function codedInstructionConditionDefinition(condition: AdviceArgument) {
   return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
 }
 
+/** Supplied condition wording covers a typed measurement only as one complete
+ * registered comparison with the same observation, operator, value and unit. */
+export function measurementConditionWordingCovered(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if ("operator" in condition || !condition.measurement) return false;
+  const supplied = localizedValue(condition.i18n, locale)?.trim();
+  if (!supplied) return false;
+  // A translation of the complete selected measurement source owns its
+  // qualifiers too; a separate qualitative label does not cover that source.
+  const measurementSource = condition.measurement.text?.trim();
+  if (measurementSource && selectedConditionCoversBody(condition, measurementSource)) return true;
+  const lexicon = medicationConditionLexicalFeatures(locale);
+  const complete = lexicon.measurement.exec(supplied);
+  if (complete?.index !== 0 || complete[0].length !== supplied.length) return false;
+  const expression = medicationConditionAtomLexeme(supplied, lexicon).expression;
+  const selected = condition.measurement;
+  return expression?.kind === "predicate" && expression.value.kind === "measurement" &&
+    expression.value.name === selected.name.toLowerCase() && expression.value.operation === selected.operation &&
+    expression.value.value === selected.value && expression.value.unit === selected.unit;
+}
+
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
   retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
@@ -3133,9 +3161,14 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
       : parts.join(condition.operator === "all" ? words.allSeparator : words.anySeparator);
     return adapter.joinConditionOperands!(condition.operator, parts);
   }
-  if (condition.measurement) return localizedValue(condition.i18n, locale) ??
-    (adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized)?.trim() ||
-      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim());
+  if (condition.measurement) {
+    const supplied = localizedValue(condition.i18n, locale);
+    if (supplied && measurementConditionWordingCovered(condition, locale)) return supplied;
+    const measured = adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized)?.trim() ||
+      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim();
+    return supplied && measured && supplied !== measured
+      ? joinLocalizedTokens(locale, [supplied, "(" + measured + ")"]) : measured ?? supplied;
+  }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);

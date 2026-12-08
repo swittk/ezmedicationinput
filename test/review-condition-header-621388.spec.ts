@@ -375,7 +375,7 @@ describe("FULL621755 value-equivalent targets and leading measured choices", () 
   });
 
   it.each([
-    { phrase: "30 minutes before or after breakfast", offsets: [30, undefined], clocks: ["07:30", "08:00"] },
+    { phrase: "30 minutes before or after breakfast", offsets: [30, 30], clocks: ["07:30", "08:30"] },
     { phrase: "before or 30 minutes after breakfast", offsets: [undefined, 30], clocks: ["08:00", "08:30"] }
   ])("keeps the two displacement owners in $phrase", ({ phrase, offsets, clocks }) => {
     const parsed = parseSig("Take 1 tablet " + phrase), saved = structuredClone(parsed);
@@ -401,10 +401,12 @@ describe("FULL621755 value-equivalent targets and leading measured choices", () 
       const enPreview = preview(input, "en"), thPreview = preview(input, "th");
       const measuredBefore = offsets[0] === 30;
       expect(enPreview).toContain(measuredBefore ? "30 minutes before breakfast" : "30 minutes after breakfast");
-      expect(enPreview).not.toContain(measuredBefore ? "30 minutes after breakfast" : "30 minutes before breakfast");
+      if (measuredBefore && offsets[1] === 30) expect(enPreview).toContain("30 minutes after breakfast");
+      else expect(enPreview).not.toContain(measuredBefore ? "30 minutes after breakfast" : "30 minutes before breakfast");
       expect(enPreview).toContain(measuredBefore ? "after breakfast" : "before breakfast");
       expect(thPreview).toContain(measuredBefore ? "ก่อนอาหารเช้า 30 นาที" : "หลังอาหารเช้า 30 นาที");
-      expect(thPreview).not.toContain(measuredBefore ? "หลังอาหารเช้า 30 นาที" : "ก่อนอาหารเช้า 30 นาที");
+      if (measuredBefore && offsets[1] === 30) expect(thPreview).toContain("หลังอาหารเช้า 30 นาที");
+      else expect(thPreview).not.toContain(measuredBefore ? "หลังอาหารเช้า 30 นาที" : "ก่อนอาหารเช้า 30 นาที");
       expect(thPreview).toContain(measuredBefore ? "หลังอาหารเช้า" : "ก่อนอาหารเช้า");
       expect(input).toStrictEqual(before);
     }

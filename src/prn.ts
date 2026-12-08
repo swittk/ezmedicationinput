@@ -199,7 +199,7 @@ export interface LocatedPrnWording {
 /** Check complete constituent wording against typed finding facts. Unknown
  * heads remain authored text; a Coding alone never proves that text's meaning. */
 export function resolveLocatedPrnWording(
-  reason: CanonicalPrnReasonExpr, text: string | undefined
+  reason: CanonicalPrnReasonExpr, text: string | undefined, opaqueHeadOnly = false
 ): LocatedPrnWording | undefined {
   if (!text) return undefined;
   const coding = reason.coding;
@@ -251,7 +251,14 @@ export function resolveLocatedPrnWording(
     return knownTarget && targetMatches(knownTarget) && translatedTarget &&
       normalizeSymptomKey(translatedTarget) === withoutBodySiteNominalArticles(value) ? knownTarget : undefined;
   };
-  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording => {
+  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording | undefined => {
+    if (opaqueHeadOnly) {
+      // Explicit pairing can supply an unknown name, not remove wording around
+      // a recognized symptom. Keep this constraint at the existing head owner.
+      const predicate = separator + stateText(head) + separator;
+      if (DEFAULT_SYMPTOM_ENTRIES.some(({ terms }) => terms.some(term =>
+        predicate.includes(separator + normalizeSymptomKey(term) + separator)))) return undefined;
+    }
     const supplied = reason.spatialRelation;
     // The existing target owner reconciles selected coding with compatible
     // finer wording. Raw generic text cannot erase selected laterality, and

@@ -1355,3 +1355,149 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
     expect(parsed).toStrictEqual(parsedBefore);
   });
 });
+
+
+// FULL625031 mixed event-alternative replacement keeps original branch identity.
+const q625031ReplacementCases = [
+  {
+    "id": "I01 retains the unmatched before branch beside an after-dinner minimum",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets at least 2 hours after dinner for 7 days",
+    "selected": 1,
+    "policy": "minimum",
+    "offset": 120,
+    "anchors": [
+      [
+        "ACM",
+        "ACV"
+      ],
+      [
+        "PCM"
+      ],
+      [
+        "PCV"
+      ]
+    ],
+    "clocks": [
+      [
+        "07:30",
+        "17:30"
+      ],
+      null
+    ]
+  },
+  {
+    "id": "I01 retains the unmatched after branch beside an exact before-dinner replacement",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days",
+    "selected": 0,
+    "policy": "exact",
+    "offset": 45,
+    "anchors": [
+      [
+        "ACM"
+      ],
+      [
+        "PCM",
+        "PCV"
+      ],
+      [
+        "ACV"
+      ]
+    ],
+    "clocks": [
+      [
+        "07:30",
+        "17:15"
+      ],
+      [
+        "09:00",
+        "19:00"
+      ]
+    ]
+  },
+  {
+    "id": "I01 inherits only the selected after-dinner offset while preserving the before branch",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the after-dinner dose to 2 tablets for 7 days",
+    "selected": 1,
+    "policy": "inherited",
+    "offset": 60,
+    "anchors": [
+      [
+        "ACM",
+        "ACV"
+      ],
+      [
+        "PCM"
+      ],
+      [
+        "PCV"
+      ]
+    ],
+    "clocks": [
+      [
+        "07:30",
+        "17:30"
+      ],
+      [
+        "09:00",
+        "19:00"
+      ]
+    ]
+  }
+] as const;
+describe("FULL625031 partial event-alternative replacements", () => {
+  for (const row of q625031ReplacementCases) it(row.id, () => {
+    const parsed = parseSig(row.source), parsedBefore = structuredClone(parsed);
+    for (const input of q589Views(parsed)) {
+      const inputBefore = structuredClone(input), course = importCanonicalCourse(input);
+      const courseBefore = structuredClone(course);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations, next = course.stages[1].administrations;
+      expect(first).toHaveLength(2); expect(next).toHaveLength(3);
+      expect(first.map(member => member.schedule?.recurrence?.anchors))
+        .toStrictEqual([["ACM", "ACV"], ["PCM", "PCV"]]);
+      expect(first.map(member => member.schedule?.recurrence?.offset)).toStrictEqual([30, 60]);
+      expect(next.map(member => member.schedule?.recurrence?.anchors)).toStrictEqual(row.anchors);
+      expect(next.map(member => member.amounts?.[0].quantity?.value)).toStrictEqual([1, 1, 2]);
+      expect(first.every(member => member.choice !== undefined)).toBe(true);
+      expect(first[0].choice!.groupId).toBe(first[1].choice!.groupId);
+      expect(first[0].choice!.branchId).not.toBe(first[1].choice!.branchId);
+      expect(next.map(member => member.choice))
+        .toStrictEqual([first[0].choice, first[1].choice, first[row.selected].choice]);
+      for (const index of [0, 1]) {
+        expect(next[index].amounts).toStrictEqual(first[index].amounts);
+        expect(next[index].schedule?.recurrence?.offset).toBe(index ? 60 : 30);
+        expect(next[index].schedule?.recurrence?.offsetMin).toBeUndefined();
+        expect(next[index].schedule?.recurrence?.offsetMax).toBeUndefined();
+      }
+      const replacement = next[2].schedule?.recurrence;
+      expect(next[2].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(replacement?.offset).toBe(row.policy === "minimum" ? undefined : row.offset);
+      expect(replacement?.offsetMin).toBe(row.policy === "minimum" ? row.offset : undefined);
+      expect(replacement?.offsetMax).toBeUndefined();
+      for (const index of [0, 1]) {
+        const choice = first[index].choice!;
+        const options = { ...q624627Query, from: "2027-01-08T00:00:00Z",
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        if (row.policy === "minimum" && index === row.selected) {
+          q624627TimingRequired(() => nextDueDoses(input, options));
+          q624627TimingRequired(() => nextDueDosesDetailed(input, options));
+          q624627TimingRequired(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }));
+        } else {
+          const times = row.clocks[index]!.map(clock => "2027-01-08T" + clock + ":00+00:00");
+          expect(nextDueDoses(input, options)).toStrictEqual(times);
+          expect(nextDueDosesDetailed(input, options).map(dose => ({
+            time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value,
+            choice: dose.administration.choice
+          }))).toStrictEqual(times.map((time, position) => ({
+            time, amount: index === row.selected && position === 1 ? 2 : 1, choice
+          })));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: index === row.selected ? 21 : 14, unit: "tab" });
+        }
+      }
+      expect(course.instruction).toBe(row.source);
+      expect(input).toStrictEqual(inputBefore); expect(course).toStrictEqual(courseBefore);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+});

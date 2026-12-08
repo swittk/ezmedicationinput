@@ -2656,7 +2656,14 @@ function measuredEventOffsetSign(
     if (left && right) return eventOffsetAlternativeSign(context, start, qualified.end, [left, right]);
     const unmeasured = !sharedQuantity ? qualified.eventAlternatives : undefined;
     const measuredLeft = unmeasured?.[0].when && eventOffsetSchedule(quantity, unmeasured[0].when);
-    if (measuredLeft) return eventOffsetAlternativeSign(context, start, qualified.end, [measuredLeft, unmeasured![1]]);
+    // This production owns relation OR relation over one shared event head.
+    // A leading measure distributes over compatible BEFORE/AFTER daughters;
+    // an explicitly right-measured daughter was handled separately above.
+    const rightRelation = unmeasured && mealRelationFromToken(normalizeTokenLower(context.tokens[relationIndex + 2]));
+    const measuredRight = (rightRelation === "before" || rightRelation === "after") && unmeasured?.[1].when
+      ? eventOffsetSchedule(quantity, unmeasured[1].when) : undefined;
+    if (measuredLeft) return eventOffsetAlternativeSign(context, start, qualified.end,
+      [measuredLeft, measuredRight ?? unmeasured![1]]);
     return authoredEventOffset(context, context.tokens.slice(start, qualified.end),
       "hpsg.lex.instruction.eventOffset.qualifiedNominal");
   }

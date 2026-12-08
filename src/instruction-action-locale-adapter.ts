@@ -546,8 +546,10 @@ function suppliedTimeAnchor(
       return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   }
   if (!CLOCK_ARGUMENT.test(normalized)) {
-    const start = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-      resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
+    const lead = tokens[0] && normalizeTokenLower(tokens[0]);
+    const start = lead && (CLOCK_LEAD_TOKENS.has(lead) ||
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+        resolveActionRelationSurface(lead) === relation) ? 1 : 0;
     const event = eventTimingExpressionAt(tokens, start);
     if (!event || event.timing !== normalized) return undefined;
     const end = start + event.length;
@@ -585,12 +587,17 @@ function suppliedTimeAnchor(
     if (!quantity || qualifierStart + 1 >= clockContext.limit ||
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
       return undefined;
-    // A later displacement governor keeps the complete authored phrase.
-    // Only the already selected clock with an independent qualifier is an anchor.
+    // A complete measured displacement keeps the authored phrase. A relative
+    // word inside an independent day qualifier does not supply that measure.
     for (let index = qualifierStart + 1; index < clockContext.limit; index++) {
       const surface = normalizeTokenLower(clockTokens[index]);
       const offset = resolveEventOffsetRelationSurface(surface) ?? resolveActionRelationSurface(surface);
-      if (offset === AdviceRelation.Before || offset === AdviceRelation.After) return undefined;
+      if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
+          clinicalDurationAt(clockContext, index + 1, true)) return undefined;
+      const duration = clinicalDurationAt(clockContext, index, true);
+      const trailing = duration && duration.end < clockContext.limit
+        ? resolveEventOffsetRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined;
+      if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return undefined;
     }
   }
   // Equivalent clock precision does not turn an anchor into complete Time wording.

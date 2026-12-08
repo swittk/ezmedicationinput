@@ -725,7 +725,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         const coding = definition?.coding;
         if (coding?.system && coding.code) {
           // The exact selected finding owns identity; retain the authored aspect and wording.
-          if (wording && name === predicate.name) wording = { ...wording, coding, codings: [coding] };
+          if (wording?.aspect) wording = { ...wording, coding, codings: [coding] };
           const { system, code, version, display } = coding;
           // Finding lookup may normalize the nominal, but the observation key remains authored.
           return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) },

@@ -328,7 +328,14 @@ export function instructionConceptDefinitionForWording(
 ): MedicationInstructionConceptDefinition | undefined {
   const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
   const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : authored;
-  return text && authored?.code !== definition?.code ? undefined : definition;
+  if (!text || authored?.code === definition?.code) return definition;
+  // A registered Coding's complete display is a label for the same concept,
+  // even when it is not an input-language alias. Independent qualifiers remain text.
+  const normalized = normalizeConceptSurface(text);
+  if (definition?.coding?.display && normalizeConceptSurface(definition.coding.display) === normalized ||
+      definition?.externalCodings?.some(item => item.display && normalizeConceptSurface(item.display) === normalized))
+    return definition;
+  return undefined;
 }
 
 /** Keep a selected qualifier while translating only registered whole-concept labels. */

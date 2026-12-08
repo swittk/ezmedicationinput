@@ -98,7 +98,10 @@ export function routeDisplayForFormat(
   if (code) {
     if (route.text !== undefined) return route.text;
     const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
-    if (codingDisplay !== undefined) return { codingDisplay };
+    if (codingDisplay !== undefined) {
+      const registered = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(codingDisplay)];
+      return registered?.code === code && registered.text === ROUTE_TEXT[code] ? undefined : { codingDisplay };
+    }
     const display = coding?.display;
     const registered = display && DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(display)];
     // Exact stock aliases are already expressed by the code. A complete

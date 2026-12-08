@@ -758,8 +758,9 @@ export function selectedCycleDayOneWording(
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
   const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
-  const translated = suppliedTranslation ?? (definition ? localizedValue(definition.i18n, locale) : undefined);
-  const label = translated ?? (definition ? definition.display : event?.display?.trim());
+  const displayDefinition = instructionConceptDefinitionForWording(event?.display?.trim(), event);
+  const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
+  const label = translated ?? (displayDefinition ? displayDefinition.display : event?.display?.trim());
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   if (sourceText && definitionText) {

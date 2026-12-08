@@ -150,6 +150,9 @@ describe("registered condition wording preserves the selected symptom", () => {
       expect(members[0].asNeeded).not.toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      // The positive daily administration remains present beside its withholding condition.
+      expect(en).toMatch(/(?:^|[.;\n])\s*Take\s+(?:1|one)\s+tablet\b[^.;\n]*\b(?:daily|once (?:a|per) day|every day)\b/i);
+      expect(th).toMatch(/(?:^|[.;\n])\s*รับประทาน(?:ยา)?\s*(?:ครั้งละ\s*)?(?:1|หนึ่ง)\s*เม็ด[^.;\n]*(?:วันละ\s*(?:(?:1|หนึ่ง)\s*)?ครั้ง|ทุกวัน)/u);
       expect(en.toLowerCase()).toContain(english);
       expect(th).toContain(thai);
       expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + english, "iu"));

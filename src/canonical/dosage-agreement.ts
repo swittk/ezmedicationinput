@@ -36,7 +36,7 @@ import { resolveMedicationInstructionActionForMethod } from "../instruction-acti
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
-import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
+import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
 import { matchesDefaultSymptomText } from "../symptom-terminology";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
@@ -626,10 +626,25 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
     if (aWhole && bWhole && aMeaning === aWhole && bMeaning === bWhole &&
         aWhole.text === bWhole.text) continue;
     if (aStock && bStock) continue;
-    if (!a.text || !b.text || aStock !== bStock)
+    if (!a.text || !b.text)
       return differenceAt(state, slot, a.text, b.text);
-    if (!wordingAgrees(a.text, b.text, slot, wording, aRow._text, bRow._text))
-      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
+    const paired = wordingAgrees(a.text, b.text, slot, wording, aRow._text, bRow._text);
+    if (aStock !== bStock) {
+      // Pairing may supply an opaque symptom name beside the same complete
+      // coded anatomy; it cannot erase a resolved symptom or site qualifier.
+      const stockMeaning = aStock ? aMeaning : bMeaning;
+      const stockSite = stockMeaning && stockMeaning !== true && "symptom" in stockMeaning ? stockMeaning.site : undefined;
+      const stockSymptom = aStock ? aSymptom : bSymptom;
+      if (!paired || !stockSite?.coding?.code || !stockSymptom)
+        return differenceAt(state, slot, a.text, b.text);
+      const supplied = aStock ? b : a;
+      const located = resolveLocatedPrnWording(supplied, supplied.text, true);
+      if (!located || located.symptom || located.spatialRelation || !located.coversSpatialRelation ||
+          !located.site.coding?.code || codedIdentity(stockSite.coding) !== codedIdentity(located.site.coding) ||
+          !stockPrnWording({ symptom: stockSymptom, site: located.site }))
+        return differenceAt(state, slot, a.text, b.text);
+    }
+    if (!paired) return differenceAt(state, slot, a.text, b.text, "unpaired-text");
   }
   return undefined;
 }

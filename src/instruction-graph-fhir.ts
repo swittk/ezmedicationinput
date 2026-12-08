@@ -987,9 +987,16 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     addFieldSources(fields, condition.sourceExtensions);
     return {url: "condition", ...(condition.sourceId !== undefined ? {id: condition.sourceId} : {}), extension: fields};
   }
+  const aspectSource = condition.sourceExtensions?.find(field => field.url === "aspect" &&
+    (field.valueCode === "persists" || field.valueCode === "worsens"));
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
-  if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
+  if (condition.aspect) {
+    const index = aspectSource ? nested.findIndex(field => field.url === "aspect" &&
+      field.valueCode === aspectSource.valueCode) : -1;
+    if (index >= 0) nested[index] = { ...nested[index], valueCode: condition.aspect };
+    else nested.push({url: "aspect", valueCode: condition.aspect});
+  }
   if (condition.measurement) {
     const measurement = condition.measurement;
     const sourceIndex = nested.findIndex(field => field.url === "measurement");
@@ -1064,14 +1071,19 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
     source.operands = operands;
     return source;
   }
-  const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
+  const aspectField = extension.extension?.find(child => child.url === "aspect");
+  const aspect = aspectField?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
     ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
   if (leaf?.role !== AdviceArgumentRole.Condition) return undefined;
   // The argument decoder just created this private record. Complete it in
   // place; its nested wire references keep their established ownership.
   const condition: Extract<CanonicalInstructionCondition, AdviceArgument> = leaf;
-  if (aspect === "persists" || aspect === "worsens") condition.aspect = aspect;
+  if (aspect === "persists" || aspect === "worsens") {
+    condition.aspect = aspect;
+    if (aspectField && hasFieldMetadata(aspectField, "valueCode"))
+      (condition.sourceExtensions ??= []).push(aspectField);
+  }
   const node = extension.extension?.find(field => field.url === "measurement");
   if (node) {
     let name: string | undefined, operation: string | undefined, value: number | undefined;

@@ -4284,3 +4284,2249 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
     expect(fixture).toStrictEqual(savedFixture);
   });
 });
+
+// FULL625031: complete selected wording and independently scoped assertions.
+import * as release625031 from "../src/index";
+describe("FULL625031 selected wording and complete owner coverage", () => {
+  const fixtures: any[] = [
+  {
+    "id": "compact-import-daily",
+    "finding": "I06",
+    "expected": {
+      "kind": "compact",
+      "cadence": "daily"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "dayOfWeek": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "extension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+            "extension": [
+              {
+                "url": "day",
+                "valueCode": "sat"
+              },
+              {
+                "url": "day",
+                "valueCode": "sun"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "dayOfWeek": [
+                    "mon",
+                    "tue",
+                    "wed",
+                    "thu",
+                    "fri"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueCode": "sat"
+                    },
+                    {
+                      "url": "day",
+                      "valueCode": "sun"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "realizationMode": "roundtrip"
+    },
+    "callbackDefaults": true,
+    "importCallbacks": true,
+    "importPreview": true,
+    "callbackOptions": {
+      "realizationMode": "roundtrip"
+    }
+  },
+  {
+    "id": "compact-import-weekly",
+    "finding": "I06",
+    "expected": {
+      "kind": "compact",
+      "cadence": "weekly"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 3,
+            "period": 1,
+            "periodUnit": "wk",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "dayOfWeek": [
+              "mon",
+              "wed",
+              "fri"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "extension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+            "extension": [
+              {
+                "url": "day",
+                "valueCode": "sat"
+              },
+              {
+                "url": "day",
+                "valueCode": "sun"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 3,
+                  "period": 1,
+                  "periodUnit": "wk",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "dayOfWeek": [
+                    "mon",
+                    "wed",
+                    "fri"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueCode": "sat"
+                    },
+                    {
+                      "url": "day",
+                      "valueCode": "sun"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "realizationMode": "roundtrip"
+    },
+    "callbackDefaults": true,
+    "importCallbacks": true,
+    "importPreview": true,
+    "callbackOptions": {
+      "realizationMode": "roundtrip"
+    }
+  },
+  {
+    "id": "day-one-display-qualified",
+    "finding": "I07",
+    "expected": {
+      "kind": "day-one",
+      "mode": "qualified",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "first day of full menstrual flow (not spotting)"
+      }
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+            "extension": [
+              {
+                "url": "day",
+                "valueInteger": 2
+              },
+              {
+                "url": "day",
+                "valueInteger": 3
+              },
+              {
+                "url": "day",
+                "valueInteger": 4
+              },
+              {
+                "url": "dayOneEvent",
+                "valueCoding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "first day of full menstrual flow (not spotting)"
+                }
+              },
+              {
+                "url": "reason",
+                "valueCode": "cycle-day eligibility"
+              },
+              {
+                "url": "source",
+                "valueString": ""
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007",
+                        "display": "first day of full menstrual flow (not spotting)"
+                      }
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    },
+                    {
+                      "url": "source",
+                      "valueString": ""
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "day-one-display-translated",
+    "finding": "I07",
+    "expected": {
+      "kind": "day-one",
+      "mode": "translated",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "first day of full menstrual flow (not spotting)",
+        "_display": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "th"
+                },
+                {
+                  "url": "content",
+                  "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+            "extension": [
+              {
+                "url": "day",
+                "valueInteger": 2
+              },
+              {
+                "url": "day",
+                "valueInteger": 3
+              },
+              {
+                "url": "day",
+                "valueInteger": 4
+              },
+              {
+                "url": "dayOneEvent",
+                "valueCoding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "first day of full menstrual flow (not spotting)",
+                  "_display": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "url": "reason",
+                "valueCode": "cycle-day eligibility"
+              },
+              {
+                "url": "source",
+                "valueString": ""
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007",
+                        "display": "first day of full menstrual flow (not spotting)",
+                        "_display": {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "th"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    },
+                    {
+                      "url": "source",
+                      "valueString": ""
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "day-one-display-stock",
+    "finding": "I07",
+    "expected": {
+      "kind": "day-one",
+      "mode": "stock",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "Onset of menstrual cycle (qualifier value)"
+      }
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+            "extension": [
+              {
+                "url": "day",
+                "valueInteger": 2
+              },
+              {
+                "url": "day",
+                "valueInteger": 3
+              },
+              {
+                "url": "day",
+                "valueInteger": 4
+              },
+              {
+                "url": "dayOneEvent",
+                "valueCoding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "Onset of menstrual cycle (qualifier value)"
+                }
+              },
+              {
+                "url": "reason",
+                "valueCode": "cycle-day eligibility"
+              },
+              {
+                "url": "source",
+                "valueString": ""
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007",
+                        "display": "Onset of menstrual cycle (qualifier value)"
+                      }
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    },
+                    {
+                      "url": "source",
+                      "valueString": ""
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "translated-route-stock",
+    "finding": "B01",
+    "expected": {
+      "kind": "route",
+      "mode": "stock",
+      "label": "IV"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "route": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "47625008",
+              "display": "Intravenous route",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "IV"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "route": {
+                "coding": [
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "47625008",
+                    "display": "Intravenous route",
+                    "_display": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "en"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "IV"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "translated-route-qualified",
+    "finding": "B01",
+    "expected": {
+      "kind": "route",
+      "mode": "qualified",
+      "label": "through the existing central line"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "route": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "47625008",
+              "display": "Intravenous route",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "through the existing central line"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "route": {
+                "coding": [
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "47625008",
+                    "display": "Intravenous route",
+                    "_display": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "en"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "through the existing central line"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "configured-rinse-current-volume",
+    "finding": "B06",
+    "source": "Rinse 5 mL saline",
+    "configureRinse": {
+      "en": "Clinic rinse solution",
+      "th": "น้ำยาล้างของคลินิก"
+    },
+    "expected": {
+      "kind": "rinse-volume"
+    }
+  },
+  {
+    "id": "all-eye-items-exception-scope",
+    "finding": "B07",
+    "source": "Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast; if eye pain, omit the right eye.",
+    "memberPreviews": true,
+    "expected": {
+      "kind": "eye-items"
+    }
+  },
+  {
+    "id": "prn-located-paired",
+    "finding": "B12",
+    "expected": {
+      "kind": "prn-pair",
+      "mode": "paired",
+      "status": "equivalent"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "asNeeded": true,
+        "asNeededFor": [
+          {
+            "text": "itching at left knee",
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "418363000:363698007=82169009"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "asNeeded": true,
+              "asNeededFor": [
+                {
+                  "text": "itching at left knee",
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "418363000:363698007=82169009"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tablet"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "pruritus at left knee",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000:363698007=82169009"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tablet"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "pruritus at left knee",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000:363698007=82169009"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "primaryLocale": "en",
+        "otherLocale": "en-GB",
+        "pairedText": [
+          "stages[0].administrations[0].asNeededFor[0]"
+        ]
+      }
+    }
+  },
+  {
+    "id": "prn-located-translated",
+    "finding": "B12",
+    "expected": {
+      "kind": "prn-pair",
+      "mode": "translated",
+      "status": "equivalent"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "asNeeded": true,
+        "asNeededFor": [
+          {
+            "text": "itching at left knee",
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "418363000:363698007=82169009"
+              }
+            ],
+            "_text": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                  "extension": [
+                    {
+                      "url": "lang",
+                      "valueCode": "en-GB"
+                    },
+                    {
+                      "url": "content",
+                      "valueString": "pruritus at left knee"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "asNeeded": true,
+              "asNeededFor": [
+                {
+                  "text": "itching at left knee",
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "418363000:363698007=82169009"
+                    }
+                  ],
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "pruritus at left knee"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tablet"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "pruritus at left knee",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000:363698007=82169009"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tablet"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "pruritus at left knee",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000:363698007=82169009"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "primaryLocale": "en",
+        "otherLocale": "en-GB"
+      }
+    }
+  },
+  {
+    "id": "prn-located-unpaired",
+    "finding": "B12",
+    "expected": {
+      "kind": "prn-pair",
+      "mode": "unpaired",
+      "status": "different"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "asNeeded": true,
+        "asNeededFor": [
+          {
+            "text": "itching at left knee",
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "418363000:363698007=82169009"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "asNeeded": true,
+              "asNeededFor": [
+                {
+                  "text": "itching at left knee",
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "418363000:363698007=82169009"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tablet"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "pruritus at left knee",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "418363000:363698007=82169009"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tablet"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "pruritus at left knee",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "418363000:363698007=82169009"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "primaryLocale": "en",
+        "otherLocale": "en-GB"
+      }
+    }
+  },
+  {
+    "id": "stage-boundary-display-qualified",
+    "finding": "B13",
+    "expected": {
+      "kind": "boundary",
+      "mode": "qualified",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "first day of full menstrual flow (not spotting)"
+      },
+      "boundary": {
+        "contextCode": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "769564007",
+              "display": "first day of full menstrual flow (not spotting)"
+            }
+          ]
+        },
+        "offsetDuration": {
+          "value": 2,
+          "unit": "d",
+          "system": "http://unitsofmeasure.org",
+          "code": "d"
+        }
+      }
+    },
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "first day of full menstrual flow (not spotting)"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "stage-boundary-display-translated",
+    "finding": "B13",
+    "expected": {
+      "kind": "boundary",
+      "mode": "translated",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "first day of full menstrual flow (not spotting)",
+        "_display": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "th"
+                },
+                {
+                  "url": "content",
+                  "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "boundary": {
+        "contextCode": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "769564007",
+              "display": "first day of full menstrual flow (not spotting)",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "offsetDuration": {
+          "value": 2,
+          "unit": "d",
+          "system": "http://unitsofmeasure.org",
+          "code": "d"
+        }
+      }
+    },
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "first day of full menstrual flow (not spotting)",
+                  "_display": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "stage-boundary-display-stock",
+    "finding": "B13",
+    "expected": {
+      "kind": "boundary",
+      "mode": "stock",
+      "qualified": "first day of full menstrual flow (not spotting)",
+      "thai": "วันแรกที่มีประจำเดือนเต็มที่ (ไม่ใช่เลือดกะปริดกะปรอย)",
+      "event": {
+        "system": "http://snomed.info/sct",
+        "code": "769564007",
+        "display": "Onset of menstrual cycle (qualifier value)"
+      },
+      "boundary": {
+        "contextCode": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "769564007",
+              "display": "Onset of menstrual cycle (qualifier value)"
+            }
+          ]
+        },
+        "offsetDuration": {
+          "value": 2,
+          "unit": "d",
+          "system": "http://unitsofmeasure.org",
+          "code": "d"
+        }
+      }
+    },
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "769564007",
+                  "display": "Onset of menstrual cycle (qualifier value)"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "prn-located-qualified-head-paired",
+    "finding": "B12",
+    "expected": {
+      "kind": "prn-pair",
+      "mode": "paired",
+      "status": "different"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "asNeeded": true,
+        "asNeededFor": [
+          {
+            "text": "Pain at left knee",
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "22253000:363698007=82169009"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "asNeeded": true,
+              "asNeededFor": [
+                {
+                  "text": "Pain at left knee",
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "22253000:363698007=82169009"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tablet"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Pain while resting at left knee",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "22253000:363698007=82169009"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tablet"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Pain while resting at left knee",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "22253000:363698007=82169009"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "primaryLocale": "en",
+        "otherLocale": "en-GB",
+        "pairedText": [
+          "stages[0].administrations[0].asNeededFor[0]"
+        ]
+      }
+    }
+  },
+  {
+    "id": "prn-located-qualified-head-translated",
+    "finding": "B12",
+    "expected": {
+      "kind": "prn-pair",
+      "mode": "translated",
+      "status": "different"
+    },
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tablet"
+            }
+          }
+        ],
+        "asNeeded": true,
+        "asNeededFor": [
+          {
+            "text": "Pain at left knee",
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "22253000:363698007=82169009"
+              }
+            ],
+            "_text": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                  "extension": [
+                    {
+                      "url": "lang",
+                      "valueCode": "en-GB"
+                    },
+                    {
+                      "url": "content",
+                      "valueString": "Pain while resting at left knee"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet"
+                  }
+                }
+              ],
+              "asNeeded": true,
+              "asNeededFor": [
+                {
+                  "text": "Pain at left knee",
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "22253000:363698007=82169009"
+                    }
+                  ],
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Pain while resting at left knee"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tablet"
+              }
+            }
+          ],
+          "asNeeded": true,
+          "asNeededFor": [
+            {
+              "text": "Pain while resting at left knee",
+              "coding": [
+                {
+                  "system": "http://snomed.info/sct",
+                  "code": "22253000:363698007=82169009"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tablet"
+                    }
+                  }
+                ],
+                "asNeeded": true,
+                "asNeededFor": [
+                  {
+                    "text": "Pain while resting at left knee",
+                    "coding": [
+                      {
+                        "system": "http://snomed.info/sct",
+                        "code": "22253000:363698007=82169009"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "primaryLocale": "en",
+        "otherLocale": "en-GB"
+      }
+    }
+  }
+];
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const currentDirection = (text: string, locale: string): string => {
+    const prefix = locale === "en" ? "Current: " : "ปัจจุบัน: ";
+    const label = locale === "en" ? "; original directions: " : "; ข้อความเดิม: ";
+    if (!text.startsWith(prefix)) return text;
+    const end = text.indexOf(label);
+    expect(end).toBeGreaterThan(prefix.length);
+    expect(text.slice(end + label.length)).toBe("Rinse 5 mL saline.");
+    return text.slice(prefix.length, end);
+  };
+  for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
+    const savedFixture = structuredClone(fixture);
+    const parsed = fixture.source === undefined ? undefined : release625031.parseSig(fixture.source);
+    const parsedBefore = parsed && structuredClone(parsed);
+    let inputs: Array<[string, any]>;
+    if (parsed && fixture.configureRinse) {
+      const native = structuredClone(release625031.importCanonicalCourse(parsed));
+      native.stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args
+        .find(arg => arg.role === "object")!.i18n = structuredClone(fixture.configureRinse);
+      const projection = release625031.projectCanonicalCourse(native);
+      inputs = [["native", native], ["R5", fresh(projection.fhir)], ["R6", fresh(projection.fhirNext)]];
+    } else if (parsed) {
+      inputs = [["native", release625031.importCanonicalCourse(parsed)], ["R5", fresh(parsed.fhir)], ["R6", fresh(parsed.fhirNext)]];
+    } else if (fixture.r5) {
+      inputs = [["native", release625031.importCanonicalCourse(fresh(fixture.r5))], ["R5", fresh(fixture.r5)], ["R6", fresh(fixture.r6)]];
+    } else {
+      inputs = [["native", release625031.importCanonicalCourse(fresh(fixture.r6))],
+        ["R5", fresh(release625031.toFhirR5Dosages(fresh(fixture.r6)))], ["R6", fresh(fixture.r6)]];
+    }
+    for (const [kind, input] of inputs) {
+      const before = structuredClone(input), course = release625031.importCanonicalCourse(input);
+      const courseBefore = structuredClone(course), member = course.stages[0].administrations[0];
+      const texts: Record<string, Record<string, string>> = {};
+      for (const locale of ["en", "th"]) {
+        texts[locale] = {};
+        for (const style of ["short", "long"] as const)
+          texts[locale][style] = release625031.formatSig(input, style, { locale, realizationMode: "normalized" });
+      }
+      const expected = fixture.expected;
+      if (expected.kind === "compact") {
+        expect(member.excludedWeekdays).toStrictEqual(["sat", "sun"]);
+        expect(member.schedule!.recurrence!.dayOfWeek).toStrictEqual(
+          expected.cadence === "daily" ? ["mon", "tue", "wed", "thu", "fri"] : ["mon", "wed", "fri"]);
+        for (const locale of ["en", "th"] as const) {
+          const baseOptions = { locale, realizationMode: "roundtrip" as const };
+          const plain = { short: release625031.formatSig(input, "short", baseOptions),
+            long: release625031.formatSig(input, "long", baseOptions) };
+          if (expected.cadence === "weekly") {
+            expect(plain.short).toMatch(locale === "en" ? /Mon.*Wed.*Fri/iu : /จันทร์.*พุธ.*ศุกร์/u);
+          }
+          for (const style of ["short", "long"] as const) for (const mode of ["short", "empty", "sentinel"] as const) {
+            let calls = 0;
+            const callback = (context: any) => {
+              calls++;
+              const savedClause = structuredClone(context.clause);
+              expect(context.defaultText).toBe(plain[style]);
+              expect(context.formatDefault("short")).toBe(plain.short);
+              expect(context.formatDefault("long")).toBe(plain.long);
+              expect(context.formatDefault("short")).toContain(locale === "en" ? "except Saturday and Sunday" : "ยกเว้น");
+              expect(context.clause).toStrictEqual(savedClause);
+              return mode === "short" ? context.formatDefault("short") : mode === "empty" ? "" : "Clinic-selected complete instruction.";
+            };
+            const options: any = { ...baseOptions, i18n: style === "short" ? { formatShort: callback } : { formatLong: callback } };
+            const expectedReturn = mode === "short" ? plain.short : mode === "empty" ? "" : "Clinic-selected complete instruction.";
+            const savedOptions = { ...options, i18n: { ...options.i18n } };
+            expect(release625031.formatSig(input, style, options)).toBe(expectedReturn);
+            expect(calls).toBe(1); expect(options).toStrictEqual(savedOptions);
+            if (kind === "R5") {
+              calls = 0;
+              const imported = release625031.fromFhirDosage(input[0], options);
+              expect(imported[style === "short" ? "shortText" : "longText"]).toBe(expectedReturn);
+              expect(calls).toBe(1); expect(options).toStrictEqual(savedOptions);
+            }
+          }
+        }
+      } else if (expected.kind === "day-one" || expected.kind === "boundary") {
+        if (expected.kind === "day-one") {
+          expect(member.cycleDays?.days).toStrictEqual([2, 3, 4]);
+          expect(member.cycleDays?.dayOneEvent).toMatchObject(expected.event);
+          expect(member.cycleDays?.dayOneSourceText).toBeUndefined();
+        } else {
+          expect(course.stages[0].start?.contextCode?.coding?.[0]).toMatchObject(expected.event);
+          expect(course.stages[0].start?.displacement).toMatchObject({ value: 2, unit: "d", system: "http://unitsofmeasure.org", code: "d" });
+          expect(release625031.projectCanonicalCourse(course).fhirNext.step![0].start?.contextCode).toEqual(expected.boundary.contextCode);
+        }
+        for (const style of ["short", "long"] as const) {
+          expect(texts.en[style]).toContain(expected.mode === "stock" ? "the first day of menstruation" : expected.qualified);
+          expect(texts.th[style]).toContain(expected.mode === "stock" ? "วันแรกที่ประจำเดือนมา"
+            : expected.mode === "translated" ? expected.thai : expected.qualified);
+          if (expected.mode !== "stock") expect(texts.en[style].split(expected.qualified)).toHaveLength(2);
+          if (expected.kind === "boundary") {
+            expect(texts.en[style]).toMatch(/2 days after/iu);
+            expect(texts.th[style]).toContain("2");
+          }
+        }
+        expect(release625031.hasUntranslatedText(input, "th")).toBe(expected.mode === "qualified");
+      } else if (expected.kind === "route") {
+        expect(member.route).toEqual(fixture.r5[0].route);
+        expect(texts.en.short.match(/\bIV\b/gu)).toHaveLength(1);
+        if (expected.mode === "qualified") for (const style of ["short", "long"] as const)
+          expect(texts.en[style]).toContain(expected.label);
+        else {
+          expect(texts.en.short).not.toContain("IV IV");
+          expect(texts.en.long).not.toContain("IV IV");
+        }
+      } else if (expected.kind === "rinse-volume") {
+        expect(member.amounts![0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        for (const locale of ["en", "th"]) {
+          const current = currentDirection(texts[locale].long, locale);
+          expect(current).toContain(fixture.configureRinse[locale]);
+          const volumes = Array.from(current.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:mL|มิลลิลิตร|มล\.)/gu), match => Number(match[1]));
+          expect(volumes).toStrictEqual([5]);
+        }
+      } else if (expected.kind === "eye-items") {
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(4);
+        const sides = ["left", "left", "right", "right"];
+        for (let i = 0; i < 4; i++) {
+          const single = { kind: "course" as const, stages: [{ administrations: [members[i]] }] };
+          expect(members[i].target?.text).toBe(sides[i] + " eye");
+          for (const locale of ["en", "th"]) {
+            const text = release625031.formatSig(single, "short", { locale, realizationMode: "normalized" });
+            const exception = locale === "en" ? /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu : /เว้นแต่\s*ปวดตา/u;
+            if (sides[i] === "right") expect(text).toMatch(exception);
+            else expect(text).not.toMatch(exception);
+          }
+        }
+      } else if (expected.kind === "prn-pair") {
+        const other = kind === "native" ? release625031.importCanonicalCourse(fresh(fixture.prnPair.r5))
+          : fresh(kind === "R5" ? fixture.prnPair.r5 : fixture.prnPair.r6);
+        const otherBefore = structuredClone(other), options = structuredClone(fixture.prnPair.options), optionsBefore = structuredClone(options);
+        const compared = release625031.compareDosages(input, other, options);
+        expect(compared.status).toBe(expected.status);
+        expect(release625031.areDosagesEquivalent(input, other, options)).toBe(expected.status === "equivalent");
+        expect(other).toStrictEqual(otherBefore); expect(options).toStrictEqual(optionsBefore);
+      }
+      expect(input).toStrictEqual(before); expect(course).toStrictEqual(courseBefore);
+    }
+    if (fixture.expected.kind === "eye-items") {
+      expect(parsed!.items).toHaveLength(4);
+      const sides = ["left", "left", "right", "right"];
+      for (let i = 0; i < 4; i++) {
+        expect(parsed!.items[i].shortText).toContain(sides[i] + " eye");
+        const exception = /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu;
+        if (sides[i] === "right") expect(parsed!.items[i].shortText).toMatch(exception);
+        else expect(parsed!.items[i].shortText).not.toMatch(exception);
+      }
+    }
+    if (parsed) expect(parsed).toStrictEqual(parsedBefore);
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

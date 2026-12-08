@@ -1017,6 +1017,30 @@ export function expandRegimenAdjustmentPhases(
       state.primaryClause.regimenAdjustment === "replace-target")) {
     return { states, segments, graph };
   }
+  // Reuse the existing selected-replacement copy owner. The caller supplies
+  // the original choice identity and branch index; no branch is renumbered.
+  const cloneProjectedReplacement = (
+    current: ParserState, projection: NonNullable<ParserState["eventAlternativeProjection"]>
+  ): ParserState => {
+    const replacement = new ParserState(current.input, current.tokens, current.customSiteHints);
+    Object.assign(replacement.primaryClause, cloneStructuredValue(current.primaryClause));
+    replacement.clauses.push(...cloneStructuredValue(current.clauses.slice(1)));
+    replacement.consumed = new Set(current.consumed);
+    replacement.warnings = [...current.warnings];
+    replacement.siteTokenIndices = new Set(current.siteTokenIndices);
+    replacement.siteLookupRequest = cloneStructuredValue(current.siteLookupRequest);
+    replacement.siteLookups = cloneStructuredValue(current.siteLookups);
+    replacement.prnReasonLookupRequest = cloneStructuredValue(current.prnReasonLookupRequest);
+    replacement.prnReasonLookupRequests = cloneStructuredValue(current.prnReasonLookupRequests);
+    replacement.prnReasonLookups = cloneStructuredValue(current.prnReasonLookups);
+    replacement.methodVerb = current.methodVerb;
+    replacement.productFormKey = current.productFormKey;
+    replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
+    replacement.relativePhaseStart = current.relativePhaseStart;
+    replacement.eventAlternativeProjection = projection;
+    replacement.primaryClause.sourceProjectionVerified = false;
+    return replacement;
+  };
   const outputStates: ParserState[] = [];
   const outputSegments: HpsgSigSegment[] = [];
   const phases: RegimenPhase[] = [];
@@ -1061,7 +1085,7 @@ export function expandRegimenAdjustmentPhases(
         target.schedule?.when?.length === 1 && !replacedClock ? target.schedule.when[0] : undefined;
       let replacedEvent: SequenceEventTiming | undefined;
       let replacedAlternativeDonor: ParserState | undefined;
-      let replacedAlternativeEvents: SequenceEventTiming[] | undefined;
+      let replacedAlternativeEvents: Array<SequenceEventTiming | undefined> | undefined;
       let replacedProjectedEvents: Array<{ state: ParserState; event: SequenceEventTiming }> | undefined;
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
@@ -1085,14 +1109,14 @@ export function expandRegimenAdjustmentPhases(
           // A restricted nominal can identify one member in every option of
           // the same authored choice. Preserve each option's relation/offset
           // and its source identity rather than choosing one branch.
-          const candidates: Array<{ state: ParserState; events: SequenceEventTiming[] }> = [];
+          const candidates: Array<{ state: ParserState; events: Array<SequenceEventTiming | undefined> }> = [];
           for (const state of previous) {
             const alternatives = state.primaryClause.schedule?.eventAlternatives;
             if (!alternatives?.length) continue;
             const hasExact = alternatives.some(option => (option.when ?? []).indexOf(eventTarget) >= 0);
             const selected = alternatives.map(option => (option.when ?? []).filter(event =>
               hasExact ? event === eventTarget : eventFamily.indexOf(event) >= 0));
-            if (selected.every(events => events.length === 1))
+            if (selected.some(events => events.length === 1) && selected.every(events => events.length <= 1))
               candidates.push({ state, events: selected.map(events => events[0]) });
           }
           if (candidates.length === 1) {
@@ -1102,22 +1126,45 @@ export function expandRegimenAdjustmentPhases(
             const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
             const hasTargetOffset = target.schedule.offset !== undefined ||
               target.schedule.offsetMin !== undefined || target.schedule.offsetMax !== undefined;
-            target.schedule.eventAlternatives = alternatives.map((option, index) => {
-              // An old finite option count belongs to the preceding phase.
-              const { count: _count, ...continued } = option;
-              const replacement = { ...continued, when: [selected.events[index]] };
-              if (hasTargetOffset) {
-                delete replacement.offset;
-                delete replacement.offsetMin;
-                delete replacement.offsetMax;
+            const source = selected.state.eventAlternativeSource ?? alternatives[0];
+            if (selected.events.every(event => event !== undefined)) {
+              target.schedule.eventAlternatives = alternatives.map((option, index) => {
+                // An old finite option count belongs to the preceding phase.
+                const { count: _count, ...continued } = option;
+                const replacement = { ...continued, when: [selected.events[index]!] };
+                if (hasTargetOffset) {
+                  delete replacement.offset;
+                  delete replacement.offsetMin;
+                  delete replacement.offsetMax;
+                }
+                for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                  if (target.schedule![field] !== undefined) replacement[field] = target.schedule![field];
+                return replacement;
+              });
+              delete target.schedule.when;
+              states[adjustments[0]].eventAlternativeSource = source;
+            } else {
+              // A named relation may select only some branches of the authored
+              // choice. Copy only those replacements, keeping their original
+              // branch indices while the continuation retains every other event.
+              projectedReplacements = [];
+              for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
+                const event = selected.events[alternativeIndex];
+                if (event === undefined) continue;
+                const replacement = cloneProjectedReplacement(states[adjustments[0]], { source, alternativeIndex });
+                const schedule = replacement.primaryClause.schedule!;
+                const { count: _count, ...continued } = alternatives[alternativeIndex];
+                Object.assign(schedule, continued, { when: [event] });
+                if (hasTargetOffset) {
+                  delete schedule.offset;
+                  delete schedule.offsetMin;
+                  delete schedule.offsetMax;
+                  for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                    if (target.schedule[field] !== undefined) schedule[field] = target.schedule[field];
+                }
+                projectedReplacements.push(replacement);
               }
-              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
-                if (target.schedule![field] !== undefined) replacement[field] = target.schedule![field];
-              return replacement;
-            });
-            delete target.schedule.when;
-            states[adjustments[0]].eventAlternativeSource =
-              selected.state.eventAlternativeSource ?? alternatives[0];
+            }
           } else if (!candidates.length && !previous.some(state =>
               state.primaryClause.schedule?.eventAlternatives?.some(option =>
                 option.when?.some(event => eventFamily.indexOf(event) >= 0)))) {
@@ -1138,23 +1185,7 @@ export function expandRegimenAdjustmentPhases(
               replacedProjectedEvents = projected;
               const current = states[adjustments[0]];
               projectedReplacements = projected.map(selected => {
-                const replacement = new ParserState(current.input, current.tokens, current.customSiteHints);
-                Object.assign(replacement.primaryClause, cloneStructuredValue(current.primaryClause));
-                replacement.clauses.push(...cloneStructuredValue(current.clauses.slice(1)));
-                replacement.consumed = new Set(current.consumed);
-                replacement.warnings = [...current.warnings];
-                replacement.siteTokenIndices = new Set(current.siteTokenIndices);
-                replacement.siteLookupRequest = cloneStructuredValue(current.siteLookupRequest);
-                replacement.siteLookups = cloneStructuredValue(current.siteLookups);
-                replacement.prnReasonLookupRequest = cloneStructuredValue(current.prnReasonLookupRequest);
-                replacement.prnReasonLookupRequests = cloneStructuredValue(current.prnReasonLookupRequests);
-                replacement.prnReasonLookups = cloneStructuredValue(current.prnReasonLookups);
-                replacement.methodVerb = current.methodVerb;
-                replacement.productFormKey = current.productFormKey;
-                replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
-                replacement.relativePhaseStart = current.relativePhaseStart;
-                replacement.eventAlternativeProjection = selected.state.eventAlternativeProjection;
-                replacement.primaryClause.sourceProjectionVerified = false;
+                const replacement = cloneProjectedReplacement(current, selected.state.eventAlternativeProjection!);
                 const schedule = replacement.primaryClause.schedule!;
                 schedule.when = [selected.event];
                 if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
