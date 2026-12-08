@@ -281,6 +281,9 @@ describe("selected complement mother ownership", () => {
     const frame = sign.synsem.valence.instructionActions!.find(value => selectedActionOrigin(value).span.start === start)!;
     expect(frame.args).toEqual([]);
     expect(selectedActionOrigin(frame).args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Time, AdviceArgumentRole.Time]);
+    expect(sign.synsem.cont.eventSelections!.find(event => event.administration?.refines)?.owner).toBe(frame);
+    expect(sign.synsem.valence.instructionDirectives!.find(directive =>
+      selectedActionOrigin(directive.frame) === selectedActionOrigin(frame))?.frame).toBe(frame);
     expect(sign.synsem.head.schedule).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
     const selected = selectedActions(sign).find(node => atom(node, "SOURCE_START") === start)!;
     expect(nodes(selected.features.ARGUMENTS as HpsgFeatureNode).filter(node => node.type === "action-argument-feature")).toEqual([]);
