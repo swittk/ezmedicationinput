@@ -572,13 +572,14 @@ function suppliedTimeAnchor(
   if (!clock) return undefined;
   const clockEnd = start + clock.tokens.length;
   if (clockEnd !== clockContext.limit) {
-    const qualifier = resolveActionRelationSurface(normalizeTokenLower(clockTokens[clockEnd]));
-    if (!quantity || clockEnd + 1 >= clockContext.limit ||
+    const qualifierStart = clockTokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
+    const qualifier = resolveActionRelationSurface(normalizeTokenLower(clockTokens[qualifierStart]));
+    if (!quantity || qualifierStart + 1 >= clockContext.limit ||
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
       return undefined;
     // A later displacement governor keeps the complete authored phrase.
     // Only the already selected clock with an independent qualifier is an anchor.
-    for (let index = clockEnd + 1; index < clockContext.limit; index++) {
+    for (let index = qualifierStart + 1; index < clockContext.limit; index++) {
       const surface = normalizeTokenLower(clockTokens[index]);
       const offset = resolveEventOffsetRelationSurface(surface) ?? resolveActionRelationSurface(surface);
       if (offset === AdviceRelation.Before || offset === AdviceRelation.After) return undefined;
