@@ -172,6 +172,7 @@ import {
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
+import { canonicalWithholdingOccurrence } from "./instruction-graph";
 import { preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
@@ -1718,6 +1719,11 @@ function buildParseResult(
         )))
     )
   );
+  // The renderer's selected withholding occurrence proves that the current
+  // primary guard realizes this shared warning, including its actual condition.
+  const guardRealizedByPrimary = !adjunct?.localRanges?.length && Boolean(adjunct?.condition &&
+    clause.instructionGraph?.actions.some((_, index) =>
+      canonicalWithholdingOccurrence(clause.instructionGraph!, index, clause)?.length));
   // Selected scope and source ownership are independent: a shared condition
   // can still be authored inside this clause's retained source envelope.
   const authoredConditionSource = clause.sourceProjectionVerified !== false &&
@@ -1729,7 +1735,7 @@ function buildParseResult(
     guardRanges?.some(range => range.start < clause.raw.start || clause.raw.end < range.end));
   const useOriginalText = clause.sourceProjectionVerified !== false && !hasUncoveredConditionSource && Boolean(
     clause.clinicalQuantity || clause.dose?.allocation === "per-target" ||
-    ((adjunct?.localRanges?.length || authoredConditionSource) && !guardRenderedByInstruction) ||
+    ((adjunct?.localRanges?.length || authoredConditionSource) && !guardRenderedByInstruction && !guardRealizedByPrimary) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
@@ -1744,7 +1750,7 @@ function buildParseResult(
   // including a recipient that also owns a separate local qualifier.
   if (clause.clinicalAdjuncts && (!clause.clinicalAdjuncts.localRanges?.length || hasUncoveredConditionSource)) {
     const condition = clause.clinicalAdjuncts.condition;
-    if (condition && !guardRenderedByInstruction && !authoredConditionSource) {
+    if (condition && !guardRenderedByInstruction && (!authoredConditionSource || !useOriginalText && guardRealizedByPrimary)) {
       shortText = appendMedicationConditionText(shortText, condition, options);
       if (useOriginalText)
         longText = appendMedicationConditionText(longText, condition, options);

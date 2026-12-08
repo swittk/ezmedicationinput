@@ -2053,7 +2053,7 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
-function canonicalWithholdingOccurrence(
+export function canonicalWithholdingOccurrence(
   graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
