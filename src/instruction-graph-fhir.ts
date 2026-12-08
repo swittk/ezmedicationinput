@@ -471,6 +471,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueInteger("fromActionIndex", relation.fromActionIndex));
     add(relationNested, valueInteger("toActionIndex", relation.toActionIndex));
     add(relationNested, valueBoolean("administrationTarget", relation.administrationTarget));
+    add(relationNested, valueBoolean("administrationSource", relation.administrationSource));
     add(relationNested, valueString("text", relation.text));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
@@ -1110,6 +1111,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let conditionTiming: AdviceArgument | undefined;
   let targetBindingComplete: FhirExtension | undefined;
   let administrationTarget: FhirExtension | undefined;
+  let administrationSource: FhirExtension | undefined;
   let implicit: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
@@ -1145,6 +1147,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       administrationTarget ??= field;
       if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
       break;
+    case "administrationSource":
+      administrationSource ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
     case "targetBindingComplete":
       targetBindingComplete ??= field;
       if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
@@ -1172,6 +1178,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     ...(conditionTiming ? { conditionTiming } : {}),
     ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
     ...(administrationTarget?.valueBoolean === true ? { administrationTarget: true as const } : {}),
+    ...(administrationSource?.valueBoolean === true ? { administrationSource: true as const } : {}),
     ...(implicit?.valueBoolean !== undefined ? { implicit: implicit.valueBoolean } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
