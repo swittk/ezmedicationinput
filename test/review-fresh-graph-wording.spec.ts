@@ -5325,3 +5325,174 @@ describe("FULL623589 review cycle role and condition preservation", () => {
     expect(fixture).toStrictEqual(savedFixture);
   });
 });
+
+// FULL623865 Review siblings: original fixtures and assertions above stay intact.
+import * as review623865 from "../src";
+type Review623865Fixture = {
+  id: string; finding: string; kind: string; title: string;
+  source?: string; r5?: FhirDosage; r6?: FhirR6DosageInstruction; graph?: CanonicalInstructionGraph;
+  predicate?: Parameters<typeof setDosageCondition>[1]; otherPredicate?: Parameters<typeof setDosageCondition>[1];
+  expectedStatus?: string; observations?: Record<string, boolean>[]; globalLabel?: boolean; sharedMembers?: number;
+  aspect?: "persists" | "worsens" | null; completeInline?: boolean;
+  locales?: string[]; expectedUnit?: string; translated?: boolean; range?: boolean;
+  lead?: string; negative?: boolean; material?: string; code?: string; english?: string; thai?: string;
+  query?: Parameters<typeof nextDueDoses>[1];
+};
+const review623865Fixtures: Review623865Fixture[] =
+[{"id":"different-state-keys","finding":"I02","kind":"comparison","title":"distinguishes wording-coded states with different observation keys","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"predicate":{"kind":"state","name":"rash develops","expected":true,"text":"rash develops","wording":{"role":"condition","text":"rash develops","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}}},"otherPredicate":{"kind":"state","name":"rash","expected":true,"text":"rash","wording":{"role":"condition","text":"rash","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}}},"expectedStatus":"different","observations":[{"rash develops":true,"rash":false},{"rash develops":false,"rash":true}]},{"id":"same-state-key","finding":"I02","kind":"comparison","title":"retains typed wording equivalence for the same observation key","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"predicate":{"kind":"state","name":"rash","expected":true,"text":"rash","wording":{"role":"condition","text":"rash","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}}},"otherPredicate":{"kind":"state","name":"rash","expected":true,"text":"Rash","wording":{"role":"condition","text":"Rash","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}}},"expectedStatus":"equivalent","observations":[{"rash":true},{"rash":false}]},{"id":"explicit-finding-priority","finding":"I02","kind":"comparison","title":"preserves explicit finding priority over shared wording coding","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"predicate":{"kind":"state","name":"rash","expected":true,"text":"rash","wording":{"role":"condition","text":"rash","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}},"finding":{"system":"urn:clinic:finding","code":"A"}},"otherPredicate":{"kind":"state","name":"rash","expected":true,"text":"rash","wording":{"role":"condition","text":"rash","normalized":"Rash","coding":{"system":"http://snomed.info/sct","code":"271807003","display":"Rash"}},"finding":{"system":"urn:clinic:finding","code":"B"}},"expectedStatus":"different","observations":[{"rash":true},{"rash":false}]},{"id":"independent-nested","finding":"I03","kind":"choice","title":"shows one shared allowance across independently selected nested choices","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"morning-one","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"morning"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["09:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"morning-two","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"morning"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["18:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"evening-one","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"evening"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["19:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"evening-two","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"evening"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["12:00:00"],"count":1}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"independent-plan","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"B"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]}]},"globalLabel":true,"sharedMembers":4,"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":3,"alternativeChoices":{"plan":"A","morning":"one","evening":"one","one-choice":"one","a-choice":"one","b-choice":"one"}}},{"id":"single-exclusive","finding":"I03","kind":"choice","title":"preserves one mutually exclusive choice wording","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"first","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"one-choice"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["18:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"second","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"one-choice"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]}]},"globalLabel":false,"sharedMembers":2,"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":3,"alternativeChoices":{"plan":"A","morning":"one","evening":"one","one-choice":"one","a-choice":"one","b-choice":"one"}}},{"id":"nested-exclusive","finding":"I03","kind":"choice","title":"preserves nested mutually exclusive choice wording","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"a-one","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"a-choice"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["09:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"a-two","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"a-choice"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["18:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"b-one","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"B"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"b-choice"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["19:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"b-two","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"B"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"b-choice"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]}]}]},"globalLabel":false,"sharedMembers":4,"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":3,"alternativeChoices":{"plan":"A","morning":"one","evening":"one","one-choice":"one","a-choice":"one","b-choice":"one"}}},{"id":"ancestor-only","finding":"I03","kind":"choice","title":"preserves ancestor-only shared membership wording","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"always-in-A","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["18:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"evening-one","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"evening"},{"url":"branchId","valueString":"one"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["19:00:00"],"extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count","extension":[{"url":"groupId","valueString":"shared-three"},{"url":"count","valueInteger":3}]}]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"evening-two","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"A"},{"url":"selectionBehavior","valueCode":"exactly-one"},{"url":"nested","extension":[{"url":"groupId","valueString":"evening"},{"url":"branchId","valueString":"two"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]},{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["12:00:00"],"count":1}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"id":"independent-plan","modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-alternative-choice","extension":[{"url":"groupId","valueString":"plan"},{"url":"branchId","valueString":"B"},{"url":"selectionBehavior","valueCode":"exactly-one"}]}]}]}]},"globalLabel":false,"sharedMembers":3,"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":3,"alternativeChoices":{"plan":"A","morning":"one","evening":"one","one-choice":"one","a-choice":"one","b-choice":"one"}}},{"id":"inline-persists","finding":"I11","kind":"inline-condition","title":"retains typed persistence with inline wording","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if dizziness","sourceLocale":"en","actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","sourceText":"Do not drive if dizziness","span":{"start":0,"end":25},"args":[{"role":"condition","text":"dizziness","relation":"if","i18n":{"en":"dizziness","th":"เวียนศีรษะ"},"span":{"start":16,"end":25}}]}],"relations":[{"kind":"if","toActionIndex":0,"text":"If dizziness","condition":{"role":"condition","text":"dizziness","normalized":"Dizziness","coding":{"system":"http://snomed.info/sct","code":"404640003","display":"Dizziness"},"span":{"start":16,"end":25},"sourceExtensions":[{"url":"urn:clinic:condition-note","valueString":"retain all condition metadata"}],"aspect":"persists"}}]},"aspect":"persists","completeInline":false},{"id":"inline-complete-persists","finding":"I11","kind":"inline-condition","title":"retains already realized persistence once","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if dizziness","sourceLocale":"en","actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","sourceText":"Do not drive if dizziness","span":{"start":0,"end":25},"args":[{"role":"condition","text":"dizziness","relation":"if","i18n":{"en":"dizziness persists","th":"ยังเวียนศีรษะ"},"span":{"start":16,"end":25}}]}],"relations":[{"kind":"if","toActionIndex":0,"text":"If dizziness","condition":{"role":"condition","text":"dizziness","normalized":"Dizziness","coding":{"system":"http://snomed.info/sct","code":"404640003","display":"Dizziness"},"span":{"start":16,"end":25},"sourceExtensions":[{"url":"urn:clinic:condition-note","valueString":"retain all condition metadata"}],"aspect":"persists"}}]},"aspect":"persists","completeInline":true},{"id":"inline-plain","finding":"I11","kind":"inline-condition","title":"retains unqualified inline wording","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if dizziness","sourceLocale":"en","actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","sourceText":"Do not drive if dizziness","span":{"start":0,"end":25},"args":[{"role":"condition","text":"dizziness","relation":"if","i18n":{"en":"dizziness","th":"เวียนศีรษะ"},"span":{"start":16,"end":25}}]}],"relations":[{"kind":"if","toActionIndex":0,"text":"If dizziness","condition":{"role":"condition","text":"dizziness","normalized":"Dizziness","coding":{"system":"http://snomed.info/sct","code":"404640003","display":"Dizziness"},"span":{"start":16,"end":25},"sourceExtensions":[{"url":"urn:clinic:condition-note","valueString":"retain all condition metadata"}]}}]},"aspect":null,"completeInline":false},{"id":"calculated-translated","finding":"B05","kind":"unit","title":"preserves selected regional scalar unit wording","r6":{"step":[{"component":[{"doseAndRate":[{"type":{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/dose-rate-type","code":"calculated","display":"Calculated"}]},"doseQuantity":{"value":1,"unit":"unit-dose vial","system":"http://unitsofmeasure.org","code":"{vial}","_unit":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"en-GB"},{"url":"content","valueString":"single-dose vial"}]}]}}}]}]}]},"locales":["en","th","en-GB"],"expectedUnit":"single-dose vial","translated":true},{"id":"calculated-raw","finding":"B05","kind":"unit","title":"preserves raw scalar unit wording without translation","r6":{"step":[{"component":[{"doseAndRate":[{"type":{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/dose-rate-type","code":"calculated","display":"Calculated"}]},"doseQuantity":{"value":1,"unit":"unit-dose vial","system":"http://unitsofmeasure.org","code":"{vial}"}}]}]}]},"locales":["en","th","en-GB"],"expectedUnit":"unit-dose vial","translated":false},{"id":"qualified-range-complete","finding":"B08","kind":"rate","title":"retains the full qualified rate range","r6":{"step":[{"component":[{"doseAndRate":[{"type":{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/dose-rate-type","code":"ordered","display":"Ordered"}],"text":"Ordered for the loading dose only","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"อัตราที่สั่งสำหรับขนาดเริ่มต้นเท่านั้น"}]}]}},"rateRange":{"low":{"value":25,"unit":"mL/h","code":"mL/h","system":"http://unitsofmeasure.org"},"high":{"value":50,"unit":"mL/h","code":"mL/h","system":"http://unitsofmeasure.org"}}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}}}]}]},"range":true},{"id":"qualified-scalar-control","finding":"B08","kind":"rate","title":"retains the full qualified scalar rate","r6":{"step":[{"component":[{"doseAndRate":[{"type":{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/dose-rate-type","code":"ordered","display":"Ordered"}],"text":"Ordered for the loading dose only","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"อัตราที่สั่งสำหรับขนาดเริ่มต้นเท่านั้น"}]}]}},"rateQuantity":{"value":25,"unit":"mL/h","code":"mL/h","system":"http://unitsofmeasure.org"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}}}]}]},"range":false},{"id":"gargle-if","finding":"B10","kind":"gargle","title":"retains the 30-second procedure under if","source":"Gargle 10 mL BID for 30 seconds if pain","lead":"if"},{"id":"gargle-unless","finding":"B10","kind":"gargle","title":"retains the 30-second procedure under unless","source":"Gargle 10 mL BID for 30 seconds unless pain","lead":"unless"},{"id":"preparation-without","finding":"B12","kind":"accompaniment","title":"keeps accompaniment polarity attached to its own material: without added sugar","source":"Sprinkle the granules with breakfast, in applesauce without added sugar","negative":true,"material":"added sugar"},{"id":"preparation-with","finding":"B12","kind":"accompaniment","title":"keeps accompaniment polarity attached to its own material: with a little water","source":"Sprinkle the granules with breakfast, in applesauce with a little water","negative":false,"material":"a little water"},{"id":"guarded-eye-alternatives","finding":"B17","kind":"eye","title":"keeps each full timing phrase beside its right-eye exception","source":"Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast; if eye pain, omit the right eye."},{"id":"negative-hold-271939006","finding":"B21","kind":"hold","title":"does not add positive conditional administration for vaginal discharge","source":"Take 1 tablet daily; do not take if you have vaginal discharge","code":"271939006","english":"vaginal discharge","thai":"ตกขาว"},{"id":"negative-hold-34363003","finding":"B21","kind":"hold","title":"does not add positive conditional administration for vaginal itching","source":"Take 1 tablet daily; do not take if you have vaginal itching","code":"34363003","english":"vaginal itching","thai":"คันช่องคลอด"},{"id":"negative-hold-301822002","finding":"B21","kind":"hold","title":"does not add positive conditional administration for abnormal vaginal bleeding","source":"Take 1 tablet daily; do not take if you have abnormal vaginal bleeding","code":"301822002","english":"abnormal vaginal bleeding","thai":"เลือดออกผิดปกติทางช่องคลอด"}];
+
+function review623865Inputs(f: Review623865Fixture, other = false) {
+  if (f.source) {
+    const parsed = review623865.parseSig(f.source);
+    return { parsed, inputs: [parsed.meta.canonical.course!, copy(parsed.fhir), copy(parsed.fhirNext)] };
+  }
+  if (f.r6) {
+    const wire = copy(f.r6), before = structuredClone(wire);
+    const native = importCanonicalCourse(wire), r5 = toFhirR5Dosages(wire);
+    expect(wire).toStrictEqual(before);
+    return { parsed: undefined, inputs: [native, copy(r5), copy(wire)] };
+  }
+  const row = copy(f.r5!);
+  if (f.graph) (row.extension ??= []).push(buildInstructionGraphExtension(copy(f.graph))!);
+  const condition = other ? f.otherPredicate : f.predicate;
+  if (condition) setDosageCondition(row, copy(condition));
+  const before = structuredClone(row), native = importCanonicalCourse(row), projection = projectCanonicalCourse(native);
+  expect(row).toStrictEqual(before);
+  return { parsed: undefined, inputs: [native, copy(row), copy(projection.fhirNext)] };
+}
+
+describe("FULL623865 Review complete semantic and preview siblings", () => {
+  for (const fixture of review623865Fixtures) it(fixture.finding + " " + fixture.title, () => {
+    const fixtureBefore = structuredClone(fixture), built = review623865Inputs(fixture);
+    const parsedBefore = structuredClone(built.parsed);
+    const other = fixture.kind === "comparison" ? review623865Inputs(fixture, true) : undefined;
+    for (let form = 0; form < built.inputs.length; form++) {
+      const input = built.inputs[form], before = structuredClone(input);
+      const course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const member = course.stages[0].administrations[0];
+      const text = (locale: string, style: "short" | "long" = "long") =>
+        formatSig(input, style, { locale, realizationMode: "normalized" });
+      if (fixture.kind === "comparison") {
+        const otherInput = other!.inputs[form], otherBefore = structuredClone(otherInput);
+        const otherCourse = importCanonicalCourse(otherInput);
+        expect(member.predicate).toMatchObject(fixture.predicate!);
+        expect(otherCourse.stages[0].administrations[0].predicate).toMatchObject(fixture.otherPredicate!);
+        expect(review623865.compareDosages(input, otherInput).status).toBe(fixture.expectedStatus);
+        if (fixture.expectedStatus === "equivalent")
+          expect(review623865.compareDosages(input, otherInput)).toStrictEqual({ status: "equivalent", differences: [] });
+        const observed = fixture.observations!;
+        expect(observed.map(value => review623865.evaluateMedicationCondition(member.predicate!, value)))
+          .toStrictEqual([true, false]);
+        expect(observed.map(value => review623865.evaluateMedicationCondition(otherCourse.stages[0].administrations[0].predicate!, value)))
+          .toStrictEqual(fixture.id === "different-state-keys" ? [false, true] : [true, false]);
+        expect(otherInput).toStrictEqual(otherBefore);
+      } else if (fixture.kind === "choice") {
+        const members = course.stages[0].administrations;
+        expect(members.filter(item => item.schedule?.recurrence?.sharedCount?.groupId === "shared-three"))
+          .toHaveLength(fixture.sharedMembers!);
+        for (const item of members.filter(item => item.schedule?.recurrence?.sharedCount))
+          expect(item.schedule!.recurrence!.sharedCount).toStrictEqual({ groupId: "shared-three", count: 3 });
+        for (const style of ["short", "long"] as const) {
+          const en = text("en", style), th = text("th", style);
+          expect(en).toContain("a total of 3 administrations");
+          expect(th).toContain("ให้ยา 3 ครั้งรวมทั้งชุด");
+          if (fixture.globalLabel) {
+            expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
+            expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
+            expect(en.match(/\(1\)/g)).toHaveLength(5);
+            expect(th.match(/\(1\)/g)).toHaveLength(5);
+            expect(en).toContain(style === "short" ? "x1" : "once only");
+            expect(th).toContain(style === "short" ? "x1" : "ครั้งเดียว");
+          }
+        }
+      } else if (fixture.kind === "inline-condition") {
+        const condition = member.syntax!.instructionGraph!.relations![0].condition!;
+        expect(condition).toMatchObject({ text: "dizziness", ...(fixture.aspect ? { aspect: fixture.aspect } : {}) });
+        expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:condition-note", valueString: "retain all condition metadata" });
+        expect(text("en", "short")).toBe("1 tab 1x/d 08:00");
+        expect(text("th", "short")).toBe("1 เม็ด วันละครั้ง 08:00");
+        for (const style of ["long"] as const) {
+          const en = text("en", style), th = text("th", style);
+          expect(en).toMatch(/do not drive/iu); expect(th).toContain("ห้ามขับรถ");
+          expect(en).toContain("dizziness"); expect(th).toContain("เวียนศีรษะ");
+          expect(en.match(/\bpersists\b/gu) ?? []).toHaveLength(fixture.aspect ? 1 : 0);
+          expect(th.match(/ยัง/gu) ?? []).toHaveLength(fixture.aspect ? 1 : 0);
+        }
+      } else if (fixture.kind === "unit") {
+        expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "unit-dose vial", code: "{vial}" });
+        for (const style of ["short", "long"] as const) {
+          expect(text("en-GB", style)).toContain("1 " + fixture.expectedUnit!);
+          if (fixture.translated) expect(text("en-GB", style)).not.toContain("unit-dose vial");
+        }
+      } else if (fixture.kind === "rate") {
+        const amount = member.amounts![0];
+        expect(amount.role!.text).toBe("Ordered for the loading dose only");
+        if (fixture.range) expect(amount.rateRange).toMatchObject({
+          low: { value: 25, unit: "mL/h", code: "mL/h" }, high: { value: 50, unit: "mL/h", code: "mL/h" }
+        });
+        else expect(amount.rate).toMatchObject({ value: 25, unit: "mL/h", code: "mL/h" });
+        for (const style of ["short", "long"] as const) {
+          const en = text("en", style), th = text("th", style);
+          if (fixture.range) {
+            expect(en).toMatch(/Ordered for the loading dose only; Ordered rate range:\s*25\s*[–-]\s*50\s*mL\/h/u);
+            expect(th).toMatch(/อัตราที่สั่งสำหรับขนาดเริ่มต้นเท่านั้น; ช่วงอัตราการให้ยาที่สั่ง:\s*25\s*[–-]\s*50\s*mL\/h/u);
+          } else {
+            expect(en).toMatch(/Ordered for the loading dose only; Ordered rate:\s*25\s*mL\/h/u);
+            expect(th).toMatch(/อัตราที่สั่งสำหรับขนาดเริ่มต้นเท่านั้น; อัตราการให้ยาที่สั่ง:\s*25\s*mL\/h/u);
+            expect(en).not.toContain("50"); expect(th).not.toContain("50");
+          }
+        }
+      } else if (fixture.kind === "gargle") {
+        expect(member.amounts![0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule!.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.schedule!.recurrence!.courseLength).toBeUndefined();
+        expect(text("en")).toMatch(/\bGargle\b[^.;]*30\s+seconds/iu);
+        expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*30\s*วินาที/u);
+        if (fixture.lead === "unless") {
+          expect(text("en")).toMatch(/unless[^.]*pain/iu);
+          expect(text("th")).toMatch(/เว้นแต่[^.]*pain/iu);
+        }
+      } else if (fixture.kind === "accompaniment") {
+        const action = member.syntax!.instructionGraph!.actions[0];
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Material)).toMatchObject([
+          { text: "applesauce", relation: AdviceRelation.In },
+          { text: fixture.material, relation: fixture.negative ? AdviceRelation.Without : AdviceRelation.With }
+        ]);
+        const en = text("en"), th = text("th");
+        expect(en).toContain(fixture.negative ? "without added sugar" : "with a little water");
+        if (fixture.negative) expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar/iu);
+        else {
+          expect(th).toContain("a little water");
+          expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water/iu);
+        }
+      } else if (fixture.kind === "eye") {
+        for (const locale of ["en", "th"] as const) {
+          const full = text(locale), prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+          expect(full.split(prefix)).toHaveLength(2);
+          const options = full.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+          expect(options).toHaveLength(2);
+          expect(options[0]).toMatch(locale === "en" ? /30\s+minutes\s+before\s+breakfast/iu :
+            /(?:30\s*นาที\s*ก่อนอาหารเช้า|ก่อนอาหารเช้า\s*30\s*นาที)/u);
+          expect(options[1]).toMatch(locale === "en" ? /(?:60\s+minutes|1\s+hour)\s+after\s+breakfast/iu :
+            /(?:(?:60\s*นาที|1\s*ชั่วโมง)\s*หลังอาหารเช้า|หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง))/u);
+          for (const option of options) {
+            expect(option).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
+            expect(option).toMatch(locale === "en" ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu :
+              /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
+          }
+        }
+      } else if (fixture.kind === "hold") {
+        const en = text("en"), th = text("th"), escaped = fixture.english!.replace(/[.*+?^\u0024{}()|[\]\\]/g, "\\$&");
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", expected: true,
+          finding: { system: "http://snomed.info/sct", code: fixture.code } } });
+        expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + escaped, "iu"));
+        expect(en).not.toMatch(new RegExp("(?:^|[.;\\n])\\s*Take\\b(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\b(?:if|when)\\b[^.;\\n]*" + escaped, "iu"));
+        expect(th).toContain(fixture.thai!);
+      }
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(built.parsed).toStrictEqual(parsedBefore);
+    expect(fixture).toStrictEqual(fixtureBefore);
+  });
+});

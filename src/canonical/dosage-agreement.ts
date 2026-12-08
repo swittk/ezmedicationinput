@@ -353,6 +353,9 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path));
       case "state": {
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
+        // A wording code does not replace the observation key of a state predicate.
+        // Independently supplied finding identities retain their existing authority.
+        if (a.name !== b.name && (!a.finding || !b.finding)) return false;
         // Selected condition wording already carries the underlying typed finding.
         // Keep explicit finding authority without requiring duplicate storage.
         const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
