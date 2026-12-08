@@ -2221,6 +2221,8 @@ export interface CanonicalInstructionRelation {
   toActionIndex: number;
   /** The other endpoint is the selected canonical administration, which has no action node. */
   administrationTarget?: true;
+  /** The selected canonical administration is the source endpoint, with no action node. */
+  administrationSource?: true;
   text?: string;
   /** A complete registered predicate selected for this instruction scope. */
   condition?: CanonicalInstructionCondition;

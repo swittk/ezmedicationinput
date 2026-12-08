@@ -458,7 +458,7 @@ function selectedAdministrationRange(
 /** Projection indexes endpoints selected by the main-chart construction. */
 function projectInstructionRelations(
   input: string, actions: readonly AdviceFrame[], relations: readonly HpsgInstructionRelation[] | undefined,
-  administrationRange: TextRange | undefined
+  administrationRange: TextRange | undefined, administrationHead: AdviceFrame | null
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
   const indexOf = (endpoint: HpsgInstructionRelationEndpoint): number => endpoint.action
@@ -475,6 +475,19 @@ function projectInstructionRelations(
       result.push({ kind: relation.kind, toActionIndex: from, administrationTarget: true,
         ...(relation.implicit ? { implicit: true } : {}),
         span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
+    else if (relation.kind === AdviceRelation.Then && administrationHead) {
+      // The canonical administration may cover this actual selected Action.
+      // Preserve each incident edge without linking the surviving actions across it.
+      const primary = selectedActionOrigin(administrationHead);
+      const source = to >= 0 && relation.from.action &&
+        selectedActionOrigin(relation.from.action) === primary;
+      const target = from >= 0 && relation.to.action &&
+        selectedActionOrigin(relation.to.action) === primary;
+      if (source || target) result.push({ kind: relation.kind, toActionIndex: source ? to : from,
+        ...(source ? { administrationSource: true as const } : { administrationTarget: true as const }),
+        ...(relation.implicit ? { implicit: true } : {}),
+        span: relation.sourceRange, text: input.slice(relation.sourceRange.start, relation.sourceRange.end).trim() || undefined });
+    }
   }
   return result;
 }
@@ -879,7 +892,7 @@ export function buildInstructionGraph(
     return { start: primaryAdministrationSpan.end, end: amount.span!.start, owner };
   })();
   const temporalEndpoints = new Set<AdviceFrame>();
-  for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations, projectedAdministrationRange)) {
+  for (const relation of projectInstructionRelations(input, fullInputFrames, selection.relations, projectedAdministrationRange, null)) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
     temporalEndpoints.add(fullInputFrames[relation.fromActionIndex]);
     temporalEndpoints.add(fullInputFrames[relation.toActionIndex]);
@@ -1071,7 +1084,8 @@ function finalizeInstructionGraph(
     sourceLocale
   };
   const conditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
-  const actionRelations = projectInstructionRelations(input, actions, selection.relations, projectedAdministrationRange);
+  const actionRelations = projectInstructionRelations(input, actions, selection.relations,
+    projectedAdministrationRange, primaryAdministrationSpan ? selectedPrimaryAction : null);
   const selectedRelations = conditionRelations.concat(actionRelations);
   // Both projection owners retain source ranges; their combined graph uses
   // that same source order without changing any selected edge.
@@ -1141,7 +1155,7 @@ function finalizeInstructionGraph(
       lastEnd = Math.max(lastEnd, opaque.end);
     }
     for (const relation of graph.relations ?? []) {
-      if (!relation.span || relation.administrationTarget) continue;
+      if (!relation.span || relation.administrationTarget || relation.administrationSource) continue;
       firstStart = Math.min(firstStart, relation.span.start);
       lastEnd = Math.max(lastEnd, relation.span.end);
     }
@@ -1212,11 +1226,12 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     if (relation.fromActionIndex === undefined) {
       const primary = graph.primaryAdministrationSpan;
       const action = graph.actions[relation.toActionIndex];
-      if (!primary || !action || !relation.administrationTarget) continue;
+      if (!primary || !action || !relation.administrationTarget && !relation.administrationSource) continue;
       primaryHasAction ??= graph.actions.some(candidate =>
         candidate.span.start < primary.end && primary.start < candidate.span.end);
       if (primaryHasAction) continue;
-      (primaryOrders ??= new Map()).set(relation.toActionIndex, relation.kind === AdviceRelation.After ? 1 : -1);
+      const direction = relation.kind === AdviceRelation.After ? 1 : -1;
+      (primaryOrders ??= new Map()).set(relation.toActionIndex, relation.administrationSource ? -direction : direction);
       (primaryRelations ??= new Set()).add(relation);
       continue;
     }
