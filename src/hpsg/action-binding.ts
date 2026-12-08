@@ -1753,13 +1753,69 @@ export function mergeSelectedActionReadings(left: AdviceFrame, right: AdviceFram
 
 /** A completed event cannot cut a complete selected typed nominal. The chart
  * must select compatible daughters before binding either interpretation. */
+/** These predicates read the actual selected daughter facts in their original order. */
+function eventHasActionDaughter(event: HpsgEventSelection): boolean {
+  const daughters = event.daughters;
+  for (let i = 0, length = daughters.length; i < length; i++) {
+    if (!(i in daughters)) continue;
+    const nominal = daughters[i].nominal;
+    if (nominal.action || nominal.administrationRange) return true;
+  }
+  return false;
+}
+
+function eventHasAdministrationDaughter(event: HpsgEventSelection): boolean {
+  const daughters = event.daughters;
+  for (let i = 0, length = daughters.length; i < length; i++) {
+    if (i in daughters && daughters[i].nominal.administrationRange) return true;
+  }
+  return false;
+}
+
+function eventHasOnlyWithoutOrAdministrationDaughters(event: HpsgEventSelection): boolean {
+  const daughters = event.daughters;
+  for (let i = 0, length = daughters.length; i < length; i++) {
+    if (!(i in daughters)) continue;
+    const daughter = daughters[i];
+    if (daughter.relation !== "without" && !daughter.nominal.administrationRange) return false;
+  }
+  return true;
+}
+
+/** Retain the borrowed list until a selected occurrence actually changes. */
+function replaceSelectedEvent(
+  events: readonly HpsgEventSelection[], target: HpsgEventSelection, replacement: HpsgEventSelection
+): readonly HpsgEventSelection[] {
+  if (target === replacement) return events;
+  let next: HpsgEventSelection[] | undefined;
+  for (let i = 0, length = events.length; i < length; i++) {
+    if (!(i in events) || events[i] !== target) continue;
+    (next ??= events.slice())[i] = replacement;
+  }
+  return next ?? events;
+}
+
+function removeSelectedInstruction(
+  rows: CanonicalAdditionalInstructionExpr[] | undefined,
+  target: CanonicalAdditionalInstructionExpr | undefined
+): CanonicalAdditionalInstructionExpr[] | undefined {
+  if (!rows) return rows;
+  let next: CanonicalAdditionalInstructionExpr[] | undefined;
+  for (let i = 0, length = rows.length; i < length; i++) {
+    if (!(i in rows) || rows[i] === target) {
+      next ??= rows.slice(0, i);
+    } else if (next) next.push(rows[i]);
+  }
+  return next ?? rows;
+}
+
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
   dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
   durations?: readonly HpsgDurationComplement[]
 ): boolean {
   if (!actions?.length) return true;
-  for (const duration of durations ?? []) {
+  if (durations) for (const duration of durations) {
     if (duration.kind !== "duration" || duration.selectedScope === "administration") continue;
     for (const action of actions) for (const argument of action.args) {
       if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || !argument.span ||
@@ -1773,55 +1829,92 @@ export function selectedActionEventsCompatible(
   }
   if (!events?.length) return true;
   const binding = dose?.actionBinding;
-  const consumingHead = binding?.preparation && binding.administration
-    ? actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(binding.administration!)) : undefined;
+  let consumingHead: AdviceFrame | undefined;
+  if (binding?.preparation && binding.administration) {
+    const origin = selectedActionOrigin(binding.administration);
+    for (let i = 0, length = actions.length; i < length; i++) {
+      if (selectedActionOrigin(actions[i]) === origin) { consumingHead = actions[i]; break; }
+    }
+  }
   for (const event of events) {
     // An actual preparation/use mother owns the consumer's local Immediate.
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
-    if (consumingHead && event.daughters.some(daughter => daughter.immediateSource &&
-        consumingHead.args.some(argument => argument.role === "time" && (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate) &&
-          argument.span?.start === daughter.immediateSource!.start && argument.span.end === daughter.immediateSource!.end)))
-      return false;
-    for (const action of actions) {
-    if (!overlaps(action.span, event.source)) continue;
-    const measuredEvent = event.daughters.some(daughter => daughter.quantity);
-    const localDuration = measuredEvent ? selectedActionLocalDuration(action) : undefined;
-    for (const argument of action.args) {
-      if (!argument.span) continue;
-      // Only the exact Duration licensed by the selected procedural head is
-      // closed here. A provisional bound on a dose can still select its event.
-      if (measuredEvent && overlaps(argument.span, event.source) &&
-          (argument === localDuration || argument.role === AdviceArgumentRole.Duration && argument.quantity &&
-            selectedActionAttachment(action, dose, method, argument) === "procedure")) return false;
-      // The complete Activity keeps its selected role and governor. A shorter
-      // registered head plus location must not weaken that same source into an
-      // opaque Time wrapper; genuinely expanded unknown events remain eligible.
-      if (argument.role === "activity" && !measuredEvent &&
-          event.arguments?.some(selected => selected.role === "time" && selected.authoredPhrase &&
-            selected.span?.end === argument.span!.end && selected.span.start <= argument.span!.start)) return false;
-      const material = argument.role === "material" || argument.role === "substance" ||
-        argument.role === "destination" && argument.relation === "with";
-      const qualitativeAmount = argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
-        Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length);
-      if (!(material || qualitativeAmount || argument.role === "time" && argument.quantity)) continue;
-      if (overlaps(argument.span, event.source) &&
-          !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
-      // A complete selected material keeps the extent closed by its actual
-      // action daughter, even when the original action head was bare.
-      // Nominal coordination cannot extend that argument through a later head.
-      if ((argument.role === "material" || argument.role === "substance") &&
-          event.arguments?.some(selected => (selected.role === "material" || selected.role === "substance") &&
-            selected.span && selected.span.start <= argument.span!.start &&
-            argument.span!.end <= selected.span.end &&
-            (selected.span.start !== argument.span!.start || selected.span.end !== argument.span!.end) &&
-            selected.span.end > selectedActionOrigin(action).span.end)) return false;
-      // An opaque Object cannot replace a complete typed material or qualitative
-      // amount merely because its source envelope contains that daughter.
-      if ((material || qualitativeAmount) &&
-          event.arguments?.some(selected => selected.role === "object" && !selected.conceptId &&
-            !selected.coding && !selected.codings?.length && selected.span &&
-            selected.span.start <= argument.span!.start && argument.span!.end <= selected.span.end)) return false;
+    if (consumingHead) {
+      const daughters = event.daughters;
+      for (let d = 0, length = daughters.length; d < length; d++) {
+        if (!(d in daughters)) continue;
+        const source = daughters[d].immediateSource;
+        if (!source) continue;
+        const args = consumingHead.args;
+        for (let i = 0, count = args.length; i < count; i++) {
+          if (!(i in args)) continue;
+          const argument = args[i];
+          if (argument.role === "time" &&
+              (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate) &&
+              argument.span?.start === source.start && argument.span.end === source.end) return false;
+        }
+      }
     }
+    for (const action of actions) {
+      if (!overlaps(action.span, event.source)) continue;
+      let measuredEvent = false;
+      const daughters = event.daughters;
+      for (let d = 0, length = daughters.length; d < length; d++) {
+        if (d in daughters && daughters[d].quantity) { measuredEvent = true; break; }
+      }
+      const localDuration = measuredEvent ? selectedActionLocalDuration(action) : undefined;
+      for (const argument of action.args) {
+        if (!argument.span) continue;
+        // Only the exact Duration licensed by the selected procedural head is
+        // closed here. A provisional bound on a dose can still select its event.
+        if (measuredEvent && overlaps(argument.span, event.source) &&
+            (argument === localDuration || argument.role === AdviceArgumentRole.Duration && argument.quantity &&
+              selectedActionAttachment(action, dose, method, argument) === "procedure")) return false;
+        // The complete Activity keeps its selected role and governor. A shorter
+        // registered head plus location must not weaken that same source into an
+        // opaque Time wrapper; genuinely expanded unknown events remain eligible.
+        const eventArguments = event.arguments;
+        if (argument.role === "activity" && !measuredEvent && eventArguments) {
+          for (let i = 0, length = eventArguments.length; i < length; i++) {
+            if (!(i in eventArguments)) continue;
+            const selected = eventArguments[i];
+            if (selected.role === "time" && selected.authoredPhrase &&
+                selected.span?.end === argument.span.end && selected.span.start <= argument.span.start) return false;
+          }
+        }
+        const material = argument.role === "material" || argument.role === "substance" ||
+          argument.role === "destination" && argument.relation === "with";
+        const qualitativeAmount = argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
+          Boolean(argument.conceptId || argument.coding?.code || argument.codings?.length);
+        if (!(material || qualitativeAmount || argument.role === "time" && argument.quantity)) continue;
+        if (overlaps(argument.span, event.source) &&
+            !(event.source.start <= argument.span.start && argument.span.end <= event.source.end)) return false;
+        // A complete selected material keeps the extent closed by its actual
+        // action daughter, even when the original action head was bare.
+        // Nominal coordination cannot extend that argument through a later head.
+        if ((argument.role === "material" || argument.role === "substance") && eventArguments) {
+          for (let i = 0, length = eventArguments.length; i < length; i++) {
+            if (!(i in eventArguments)) continue;
+            const selected = eventArguments[i];
+            if ((selected.role === "material" || selected.role === "substance") &&
+                selected.span && selected.span.start <= argument.span.start &&
+                argument.span.end <= selected.span.end &&
+                (selected.span.start !== argument.span.start || selected.span.end !== argument.span.end) &&
+                selected.span.end > selectedActionOrigin(action).span.end) return false;
+          }
+        }
+        // An opaque Object cannot replace a complete typed material or qualitative
+        // amount merely because its source envelope contains that daughter.
+        if ((material || qualitativeAmount) && eventArguments) {
+          for (let i = 0, length = eventArguments.length; i < length; i++) {
+            if (!(i in eventArguments)) continue;
+            const selected = eventArguments[i];
+            if (selected.role === "object" && !selected.conceptId &&
+                !selected.coding && !selected.codings?.length && selected.span &&
+                selected.span.start <= argument.span.start && argument.span.end <= selected.span.end) return false;
+          }
+        }
+      }
     }
   }
   return true;
@@ -1853,19 +1946,30 @@ export function bindSelectedActionEvents(
   selectedAmounts?: readonly HpsgInstructionAmount[]
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
-  if (!actions?.length || !events?.some(event => event.arguments?.length || event.representation === "schedule" ||
-      event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange) || hasRegisteredEventAdvice(event)))
-    return { actions, instructions, events };
+  if (!actions?.length || !events?.length) return { actions, instructions, events };
+  let eligible = false;
+  for (let i = 0, length = events.length; i < length; i++) {
+    if (!(i in events)) continue;
+    const event = events[i];
+    if (event.arguments?.length || event.representation === "schedule" ||
+        eventHasActionDaughter(event) || hasRegisteredEventAdvice(event)) { eligible = true; break; }
+  }
+  if (!eligible) return { actions, instructions, events };
   let selected = actions;
   let rows = instructions;
   let selectedEvents = events;
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
-    const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
+    const actionEvent = eventHasActionDaughter(event);
     if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" &&
         !hasRegisteredEventAdvice(event)) continue;
-    let ownerIndex = event.owner ? selected.findIndex(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(event.owner!)) : -1;
+    let ownerIndex = -1;
+    if (event.owner) {
+      const origin = selectedActionOrigin(event.owner);
+      for (let i = 0, length = selected.length; i < length; i++) {
+        if (selectedActionOrigin(selected[i]) === origin) { ownerIndex = i; break; }
+      }
+    }
     const hasSelectedOwner = ownerIndex >= 0;
     for (let index = 0; !hasSelectedOwner && index < selected.length; index++) {
       const frame = selected[index];
@@ -1879,86 +1983,132 @@ export function bindSelectedActionEvents(
     const reading = closedBinding ? event : selectEventTimeReading(owner, event);
     const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
-    const ownerInstruction = !actionEvent && owner.force === AdviceForce.Warning &&
-      owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
-      reading.daughters[0].relation === AdviceRelation.With
-      ? rows?.find(row => row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
-        selectedActionOrigin(row.frames[0]) === selectedActionOrigin(owner) &&
-        row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end)
-      : undefined;
+    let ownerInstruction: CanonicalAdditionalInstructionExpr | undefined;
+    if (!actionEvent && owner.force === AdviceForce.Warning &&
+        owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
+        reading.daughters[0].relation === AdviceRelation.With && rows) {
+      const origin = selectedActionOrigin(owner);
+      for (let r = 0, length = rows.length; r < length; r++) {
+        const row = rows[r];
+        if (row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
+            selectedActionOrigin(row.frames[0]) === origin &&
+            row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end) {
+          ownerInstruction = row;
+          break;
+        }
+      }
+    }
     const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction);
     // A changed or cached frame ends with the event completed by bindEvent.
     const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
-    if (reading !== event) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-      selectedEvent === event ? reading : selectedEvent);
+    if (reading !== event) selectedEvents = replaceSelectedEvent(selectedEvents, event, reading);
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
     }
     if (ownerInstruction && boundReading.instruction?.attachment === "independent" &&
         boundReading.instruction.frames?.[0] === bound) {
-      rows = rows!.filter(row => row !== event.instruction || row === ownerInstruction)
-        .map(row => row === ownerInstruction ? boundReading.instruction! : row);
-      selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? boundReading : selectedEvent);
+      let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
+      for (let r = 0, length = rows!.length; r < length; r++) {
+        const row = rows![r];
+        if (!(r in rows!) || row === event.instruction && row !== ownerInstruction) {
+          updatedRows ??= rows!.slice(0, r);
+          continue;
+        }
+        const replacement = row === ownerInstruction ? boundReading.instruction! : row;
+        if (!updatedRows && replacement !== row) updatedRows = rows!.slice(0, r);
+        if (updatedRows) updatedRows.push(replacement);
+      }
+      rows = updatedRows ?? rows;
+      selectedEvents = replaceSelectedEvent(selectedEvents, reading, boundReading);
       continue;
     }
     if (actionEvent) {
-      rows = rows?.filter(row => row !== event.instruction);
-      if (bound !== owner && event.daughters.every(daughter =>
-          daughter.relation === "without" || daughter.nominal.administrationRange))
-        rows = rows?.map(row => {
+      rows = removeSelectedInstruction(rows, event.instruction);
+      if (bound !== owner && eventHasOnlyWithoutOrAdministrationDaughters(event) && rows) {
+        let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
+        for (let r = 0, length = rows.length; r < length; r++) {
+          if (!(r in rows)) continue;
+          const row = rows[r];
           const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
           if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(owner) ||
-              frame.span.start !== selectedActionOrigin(owner).span.start) return row;
+              frame.span.start !== selectedActionOrigin(owner).span.start) continue;
           // This complete directive row shares the actual head's newly closed
           // Activity; retaining its preliminary nominal would duplicate advice.
-          return { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound]),
+          const replacement = { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound]),
             attachment: row.attachment, evidence: row.evidence };
-        });
+          (updatedRows ??= rows.slice())[r] = replacement;
+        }
+        rows = updatedRows ?? rows;
+      }
       const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true);
-      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? completed : selectedEvent);
+      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
       continue;
     }
     if (boundMaterialComplement(bound, boundReading)) {
-      if (event.instruction && rows?.some(row => row === event.instruction))
-        rows = rows.filter(row => row !== event.instruction);
+      if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false);
-      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? completed : selectedEvent);
+      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
       continue;
     }
     if (boundReading === reading && reading.owner === bound) continue;
-    if (event.arguments?.length && rows?.length) rows = rows.map(row => {
-      if (row.attachment !== "administration") return row;
-      if (row !== event.instruction) return row;
-      const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
-      // Preserve the exact selected row, including its original source proof.
-      if (completed !== reading) selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
-        selectedEvent === reading ? completed : selectedEvent);
-      return completed.instruction!;
-    });
+    if (event.arguments?.length && rows?.length) {
+      let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
+      for (let r = 0, length = rows.length; r < length; r++) {
+        if (!(r in rows)) continue;
+        const row = rows[r];
+        if (row.attachment !== "administration" || row !== event.instruction) continue;
+        const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
+        // Preserve the exact selected row, including its original source proof.
+        if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
+        if (completed.instruction !== row) (updatedRows ??= rows.slice())[r] = completed.instruction!;
+      }
+      rows = updatedRows ?? rows;
+    }
   }
   // Closing an anonymous administration can finish the same procedure after
   // an earlier selected complement. Keep that complement's actual arguments
   // and row, but publish its now completed current owner.
-  if (selectedEvents?.some(event => event.daughters.some(daughter => daughter.nominal.administrationRange))) {
+  let hasAdministration = false;
+  for (let i = 0, length = selectedEvents.length; i < length; i++) {
+    if (i in selectedEvents && eventHasAdministrationDaughter(selectedEvents[i])) { hasAdministration = true; break; }
+  }
+  if (hasAdministration) {
     for (let index = 0; index < selectedEvents.length; index++) {
       const event = selectedEvents[index];
       if (!event.owner || !event.arguments?.length) continue;
       const origin = selectedActionOrigin(event.owner);
-      const current = selected.find(action => action !== event.owner && selectedActionOrigin(action) === origin);
-      if (!current || !selectedEvents.some(value => value.owner === current &&
-          value.daughters.some(daughter => daughter.nominal.administrationRange)) ||
-          !event.arguments.every(argument => current.args.indexOf(argument) >= 0)) continue;
+      let current: AdviceFrame | undefined;
+      for (let a = 0, length = selected.length; a < length; a++) {
+        const action = selected[a];
+        if (action !== event.owner && selectedActionOrigin(action) === origin) { current = action; break; }
+      }
+      if (!current) continue;
+      let currentAdministration = false;
+      for (let e = 0, length = selectedEvents.length; e < length; e++) {
+        if (!(e in selectedEvents)) continue;
+        const value = selectedEvents[e];
+        if (value.owner === current && eventHasAdministrationDaughter(value)) { currentAdministration = true; break; }
+      }
+      if (!currentAdministration) continue;
+      let allArguments = true;
+      for (let a = 0, length = event.arguments.length; a < length; a++) {
+        if (a in event.arguments && current.args.indexOf(event.arguments[a]) < 0) { allArguments = false; break; }
+      }
+      if (!allArguments) continue;
       const completed = completeBoundEvent(current, event, false);
       if (completed === event) continue;
       if (selectedEvents === events) selectedEvents = events.slice();
       (selectedEvents as HpsgEventSelection[])[index] = completed;
-      if (event.instruction && completed.instruction && rows?.indexOf(event.instruction) !== -1)
-        rows = rows?.map(row => row === event.instruction ? completed.instruction! : row);
+      if (event.instruction && completed.instruction && rows?.indexOf(event.instruction) !== -1 && rows) {
+        let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
+        for (let r = 0, length = rows.length; r < length; r++) {
+          if (r in rows && rows[r] === event.instruction && rows[r] !== completed.instruction)
+            (updatedRows ??= rows.slice())[r] = completed.instruction;
+        }
+        rows = updatedRows ?? rows;
+      }
     }
   }
   // A later selected Activity may complete the same Action. Its already
