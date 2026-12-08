@@ -5413,8 +5413,18 @@ export function instructionActionLexicalCandidates(
     const { start, actionStart, argumentStart, prefix, match } = head;
     const definition = match.definition;
     let end = argumentStart;
-    while (end < parts.length && !/^[;.!?]$/u.test(parts[end].lower) &&
-        !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) end++;
+    while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
+      if (/^[;.!?]$/u.test(parts[end].lower)) {
+        // The selected measured nominal owns its declared abbreviation period.
+        // Continue only when the same procedural head licenses the complete
+        // following cadence and Duration through the existing construction.
+        if (definition.argumentParser !== "amount-duration" || parts[end].lower !== "." ||
+            end !== explicitDoseLexicalEnd(parts, argumentStart, options, end) ||
+            !dottedDoseUnitAt(parts, end - 1) ||
+            !elapsedAfterCadence(parts, actionStart, argumentStart, end + 1, sourceText, 0, options)) break;
+      }
+      end++;
+    }
     // An exact registered nominal is one lexical alternative even when one
     // of its words also names an action. Its complete provider meaning wins.
     const wholeNominal = argumentStart < end
