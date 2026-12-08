@@ -1727,27 +1727,24 @@ function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void 
         "The timing codes specify different numeric cadences. Resolve the conflicting schedule before scheduling or calculating supply.");
     cadence = daily;
   }
-  if (repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
+  if (cadence === undefined || repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
   const ranged = (repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) ||
     (repeat.periodMax !== undefined && repeat.periodMax !== repeat.period);
   const seconds = INFUSION_TIME_SECONDS[repeat.periodUnit];
   // Calendar months/years have no fixed elapsed duration. Existing range
   // interpretation stays intact when these units cannot prove disjointness.
   if (ranged && !seconds) return;
-  for (const coding of codings) {
-    if (!coding.code) continue;
-    const daily = standardTimingCodeFrequency(coding, true);
-    if (daily === undefined) continue;
-    if (ranged) {
-      // Frequency counts are whole occurrences, even when period spans a range.
-      const minimum = Math.max(repeat.frequency, Math.ceil(daily * repeat.period * seconds! / 86400));
-      const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency,
-        Math.floor(daily * (repeat.periodMax ?? repeat.period) * seconds! / 86400));
-      if (minimum <= maximum) continue;
-    } else if (matchesDailyCodeCadence(daily, repeat)) continue;
-    throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
-      "The timing code conflicts with the complete repeat recurrence. Resolve the conflicting schedule before scheduling or calculating supply.");
-  }
+  // Every recognized code above has the same cadence. Reuse that proof
+  // instead of resolving the identical code evidence a second time.
+  if (ranged) {
+    // Frequency counts are whole occurrences, even when period spans a range.
+    const minimum = Math.max(repeat.frequency, Math.ceil(cadence * repeat.period * seconds! / 86400));
+    const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency,
+      Math.floor(cadence * (repeat.periodMax ?? repeat.period) * seconds! / 86400));
+    if (minimum <= maximum) return;
+  } else if (matchesDailyCodeCadence(cadence, repeat)) return;
+  throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
+    "The timing code conflicts with the complete repeat recurrence. Resolve the conflicting schedule before scheduling or calculating supply.");
 }
 /** An occurrence ceiling without cadence cannot supply actual dose instants.
  * @param dosage Typed dose; explicit events and cadence remain authoritative.
