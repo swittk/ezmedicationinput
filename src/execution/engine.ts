@@ -5958,7 +5958,27 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           : treatmentRelativeInstant(sourceStart, at, zone, rootClock)
         : prior ? (at: Date) => { const completion = prior(at); return completion.point ?? completion.end; }
           : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
-      if (window.end && window.completionPoint && startFrom?.(anchor)?.getTime() === window.start.getTime()) {
+      const calendarCompletion = window.end && window.administrations.some(member => {
+        const dosage = member.administration, repeat = dosage.schedule?.recurrence;
+        return finiteCompletionCount(repeat) !== undefined && Boolean(
+          repeat?.dayOfWeek?.length || repeat && getTimingMonthDays(repeat)?.length ||
+          dosage.excludedWeekdays?.length || dosage.excludedDates?.length ||
+          dosage.calendarPredicate || getCycleDayConstraint(dosage));
+      });
+      if (calendarCompletion) {
+        // A moved finite count must be admitted by its own calendar at the new
+        // origin. Reuse the existing phase owner; a fixed day distance cannot
+        // carry weekday, month-day or exclusion eligibility to another cycle.
+        resolve = at => {
+          let moved: TreatmentStepWindow | undefined;
+          for (const step of treatmentStepWindows(course, at, zone, undefined, options,
+              false, undefined, undefined, index + 1)) moved = step.window;
+          if (!moved?.end)
+            throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+              "The preceding calendar count has no resolved completion at this cycle's anchor.");
+          return { end: moved.end, point: moved.completionPoint };
+        };
+      } else if (window.end && window.completionPoint && startFrom?.(anchor)?.getTime() === window.start.getTime()) {
         let basis: "civil" | "elapsed" | undefined;
         let usesOriginClock = true;
         for (const member of window.administrations) {

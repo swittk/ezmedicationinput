@@ -10542,6 +10542,27 @@ describe("review cf056 track origins and pooled quotas", () => {
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [prelude === "count" ? "08:00:00" : "12:00:00"],
           ...(finiteTrack ? { boundsDuration: { value: 1, unit: "d" } } : {}) } } }] }
     ] });
+  it.each([
+    ["monday-to-thursday", "2027-01-04", 31, true, "2027-01-11", "2027-02-15"],
+    ["sunday-to-monday", "2027-01-03", 29, true, "2027-01-11", "2027-02-08"],
+    ["unfiltered", "2027-01-04", 31, false, "2027-01-05", "2027-02-05"],
+  ] as const)("recomputes a finite calendar prelude at its moved origin: %s",
+      (_name, date, days, monday, firstCompletion, movedCompletion) => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity =
+      { value: days, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
+    if (monday) input.step![0].component[0].timing!.repeat!.dayOfWeek = ["mon"];
+    input.step![1].component[0].timing!.repeat!.timeOfDay = ["12:00:00"];
+    const options = { ...query, orderedAt: date + "T00:00:00Z", from: date + "T00:00:00Z" };
+    const expected = ["2027-01-04T08:00:00+00:00", firstCompletion + "T08:00:00+00:00",
+      firstCompletion + "T12:00:00+00:00", movedCompletion + "T12:00:00+00:00"];
+    for (const dosage of variants(input)) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 60, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
   it.each(["duration", "count"] as const)("starts a local cycle after its finite %s prelude", prelude => {
     const input = trackAfterPrelude(prelude), clock = prelude === "count" ? "08:00:00" : "12:00:00";
     for (const dosage of variants(input)) {
