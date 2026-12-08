@@ -42,11 +42,16 @@ describe("compositional workflow and regimen scope", () => {
       expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "thoroughly" }),
       expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "morning" })
     ]));
-    expect(value?.instructionGraph?.relations?.[0]).toMatchObject({
-      kind: AdviceRelation.Then,
-      fromActionIndex: 0,
-      toActionIndex: 1
-    });
+    expect(value?.instructionGraph?.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        kind: AdviceRelation.Then, administrationSource: true, toActionIndex: 0,
+        implicit: true, span: { start: 32, end: 33 }, text: ","
+      }),
+      expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1,
+        span: { start: 49, end: 55 }, text: ", then"
+      })
+    ]));
     expect(parsed.longText).toBe(
       "Apply the medication at bedtime to the interdigital spaces; then leave on overnight; then wash thoroughly in the morning."
     );
