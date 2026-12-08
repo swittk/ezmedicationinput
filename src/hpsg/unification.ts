@@ -3430,13 +3430,23 @@ export function combineSigns(
   // close that adjunct merely by concatenating their selected constituents.
   // A postposed Material likewise closes against its actual Action daughter;
   // a sequence of already independent heads cannot supply an unowned default.
+  // A preposed Material followed by a sequence boundary remains before that
+  // boundary; the following Action cannot close it as its own adjunct. A
+  // connector that also licenses conjunction keeps its preposed reading.
   if (selectedConstruction.construction.operation === "unify" && !eventHead &&
       selectedConstruction.construction.kind === "head-adjunct" &&
       ([eventLeft, eventRight].some(daughter => daughter.cont.eventSelections?.some(event =>
         !event.owner && event.daughters.some(part => part.nominal.action))) ||
        selectedConstruction.construction.headSide === "left" && eventLeft.valence.instructionActions?.length &&
        eventRight.cont.eventSelections?.some(event => !event.owner && event.arguments?.some(argument =>
-         argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)))) return undefined;
+         argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)) ||
+       selectedConstruction.construction.headSide === "right" && eventRight.valence.instructionActions?.length &&
+       eventLeft.cont.eventSelections?.some(event => !event.owner && event.arguments?.some(argument =>
+         argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+         eventLeft.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then &&
+           event.source.end <= marker.sourceRange.start &&
+           !(eventLeft.cont.coordinationMarker?.sourceRange?.start === marker.sourceRange.start &&
+             eventLeft.cont.coordinationMarker.sourceRange?.end === marker.sourceRange.end))))) return undefined;
   // A postposed Material or Activity cannot remain unowned across the actual
   // connector to a following action. It first closes against its own head;
   // preposed complements before that head retain their existing construction.
