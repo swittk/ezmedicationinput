@@ -4696,6 +4696,10 @@ function leafOwnedSourceBounds(
   const leafStart = tokens[sign.span.start]?.sourceStart ?? 0;
   const leafEnd = tokens[sign.span.end - 1]?.sourceEnd ?? 0;
   const synsem = sign.synsem;
+  // A bare marked Site can form a coordinated hull with an earlier recipient.
+  // Its future intervening source is not bounded by this Site range alone.
+  if (synsem.valence.site && synsem.cont.coordinationMarker &&
+      !synsem.head.dose && !synsem.head.method && !synsem.head.schedule) return { external: false };
   // A later withholding condition owns its whole selected target hull, whose
   // endpoints are not limited to this primitive head or medication nominal.
   const withholding = synsem.valence.instructionWithholding;
@@ -4934,6 +4938,9 @@ function isElementaryLexicalFamily(signs: readonly HpsgSign[]): boolean {
     if (nonlocal?.scopeRequirements?.length || head.dose?.actionBinding || head.dose?.allocation ||
         valence.site?.coordination || valence.site?.lateralComplement || valence.site?.actionOwner || valence.site?.administrationOwner)
       return false;
+    // The Site-coordination schema can turn this marked fragment into a
+    // three-field Site during a pending recipient extension.
+    if (valence.site && cont.coordinationMarker && !head.dose && !head.schedule) return false;
     const schedule = head.schedule;
     // Fixed-clock meal qualification can add an instruction during composition.
     // Those declared meal values require the general feature envelope.
