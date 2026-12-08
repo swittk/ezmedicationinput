@@ -1083,7 +1083,10 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
   const alternate = alternateEventCadenceAt(context, start);
-  return alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
+  const end = alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
+  if (end !== undefined) return end;
+  const event = EVERY_INTERVAL_TOKENS.has(lower) ? eventTimingNominalAt(context, start + 1) : undefined;
+  return event ? start + 1 + event.event.length : undefined;
 }
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -2093,6 +2096,13 @@ function eventExpressionPartsAt(
   return { parts, members };
 }
 
+/** The same complete registered event nominal serves its governor and cadence boundary. */
+function eventTimingNominalAt(context: QuantityLexicalContext, start: number) {
+  const expression = eventExpressionPartsAt(context, start);
+  const event = resolveEventTimingExpression(expression.parts);
+  return event ? { event, members: expression.members } : undefined;
+}
+
 interface RelatedEventSpan {
   timings: EventTiming[];
   members: Token[];
@@ -2823,11 +2833,11 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     if ((EVENT_PREPOSITIONS.has(firstLower) || EVERY_INTERVAL_TOKENS.has(firstLower)) && secondLower) {
-      const expression = eventExpressionPartsAt(context, start + 1);
-      const event = resolveEventTimingExpression(expression.parts);
-      const when = event?.timing;
-      if (when && event) {
-        const tokens = [first, ...expression.members.slice(0, event.length)];
+      const nominal = eventTimingNominalAt(context, start + 1);
+      if (nominal) {
+        const { event, members } = nominal;
+        const when = event.timing;
+        const tokens = [first, ...members.slice(0, event.length)];
         signs.push(
           lexicalSign({
             type: "schedule-sign",

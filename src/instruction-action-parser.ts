@@ -2577,12 +2577,25 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
+  // A complete event followed by its ungoverned duration is one measured
+  // target Time. An explicit For-duration and a quantity-first nominal retain
+  // their existing duration/nominal owners.
+  const eventFirstTime = c.definition.argumentParserConfig?.medicationConditionEffect &&
+    duration?.quantity && duration.span && !duration.relation && durationIndex !== undefined &&
+    relIndex >= argumentStart && durationIndex > relIndex + 1 && !c.conditionalTail &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+    partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === c.relationTargetEnd
+      ? timeArgumentFromParts(parts, relIndex + 1, durationIndex, input, true, options, true, c.relation)
+      : undefined;
   let objectEnd = durationIndex !== undefined ? durationIndex : segmentEnd;
   if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
   // Temporal relation daughters belong to the same action. When an opaque
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
-  let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
+  let localTime = eventFirstTime ? { ...eventFirstTime,
+    text: sourceFor(parts, relIndex, c.relationTargetEnd, input),
+    quantity: duration?.quantity, span: rangeFor(parts, relIndex, c.relationTargetEnd, offset) }
+    : relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
     (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail
       ? relationHasGrammarFeature(c.relation, "timeComplement")
         ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
@@ -2663,7 +2676,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       object = measured;
     }
   }
-  return { args: parsedArgs(object, duration, localTime, ...(localTimes ?? [])) };
+  return { args: parsedArgs(object, eventFirstTime ? undefined : duration, localTime, ...(localTimes ?? [])),
+    ...(eventFirstTime ? { ownsFrameRelation: true } : {}) };
 };
 function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
   concepts: readonly string[] | undefined): number {

@@ -1452,9 +1452,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       const nextBoundary = adjacentHead ? undefined : probeBoundary(site.rightIndex);
       let end = adjacentHead?.end ?? nextBoundary?.start ?? input.length;
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
-      const priorTiming = tokens.some(t => t.sourceStart >= start && t.sourceEnd <= site.start &&
-        (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike ||
-          t.kind === LexKind.Number && parseClockToken(t)));
+      const priorTiming = tokens.some((t, index) => {
+        if (t.sourceStart < start || t.sourceEnd > site.start) return false;
+        if (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike) return true;
+        const end = clockEnds?.get(index);
+        return end !== undefined && tokens[end - 1].sourceEnd <= site.start;
+      });
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
         hadPriorDoseCandidate && priorTiming;
       // Retain the selected negative action group before probing a daughter

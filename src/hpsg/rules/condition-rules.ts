@@ -584,7 +584,13 @@ function withholdingDoseTarget(
         const quantity = argument.quantity, unit = getQuantityDurationUnit(quantity);
         const minutes = unit && quantity.value !== undefined && !quantity.range
           ? eventOffsetMinutes(quantity.value, unit) : undefined;
-        if (when && minutes !== undefined &&
+        if (when && unit && quantity.range && quantity.comparator === undefined) {
+          const minimum = quantity.range.low === undefined ? undefined : eventOffsetMinutes(quantity.range.low, unit);
+          const maximum = quantity.range.high === undefined ? undefined : eventOffsetMinutes(quantity.range.high, unit);
+          if (minimum !== undefined || maximum !== undefined) measuredEvent = { when: [when],
+            ...(minimum === undefined ? {} : { offsetMin: minimum }),
+            ...(maximum === undefined ? {} : { offsetMax: maximum }) };
+        } else if (when && minutes !== undefined &&
             (quantity.comparator === undefined || quantity.comparator === ">=" || quantity.comparator === "<=" ||
               quantity.comparator === ">" || quantity.comparator === "<")) {
           measuredEvent = { when: [when],

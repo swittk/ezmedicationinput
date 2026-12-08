@@ -379,3 +379,213 @@ describe("FULL623425 selected timing ownership", () => {
     expect(parsed).toStrictEqual(original);
   });
 });
+
+
+// FULL623589 regression siblings preserve every earlier source and assertion.
+import { evaluateMedicationCondition as q589Evaluate, EventTiming as q589Event } from "../src/index";
+import { lexInput as q589LexInput } from "../src/lexer/lex";
+import { cadenceNominalEnd as q589CadenceEnd } from "../src/hpsg/rules/timing-rules";
+import { tokenize as q589Tokenize } from "../src/parser";
+
+const q589Views = (parsed: ReturnType<typeof parseSig>) => [
+  parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+];
+const q589Query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 2, eventClock: { CM: "08:00" } };
+
+describe("FULL623589 selected temporal boundaries", () => {
+  it.each([15, 30, 45, 60, 75])("I05 holds only the event-first 30-to-60-minute target at %s minutes", minutes => {
+    const source = "กิน 1 เม็ด " + minutes + " นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า 30 ถึง 60 นาที";
+    const parsed = parseSig(source, { locale: "th" }), saved = structuredClone(parsed);
+    const held = minutes >= 30 && minutes <= 60;
+    const clock = String(Math.floor((480 - minutes) / 60)).padStart(2, "0") + ":" + String((480 - minutes) % 60).padStart(2, "0");
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: minutes });
+      if (held) expect(members[0].predicate).toMatchObject({
+        kind: "not", condition: { kind: "state", name: "เวียนหัว", expected: true }
+      });
+      else expect(members[0].predicate).toBeUndefined();
+      const frame = members[0].syntax?.instructionGraph?.actions.find(action =>
+        action.predicate.lemma === "withhold-administration");
+      const targetTime = frame?.args.find(argument => argument.role === AdviceArgumentRole.Time);
+      expect(targetTime).toMatchObject({ relation: AdviceRelation.Before, normalized: "CM",
+        text: "ก่อนอาหารเช้า 30 ถึง 60 นาที", quantity: { range: { low: 30, high: 60 }, unit: "min" } });
+      if (!targetTime?.span) throw new Error("Expected the complete source-owned measured Time");
+      expect(source.slice(targetTime.span.start, targetTime.span.end)).toBe(targetTime.text);
+      for (const locale of ["en", "th"] as const) {
+        const rendered = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const action = rendered.match(locale === "en" ? /withhold[^.]*\.?$/iu : /งด[^.]*\.?$/u)?.[0];
+        if (!held) expect(action).toBeDefined();
+        if (action) {
+          expect(action).toMatch(/before|ก่อน/iu);
+          expect(action).toMatch(/30(?:-|–| to | ถึง )60/u);
+        }
+      }
+      for (const dizzy of [false, true]) {
+        const options = { ...q589Query, evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) =>
+          q589Evaluate(condition, { "เวียนหัว": dizzy }) };
+        const omitted = held && dizzy;
+        expect(nextDueDoses(input, options)).toEqual(omitted ? [] : [
+          "2027-01-01T" + clock + ":00+00:00", "2027-01-02T" + clock + ":00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: omitted ? 0 : 2, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    ["week", "ไม่เกิน 4 เม็ด ต่อ สัปดาห์", "weekly", "wk"],
+    ["week-la", "ไม่เกิน 4 เม็ด ต่อ สัปดาห์ ละ", "weekly", "wk"],
+    ["month", "ไม่เกิน 4 เม็ด ต่อ เดือน", "monthly", "mo"],
+    ["month-la", "ไม่เกิน 4 เม็ด ต่อ เดือน ละ", "monthly", "mo"]
+  ] as const)("I07 retains the explicit Thai %s denominator without a standing dose", (_id, source, canonical, unit) => {
+    const options = { locale: "th" }, parsed = parseSig(source, options), saved = structuredClone(parsed);
+    const token = q589LexInput(source, options).find(value => value.canonical === canonical)!;
+    expect(token.unitDenominator).toBe(true);
+    expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+      expect(members[0].limits).toMatchObject([{ scope: "period",
+        amount: { value: 4, unit: "tab" }, period: { value: 1, unit } }]);
+      expect(nextDueDoses(input, q589Query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...q589Query, durationValue: 2, durationUnit: "d" }))
+        .toThrow("prescribed quantity per administration is missing");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    ["week", "รับประทาน 1 เม็ด ทุก สัปดาห์", "weekly", "wk"],
+    ["month", "รับประทาน 1 เม็ด ทุก เดือน", "monthly", "mo"]
+  ] as const)("I07 preserves ordinary Thai every-%s recurrence", (_id, source, canonical, unit) => {
+    const options = { locale: "th" }, parsed = parseSig(source, options), saved = structuredClone(parsed);
+    const token = q589LexInput(source, options).find(value => value.canonical === canonical)!;
+    expect(token.unitDenominator).not.toBe(true);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ period: 1, periodUnit: unit });
+      expect(members[0].limits).toBeUndefined();
+      expect(nextDueDoses(input, q589Query)).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    ["suffix", "กิน 1 เม็ด เวลา 8 นาฬิกา - 2 เม็ด เวลา 20 นาฬิกา"],
+    ["colon", "กิน 1 เม็ด เวลา 08:00 - 2 เม็ด เวลา 20:00"]
+  ] as const)("O01 retains both doses around the %s-clock dash", (_id, source) => {
+    const parsed = parseSig(source, { locale: "th" }), saved = structuredClone(parsed);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(nextDueDoses(input, q589Query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...q589Query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("O01 leaves a dose range without a clock as one administration", () => {
+    const source = "Take 1-2 tablets daily", parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(nextDueDoses(input, q589Query)).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each([
+    ["every breakfast", true], ["every 8 hours", true], ["at breakfast", false]
+  ] as const)("B03 recognizes only explicit complete recurrence in %s", (source, complete) => {
+    const tokens = q589Tokenize(source), before = structuredClone(tokens);
+    expect(q589CadenceEnd({ tokens }, 0)).toBe(complete ? tokens.length : undefined);
+    expect(tokens).toStrictEqual(before);
+  });
+
+  it("B03 keeps the standing guard across every breakfast before a qualified follow-up", () => {
+    const source = "Take 2 tablets every breakfast if pulse < 60, then take 1 tablet 7 days after the first dose for severe pain.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", anchors: ["CM"] });
+      const followUp = member.syntax?.instructionGraph?.actions.find(action =>
+        action.args.some(arg => arg.conceptId === "after-first-administration"));
+      expect(followUp?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          quantity: { value: 7, unit: "d" } })
+      ]));
+      const options = { ...q589Query, from: "2027-01-03T00:00:00Z" };
+      expect(nextDueDoses(input, { ...options, evaluateCondition: () => false })).toEqual([]);
+      expect(nextDueDoses(input, { ...options, evaluateCondition: () => true })).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("B18 retains all eight first-phase and successor occurrences", () => {
+    const source = "Take 1 tablet once every 8 hours for 2 days then take 2 tablets once every other night as needed for pain";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    const options = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { [q589Event.Night]: "22:15" }, limit: 8 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[0].administrations[0].amounts?.[0].quantity.value).toBe(1);
+      expect(stages[0].administrations[0].asNeeded).toBeFalsy();
+      expect(stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 8, periodUnit: "h", courseLength: { value: 2 }
+      });
+      expect(stages[1].administrations[0].amounts?.[0].quantity.value).toBe(2);
+      expect(stages[1].administrations[0].asNeeded).toBe(true);
+      expect(stages[1].administrations[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 2, periodUnit: "d", anchors: [q589Event.Night]
+      });
+      expect(nextDueDoses(input, options)).toEqual([
+        "2026-12-01T00:00:00+00:00", "2026-12-01T08:00:00+00:00", "2026-12-01T16:00:00+00:00",
+        "2026-12-02T00:00:00+00:00", "2026-12-02T08:00:00+00:00", "2026-12-02T16:00:00+00:00",
+        "2026-12-03T22:15:00+00:00", "2026-12-05T22:15:00+00:00"
+      ]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
