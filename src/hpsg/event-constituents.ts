@@ -467,7 +467,10 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       (daughter.nominal.kind === "activity" || daughter.nominal.kind === "opaque")) &&
       daughters.some(daughter => daughter.nominal.action)) return [{
     role: AdviceArgumentRole.Activity, text: source(context, daughters[0].nominal.start, selection.end),
-    normalized: source(context, daughters[0].nominal.start, selection.end),
+    normalized: single?.nominal.action && !single.nominal.action.args.length &&
+      single.nominal.action.span.end === context.tokens[single.nominal.end - 1].sourceEnd
+      ? single.nominal.argument?.normalized ?? single.nominal.action.predicate.lemma
+      : source(context, daughters[0].nominal.start, selection.end),
     relation: AdviceRelation.Without, span: sourceRange(context, daughters[0].nominal.start, selection.end)
   }];
   if (single?.nominal.temporalActivity && single.nominal.argument && quantity?.minutes !== undefined &&
