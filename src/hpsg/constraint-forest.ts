@@ -382,7 +382,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         admit(value);
         return value;
       }
-      function certified(dominates: (upper: HpsgUnpackBound) => boolean): boolean {
+      function certified(dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean): boolean {
         if (features === undefined) return !queue.length && !wanted;
         let first = queue[0]?.order ?? earliestNative!;
         // An earlier full semantic slot may still receive a better derivation.
@@ -411,19 +412,35 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           if (!dominates({ ownedSource: own, features: feat, maximumFeatures, ...b, first: earliestNative! })) return false;
         }
+        if (maximumFeatures === Infinity) {
+          // A general-family certificate must hold for the final original-order
+          // fold, after every requested construction has settled. Include all
+          // undemanded roots and any demanded root still owing skipped edges.
+          if (queue.length) return false;
+          let remaining = false, sourceUpper: number | undefined = -Infinity;
+          if (wanted) for (const node of closedRoots) {
+            if (wanted.has(node) && !skippedOptimalEdge) continue;
+            remaining = true;
+            const own = ownedSourceBound?.(node.active);
+            if (sourceUpper !== undefined)
+              sourceUpper = own === undefined ? undefined : Math.max(sourceUpper, own);
+          }
+          if (remaining && !canStop?.(sourceUpper)) return false;
+        }
         stats.skippedRootDomains += roots.length;
         return true;
       }
       return {
-        selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
+        selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
           let check = true;
           while (queue.length) {
-            if (check && certified(dominates)) return true;
+            if (check && certified(dominates, canStop)) return true;
             check = false;
             const value = step();
             if (value && value.sign.span.start === 0 && value.sign.span.end === limit) { visit(value.sign); check = true; }
           }
-          return certified(dominates);
+          return certified(dominates, canStop);
         },
         expand,
         release,
@@ -432,8 +449,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     const agenda = execute(preferred);
     return { output,
-      selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
-        if (agenda.selectComplete(visit, dominates)) return;
+      selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
+        if (agenda.selectComplete(visit, dominates, canStop)) return;
         // Incrementally expand remaining tiers before falling back to full release.
         for (let t = 1; t < tiers.length; t++) {
           const tier = tiers[t];
@@ -441,10 +459,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (dominates({ ownedSource: own, features: tier.feat, maximumFeatures,
               score: tier.score, evidence: tier.evidence, first: earliestNative! })) break;
           agenda.expand(tier.roots, true);
-          if (agenda.selectComplete(visit, dominates)) return;
+          if (agenda.selectComplete(visit, dominates, canStop)) return;
         }
         agenda.release();
-        agenda.selectComplete(visit, dominates);
+        agenda.selectComplete(visit, dominates, canStop);
       },
       all() { agenda.release(); agenda.all(); }
     };
@@ -459,8 +477,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       for (const family of families) for (const sign of family.output) values.push(sign);
       return values;
     },
-    selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
-      for (const family of families) family.selectComplete(visit, dominates);
+    selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
+      for (const family of families) family.selectComplete(visit, dominates,
+        upper => families.length === 1 && Boolean(canStop?.(upper)));
     },
     all() { for (const family of families) family.all(); }
   };

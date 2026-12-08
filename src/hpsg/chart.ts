@@ -50,7 +50,9 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-export function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: number }> {
+export function ownedClinicalSourceRanges(
+  sign: HpsgSign, includeIntrinsicHeads = true
+): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const collect = (synsem: HpsgSynsem) => {
     const scheduleRanges = synsem.head.schedule?.sourceRanges;
@@ -72,7 +74,7 @@ export function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number
     // administration supplies the primary slots. Lexical Site tokens alone do
     // not prove that their meaning survived in this selected constituent.
     for (const action of valence.instructionActions ?? []) {
-      const headRange = intrinsicActionDirective(action)?.head;
+      const headRange = includeIntrinsicHeads ? intrinsicActionDirective(action)?.head : undefined;
       if (headRange) ranges.push(headRange);
       for (const argument of action.args) {
         if (argument.role === AdviceArgumentRole.Site && argument.span)
@@ -646,6 +648,21 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     if (best.score !== upper.score) return best.score > upper.score;
     if (best.evidence.length !== upper.evidence) return best.evidence.length < upper.evidence;
     return compareAgendaOrder(orders.get(best)!.first, upper.first) <= 0;
+  }, unseenOwnedSource => {
+    if (unseenOwnedSource === undefined) return false;
+    // In the general family, the original-order fold must depend only on
+    // retained signs that beat every unseen domain. The earlier Activity
+    // exception cannot defeat a higher sign with no selected Events.
+    let higher = false;
+    for (const sign of visited) if (complete(sign) && ownedSource(sign) > unseenOwnedSource) {
+      higher = true;
+      if (sign.synsem.cont.eventSelections?.length) return false;
+      // Packing may move an equal SYNSEM to an earlier semantic slot. Only
+      // ranges present in that SYNSEM prove the equal derivation also exceeds
+      // the unseen bound; private intrinsic Action heads cannot supply this proof.
+      if (!(sourceLength(ownedClinicalSourceRanges(sign, false), sign.tokens) > unseenOwnedSource)) return false;
+    }
+    return higher;
   });
   if (!best || !complete(best)) {
     forest.all();
