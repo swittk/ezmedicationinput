@@ -10,21 +10,54 @@ import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstruc
 export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instructionDirectives"],
   right: HpsgSynsem["valence"]["instructionDirectives"]): HpsgSynsem["valence"]["instructionDirectives"] {
   if (!left?.length) return right;
-  if (!right?.length) return left;
-  const result = left.slice();
-  for (const item of right) if (!result.some(value => selectedActionOrigin(value.frame) === selectedActionOrigin(item.frame))) result.push(item);
-  return result;
+  if (!right?.length || left === right) return left;
+  let result: HpsgInstructionDirective[] | undefined;
+  for (let i = 0; i < right.length; i++) {
+    const item = right[i];
+    const itemOrigin = selectedActionOrigin(item.frame);
+    const list = result ?? left;
+    let found = false;
+    for (let j = 0; j < list.length; j++) {
+      const value = list[j];
+      if (value === item || value.frame === item.frame || selectedActionOrigin(value.frame) === itemOrigin) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (!result) result = left.slice();
+      result.push(item);
+    }
+  }
+  return result ?? left;
 }
 
 export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instructionCoordinations"],
   right: HpsgSynsem["valence"]["instructionCoordinations"]): HpsgSynsem["valence"]["instructionCoordinations"] {
   if (!left?.length) return right;
-  if (!right?.length) return left;
-  const result = left.slice();
-  for (const item of right) if (!result.some(value => value.coordination === item.coordination &&
-      selectedActionOrigin(value.left) === selectedActionOrigin(item.left) &&
-      selectedActionOrigin(value.right) === selectedActionOrigin(item.right))) result.push(item);
-  return result;
+  if (!right?.length || left === right) return left;
+  let result: HpsgInstructionCoordination[] | undefined;
+  for (let i = 0; i < right.length; i++) {
+    const item = right[i];
+    const leftOrigin = selectedActionOrigin(item.left);
+    const rightOrigin = selectedActionOrigin(item.right);
+    const list = result ?? left;
+    let found = false;
+    for (let j = 0; j < list.length; j++) {
+      const value = list[j];
+      if (value.coordination === item.coordination &&
+          (value.left === item.left || selectedActionOrigin(value.left) === leftOrigin) &&
+          (value.right === item.right || selectedActionOrigin(value.right) === rightOrigin)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (!result) result = left.slice();
+      result.push(item);
+    }
+  }
+  return result ?? left;
 }
 
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
@@ -45,18 +78,22 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
 export function selectedInstructionDirectivesCompatible(
   synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
 ): boolean {
+  const directives = synsem.valence.instructionDirectives;
+  if (!directives?.length) return true;
   const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
   if (!relationSlots) return true;
-  for (const directive of synsem.valence.instructionDirectives ?? []) {
+  for (let d = 0; d < directives.length; d++) {
+    const directive = directives[d];
     if (!directive.requiredPolarity) continue;
     const origin = selectedActionOrigin(directive.frame);
-    const action = synsem.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
+    const action = synsem.valence.instructionActions?.find(frame => frame === directive.frame || selectedActionOrigin(frame) === origin);
     if (!action || (action.polarity ?? AdvicePolarity.Affirm) === directive.requiredPolarity) continue;
-    if (synsem.valence.instructionCoordinations?.some(edge => selectedActionOrigin(edge.right) === origin)) continue;
+    if (synsem.valence.instructionCoordinations?.some(edge => edge.right === origin || selectedActionOrigin(edge.right) === origin)) continue;
     for (let index = 0; index < relationSlots; index++) {
       const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
       if (relation?.kind === AdviceRelation.Then && !relation.implicit &&
-          relation.from.action && relation.to.action && selectedActionOrigin(relation.to.action) === origin) return false;
+          relation.from.action && relation.to.action &&
+          (relation.to.action === origin || selectedActionOrigin(relation.to.action) === origin)) return false;
     }
   }
   return true;
@@ -193,42 +230,59 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean,
   sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
-  const directives = mergeInstructionDirectives(leftSynsem.valence.instructionDirectives, rightSynsem.valence.instructionDirectives);
+  const leftDirectives = leftSynsem.valence.instructionDirectives;
+  const rightDirectives = rightSynsem.valence.instructionDirectives;
+  if (!leftDirectives?.length && !rightDirectives?.length) return undefined;
+  const directives = mergeInstructionDirectives(leftDirectives, rightDirectives);
   let coordinations = mergeInstructionCoordinations(leftSynsem.valence.instructionCoordinations, rightSynsem.valence.instructionCoordinations);
   const adjacent = left.span.end === right.span.start &&
     left.consumedTokenIndices.length === left.span.end - left.span.start &&
     right.consumedTokenIndices.length === right.span.end - right.span.start;
-  if (coordinate && adjacent && directives?.length) {
+  const leftActions = leftSynsem.valence.instructionActions;
+  const rightActions = rightSynsem.valence.instructionActions;
+  const hasActionIn = (actions: readonly AdviceFrame[], frame: AdviceFrame, origin: AdviceFrame): boolean => {
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (action === frame || action === origin || selectedActionOrigin(action) === origin) return true;
+    }
+    return false;
+  };
+  if (coordinate && adjacent && directives?.length && leftActions?.length && rightActions?.length) {
     const marker = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
     const range = marker?.sourceRange;
     if (range && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction")) {
       let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-      for (const directive of directives) {
+      for (let i = 0; i < directives.length; i++) {
+        const directive = directives[i];
+        const canBeBefore = directive.head.end <= range.start && (!before || before.head.end < directive.head.end);
+        const canBeAfter = range.end <= directive.head.start && (!after || directive.head.start < after.head.start);
+        if (!canBeBefore && !canBeAfter) continue;
         const origin = selectedActionOrigin(directive.frame);
-        if (directive.head.end <= range.start && leftSynsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === origin) &&
-            (!before || before.head.end < directive.head.end)) before = directive;
-        if (range.end <= directive.head.start && rightSynsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === origin) &&
-            (!after || directive.head.start < after.head.start)) after = directive;
+        if (canBeBefore && hasActionIn(leftActions, directive.frame, origin)) before = directive;
+        if (canBeAfter && hasActionIn(rightActions, directive.frame, origin)) after = directive;
       }
-      if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [{
-        left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range, ...(marker.implicit ? { implicit: true as const } : {})
-      }]);
+      if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [
+        marker.implicit
+          ? { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range, implicit: true as const }
+          : { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range }
+      ]);
     }
   }
   // Adjacent complete action daughters can form an asyndetic list. The
   // eventual closed coordination, not adjacency alone, licenses a directive.
-  if (adjacent && directives?.length) {
-    const leftActions = leftSynsem.valence.instructionActions ?? [], rightActions = rightSynsem.valence.instructionActions ?? [];
+  if (adjacent && directives?.length && leftActions?.length && rightActions?.length) {
     let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-    for (const value of directives) {
+    for (let i = 0; i < directives.length; i++) {
+      const value = directives[i];
+      const canBeBefore = !before || value.head.start > before.head.start;
+      const canBeAfter = !after || value.head.start < after.head.start;
+      if (!canBeBefore && !canBeAfter) continue;
       const origin = selectedActionOrigin(value.frame);
-      if ((!before || value.head.start > before.head.start) &&
-          leftActions.some(action => selectedActionOrigin(action) === origin)) before = value;
-      if ((!after || value.head.start < after.head.start) &&
-          rightActions.some(action => selectedActionOrigin(action) === origin)) after = value;
+      if (canBeBefore && hasActionIn(leftActions, value.frame, origin)) before = value;
+      if (canBeAfter && hasActionIn(rightActions, value.frame, origin)) after = value;
     }
     const beforeOrigin = before && selectedActionOrigin(before.frame);
-    const from = before && leftActions.find(action => selectedActionOrigin(action) === beforeOrigin);
+    const from = before && leftActions.find(action => action === before!.frame || action === beforeOrigin || selectedActionOrigin(action) === beforeOrigin);
     const fromEnd = from && selectedActionOrigin(from).span.end;
     let commaMarker: HpsgInstructionRelationMarker | undefined;
     if (from && after && !after.explicit) {

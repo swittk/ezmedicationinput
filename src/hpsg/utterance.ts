@@ -37,7 +37,8 @@ function movedLink(
   link: HpsgUtteranceLink, from: number, to: number, cadenceDonor: number | null | undefined = link.cadenceDonor
 ): HpsgUtteranceLink {
   if (from === link.from && to === link.to && cadenceDonor === link.cadenceDonor) return link;
-  const result = { ...link, from, to }, daughter = connectiveSigns.get(link);
+  const result: HpsgUtteranceLink = Object.assign({}, link, { from, to });
+  const daughter = connectiveSigns.get(link);
   if (cadenceDonor == null) delete result.cadenceDonor;
   else result.cadenceDonor = cadenceDonor;
   if (daughter) connectiveSigns.set(result, daughter);
@@ -237,14 +238,18 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
     return selectedConnective(sign, { kind: "alternative", condition,
       sourceRange: { start: condition.sourceStart, end: condition.sourceEnd } });
   const coordination = sign.synsem.cont.coordinationMarker;
-  if (coordination?.sourceRange) return selectedConnective(sign, {
-    kind: coordination.coordination === "disjunction" ? "alternative" : "coordination",
-    sourceRange: coordination.sourceRange, ...(coordination.implicit ? { implicit: true } : {})
-  });
+  if (coordination?.sourceRange) {
+    const kind = coordination.coordination === "disjunction" ? "alternative" as const : "coordination" as const;
+    return selectedConnective(sign, coordination.implicit
+      ? { kind, sourceRange: coordination.sourceRange, implicit: true }
+      : { kind, sourceRange: coordination.sourceRange });
+  }
   const relation = sign.synsem.cont.instructionRelationMarkers;
   if (relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then) return undefined;
-  return selectedConnective(sign, { kind: relation[0].implicit ? "independent" : "sequence",
-    sourceRange: relation[0].sourceRange, ...(relation[0].implicit ? { implicit: true } : {}) });
+  const kind = relation[0].implicit ? "independent" as const : "sequence" as const;
+  return selectedConnective(sign, relation[0].implicit
+    ? { kind, sourceRange: relation[0].sourceRange, implicit: true }
+    : { kind, sourceRange: relation[0].sourceRange });
 }
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
@@ -301,8 +306,13 @@ function markedClauseAdjunct(
   const selected = selectedClauseAdjunct(left, right);
   if (!selected) return undefined;
   const { type, programBoundary } = selected;
-  const synsem = programBoundary ? { ...right.synsem, cont: { ...right.synsem.cont,
-    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct!, programBoundary } } } : right.synsem;
+  const synsem = programBoundary
+    ? Object.assign({}, right.synsem, {
+        cont: Object.assign({}, right.synsem.cont, {
+          clinicalAdjunct: Object.assign({}, right.synsem.cont.clinicalAdjunct!, { programBoundary })
+        })
+      })
+    : right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
@@ -310,14 +320,19 @@ function markedClauseAdjunct(
       consumed.size, score, left.evidence.length + right.evidence.length + 1)) return undefined;
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
   if (!fs) return undefined;
-  const tokens = [...left.tokens, ...right.tokens];
-  return { ...right, type, synsem, fs, tokens, span: { start: left.span.start, end: right.span.end },
-    consumedTokenIndices: [...consumed], construction: { kind: "head-marker", operation: "scope",
-      headSide: "right", leftType: left.type, rightType: right.type },
-    evidence: [...left.evidence, ...right.evidence, {
-      rule: selected.rule,
-      tokenIndices: tokens.map(token => token.index)
-    }], score };
+  const tokens = left.tokens.concat(right.tokens);
+  const evidence = left.evidence.concat(right.evidence);
+  evidence.push({
+    rule: selected.rule,
+    tokenIndices: tokens.map(token => token.index)
+  });
+  return Object.assign({}, right, {
+    type, synsem, fs, tokens, span: { start: left.span.start, end: right.span.end },
+    consumedTokenIndices: Array.from(consumed),
+    construction: { kind: "head-marker" as const, operation: "scope" as const,
+      headSide: "right" as const, leftType: left.type, rightType: right.type },
+    evidence, score
+  });
 }
 interface SelectedTemporalChoiceBranch {
   member: HpsgUtteranceMember;
@@ -501,7 +516,7 @@ function closeWeekdayComplementReferences(value: HpsgUtterance, context: HpsgCla
     if (!changed) { changed = members.slice(); members = changed; }
     changed[index] = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: selected } }, sign);
   }
-  return changed ? { ...value, members: changed } : value;
+  return changed ? Object.assign({}, value, { members: changed }) : value;
 }
 
 const UTTERANCE_SCORE_INCREMENT = 1, UTTERANCE_EVIDENCE_INCREMENT = 1;
@@ -571,16 +586,19 @@ function shareSchedule(
   if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
       keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
         target.synsem.head.schedule?.timingReference !== "previous") return target;
-  const shared: HpsgScheduleFeature = { ...target.synsem.head.schedule };
+  const shared: HpsgScheduleFeature = Object.assign({}, target.synsem.head.schedule);
   for (const key of keys) if (schedule[key] !== undefined)
     (shared as Record<string, unknown>)[key] = schedule[key];
   const original = memberSigns.get(target)!, source = memberSigns.get(donor)!;
   const evidence = source.evidence.filter(item => item.scheduleFields?.some(field => keys.some(key => key === field)));
-  shared.sourceRanges = [...(shared.sourceRanges ?? []), ...evidenceRanges(evidence, context)];
-  const selected = { ...original, evidence: [...original.evidence, ...evidence, ...(proof ? [proof] : [])] };
-  const result = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: shared } }, selected);
+  shared.sourceRanges = (shared.sourceRanges ?? []).concat(evidenceRanges(evidence, context));
+  const nextEvidence = original.evidence.concat(evidence);
+  if (proof) nextEvidence.push(proof);
+  const selected = Object.assign({}, original, { evidence: nextEvidence });
+  const nextSynsem = Object.assign({}, target.synsem, { head: Object.assign({}, target.synsem.head, { schedule: shared }) });
+  const result = changedMember(target, nextSynsem, selected);
   if (!target.daughters) return result;
-  const scoped = { ...result, daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) };
+  const scoped = Object.assign({}, result, { daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) });
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
 }
@@ -616,7 +634,7 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
       changed[index] = selected;
     }
   }
-  return changed ? { ...value, members } : value;
+  return changed ? Object.assign({}, value, { members }) : value;
 }
 /** A completed alternative shares its bound antecedent's agreed Cadence.
  * Close this scope after all authored branch adjuncts have composed, so a
@@ -646,7 +664,7 @@ function closeAlternativeCadence(value: HpsgUtterance, context: HpsgClauseContex
       changed[index] = selected;
     }
   }
-  return changed ? { ...value, members: changed } : value;
+  return changed ? Object.assign({}, value, { members: changed }) : value;
 }
 /** A repeated lexical Method has a new source identity; an inherited head
  * retains the actual selected Method feature of its antecedent. */
@@ -752,8 +770,12 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
   for (const scope of value.adjuncts ?? []) {
     if (!scope.boundaryPending || !cadenceDomainClosed(members[scope.to])) continue;
     const source = utteranceAdjunctSigns.get(scope)!;
-    const adjunct = source.synsem === scope.synsem ? source : { ...source, synsem: scope.synsem,
-      fs: { ...source.fs, features: { ...source.fs.features, SYNSEM: synsemFeatureStructure(scope.synsem) } } };
+    const adjunct = source.synsem === scope.synsem ? source : Object.assign({}, source, {
+      synsem: scope.synsem,
+      fs: Object.assign({}, source.fs, {
+        features: Object.assign({}, source.fs.features, { SYNSEM: synsemFeatureStructure(scope.synsem) })
+      })
+    });
     const donor = members[scope.to];
     for (let index = scope.to - 1; index >= scope.from; index--) {
       if (hasScheduleKeys(members[index].synsem.head.schedule, CADENCE)) continue;
@@ -777,14 +799,13 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
     const proof = cadenceProof([link], context);
     // A late compound Time adjunct retains the same shared Course as a
     // completed right conjunct; each member's authored Time and Course stay local.
-    const course = shareSchedule(target, donor, COURSE, context, {
-      ...proof, rule: "hpsg.cx.coordination.trailing-shared-course-duration"
-    });
+    const course = shareSchedule(target, donor, COURSE, context,
+      Object.assign({}, proof, { rule: "hpsg.cx.coordination.trailing-shared-course-duration" }));
     members[link.from] = shareSchedule(course, donor, CADENCE, context, proof);
   }
   const links = value.links.map(link => link.cadenceDonor === undefined ||
     !cadenceDomainClosed(members[link.cadenceDonor]) ? link : movedLink(link, link.from, link.to, null));
-  const result = { ...value, members, links };
+  const result: HpsgUtterance = Object.assign({}, value, { members, links });
   if (value.adjuncts?.some(scope => scope.boundaryPending)) {
     const adjuncts = value.adjuncts.filter(scope =>
       !scope.boundaryPending || !cadenceDomainClosed(members[scope.to]));
@@ -833,7 +854,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
       changed[index] = selected;
     }
   }
-  return changed ? { ...value, members: changed } : value;
+  return changed ? Object.assign({}, value, { members: changed }) : value;
 }
 /** A finite selected date phase supplies the following recurrence's civil
  * origin. A missing Time is shared only when the predecessor daughters agree. */
@@ -899,7 +920,7 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
       if (selected !== original) { members[index] = selected; changed = true; }
     }
   }
-  return changed ? { ...value, members } : value;
+  return changed ? Object.assign({}, value, { members }) : value;
 }
 /** Only the terminal positive Wait already bound to this selected Amount
  * supplies an elapsed interval to the actual following THEN daughter. */
@@ -1044,12 +1065,16 @@ function inheritHead(
       selectedActionOrigin(binding.administration ?? binding.frame), source.head.method)) return target;
   const amount = targetSynsem.head.dose ?? source.head.dose;
   const headCompatible = administrationHeadCompatible(targetSynsem, source);
-  const synsem: HpsgSynsem = { ...targetSynsem,
-    head: { ...targetSynsem.head, method: headCompatible ? source.head.method : undefined,
+  const synsem: HpsgSynsem = Object.assign({}, targetSynsem, {
+    head: Object.assign({}, targetSynsem.head, {
+      method: headCompatible ? source.head.method : undefined,
       route: targetSynsem.head.route ?? source.head.route,
-      dose: amount?.unit || !source.head.dose?.unit ? amount : { ...amount, unit: source.head.dose.unit } },
-    valence: { ...targetSynsem.valence,
-      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined) } };
+      dose: amount?.unit || !source.head.dose?.unit ? amount : Object.assign({}, amount, { unit: source.head.dose.unit })
+    }),
+    valence: Object.assign({}, targetSynsem.valence, {
+      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined)
+    })
+  });
   const temporal = targetSynsem.valence.temporal;
   if (headCompatible && source.head.method?.headClass !== "procedure" &&
       source.head.method?.durationValence && temporal?.durations?.some(value => !value.selectedScope)) {
@@ -1415,13 +1440,19 @@ function composeAdjunct(
         start = Math.min(start, action.span.start);
         end = Math.max(end, action.span.end);
       }
-      targetDaughter = { ...targetDaughter, valence: { ...targetDaughter.valence,
-        patientInstruction: { text: context.state.input.slice(start, end), sourceRange: { start, end } } } };
+      targetDaughter = Object.assign({}, targetDaughter, {
+        valence: Object.assign({}, targetDaughter.valence, {
+          patientInstruction: { text: context.state.input.slice(start, end), sourceRange: { start, end } }
+        })
+      });
       const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
       if (headSide === "left" && previous?.sourceRange && boundary &&
           previous.sourceRange.end <= boundary.sourceRange.start) {
-        targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont,
-          instructionRelationMarkers: [...(targetDaughter.cont.instructionRelationMarkers ?? []), boundary] } };
+        const nextMarkers = targetDaughter.cont.instructionRelationMarkers
+          ? targetDaughter.cont.instructionRelationMarkers.concat(boundary) : [boundary];
+        targetDaughter = Object.assign({}, targetDaughter, {
+          cont: Object.assign({}, targetDaughter.cont, { instructionRelationMarkers: nextMarkers })
+        });
         composingProgramBoundary = true;
       }
     }
@@ -1431,7 +1462,7 @@ function composeAdjunct(
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
       headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
   if (unified && composingProgramBoundary) {
-    const selectedAdjunct = { ...adjunct, synsem: targetDaughter };
+    const selectedAdjunct = Object.assign({}, adjunct, { synsem: targetDaughter });
     unified = composeInstructionRelations(headSide === "left" ? head : selectedAdjunct,
       headSide === "left" ? selectedAdjunct : head, unified, unified.cont);
   }
@@ -1442,13 +1473,18 @@ function composeAdjunct(
     const executable = eventTargets?.some(target => !target.durationBounded && !target.hasUnconsumedSource &&
       !target.allocationUnresolved);
     const previous = selected.synsem.cont.clinicalAdjunct!;
-    const clinical = { ...previous,
+    const clinical = Object.assign({}, previous, {
       condition: targetConditions(previous.condition, executable ? conditional.condition : undefined),
       calendarDayCondition: targetConditions(previous.calendarDayCondition,
-        executable ? conditional.calendarDayCondition : undefined) };
-    const synsem: HpsgSynsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: clinical } };
-    return { ...selected, synsem,
-      fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+        executable ? conditional.calendarDayCondition : undefined)
+    });
+    const synsem: HpsgSynsem = Object.assign({}, selected.synsem, {
+      cont: Object.assign({}, selected.synsem.cont, { clinicalAdjunct: clinical })
+    });
+    return Object.assign({}, selected, { synsem,
+      fs: Object.assign({}, selected.fs, {
+        features: Object.assign({}, selected.fs.features, { SYNSEM: synsemFeatureStructure(synsem) })
+      }) });
   }
   const targets = eventTargets ?? anatomicalCalendarTargets(adjunct)?.filter(target =>
     anatomicalCalendarTargetMatches(target, head.synsem));
@@ -2757,13 +2793,18 @@ function extendSelectedScope(
     const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
       : composeAdjunct(original, adjunct, context);
     if (!selected || !closed(selected)) return undefined;
-    const synsem = selected.synsem.cont.clinicalAdjunct ? { ...selected.synsem,
-      cont: { ...selected.synsem.cont, clinicalAdjunct: { ...selected.synsem.cont.clinicalAdjunct,
-        localRanges: localRangesOutsideSharedPredicate(original, adjunct) } }
-    } : selected.synsem;
+    const synsem = selected.synsem.cont.clinicalAdjunct
+      ? Object.assign({}, selected.synsem, {
+          cont: Object.assign({}, selected.synsem.cont, {
+            clinicalAdjunct: Object.assign({}, selected.synsem.cont.clinicalAdjunct, {
+              localRanges: localRangesOutsideSharedPredicate(original, adjunct)
+            })
+          })
+        })
+      : selected.synsem;
     // The shared daughter belongs to the utterance adjunct. Keep this
     // clause's actual constituent extent for subsequent reference composition.
-    members[index] = changedMember(members[index], synsem, { ...original, evidence: selected.evidence });
+    members[index] = changedMember(members[index], synsem, Object.assign({}, original, { evidence: selected.evidence }));
   }
   return movedScope(scope, from, to);
 }
@@ -2777,7 +2818,7 @@ function ownsLocalAllowance(member: HpsgUtteranceMember): boolean {
 }
 function withGroup(item: HpsgUtteranceMember, administrationGroup: string): HpsgUtteranceMember {
   if (item.administrationGroup === administrationGroup) return item;
-  const result = { ...item, administrationGroup };
+  const result = Object.assign({}, item, { administrationGroup });
   memberSigns.set(result, memberSigns.get(item)!);
   return result;
 }
@@ -3208,7 +3249,7 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
       if (selected !== members[index]) { members[index] = selected; changed = true; }
     }
   }
-  return changed ? { ...value, members } : value;
+  return changed ? Object.assign({}, value, { members }) : value;
 }
 /** A conditional constituent selects its actual authored clause daughters.
  * Ordinary timing coordination can remain a single administration elsewhere. */
@@ -3971,8 +4012,10 @@ function extend(
     utteranceAdjunctSigns.set(scope, adjunct);
     adjuncts = [...(adjuncts ?? []), scope];
   }
-  return { ...value, members, ...(mealRelation ? { mealPattern: { ...value.mealPattern!, relation: mealRelation } } : {}),
-    ...(adjuncts ? { adjuncts } : {}) };
+  const next: HpsgUtterance = Object.assign({}, value, { members });
+  if (mealRelation) next.mealPattern = Object.assign({}, value.mealPattern!, { relation: mealRelation });
+  if (adjuncts) next.adjuncts = adjuncts;
+  return next;
 }
 
 /** The selected terminal delimiter closes the last authored constituent's source. */
@@ -3988,9 +4031,10 @@ function closeTerminalSource(
   if (!selected) return undefined;
   const daughters = prior.daughters && closeTerminalSource(prior.daughters, terminal);
   if (prior.daughters && !daughters) return undefined;
-  const member: HpsgUtteranceMember = { ...prior,
-    sourceRange: { start: prior.sourceRange.start, end: sourceRange(terminal).end },
-    ...(daughters ? { daughters } : {}) };
+  const member: HpsgUtteranceMember = Object.assign({}, prior, {
+    sourceRange: { start: prior.sourceRange.start, end: sourceRange(terminal).end }
+  });
+  if (daughters) member.daughters = daughters;
   memberSigns.set(member, selected);
   const result = members.slice();
   result[index] = member;
@@ -4020,10 +4064,12 @@ function nativeFeatureMask(sign: HpsgSign): number {
     (s.head.schedule ? FEATURE_BITS.schedule : 0) | (s.valence.site ? FEATURE_BITS.site : 0) |
     (s.cont.clauseKind ? FEATURE_BITS.clause : 0);
 }
+const FEATURE_POPCOUNT = [
+  0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4,
+  1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5
+] as const;
 function featureCount(mask: number): number {
-  let count = 0;
-  while (mask) { count++; mask &= mask - 1; }
-  return count;
+  return FEATURE_POPCOUNT[mask & 31];
 }
 function featureMaskBound(active: HpsgActiveConstraint): number {
   const state = active as UtteranceConstraint;
@@ -4122,8 +4168,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
       members = left.members, envelope = left.envelope): UtteranceConstraint =>
-      ({ key: (pending ? "pending:" + owner : "closed") + ":" + members + ":" +
-          (envelope ? envelope.total + "," + envelope.first + "," + envelope.last + "," + envelope.missingSchedule : "unknown"),
+      ({ key: (pending ? "p" + owner : "c") + ":" + members +
+          (envelope ? ":" + envelope.total + "," + ((envelope.first << 5) | envelope.last) + "," + envelope.missingSchedule : ""),
         pending, pendingIdentity: owner, members, envelope });
     if (a && b && selectedClauseAdjunct(a, b)) return undefined;
     if (bc?.terminal && end === context.limit && (!a || ac?.administration))
@@ -4175,7 +4221,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
       const value = utterance(left), members = closeTerminalSource(value.members, right);
-      const selected = members && composeUtteranceDaughters({ ...value, members }, context, true);
+      const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context, true);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     const connective = marker(left);
@@ -4193,7 +4239,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       // Its outer utterance mother composes after the conditional closes.
       if (connective.condition && body.links.some(link => link.kind === "independent" || link.kind === "sequence"))
         return undefined;
-      return makeMother(left, right, { ...body, pending: connective }, context, this.id, acceptMother);
+      return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
     if (pending && administration(left)) {

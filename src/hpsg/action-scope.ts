@@ -126,33 +126,66 @@ export function selectedMethodScope(
 /** Preserve actual measured daughters across association; never rebuild a dose
  * from action arguments after a competing head has occupied the canonical slot. */
 export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): readonly HpsgInstructionAmount[] | undefined {
+  const leftAmounts = left.valence.instructionAmounts, rightAmounts = right.valence.instructionAmounts;
+  const leftDose = left.head.dose, rightDose = right.head.dose;
+  if (!leftAmounts?.length && !rightAmounts?.length && !leftDose?.actionBinding && !rightDose?.actionBinding)
+    return undefined;
   const result: HpsgInstructionAmount[] = [];
   const add = (member: HpsgInstructionAmount) => {
     const binding = member.dose.actionBinding;
     if (!binding) return;
-    const index = result.findIndex(prior => prior.dose.actionBinding &&
-      selectedActionOrigin(prior.dose.actionBinding.frame) === selectedActionOrigin(binding.frame) &&
-      prior.dose.actionBinding.argument === binding.argument);
+    const bindingOrigin = selectedActionOrigin(binding.frame);
+    let index = -1;
+    for (let i = 0; i < result.length; i++) {
+      const priorBinding = result[i].dose.actionBinding;
+      if (priorBinding && priorBinding.argument === binding.argument &&
+          selectedActionOrigin(priorBinding.frame) === bindingOrigin) {
+        index = i;
+        break;
+      }
+    }
     if (index < 0) result.push(member);
     else if (member.dose !== result[index].dose) result[index] = {
       dose: binding.administration || !result[index].dose.actionBinding?.administration ? member.dose : result[index].dose,
       method: member.method ?? result[index].method
     };
   };
-  for (const member of left.valence.instructionAmounts ?? []) add(member);
-  for (const member of right.valence.instructionAmounts ?? []) add(member);
-  if (left.head.dose?.actionBinding) add({ dose: left.head.dose });
-  if (right.head.dose?.actionBinding) add({ dose: right.head.dose });
+  if (leftAmounts) for (let i = 0; i < leftAmounts.length; i++) add(leftAmounts[i]);
+  if (rightAmounts) for (let i = 0; i < rightAmounts.length; i++) add(rightAmounts[i]);
+  if (leftDose?.actionBinding) add({ dose: leftDose });
+  if (rightDose?.actionBinding) add({ dose: rightDose });
   if (!result.length) return undefined;
-  return result.map(member => {
+  const leftMethod = left.head.method, rightMethod = right.head.method;
+  if (!leftMethod && !rightMethod) return result;
+  for (let i = 0; i < result.length; i++) {
+    const member = result[i];
     const binding = member.dose.actionBinding!;
     const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-    const method = [left.head.method, right.head.method].find(value => value && selectedActionOwnsMethod(owner, value));
-    if (!method || method === member.method) return member;
-    const sources = (method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []))
-      .filter(range => owner.span.start <= range.start && range.end <= owner.span.end);
-    return { ...member, method: sources.length ? { ...method, sourceRange: sources[0], sourceRanges: sources } : method };
-  });
+    const method = leftMethod && selectedActionOwnsMethod(owner, leftMethod)
+      ? leftMethod
+      : rightMethod && selectedActionOwnsMethod(owner, rightMethod)
+        ? rightMethod
+        : undefined;
+    if (!method || method === member.method) continue;
+    let sources: TextRange[] | undefined;
+    const methodSources = method.sourceRanges;
+    if (methodSources) {
+      for (let s = 0; s < methodSources.length; s++) {
+        const range = methodSources[s];
+        if (owner.span.start <= range.start && range.end <= owner.span.end) {
+          (sources ??= []).push(range);
+        }
+      }
+    } else if (method.sourceRange && owner.span.start <= method.sourceRange.start &&
+        method.sourceRange.end <= owner.span.end) {
+      sources = [method.sourceRange];
+    }
+    const nextMethod = sources?.length
+      ? Object.assign({}, method, { sourceRange: sources[0], sourceRanges: sources })
+      : method;
+    result[i] = Object.assign({}, member, { method: nextMethod });
+  }
+  return result;
 }
 
 export function mergeInstructionReferences(
@@ -244,7 +277,8 @@ export function selectScheduleConstraintDaughters(
   constraints: HpsgScheduleConstraintDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
 ): HpsgScheduleConstraintDaughter[] | undefined {
-  return constraints?.map(constraint => {
+  if (!constraints) return undefined;
+  return mapEventValues(constraints, constraint => {
     const scope = selectedActionScope(constraint.sourceRange, actions, dose, method, constraint.owner);
     const argument = scope.argument?.span, source = constraint.sourceRange;
     const completeArgument = argument && (argument.start <= source.start && source.end <= argument.end ||
@@ -269,20 +303,24 @@ export function scopeScheduleConstraints(
     const days = schedule.dayOfWeek.filter(day =>
       !local.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0) ||
       admitted.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0));
-    if (days.length !== schedule.dayOfWeek.length)
-      selected = { ...selected, dayOfWeek: days.length ? days : undefined };
+    if (days.length !== schedule.dayOfWeek.length) {
+      selected = { ...schedule };
+      selected.dayOfWeek = days.length ? days : undefined;
+    }
   }
   for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"] as const) {
     const value = schedule[field];
     if (value !== undefined && local.some(member => equalStructuredValues(member.value[field], value)) &&
-        !admitted.some(member => equalStructuredValues(member.value[field], value)))
-      selected = { ...selected, [field]: undefined };
+        !admitted.some(member => equalStructuredValues(member.value[field], value))) {
+      if (selected === schedule) selected = { ...schedule };
+      selected[field] = undefined;
+    }
   }
   if (selected === schedule) return schedule;
   const ranges = schedule.sourceRanges?.filter(range =>
     !local.some(member => sameRange(member.sourceRange, range)) ||
     admitted.some(member => sameRange(member.sourceRange, range)));
-  selected = { ...selected, sourceRanges: ranges?.length ? ranges : undefined };
+  selected.sourceRanges = ranges?.length ? ranges : undefined;
   return Object.keys(selected).some(key => ["sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
 }
@@ -324,7 +362,7 @@ export function selectClockDaughters(
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
 ): HpsgClockDaughter[] | undefined {
   if (!clocks?.length) return clocks;
-  return clocks.map(clock => {
+  return mapEventValues(clocks, clock => {
     const selected = selectedActionScope(clock.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Time);
     const relative = (clock.relation === "before" || clock.relation === "after") &&
       selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation;
@@ -368,7 +406,7 @@ export function scopeSelectedSite(
   if (!site.actionOwner && site.range) {
     const recipient = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Site);
     if (recipient.owner && recipient.argument?.span)
-      site = { ...site, actionOwner: recipient.owner };
+      site = Object.assign({}, site, { actionOwner: recipient.owner });
   }
   // A selected Material or an intrinsically declared Object owns this nominal.
   // A provisional raw Object does not discharge a complete lexical Site.
@@ -391,21 +429,26 @@ export function scopeSelectedSite(
     if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
         site.range.end === argument.span.end && argument.coding?.code === site.coding.code &&
         argument.coding.system === site.coding.system)
-      site = { ...site, actionOwner: destination.owner };
+      site = Object.assign({}, site, { actionOwner: destination.owner });
   }
-  if (!site.actionOwner) {
-    // Route and site from the same lexical daughter share its selected scope.
-    // An already admitted site needs no redundant administration record.
-    const attachmentClass = route?.attachmentClass;
-    if (!attachmentClass || attachmentClass === site.attachmentClass ||
-        attachmentClass === "administration" && site.attachmentClass !== "procedure" ||
-        !site.range || !route?.sourceRange || !sameRange(site.range, route.sourceRange)) return site;
-    return { ...site, attachmentClass };
-  }
+  if (!site.actionOwner) return scopeSelectedSiteRoute(site, route);
   const sourceRange = site.range ?? site.actionOwner.args.find(argument =>
     argument.role === AdviceArgumentRole.Site)?.span ?? site.actionOwner.span;
   const scope = selectedActionScope(sourceRange, actions, dose, method, site.administrationOwner ?? site.actionOwner);
-  return site.attachmentClass === scope.attachmentClass ? site : { ...site, attachmentClass: scope.attachmentClass };
+  return site.attachmentClass === scope.attachmentClass ? site : Object.assign({}, site, { attachmentClass: scope.attachmentClass });
+}
+
+/** Route and Site from one lexical daughter share its selected scope. The
+ * Action/Amount owner selection is already complete before this final tail. */
+export function scopeSelectedSiteRoute(
+  site: HpsgSiteFeature | undefined, route: HpsgRouteFeature | undefined
+): HpsgSiteFeature | undefined {
+  if (!site || site.actionOwner) return site;
+  const attachmentClass = route?.attachmentClass;
+  if (!attachmentClass || attachmentClass === site.attachmentClass ||
+      attachmentClass === "administration" && site.attachmentClass !== "procedure" ||
+      !site.range || !route?.sourceRange || !sameRange(site.range, route.sourceRange)) return site;
+  return Object.assign({}, site, { attachmentClass });
 }
 
 /** A route supplied by a lexical method or Site keeps that daughter's scope. */
@@ -437,7 +480,7 @@ export function scopeSelectedRoute(
     overlaps(method?.sourceRange) ? method?.headClass :
     site?.actionOwner && overlaps(site.range) ? site.attachmentClass :
     nominalOwns ? nominal.attachmentClass : undefined;
-  return attachmentClass && route.attachmentClass !== attachmentClass ? { ...route, attachmentClass } : route;
+  return attachmentClass && route.attachmentClass !== attachmentClass ? Object.assign({}, route, { attachmentClass }) : route;
 }
 
 
@@ -734,7 +777,7 @@ export function selectDirectEventAnchors(
         value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)))) return anchor;
     const scope = selectedActionScope(anchor.sourceRange, actions, dose, method, anchor.owner);
     return anchor.owner === scope.owner && anchor.selectedScope === scope.attachmentClass ? anchor
-      : { ...anchor, owner: scope.owner, selectedScope: scope.attachmentClass };
+      : Object.assign({}, anchor, { owner: scope.owner, selectedScope: scope.attachmentClass });
   });
 }
 
@@ -748,7 +791,7 @@ export function scopeDirectEventSchedule(
   const other = Object.keys(schedule).some(key =>
     ["when", "sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
-  return !when.length && !other ? undefined : { ...schedule, when: when.length ? when : undefined };
+  return !when.length && !other ? undefined : Object.assign({}, schedule, { when: when.length ? when : undefined });
 }
 
 /** The actual complete head determines whether this predicate is a dose guard

@@ -58,8 +58,26 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, native);
     const nodes: ConstraintNode[] = [], byStart: ConstraintNode[][] = [], byEnd: ConstraintNode[][] = [];
-    const cells = new Map<string, ConstraintNode>(), leaves: ConstraintNode[] = [];
-    const keyOf = (start: number, end: number, active: HpsgActiveConstraint) => start + ":" + end + ":" + active.key;
+    const spanStride = limit + 1;
+    const cellsBySpan: (Map<string, ConstraintNode> | undefined)[] | undefined =
+      limit <= 256 ? new Array<Map<string, ConstraintNode> | undefined>(spanStride * spanStride) : undefined;
+    const cellsBySpanMap = cellsBySpan ? undefined : new Map<number, Map<string, ConstraintNode>>();
+    const leaves: ConstraintNode[] = [];
+    const getCell = (start: number, end: number, activeKey: string): ConstraintNode | undefined => {
+      const span = start * spanStride + end;
+      const map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      return map?.get(activeKey);
+    };
+    const setCell = (start: number, end: number, activeKey: string, node: ConstraintNode): void => {
+      const span = start * spanStride + end;
+      let map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      if (!map) {
+        map = new Map<string, ConstraintNode>();
+        if (cellsBySpan) cellsBySpan[span] = map;
+        else cellsBySpanMap!.set(span, map);
+      }
+      map.set(activeKey, node);
+    };
     const index = (node: ConstraintNode) => {
       nodes.push(node); (byStart[node.start] ??= []).push(node); (byEnd[node.end] ??= []).push(node);
     };
@@ -73,11 +91,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
       if (!active) return;
-      const key = keyOf(left.start, right.end, active);
-      let node = cells.get(key);
+      let node = getCell(left.start, right.end, active.key);
       if (!node) {
         node = { id: nodes.length, start: left.start, end: right.end, active, edges: [] };
-        cells.set(key, node); index(node); stats.nodes++;
+        setCell(left.start, right.end, active.key, node); index(node); stats.nodes++;
       }
       node.edges.push({ left, right }); stats.edges++;
     };
@@ -148,12 +165,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const active = production.compose(context, left.node.active, right.node.active,
           left.sign.span.start, left.sign.span.end, right.sign.span.end);
         if (!active) return;
-        const key = keyOf(left.sign.span.start, right.sign.span.end, active);
-        let node = cells.get(key);
+        let node = getCell(left.sign.span.start, right.sign.span.end, active.key);
         if (!node) {
           if (features !== undefined) throw new Error("Constructive input escaped its declared partial constraint domain");
           node = { id: nodes.length, start: left.sign.span.start, end: right.sign.span.end, active, edges: [] };
-          cells.set(key, node); nodes.push(node); stats.nodes++;
+          setCell(left.sign.span.start, right.sign.span.end, active.key, node); nodes.push(node); stats.nodes++;
         }
         const order = pairAgendaOrder(orders.get(left.sign)!.created, orders.get(right.sign)!.created, ruleIndex);
         if (wanted && !wanted.has(node)) {

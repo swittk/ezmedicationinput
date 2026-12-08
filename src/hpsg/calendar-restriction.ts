@@ -34,7 +34,7 @@ export function selectCalendarRestriction(
         if (authoredDays.indexOf(day) < 0) authoredDays.push(day);
       }
     }
-    const domain = authoredDays ?? (hasRecurringSchedule({ ...schedule, dayOfWeek: undefined })
+    const domain = authoredDays ?? (hasRecurringSchedule(schedule, true, false)
       ? ALL_DAYS : undefined);
     const allowed = domain?.filter(day => adjunct.excludedWeekdays!.indexOf(day) < 0);
     // Keep a fully excluded authored domain visible. The selected exclusion
@@ -50,8 +50,10 @@ export function selectCalendarRestriction(
     const calendarEvents = schedule.calendarEvents.filter(event =>
       adjunct.excludedDates!.indexOf(event.isoDate) < 0);
     // A fully excluded explicit date list stays bounded by its authored dates.
-    if (calendarEvents.length && calendarEvents.length !== schedule.calendarEvents.length)
-      selected = { ...selected, calendarEvents };
+    if (calendarEvents.length && calendarEvents.length !== schedule.calendarEvents.length) {
+      if (selected === schedule) selected = { ...schedule };
+      selected.calendarEvents = calendarEvents;
+    }
   }
   return selected;
 }

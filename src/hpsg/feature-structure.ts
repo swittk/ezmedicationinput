@@ -597,24 +597,37 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   const predicateDaughters: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[] = [];
   for (const scope of synsem.cont.scopedAdministrations ?? [])
     if (scope.condition.predicateDaughter) predicateDaughters.push(scope.condition.predicateDaughter);
-  const base = synsemFeatureStructure({ ...synsem,
-    head: { ...synsem.head,
-      method: synsem.head.method ? { ...synsem.head.method, procedureHead: undefined } : undefined,
-      dose: synsem.head.dose ? { ...synsem.head.dose, actionBinding: undefined, allocation: undefined } : undefined },
-    valence: { ...synsem.valence, instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined, nominalArgument: undefined, opaqueInstruction: undefined, maximumBound: undefined, instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
+  const headCopy = Object.assign({}, synsem.head, {
+    method: synsem.head.method ? Object.assign({}, synsem.head.method, { procedureHead: undefined }) : undefined,
+    dose: synsem.head.dose ? Object.assign({}, synsem.head.dose, { actionBinding: undefined, allocation: undefined }) : undefined
+  });
+  const valenceCopy = Object.assign({}, synsem.valence, {
+    instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined,
+    nominalArgument: undefined, opaqueInstruction: undefined, maximumBound: undefined,
+    instructionAmounts: undefined, instructionActions: undefined, instructionSiteEllipsis: undefined,
     instructionDirectives: undefined, instructionCoordinations: undefined,
-     instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined, relativeInterval: undefined,
-    temporal: synsem.valence.temporal ? { ...synsem.valence.temporal, constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined } : undefined,
-    site: synsem.valence.site ? { ...synsem.valence.site, actionOwner: undefined, nominalRange: undefined } : undefined },
-    cont: { ...synsem.cont, utterance: undefined, condition: undefined, scopedAdministrations: undefined,
-      guard: synsem.cont.guard ? { ...synsem.cont.guard, nominalComplements: undefined } : undefined,
-      eventSyntax: undefined, eventSelections: undefined,
-      instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
+    instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined,
+    relativeInterval: undefined,
+    temporal: synsem.valence.temporal ? Object.assign({}, synsem.valence.temporal, {
+      constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined
+    }) : undefined,
+    site: synsem.valence.site ? Object.assign({}, synsem.valence.site, { actionOwner: undefined, nominalRange: undefined }) : undefined
+  });
+  const contCopy = Object.assign({}, synsem.cont, {
+    utterance: undefined, condition: undefined, scopedAdministrations: undefined,
+    guard: synsem.cont.guard ? Object.assign({}, synsem.cont.guard, { nominalComplements: undefined }) : undefined,
+    eventSyntax: undefined, eventSelections: undefined,
+    instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined
+  });
+  const baseSynsem: HpsgSynsem = synsem.nonlocal !== undefined
+    ? { head: headCopy, valence: valenceCopy, cont: contCopy, nonlocal: synsem.nonlocal }
+    : { head: headCopy, valence: valenceCopy, cont: contCopy };
+  const base = synsemFeatureStructure(baseSynsem);
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
-  const selectedFeatures: HpsgFeatureNode["features"] = { ...base.features };
+  const selectedFeatures: HpsgFeatureNode["features"] = Object.assign({}, base.features);
   if (synsem.head.method?.procedureHead || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
-    const headFeatures: HpsgFeatureNode["features"] = { ...(base.features.HEAD as HpsgFeatureNode).features };
+    const headFeatures: HpsgFeatureNode["features"] = Object.assign({}, (base.features.HEAD as HpsgFeatureNode).features);
     if (synsem.head.method?.procedureHead) {
       headFeatures.METHOD = featureNode("method-feature", {
         PROCEDURE_HEAD: featureAtom(true, "boolean"),
@@ -633,7 +646,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       synsem.valence.nominalArgument || hasTemporal || hasComplements ||
       synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis ||
       synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange) {
-    const valFeatures: HpsgFeatureNode["features"] = { ...valence.features };
+    const valFeatures: HpsgFeatureNode["features"] = Object.assign({}, valence.features);
     if (synsem.valence.instructionCondition)
       valFeatures.INSTRUCTION_CONDITION = instructionConditionFeature(synsem.valence.instructionCondition);
     if (synsem.valence.instructionConditionAntecedents?.length)
@@ -660,7 +673,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       });
     }
     if (synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.nominalRange)) {
-      const siteFeatures: HpsgFeatureNode["features"] = { ...(valence.features.SITE as HpsgFeatureNode).features };
+      const siteFeatures: HpsgFeatureNode["features"] = Object.assign({}, (valence.features.SITE as HpsgFeatureNode).features);
       if (synsem.valence.site.actionOwner)
         siteFeatures.OWNER = selectedActionFeature(synsem.valence.site.actionOwner);
       if (synsem.valence.site.nominalRange) {
@@ -679,7 +692,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   } else {
     selectedFeatures.VALENCE = valence;
   }
-  const contFeatures: HpsgFeatureNode["features"] = { ...content.features };
+  const contFeatures: HpsgFeatureNode["features"] = Object.assign({}, content.features);
   if (synsem.cont.guard?.nominalComplements?.length) {
     contFeatures.GUARD = featureNode("guard-feature", {
       NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard.nominalComplements)

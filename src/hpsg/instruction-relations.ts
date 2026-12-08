@@ -147,13 +147,13 @@ function nativeEndpointRange(value: NativeRelationEndpoint): TextRange {
 
 function endpointNamesNative(endpoint: HpsgInstructionRelationEndpoint, value: NativeRelationEndpoint): boolean {
   return "span" in value
-    ? !!endpoint.action && selectedActionOrigin(endpoint.action) === selectedActionOrigin(value)
+    ? !!endpoint.action && (endpoint.action === value || selectedActionOrigin(endpoint.action) === selectedActionOrigin(value))
     : !endpoint.action && endpoint.sourceRange.start === value.start && endpoint.sourceRange.end === value.end;
 }
 
 function nativeEndpointsEqual(left: NativeRelationEndpoint, right: NativeRelationEndpoint): boolean {
   return "span" in left && "span" in right
-    ? selectedActionOrigin(left) === selectedActionOrigin(right)
+    ? left === right || selectedActionOrigin(left) === selectedActionOrigin(right)
     : !("span" in left) && !("span" in right) && left.start === right.start && left.end === right.end;
 }
 
@@ -281,14 +281,17 @@ export function prepareInstructionRelationView(
   const actions = synsem.valence.instructionActions;
   // Existing endpoints remain the same actual current Action records. A
   // genuine rebinding continues through the existing complete operator.
-  if (relations && actions) for (const relation of relations) {
+  if (relations && actions?.length) for (let r = 0; r < relations.length; r++) {
+    const relation = relations[r];
     for (let side = 0; side < 2; side++) {
-      const endpoint = side ? relation.to : relation.from;
-      if (!endpoint.action) continue;
-      const origin = selectedActionOrigin(endpoint.action);
-      for (const action of actions) if (action === endpoint.action || selectedActionOrigin(action) === origin) {
-        if (action !== endpoint.action) return undefined;
-        break;
+      const endpointAction = side ? relation.to.action : relation.from.action;
+      if (!endpointAction) continue;
+      const origin = selectedActionOrigin(endpointAction);
+      for (let i = 0; i < actions.length; i++) {
+        // The full operator selects the first exact-or-origin match. Preserve
+        // that order if a refined reading precedes the original Action.
+        if (actions[i] === endpointAction) break;
+        if (selectedActionOrigin(actions[i]) === origin) return undefined;
       }
     }
   }
@@ -312,8 +315,9 @@ export function prepareInstructionRelationView(
     if (!marker.implicit && marker.kind === AdviceRelation.Then &&
         ownsAdministrationAmount(left, fromEndpoint) && ownsAdministrationAmount(right, toEndpoint)) return null;
     if (duplicate < 0 || relations![duplicate].implicit && !marker.implicit) {
-      edge = { kind: marker.kind, from: fromEndpoint, to: toEndpoint,
-        sourceRange: marker.sourceRange, ...(marker.implicit ? { implicit: true } : {}) };
+      edge = marker.implicit
+        ? { kind: marker.kind, from: fromEndpoint, to: toEndpoint, sourceRange: marker.sourceRange, implicit: true }
+        : { kind: marker.kind, from: fromEndpoint, to: toEndpoint, sourceRange: marker.sourceRange };
       replaced = duplicate;
     }
   }

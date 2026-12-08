@@ -7,7 +7,7 @@ import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
-import { equalNativeRelationMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
+import { equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { Token } from "../parser-state";
 import {
@@ -335,13 +335,14 @@ interface DaughterRetrieval<TContext> {
   position: number;
   left?: (sign: HpsgSign) => boolean;
   right?: (sign: HpsgSign) => boolean;
-  byStart: Map<number, ChartEntry[]>;
-  byEnd: Map<number, ChartEntry[]>;
+  byStart: (ChartEntry[] | undefined)[];
+  byEnd: (ChartEntry[] | undefined)[];
 }
 
 type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
 
 interface ChartAdmission {
+  phraseSpan: number;
   key: string;
   flat: boolean;
   indexed?: Map<number, ChartEntry[]>;
@@ -364,20 +365,25 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let recordingOrder = true;
   let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
   let lastOrder: AgendaOrder | undefined;
+  const spanStride = limit + 1;
+  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
+    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
+  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
   const cells = new Map<string, ChartCell>();
   // Selected typed daughters are immutable; their hashes live only for this parse.
   const meaningHashes = new NativeRelationAdmissionHash();
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
-  const byStart = new Map<number, ChartEntry[]>();
-  const byEnd = new Map<number, ChartEntry[]>();
+  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
   const daughterRetrievals: DaughterRetrieval<TContext>[] = [];
   for (let position = 0; position < adjacentRules.length; position++) {
     const rule = adjacentRules[position];
     for (const keys of rule.daughterKeys ?? [{}]) daughterRetrievals.push({
       rule, position, left: keys.left, right: keys.right,
-      byStart: new Map(), byEnd: new Map()
+      byStart: new Array<ChartEntry[] | undefined>(spanStride),
+      byEnd: new Array<ChartEntry[] | undefined>(spanStride)
     });
   }
   const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
@@ -389,15 +395,16 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
   }[]>();
 
-  function chartKey(type: HpsgType, start: number, end: number): string {
-    const packedType = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-    return `${packedType}|${start}|${end}`;
-  }
-
   const addToIndex = (index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry) => {
     const bucket = index.get(key);
     if (bucket) bucket.push(entry);
     else index.set(key, [entry]);
+  };
+
+  const addToSpanIndex = (index: (ChartEntry[] | undefined)[], pos: number, entry: ChartEntry) => {
+    const bucket = index[pos];
+    if (bucket) bucket.push(entry);
+    else index[pos] = [entry];
   };
 
   const prepareEnqueue = (
@@ -406,8 +413,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     nativeRelations?: HpsgInstructionRelationView
   ): ChartAdmission | undefined => {
     if (end > limit || start < 0 || end <= start) return undefined;
-    const key = chartKey(type, start, end);
-    const cell = cells.get(key);
+    const isPhrase = type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign");
+    const phraseSpan = isPhrase ? start * spanStride + end : -1;
+    const key = isPhrase ? "" : `${type}|${start}|${end}`;
+    const cell = isPhrase
+      ? (flatPhraseCells ? flatPhraseCells[phraseSpan] : phraseCellsMap!.get(phraseSpan))
+      : cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
     const hash = indexed ? meaningHashes.hash(synsem) : 0;
@@ -421,7 +432,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const existing = bucket[index], existingSign = existing.sign;
         if (!existingSign || !(nativeRelations
           ? equalNativeRelationMeaning(existingSign.synsem, synsem, nativeRelations)
-          : equalStructuredValues(existingSign.synsem, synsem))) continue;
+          : equalSynsemMeaning(existingSign.synsem, synsem))) continue;
         if (!isBetterDerivation(type, synsem, consumedTokenCount, score, evidenceCount, existingSign)) return undefined;
         slot = existing.slot;
         replacement = index;
@@ -429,14 +440,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
     }
 
-    return { key, flat, indexed, hash, bucket, slot, replacement };
+    return { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement };
   };
 
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission, created?: AgendaOrder): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
       sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
     if (!admission) return;
-    const { key, flat, indexed, hash, bucket, slot, replacement } = admission;
+    const { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement } = admission;
     if (recordingOrder) {
       created ??= { kind: "lexical", index: lexicalOrder++ };
       if (lastOrder && compareAgendaOrder(created, lastOrder) < 0)
@@ -457,7 +468,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     signs[slot] = sign;
     if (!bucket) {
       if (indexed) indexed.set(hash, [entry]);
-      else cells.set(key, [entry]);
+      else if (phraseSpan >= 0) {
+        if (flatPhraseCells) flatPhraseCells[phraseSpan] = [entry];
+        else phraseCellsMap!.set(phraseSpan, [entry]);
+      } else cells.set(key, [entry]);
     } else if (replacement >= 0) {
       bucket[replacement] = entry;
     } else {
@@ -469,20 +483,23 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         for (const member of bucket) {
           addToIndex(byMeaning, meaningHashes.hash(member.sign!.synsem), member);
         }
-        cells.set(key, byMeaning);
+        if (phraseSpan >= 0) {
+          if (flatPhraseCells) flatPhraseCells[phraseSpan] = byMeaning;
+          else phraseCellsMap!.set(phraseSpan, byMeaning);
+        } else cells.set(key, byMeaning);
       }
     }
     agenda.push(entry);
-    addToIndex(byStart, sign.span.start, entry);
-    addToIndex(byEnd, sign.span.end, entry);
+    addToSpanIndex(byStart, sign.span.start, entry);
+    addToSpanIndex(byEnd, sign.span.end, entry);
     // These lists index actual live daughter references, not constructed
     // meanings or semantic decisions. Replacements leave the same tombstones
     // as the ordinary boundary index; unknown rule keys remain unrestricted.
     for (const retrieval of daughterRetrievals) {
       if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
-        addToIndex(retrieval.byEnd, sign.span.end, entry);
+        addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
       if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
-        addToIndex(retrieval.byStart, sign.span.start, entry);
+        addToSpanIndex(retrieval.byStart, sign.span.start, entry);
     }
   };
 
@@ -562,13 +579,29 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     const cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[] = [];
     // Snapshot each eligible boundary bucket before constructing a mother,
     // exactly as the original neighbor traversal snapshots its length.
-    for (const retrieval of daughterRetrievals) {
+    const boundary = neighborsOnLeft ? currentSign.span.start : currentSign.span.end;
+    for (let i = 0; i < daughterRetrievals.length; i++) {
+      const retrieval = daughterRetrievals[i];
       const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
       const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
-      const entries = neighborsOnLeft ? retrieval.byEnd.get(currentSign.span.start)
-        : retrieval.byStart.get(currentSign.span.end);
+      const entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
       if (entries?.length) cursors.push({ retrieval, entries, index: 0, limit: entries.length });
+    }
+    if (!cursors.length) return;
+    if (cursors.length === 1) {
+      const { retrieval, entries, limit: entryLimit } = cursors[0];
+      const rule = retrieval.rule;
+      const currentAgenda = current.agendaIndex;
+      for (let i = 0; i < entryLimit; i++) {
+        const entry = entries[i];
+        const neighbor = entry.sign;
+        if (!neighbor || entry.slot < 0 ||
+            (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) > currentAgenda) continue;
+        if (neighborsOnLeft) combineRule(rule, neighbor, currentSign);
+        else combineRule(rule, currentSign, neighbor);
+      }
+      return;
     }
     for (;;) {
       let next: ChartEntry | undefined;
@@ -618,7 +651,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     for (const rule of selectedRules) {
       if (!typeMatches(currentSign.type, rule.left)) continue;
       for (const span of rule.selectedDaughters!(context, currentSign)) {
-        const earlier = byStart.get(span.start);
+        const earlier = byStart[span.start];
         if (earlier) for (const daughter of earlier) {
           if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
               daughter.sign.span.end === span.end)
@@ -640,7 +673,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
 
     processingPhase = 3;
     const priorBoundary = beforeUnparsed.get(currentSign.span.start);
-    const prior = priorBoundary === undefined ? undefined : byEnd.get(priorBoundary);
+    const prior = priorBoundary === undefined ? undefined : byEnd[priorBoundary];
     if (prior) for (let index = 0, count = prior.length; index < count; index++) {
       const neighbor = prior[index];
       if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
@@ -652,7 +685,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     combineAdjacent(current, currentSign, false);
     processingPhase = 5;
     const followingBoundary = nextAfterUnparsed.get(currentSign.span.end);
-    const following = followingBoundary === undefined ? undefined : byStart.get(followingBoundary);
+    const following = followingBoundary === undefined ? undefined : byStart[followingBoundary];
     if (following) for (let index = 0, count = following.length; index < count; index++) {
       const neighbor = following[index];
       if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
