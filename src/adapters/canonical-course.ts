@@ -500,17 +500,16 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
       contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
     }
   }
-  return {
-    anchor,
-    ...(b.contextReference ? { contextReference: b.contextReference } : {}),
-    ...(b.contextDefinition ? { contextDefinition: b.contextDefinition } : {}),
-    ...(b.contextPath ? { contextPath: b.contextPath } : {}),
-    ...(contextCode ? { contextCode } : {}),
-    description: b.text,
-    displacement: measureFromWire(b.offsetDuration),
-    displacementRange: rangeFromFhir(b.offsetRange),
-    provenance: record(b),
-  };
+  const output: CanonicalBoundary = { anchor };
+  if (b.contextReference) output.contextReference = b.contextReference;
+  if (b.contextDefinition) output.contextDefinition = b.contextDefinition;
+  if (b.contextPath) output.contextPath = b.contextPath;
+  if (contextCode) output.contextCode = contextCode;
+  output.description = b.text;
+  output.displacement = measureFromWire(b.offsetDuration);
+  output.displacementRange = rangeFromFhir(b.offsetRange);
+  output.provenance = record(b);
+  return output;
 }
 /** Member quantity limits have their own typed owner. Any other safety
  * content retains the existing unevaluated-policy qualification. */
@@ -549,18 +548,14 @@ export function safetyFromWire(
 ): CanonicalSafety | undefined {
   if (!safety) return undefined;
   if (!includeLimits && onlyOwnedMemberQuantityLimits(safety)) return { maximaDeclared: true };
-  return {
-    ...(safety.ifExceeded !== undefined ? { ifExceeded: safety.ifExceeded } : {}),
-    ...(includeLimits && safety.doseLimit
-      ? {
-          limits: safety.doseLimit.map(doseLimitFromWire),
-        }
-      : {}),
-    ...(safety.ifExceeded ||
-    safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined)
-      ? { requiresReview: true }
-      : {}),
-  };
+  const output: CanonicalSafety = {};
+  if (safety.ifExceeded !== undefined) output.ifExceeded = safety.ifExceeded;
+  if (includeLimits && safety.doseLimit)
+    output.limits = safety.doseLimit.map(doseLimitFromWire);
+  if (safety.ifExceeded ||
+      safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined))
+    output.requiresReview = true;
+  return output;
 }
 
 /** Wire safety output owns coding/retained external metadata; clinical facts
