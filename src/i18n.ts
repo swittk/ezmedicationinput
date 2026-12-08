@@ -118,13 +118,19 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     }
     case "state": {
       const finding = condition.finding;
-      const definition = !condition.wording && finding && words.conditionFindingName &&
+      const wording = condition.wording;
+      const retainedFinding = wording && !wording.aspect && !wording.coding && !wording.i18n &&
+        wording.normalized === undefined && !wording.measurement && !wording.quantity;
+      const definition = (!wording || retainedFinding) && finding && words.conditionFindingName &&
         findSymptomDefinitionByCoding(finding.system, finding.code);
-      const name = condition.wording
-        ? realizeCodedCondition(condition.wording, locale, words) ?? condition.name
-        : definition
-          ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text) ?? condition.name
-          : condition.name;
+      const findingName = definition
+        ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
+        : undefined;
+      let name = wording ? realizeCodedCondition(wording, locale, words) ?? condition.name : findingName ?? condition.name;
+      // A nominal translation cannot replace a retained, unmodeled qualifier.
+      // Keep the complete source once when it already contains that nominal.
+      if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
+        name = words.withAuthoredDirections(findingName, name);
       return condition.expected ? name : words.notPrefix + name;
     }
     case "text":

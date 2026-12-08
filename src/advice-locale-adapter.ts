@@ -83,6 +83,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
       stateLeads: features.stateLeads.map(singleConditionMatch),
       registeredStateLeads: features.registeredStateLeads?.map(singleConditionMatch),
+      registeredStatePresenceLeads: features.registeredStatePresenceLeads?.map(singleConditionMatch),
       activityConcernLead: features.activityConcernLead && singleConditionMatch(features.activityConcernLead),
       activityConcernTail: features.activityConcernTail && singleConditionMatch(features.activityConcernTail),
       boundaries: {
@@ -209,6 +210,7 @@ const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
 }));
 const STATE_LEADS = conditionLexicon.stateLeads.map(pattern => new RegExp(pattern, "iu"));
 const REGISTERED_STATE_LEADS = conditionLexicon.registeredStateLeads.map(pattern => new RegExp(pattern, "iu"));
+const REGISTERED_STATE_PRESENCE_LEADS = conditionLexicon.registeredStatePresenceLeads.map(pattern => new RegExp(pattern, "iu"));
 const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
 const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
 const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
@@ -281,6 +283,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
     registeredStateLeads: REGISTERED_STATE_LEADS,
+    registeredStatePresenceLeads: REGISTERED_STATE_PRESENCE_LEADS,
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,
     approvalPredicate: APPROVAL_PREDICATE,

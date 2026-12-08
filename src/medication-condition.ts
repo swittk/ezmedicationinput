@@ -26,6 +26,8 @@ export interface MedicationConditionLexicalFeatures {
   stateLeads: readonly RegExp[];
   /** Additional morphology only for a completely resolved registered finding. */
   registeredStateLeads?: readonly RegExp[];
+  /** Registered subject/copula forms that do not add a finding qualifier. */
+  registeredStatePresenceLeads?: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
   activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */
@@ -107,6 +109,14 @@ export function normalizeMedicationConditionStateText(value: string, lexicon: Me
   if (registeredFinding) for (const prefix of lexicon.registeredStateLeads ?? []) result = result.replace(prefix, "");
   for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
   return result.replace(/[\s,.;]+$/gu, "").trim();
+}
+
+/** Only registered presence grammar is covered by the finding alone. */
+export function medicationConditionStateWordingCovered(value: string, nominal: string,
+  lexicon: MedicationConditionLexicalFeatures): boolean {
+  let result = value.trim();
+  for (const prefix of lexicon.registeredStatePresenceLeads ?? []) result = result.replace(prefix, "");
+  return result.replace(/[\s,.;]+$/gu, "").trim() === nominal;
 }
 
 export interface MedicationGuardLeadLexeme {

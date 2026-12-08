@@ -4,6 +4,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelat
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, namedCycleTreatmentMaxima,
+  medicationConditionStateWordingCovered,
   type MedicationConditionLexicalFeatures, type MedicationGuardLeadLexeme
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
@@ -713,7 +714,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
           name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
           if (name !== predicate.name) {
             definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
-            if (definition && !wording) {
+            if (definition && !wording && !medicationConditionStateWordingCovered(predicate.text, name, eligibility.lexicon)) {
               // Nominal lookup identifies the finding, not an unrepresented
               // qualifier such as onset. Keep the complete observed predicate.
               wording = { role: AdviceArgumentRole.Condition, text: predicate.text };

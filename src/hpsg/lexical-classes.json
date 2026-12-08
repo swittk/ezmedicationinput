@@ -3321,6 +3321,10 @@
       "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|(?:(?:am|is|are)\\s+)?having|is|are|experiences|develops)\\s+(?:(?:a|an)\\s+)?",
       "\\s+(?:develops?|occurs?)$"
     ],
+    "registeredStatePresenceLeads": [
+      "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|(?:(?:am|is|are)\\s+)?having|is|are|experiences)\\s+(?:(?:a|an)\\s+)?",
+      "^(?:มีอาการ|มี)\\s*"
+    ],
     "stateLeads": [
       "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",
       "^(?:มีอาการ|มี)\\s*"

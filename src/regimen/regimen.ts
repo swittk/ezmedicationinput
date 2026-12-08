@@ -1137,7 +1137,9 @@ export function expandRegimenAdjustmentPhases(
             // daughters retain the original alternative index, including gaps.
             if (projection && !projection.schedule.when?.length && !projection.schedule.timeOfDay?.length) continue;
             const clone = new ParserState(donor.input, donor.tokens, donor.customSiteHints);
-            Object.assign(clone.primaryClause, cloneStructuredValue(donor.primaryClause));
+            Object.assign(clone.primaryClause, cloneStructuredValue(projection
+              ? { ...donor.primaryClause, schedule: projection.schedule }
+              : donor.primaryClause));
             clone.consumed = new Set(donor.consumed);
             clone.methodVerb = donor.methodVerb;
             clone.productFormKey = donor.productFormKey;
@@ -1146,10 +1148,9 @@ export function expandRegimenAdjustmentPhases(
             // Continuing the same administration retains its selected choice.
             // The array shell is local; immutable alternative daughters identify
             // the original group across both phases before projection.
-            if (donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
+            if (!projection && donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
               clone.primaryClause.schedule.eventAlternatives = [...donor.primaryClause.schedule.eventAlternatives];
             if (projection) {
-              clone.primaryClause.schedule = cloneStructuredValue(projection.schedule);
               clone.primaryClause.sourceProjectionVerified = false;
               clone.eventAlternativeProjection = { source: alternativeSource!,
                 alternativeIndex: projection.alternativeIndex };
