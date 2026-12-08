@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, formatSig,
   parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits, toFhirR5Dosages } from "../src/index";
 import { canonicalToFhir } from "../src/fhir";
-import { getInstructionActionCandidates } from "../src/hpsg/procedural-context";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
-import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan, takeBoundaryParsedState } from "../src/regimen/planner";
 import { parseSig } from "./helpers/r5-parser";
 
@@ -569,11 +566,29 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const state = takeBoundaryParsedState(plan, 0, source.length, source)!;
     expect(plan.selectedHpsgSign).toBeDefined();
     expect(state.selectedHpsgSign).toBe(plan.selectedHpsgSign);
-    const program = getInstructionActionCandidates({ state, options });
-    const [frame] = program.frames;
-    expect(frame.sourceText).toBe("Gargle 10 mL BID for 30 seconds");
+    const selected = state.selectedHpsgSign!;
+    const frames = selected.synsem.valence.instructionActions ?? [];
+    expect(frames).toHaveLength(1);
+    const [frame] = frames;
+    expect(frame.sourceText).toBe(source);
+    expect(frame.span).toEqual({ start: 0, end: source.length });
+    expect(frame.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" },
+        span: { start: source.indexOf("10 mL"), end: source.indexOf("10 mL") + "10 mL".length }
+      }),
+      expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" },
+        span: { start: source.indexOf("for 30 seconds"), end: source.indexOf("for 30 seconds") + "for 30 seconds".length }
+      })
+    ]));
     const start = source.indexOf("BID");
-    expect(program.interleavedCadences?.get(frame)).toEqual({ start, end: start + 3 });
+    expect(selected.synsem.valence.temporal?.recurrenceRanges).toContainEqual({ start, end: start + 3 });
+    expect(selected.synsem.head.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(selected.synsem.valence.prn).toMatchObject({
+      enabled: true, sourceRange: { start: source.indexOf("as needed"), end: source.length },
+      reasonText: "sore throat"
+    });
 
     const parsed = parsePublicSig(source, options);
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
@@ -592,13 +607,19 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const consequent = "do not start the clinic exercise until bedtime";
     const source = lead + consequent;
     const options = { locale: "en" };
-    const raw = parseInstructionActionProgram(source, 0, options);
-    const state = parseClauseState(source, options);
-    const scoped = getInstructionActionCandidates({ state, options });
+    const parsed = parsePublicSig(source, options);
     const span = { start: 0, end: source.length, text: source };
-    expect(scoped.opaqueSpans).toEqual([span]);
-    expect(scoped.frontedConditionSpans).toEqual([span]);
-    expect(raw.opaqueSpans).toEqual([{ start: lead.length, end: source.length, text: consequent }]);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.sourceText).toBe(source);
+      expect(member.syntax?.instructionGraph?.opaqueSpans).toEqual([span]);
+      expect(member.syntax?.instructionGraph?.actions).toEqual([]);
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(member.asNeeded).not.toBeTruthy();
+      const wording = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(wording.replace(/\.$/u, "")).toBe(source);
+    }
   });
 
   it.each([undefined, { locale: "" }])("takes full-source Thai tokens with locale options %o", options => {
