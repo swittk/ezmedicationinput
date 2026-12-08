@@ -3975,6 +3975,11 @@ function extend(
     ...(adjuncts ? { adjuncts } : {}) };
 }
 
+/** A closed independent warning owns its terminal delimiter without becoming
+ * an administration. Its actual directive complements must already be local. */
+function terminalInstruction(sign: HpsgSign): boolean {
+  return negativeAdjunct(sign) && closed(sign) && selectedDirectiveClosure(sign).closed;
+}
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
   members: readonly HpsgUtteranceMember[], terminal: HpsgSign
@@ -4001,7 +4006,7 @@ interface FeatureEnvelope { total: number; first: number; last: number; missingS
 interface NativeUtteranceConstraints {
   administration: boolean; independentlyTimedAmount: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
-  adjunct: boolean; terminal: boolean; features: number;
+  adjunct: boolean; terminal: boolean; terminalBody: boolean; features: number;
 }
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
@@ -4103,6 +4108,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const connective = marker(sign), isAdministration = administration(sign), features = nativeFeatureMask(sign);
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration, independentlyTimedAmount: independentlyTimedAmount(sign), connective,
+      terminalBody: isAdministration || terminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (lateralSiteFragment(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
@@ -4126,7 +4132,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
           (envelope ? envelope.total + "," + envelope.first + "," + envelope.last + "," + envelope.missingSchedule : "unknown"),
         pending, pendingIdentity: owner, members, envelope });
     if (a && b && selectedClauseAdjunct(a, b)) return undefined;
-    if (bc?.terminal && end === context.limit && (!a || ac?.administration))
+    if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity);
     const connective = ac?.connective;
     if (connective?.implicit && !b && right.pending?.condition)
@@ -4164,13 +4170,14 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
+    { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" }
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
     const adjunct = markedClauseAdjunct(left, right, acceptMother);
     if (adjunct) return adjunct;
-    if ((left.synsem.cont.utterance || administration(left)) &&
+    if ((left.synsem.cont.utterance || administration(left) || terminalInstruction(left)) &&
         right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
