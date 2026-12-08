@@ -24,6 +24,19 @@ export interface HpsgChartContext {
   tokens: Token[];
 }
 
+interface LiveDaughter {
+  agendaIndex: number;
+  sign?: HpsgSign;
+}
+
+export interface HpsgLexicalClosure<TContext> {
+  rule: HpsgPhraseRule<TContext>;
+  apply(modifiers: readonly LiveDaughter[], lexicalEnd: number,
+    starting: (start: number) => readonly LiveDaughter[] | undefined,
+    ending: (end: number) => readonly LiveDaughter[] | undefined,
+    offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): void;
+}
+
 export interface HpsgChartOptions {
   limit?: number;
 }
@@ -355,7 +368,8 @@ interface ChartAdmission {
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
   grammar: HpsgGrammar<TContext>,
-  options: HpsgChartOptions = {}
+  options: HpsgChartOptions = {},
+  lexicalClosure?: HpsgLexicalClosure<TContext>
 ): HpsgChartParseResult {
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
@@ -374,6 +388,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const meaningHashes = new NativeRelationAdmissionHash();
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
+  let modifiers: ChartEntry[] | undefined;
   const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
@@ -512,6 +527,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const sign = matches[matchIndex];
         enqueue(sign);
         const syntax = sign.synsem.cont.eventSyntax;
+        if (syntax?.kind === "modifier" && !syntax.article && lexicalClosure &&
+            agenda.length && agenda[agenda.length - 1].sign === sign)
+          (modifiers ??= []).push(agenda[agenda.length - 1]);
         const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
           syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
         if (lexicalCoverage && !openCandidate)
@@ -630,6 +648,33 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
     }
   };
+
+  if (modifiers && lexicalClosure && !recordingOrder) {
+    const rule = lexicalClosure.rule;
+    const retrievals = daughterRetrievals.filter(retrieval => retrieval.rule === rule);
+    if (retrievals.length) {
+      let visited: WeakMap<HpsgSign, Set<HpsgSign>> | undefined;
+      lexicalClosure.apply(modifiers, agenda.length, pos => byStart[pos], pos => byEnd[pos], (left, right) => {
+        const partners = visited?.get(left);
+        if (partners?.has(right)) return undefined;
+        if (partners) partners.add(right);
+        else (visited ??= new WeakMap()).set(left, new Set([right]));
+        const prior = agenda.length;
+        combineRule(rule, left, right);
+        return agenda.length > prior ? agenda[prior].sign : undefined;
+      });
+      const advancedPairs = visited;
+      if (advancedPairs) {
+        // Only this parse's registered Event retrieval advances these pairs.
+        // A replacement is a new daughter and receives its normal visit.
+        const advanced: HpsgPhraseRule<TContext> = { ...rule, combine(ctx, left, right, accept) {
+          if (!advancedPairs.get(left)?.has(right)) return rule.combine(ctx, left, right, accept);
+          return undefined;
+        } };
+        for (const retrieval of retrievals) retrieval.rule = advanced;
+      }
+    }
+  }
 
   // Every admitted live mother must be visited. Exact semantic packing handles
   // repeated derivations; pending distinct meanings cannot be discarded.

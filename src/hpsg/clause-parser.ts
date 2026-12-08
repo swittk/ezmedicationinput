@@ -7,7 +7,7 @@ import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
-import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE } from "./event-constituents";
+import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -604,7 +604,7 @@ const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
     limit: context.limit
-  });
+  }, lexicalSubstanceClosure);
   const best = result.best;
   // Every selected fragment, including a licensed discontinuous daughter,
   // is already a chart mother. Projection never assembles another reading.

@@ -1,3 +1,4 @@
+import type { HpsgLexicalClosure } from "./chart";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
   type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr, type CanonicalActivityTimingExpr,
@@ -1447,6 +1448,45 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
   }
 };
 
+
+/** Settle an actual lexical ambiguity before its Event is used by the
+ * procedure grammar. All ordinary later lexical and phrasal alternatives
+ * still enter the chart. The phrases and their witnesses come from the
+ * registered construction on the same live native daughter objects. */
+export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  rule: EVENT_CONSTITUENT_PHRASE_RULE,
+  apply(modifiers, lexicalEnd, starting, ending, offer) {
+    for (const entry of modifiers) {
+      const modifier = entry.sign;
+      if (!modifier) continue;
+      const adjacent = starting(modifier.span.end);
+      const atModifier = starting(modifier.span.start);
+      const governors = ending(modifier.span.start);
+      if (!adjacent || !atModifier || !governors) continue;
+      for (let i = 0, n = adjacent.length; i < n; i++) {
+        if (adjacent[i].agendaIndex >= lexicalEnd) break;
+        const noun = adjacent[i].sign, syntax = noun?.synsem.cont.eventSyntax;
+        if (!noun || syntax?.kind !== "nominal" || syntax.nominal.kind !== "substance") continue;
+        if (!atModifier.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
+            sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+            sign.synsem.cont.eventSyntax.nominal.kind === "substance")) continue;
+        let nominal: HpsgSign | undefined;
+        for (let j = 0, count = governors.length; j < count; j++) {
+          if (governors[j].agendaIndex >= lexicalEnd) break;
+          const head = governors[j].sign;
+          if (head?.synsem.cont.eventSyntax?.kind !== "head" ||
+              !starting(head.span.start)?.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
+                sign.synsem.cont.eventSyntax?.kind === "phrase")) continue;
+          if (!nominal) {
+            nominal = offer(modifier, noun);
+            if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") break;
+          }
+          offer(head, nominal);
+        }
+      }
+    }
+  }
+};
 
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
