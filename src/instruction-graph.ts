@@ -1342,6 +1342,14 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
   return getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument) ?? false;
 }
 
+/** The actual source-return branch and its display coverage share one licence.
+ * Scoped prohibition or modality is always composed from the current frame. */
+function usesAuthoredActionSource(frame: AdviceFrame, locale: string): boolean {
+  return Boolean(frame.sourceText && !frame.modality &&
+    frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
+    prefersAuthoredAction(frame, locale));
+}
+
 function actionLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined, roundtripSafe = false
 ): string {
@@ -1665,9 +1673,7 @@ function realizeAction(
   };
   // Never discard inherited prohibition or modality: its governing words may
   // occur outside this frame's exact source span.
-  if (frame.sourceText && !frame.modality &&
-      frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
-      prefersAuthoredAction(frame, locale)) {
+  if (usesAuthoredActionSource(frame, locale)) {
     return trimSemanticText(frame.sourceText);
   }
   const definition = instructionActionDefinitionForRealization(frame);
@@ -3474,7 +3480,7 @@ function realizeInstructionGraphInternal(
       // Complete localized argument wording represents this typed member.
       // Retained opaque source nouns do not prove that a stock translation was
       // expressed. The existing locale provider owns that wording decision.
-      if (!direct && (!coveredConditions || !prefersAuthoredAction(frame, actionLocale)) ||
+      if (!direct && (!coveredConditions || !usesAuthoredActionSource(frame, actionLocale)) ||
           direct && (binding && stockAdviceRepresentsAction(binding, actionIndex, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&

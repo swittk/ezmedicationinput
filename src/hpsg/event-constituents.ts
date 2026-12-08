@@ -62,6 +62,8 @@ export interface HpsgEventNominal {
   /** A complete selected action retains its actual constituent under the event. */
   action?: AdviceFrame;
   actionSynsem?: HpsgSynsem;
+  /** An actual unheaded administration retains its selected Amount endpoint. */
+  administrationRange?: TextRange;
   /** A registered administration head closes its recipient through its actual Action. */
   siteValence?: "action";
 }
@@ -925,6 +927,43 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
               l.selection.kind, l.selection.coordination) });
       }
     }
+    // A selected unheaded Amount is an administration endpoint, not an opaque
+    // Activity name. Retain that actual constituent; do not invent an Action.
+    if (!r && l?.kind === "head" && l.heads.length === 1 &&
+        (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+        !l.heads[0].quantity && !l.heads[0].recurring && !l.heads[0].cadence &&
+        right.synsem.head.dose && !right.synsem.head.dose.actionBinding &&
+        right.synsem.head.dose.attachmentClass !== "procedure" && !right.synsem.head.method &&
+        !right.synsem.valence.instructionActions?.length && !right.synsem.valence.instructionDirectives?.length &&
+        !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
+        !right.synsem.valence.prn && !right.synsem.cont.clinicalAdjunct &&
+        !right.synsem.cont.guard && !right.synsem.cont.condition && !right.synsem.cont.coordinationMarker &&
+        !right.synsem.cont.utterance && !right.synsem.cont.scopedAdministrations?.length &&
+        !right.synsem.cont.instructionRelationMarkers?.length &&
+        new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
+      const inner = right.synsem, temporal = inner.valence.temporal;
+      const amount = temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined;
+      const range = sourceRange(context, right.span.start, right.span.end);
+      const ranges = [...(temporal?.doseRanges ?? []), ...(temporal?.recurrenceRanges ?? []),
+        ...(temporal?.clocks?.map(clock => clock.sourceRange) ?? []),
+        ...(inner.head.schedule?.sourceRanges ?? []),
+        ...(inner.head.route?.sourceRanges ?? (inner.head.route?.sourceRange ? [inner.head.route.sourceRange] : [])),
+        ...(inner.valence.site?.range ? [inner.valence.site.range] : [])];
+      const siteTokens = new Set(right.evidence.filter(evidence => evidence.lexicalCategory === "site")
+        .reduce<number[]>((indices, evidence) => indices.concat(evidence.tokenIndices ?? []), []));
+      if (amount?.start === range.start &&
+          (inner.head.dose!.value !== undefined || inner.head.dose!.range || inner.head.dose!.clinicalQuantity) &&
+          right.tokens.every(token => siteTokens.has(token.index) ||
+            ranges.some(value => value.start <= token.sourceStart && token.sourceEnd <= value.end))) {
+        const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
+          kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]), specificity: 1,
+          argument: { role: AdviceArgumentRole.Activity, text: source(context, right.span.start, right.span.end), span: range },
+          actionSynsem: inner, administrationRange: amount };
+        return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
+          selection: selection(context, left.span.start, right.span.end,
+            [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });
+      }
+    }
     // BEFORE/AFTER can select an already completed action constituent. Its
     // method, Amount, Site and Time remain inside that actual event daughter;
     // only the governing event phrase participates in the outer administration.
@@ -1365,8 +1404,12 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         daughter.nominal.event && inherited && inherited !== "without" &&
         governing.nominal.event?.nominalEllipsis
         ? governing.nominal.event.nominalEllipsis[daughter.nominal.event.timing] : undefined;
+      // Known Events inherit only a licensed relation or declared meal ellipsis.
+      // Qualified meal nouns retain the shared head without inventing a timing.
       const relation = !daughter.relation && daughter.bare && inherited &&
-        (inherited === "with" || inherited === "without" || sharedActivity || sharedTemporalNominal || mealEllipsis || daughter.nominal.event &&
+        (inherited === "with" || inherited === "without" || sharedActivity ||
+          sharedTemporalNominal && daughter.nominal.kind === "qualified-meal" ||
+          mealEllipsis || daughter.nominal.event &&
           eventTimingForRelation(daughter.nominal.event, daughter.nominal.lead, inherited))
         ? inherited : daughter.relation;
       return { ...daughter, nominal: governedEventNominal(context, daughter.nominal, relation),

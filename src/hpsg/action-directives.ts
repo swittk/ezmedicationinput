@@ -904,6 +904,12 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
         }
       }
       if (alreadyHas) continue;
+      // A selected compound instruction can already partition this group
+      // across a larger actual Action scope. Its current rows own every frame;
+      // rebuilding this subgroup would duplicate the shared occurrences.
+      if (instructions?.some(row => row.frames?.some(frame => group.indexOf(frame) >= 0) &&
+          row.frames.some(frame => origins.indexOf(selectedActionOrigin(frame)) < 0)) &&
+          group.every(frame => instructions!.some(row => (row.frames?.indexOf(frame) ?? -1) >= 0))) continue;
       const text = sourceText(range.start, range.end);
       const row: CanonicalAdditionalInstructionExpr = { text, frames: group,
         attachment: "independent", evidence: [{ rule: "hpsg.cx.action-directive", lexicalCategory: "instruction",

@@ -402,6 +402,7 @@ const K_REQ_NEG = hashKey("requiresNegation"), K_TARGET_SOURCE = hashKey("target
 const K_COMPLEMENT = hashKey("complement"), K_CONTINUATION = hashKey("continuation");
 const K_LEAD = hashKey("lead"), K_TEMP_ACT = hashKey("temporalActivity"), K_SPECIFICITY = hashKey("specificity");
 const K_LOCATIONS = hashKey("locations"), K_ACTION_SYNSEM = hashKey("actionSynsem"), K_SITE_VALENCE = hashKey("siteValence");
+const K_ADMINISTRATION_RANGE = hashKey("administrationRange");
 const K_RECURRING = hashKey("recurring"), K_CADENCE = hashKey("cadence");
 const K_NOMINAL_REL = hashKey("nominalRelation"), K_ARG_REL = hashKey("argumentRelation");
 const K_IMMEDIATE_SRC = hashKey("immediateSource"), K_CONNECTOR = hashKey("connector"), K_ANCHORS = hashKey("anchors");
@@ -789,6 +790,7 @@ function equalEventNominal(a: HpsgEventNominal, b: HpsgEventNominal): boolean {
   }
   if (!equalAdviceArgument(a.argument, b.argument)) return false;
   if (!equalAdviceFrame(a.action, b.action)) return false;
+  if (!equalRange(a.administrationRange, b.administrationRange)) return false;
   if (a.actionSynsem !== b.actionSynsem && (!a.actionSynsem || !b.actionSynsem || !equalSynsemMeaning(a.actionSynsem, b.actionSynsem))) return false;
   if (!equalEventComplementList(a.adjuncts, b.adjuncts)) return false;
   if (a.locations !== b.locations) {
@@ -1755,6 +1757,7 @@ export class NativeRelationAdmissionHash {
     if (n.action !== undefined) { hash = (hash + Math.imul(K_ACTION ^ this.hashAdviceFrame(n.action), 0x01000193)) >>> 0; count++; }
     if (n.actionSynsem !== undefined) { hash = (hash + Math.imul(K_ACTION_SYNSEM ^ this.hashFullSynsem(n.actionSynsem), 0x01000193)) >>> 0; count++; }
     if (n.siteValence !== undefined) { hash = (hash + Math.imul(K_SITE_VALENCE ^ hashStr(n.siteValence), 0x01000193)) >>> 0; count++; }
+    if (n.administrationRange !== undefined) { hash = (hash + Math.imul(K_ADMINISTRATION_RANGE ^ hashRange(n.administrationRange), 0x01000193)) >>> 0; count++; }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
     this.values.set(n, result);
     return result;

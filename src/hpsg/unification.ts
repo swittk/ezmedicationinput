@@ -8,7 +8,7 @@ import { composeInstructionRelations, prepareInstructionRelationView, mergeInstr
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
+import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -549,9 +549,9 @@ function mergeInstructions(
   return result.length ? result : undefined;
 }
 
-/** A reference bond or a closed nonfinite complement belongs to the two
- * selected daughters. Compose its registered instruction witness here;
- * a later graph consumer only annotates that already selected group. */
+/** A reference bond, closed nonfinite complement or actual connector belongs
+ * to the two selected daughters. Compose its registered instruction witness
+ * here; a later graph consumer only annotates that already selected group. */
 function composeMaterialReferenceInstructions(
   left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
   instructions: HpsgInstructionFeature[] | undefined, locale?: string
@@ -586,7 +586,13 @@ function composeMaterialReferenceInstructions(
     directive.complementSource.end === directive.frame.span.end;
   const leftComplement = left.valence.instructionDirectives?.find(closedComplement);
   const complement = leftComplement ?? right.valence.instructionDirectives?.find(closedComplement);
-  if (!bindings?.length && !complement) return undefined;
+  const hasJoint = left.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then) ||
+    right.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then) ||
+    left.cont.clinicalAdjunct?.programBoundary?.kind === AdviceRelation.Then ||
+    right.cont.clinicalAdjunct?.programBoundary?.kind === AdviceRelation.Then ||
+    left.valence.instructionCoordinations?.some(link => link.coordination === "conjunction") ||
+    right.valence.instructionCoordinations?.some(link => link.coordination === "conjunction");
+  if (!bindings?.length && !complement && !hasJoint) return undefined;
   let rows = bindings?.length ? instructions?.map(row => {
     let changed = false;
     const frames = row.frames?.map(frame => {
@@ -617,8 +623,34 @@ function composeMaterialReferenceInstructions(
       selectedActionOrigin(frame) === selectedActionOrigin(complement.frame)) && witness.some(frame =>
       (leftComplement ? rightActions : leftActions).some(value =>
         selectedActionOrigin(value) === selectedActionOrigin(frame)));
-    if (!referenced && !complemented) continue;
+    const owns = (values: readonly AdviceFrame[], frame: AdviceFrame) =>
+      values.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame));
+    let joined = false;
+    if (hasJoint) for (const daughter of [left, right]) {
+      if (daughter.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
+          owns(witness, link.left) && owns(witness, link.right) &&
+          owns(leftActions, link.left) && owns(rightActions, link.right))) joined = true;
+      const boundary = (marker: NonNullable<HpsgSynsem["cont"]["instructionRelationMarkers"]>[number]) =>
+        marker.kind === AdviceRelation.Then &&
+        witness.some(frame => owns(leftActions, frame) && frame.span.end <= marker.sourceRange.start) &&
+        witness.some(frame => owns(rightActions, frame) && marker.sourceRange.end <= frame.span.start);
+      if (daughter.cont.instructionRelationMarkers?.some(boundary) ||
+          daughter.cont.clinicalAdjunct?.programBoundary && boundary(daughter.cont.clinicalAdjunct.programBoundary)) joined = true;
+    }
+    if (!referenced && !complemented && !joined) continue;
     const frames = witness.map(frame => selected[actions.indexOf(frame)]);
+    // A row can also own an independent coordinated prohibition. Carry its
+    // complete actual frame group; the existing coding consumer keeps every
+    // uncovered sibling rather than treating the code as the whole program.
+    if (joined) for (const row of rows ?? []) {
+      if (row.coding || row.i18n || row.unresolvedMaximum ||
+          !row.frames?.some(frame => owns(witness, frame))) continue;
+      const current = row.frames.map(frame => selected.find(value =>
+        selectedActionOrigin(value) === selectedActionOrigin(frame) && instructionFrameRefines(value, frame)));
+      if (current.some(frame => !frame)) continue;
+      for (const frame of current) if (frame && frames.indexOf(frame) < 0) frames.push(frame);
+    }
+    frames.sort((a, b) => a.span.start - b.span.start);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
       instructionRefines(candidate, row));
@@ -626,10 +658,27 @@ function composeMaterialReferenceInstructions(
         row.frames?.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
     candidate.attachment = covered.some(row => row.attachment === "independent") ? "independent" : "administration";
     for (const row of covered) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
+    const replacements: HpsgInstructionFeature[] = [];
+    if (frames.length > witness.length) {
+      // As in lexical partial-code composition, the registered witness owns
+      // only its frames. Keep every other actual row frame separately, in
+      // authored order, without changing its coordination or polarity.
+      candidate.frames = frames.filter(frame => owns(witness, frame));
+      let coded = false;
+      for (const frame of frames) {
+        if (owns(witness, frame)) {
+          if (!coded) { replacements.push(candidate); coded = true; }
+        } else {
+          const row = covered.find(row => row.frames?.some(value =>
+            selectedActionOrigin(value) === selectedActionOrigin(frame)))!;
+          replacements.push({ ...row, frames: [frame], text: realizeAdviceFramesText([frame]) ?? row.text });
+        }
+      }
+    } else replacements.push(candidate);
     let emitted = false;
     rows = rows!.reduce<HpsgInstructionFeature[]>((result, row) => {
       if (covered.indexOf(row) < 0) result.push(row);
-      else if (!emitted) { result.push(candidate); emitted = true; }
+      else if (!emitted) { result.push(...replacements); emitted = true; }
       return result;
     }, []);
   }
@@ -2899,7 +2948,7 @@ function completeReferencedLocationHead(
 function selectedActionEventDaughters(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext,
   leftSign: HpsgSign, rightSign: HpsgSign
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   let selectedLeft = left, selectedRight = right, changed = false;
   for (const side of ["left", "right"] as const) {
     const source = side === "left" ? selectedLeft : selectedRight;
@@ -2910,13 +2959,15 @@ function selectedActionEventDaughters(
           event.daughters[0].relation === "without") continue;
       const nominal = event.daughters[0].nominal, inner = nominal.actionSynsem;
       const innerAction = nominal.action, binding = inner?.head.dose?.actionBinding;
-      if (!inner || !innerAction || !inner.head.method ||
+      const headless = nominal.administrationRange && inner?.head.dose && !binding &&
+        !innerAction && !inner.valence.instructionActions?.length;
+      if (!inner || !headless && (!innerAction || !inner.head.method ||
           (binding
             ? selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(innerAction)
             : inner.head.method.headClass !== "administration" || inner.head.method.procedureHead) ||
-          !selectedActionOwnsMethod(innerAction, inner.head.method)) continue;
+          !selectedActionOwnsMethod(innerAction, inner.head.method))) continue;
       const origin = selectedActionOrigin(event.owner);
-      if (origin === selectedActionOrigin(innerAction)) continue;
+      if (innerAction && origin === selectedActionOrigin(innerAction)) continue;
       const sources = [selectedLeft, selectedRight];
       if (sources.some(daughter => daughter.valence.temporal?.recurrenceRanges?.some(range =>
           origin.span.start <= range.start && range.end <= event.source.start))) continue;
@@ -2951,13 +3002,13 @@ function selectedActionEventDaughters(
       const nextAction = nextBinding?.administration ?? nextBinding?.frame;
       const currentSign = side === "left" ? leftSign : rightSign;
       const nextSign = side === "left" ? rightSign : leftSign;
-      const innerOrigin = selectedActionOrigin(innerAction), site = inner.valence.site;
+      const innerOrigin = innerAction && selectedActionOrigin(innerAction), site = inner.valence.site;
       const nextSite = other.valence.site;
       // An unmeasured governed Action refers to its actual following measured
       // same-head daughter. Both complete constituent boundaries are required;
       // a separator, independent head or unresolved site tail cannot fill this
       // valence. The nested Action remains the full source of the Activity.
-      if (!binding && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
+      if (!binding && innerAction && site?.actionOwner && selectedActionOrigin(site.actionOwner) === innerOrigin &&
           site.range?.end === innerOrigin.span.end && nextAction && nextSite &&
           nextAction.predicate.lemma === innerAction.predicate.lemma &&
           event.source.end <= nextAction.span.start &&
@@ -3028,11 +3079,11 @@ function selectedActionEventDaughters(
           continue;
         }
       }
-      if ((outerDose || !binding) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
+      if ((outerDose || !binding && !headless) && !outerMethod?.procedureHead && !selectedActionLocalDuration(event.owner)) continue;
       // A complete nested administration keeps its local Amount when the
       // selected phrase continues with a separately measured administration.
       // Its Activity relation does not make it a second primary head.
-      if (binding && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
+      if (binding && innerAction && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
           selectedActionOrigin(currentBinding.administration ?? currentBinding.frame) === selectedActionOrigin(innerAction) &&
           selectedActionOrigin(nextAction) !== origin &&
           selectedActionOrigin(nextAction) !== selectedActionOrigin(innerAction) &&
@@ -3049,7 +3100,7 @@ function selectedActionEventDaughters(
       // This is the exact selected inner constituent, not a reconstructed dose.
       const merged = unifySynsem({ ...adjunct, cont: { ...adjunct.cont,
         eventSelections: adjunct.cont.eventSelections?.filter(value => value !== event) } }, inner, context);
-      if (!merged) return undefined;
+      if (!merged) return null;
       const bound = { ...merged, cont: { ...merged.cont,
         eventSelections: [...merged.cont.eventSelections ?? [], event] } };
       if (side === "left") selectedLeft = bound; else selectedRight = bound;
@@ -3838,6 +3889,9 @@ export function combineSigns(
     ? selectedActionEventDaughters(
       eventHead?.left ?? eventLeft,
       eventHead?.right ?? eventRight, context, left, right) : undefined;
+  // An attempted selected inner administration must satisfy the actual mother.
+  // Its failed unification cannot fall back to an unpromoted event-only reading.
+  if (actionEvent === null) return undefined;
   const recurringProcedure = operation === "unify"
     ? recurringProcedureDaughters(left, right,
       actionEvent?.left ?? eventHead?.left ?? eventLeft,

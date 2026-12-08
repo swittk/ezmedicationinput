@@ -225,6 +225,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     ...(nominal.temporalActivity ? { ACTIVITY: featureAtom(nominal.temporalActivity, "json") } : {}),
     ...(nominal.action ? { ACTION: selectedActionFeature(nominal.action) } : {}),
     ...(nominal.actionSynsem ? { ACTION_SYNSEM: synsemFeatureStructure(nominal.actionSynsem) } : {}),
+    ...(nominal.administrationRange ? { ADMINISTRATION_RANGE: featureAtom(nominal.administrationRange, "json") } : {}),
     ...(nominal.siteValence ? { SITE_VALENCE: featureAtom(nominal.siteValence) } : {}),
     ...(nominal.adjuncts?.length ? { ADJUNCTS: eventHeadsFeature(nominal.adjuncts) } : {}),
     ...(nominal.locations?.length ? { LOCATIONS: featureAtom(nominal.locations.map(location => ({
