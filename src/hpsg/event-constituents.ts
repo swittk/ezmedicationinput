@@ -1365,8 +1365,12 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         daughter.nominal.event && inherited && inherited !== "without" &&
         governing.nominal.event?.nominalEllipsis
         ? governing.nominal.event.nominalEllipsis[daughter.nominal.event.timing] : undefined;
+      // Known Events inherit only a licensed relation or declared meal ellipsis.
+      // Qualified meal nouns retain the shared head without inventing a timing.
       const relation = !daughter.relation && daughter.bare && inherited &&
-        (inherited === "with" || inherited === "without" || sharedActivity || sharedTemporalNominal || mealEllipsis || daughter.nominal.event &&
+        (inherited === "with" || inherited === "without" || sharedActivity ||
+          sharedTemporalNominal && daughter.nominal.kind === "qualified-meal" ||
+          mealEllipsis || daughter.nominal.event &&
           eventTimingForRelation(daughter.nominal.event, daughter.nominal.lead, inherited))
         ? inherited : daughter.relation;
       return { ...daughter, nominal: governedEventNominal(context, daughter.nominal, relation),
