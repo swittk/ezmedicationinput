@@ -4743,6 +4743,21 @@ function leafOwnedSourceBounds(
     if (temporal.durations) for (let i = 0; i < temporal.durations.length; i++) coreRanges.push(temporal.durations[i].sourceRange);
     if (temporal.clocks) for (let i = 0; i < temporal.clocks.length; i++) coreRanges.push(temporal.clocks[i].sourceRange);
   }
+  // Retained Action arguments and measured daughters can become owned in an
+  // utterance continuation before their ranges appear in canonical slots.
+  for (const action of synsem.valence.instructionActions ?? []) {
+    for (const argument of action.args) if (argument.span &&
+      (argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time)) {
+      coreRanges.push(argument.span);
+    }
+  }
+  for (const amount of synsem.valence.instructionAmounts ?? []) {
+    if (amount.method?.sourceRange) coreRanges.push(amount.method.sourceRange);
+    if (amount.method?.sourceRanges) for (const range of amount.method.sourceRanges) coreRanges.push(range);
+    const binding = amount.dose.actionBinding;
+    if (binding?.argument.span) coreRanges.push(binding.argument.span);
+    if (binding?.nominal?.span) coreRanges.push(binding.nominal.span);
+  }
   let external = false;
   for (let i = 0; i < coreRanges.length; i++) {
     const r = coreRanges[i];
