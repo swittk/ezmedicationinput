@@ -29,12 +29,11 @@ import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
-import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
+import { registerIntlMedicationSurfaceSegmenter, registerMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
-registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
 /**
  * Locale-aware lexical normalization belongs between surface segmentation and
@@ -436,6 +435,62 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
     if (bucket) bucket.push(phrase);
     else LOCALE_PHRASES_BY_FIRST_WORD.set(first, [phrase]);
   }
+}
+
+/** Without a platform word breaker, split a complete known Thai phrase or a
+ * uniquely segmentable string of registered words. Keep unknown and ambiguous
+ * runs whole so their exact source remains available to the normal lexer. */
+function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
+  const words = new Set(KNOWN_THAI_DOMAIN_TERMS);
+  const phrases = new Map<string, readonly string[]>();
+  for (const list of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) for (const phrase of list) {
+    const spelling = phrase.parts.join("");
+    if (!phrases.has(spelling)) phrases.set(spelling, phrase.parts);
+    for (const word of phrase.parts) words.add(word);
+  }
+  // Declared multiword lexemes have one segmentation even when their joined
+  // spelling is also a domain alias. Their individual words stay available.
+  for (const spelling of phrases.keys()) words.delete(spelling);
+  let maxLength = 0;
+  for (const word of words) maxLength = Math.max(maxLength, word.length);
+  return text => {
+    const exact = phrases.get(text);
+    if (exact) {
+      let index = 0;
+      return exact.map(segment => {
+        const start = index;
+        index += segment.length;
+        return { segment, index: start };
+      });
+    }
+    const whole = [{ segment: text, index: 0 }];
+    if (words.has(text)) return whole;
+    // Positive values are the successor of a unique cover, -1 is ambiguous,
+    // zero is unreachable. No partial cover supplies medication facts.
+    const next = new Int32Array(text.length + 1);
+    next[text.length] = text.length + 1;
+    for (let start = text.length - 1; start >= 0; start--) {
+      const endLimit = Math.min(text.length, start + maxLength);
+      for (let end = start + 1; end <= endLimit; end++) {
+        if (!next[end] || !words.has(text.slice(start, end))) continue;
+        if (next[start] || next[end] < 0) { next[start] = -1; break; }
+        next[start] = end;
+      }
+    }
+    if (next[0] <= 0) return whole;
+    const result: MedicationSurfaceSegment[] = [];
+    for (let at = 0; at < text.length; at = next[at])
+      result.push({ segment: text.slice(at, next[at]), index: at });
+    return result;
+  };
+}
+
+const thaiScript = /[\u0E00-\u0E7F]/u;
+if (typeof Intl !== "undefined" && (Intl as { Segmenter?: unknown }).Segmenter) {
+  registerIntlMedicationSurfaceSegmenter("th", thaiScript);
+} else {
+  const segment = lexicalThaiSegmenter();
+  registerMedicationSurfaceSegmenter({ locale: "th", script: thaiScript, segment });
 }
 
 const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
