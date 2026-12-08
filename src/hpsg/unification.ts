@@ -2508,6 +2508,8 @@ interface UnifiedScheduleState {
   instructionActions: HpsgSynsem["valence"]["instructionActions"];
   dose: HpsgSynsem["head"]["dose"];
   schedule: HpsgSynsem["head"]["schedule"];
+  leftSchedule: HpsgSynsem["head"]["schedule"];
+  rightSchedule: HpsgSynsem["head"]["schedule"];
   eventSelections: HpsgSynsem["cont"]["eventSelections"];
   temporalContext: HpsgSynsem["valence"]["temporal"];
   leftTemporal: HpsgSynsem["valence"]["temporal"];
@@ -2629,7 +2631,7 @@ function unifySelectedScheduleAndRelative(
     schedule = divided.schedule;
   }
   return {
-    instructionActions, dose, schedule, eventSelections, temporalContext,
+    instructionActions, dose, schedule, leftSchedule, rightSchedule, eventSelections, temporalContext,
     priorClockActions, selectedClockActions,
     leftTemporal, rightTemporal, constraints, clocks, eventAnchors,
     relativeInterval: relative?.interval
@@ -2702,6 +2704,10 @@ function unifyClinicalAdjunctsAndCoordination(
   instructionWithholding: HpsgSynsem["valence"]["instructionWithholding"],
   instructionConditionAntecedents: HpsgSynsem["valence"]["instructionConditionAntecedents"],
   temporalContext: HpsgSynsem["valence"]["temporal"],
+  leftSchedule: HpsgSynsem["head"]["schedule"],
+  rightSchedule: HpsgSynsem["head"]["schedule"],
+  leftTemporal: HpsgSynsem["valence"]["temporal"],
+  rightTemporal: HpsgSynsem["valence"]["temporal"],
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
   eventAnchors: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
@@ -3087,6 +3093,7 @@ export function unifySynsem(
     adjunct = unifyClinicalAdjunctsAndCoordination(
       left, right, method, dose, schedule, instructionActions, instructions,
       instructionWithholding, instructionConditionAntecedents, temporalContext,
+      scheduled.leftSchedule, scheduled.rightSchedule, leftTemporal, rightTemporal,
       constraints, clocks, eventAnchors, eventSelections
     );
     if (!adjunct) return undefined;
