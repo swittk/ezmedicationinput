@@ -5438,3 +5438,34 @@ describe("cycle pause respects the complete administration duration", () => {
     }
   });
 });
+
+describe("selected leading interval continuation", () => {
+  const query = { orderedAt: "2026-11-21T08:00:00Z", from: "2026-11-21T08:00:00Z",
+    timeZone: "UTC", limit: 4 };
+  const forms = ["after 1 hour take 1 tablet", "take 1 tablet after 1 hour"];
+  it.each(forms)("retains an explicitly recurring delayed successor: %s", continuation => {
+    const parsed = parseProductionSig("Take 2 tablets immediately, then " + continuation + " twice daily",
+      { context: TABLET_CONTEXT });
+    const member = parsed.meta.canonical.course!.stages[1].administrations[0];
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(member.schedule?.recurrence?.count).toBeUndefined();
+    const expected = nextDueDoses(parsed, query);
+    expect(expected).toHaveLength(4);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhirNext,
+      JSON.parse(JSON.stringify(parsed.fhirNext)), parsed.fhir, JSON.parse(JSON.stringify(parsed.fhir))]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual(expected);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each(forms)("retains an as-needed delayed successor without a one-dose cap: %s", continuation => {
+    const parsed = parseProductionSig("Take 2 tablets immediately, then " + continuation + " as needed",
+      { context: TABLET_CONTEXT });
+    const native = parsed.meta.canonical.course!;
+    for (const course of [native, importCanonicalCourse(parsed.fhirNext), importCanonicalCourse(parsed.fhir)]) {
+      expect(course.stages[1].administrations[0].asNeeded).toBe(true);
+      expect(course.stages[1].administrations[0].schedule?.recurrence?.count).toBeUndefined();
+    }
+    expect(parsed.meta.canonical.clauses[1].schedule?.count).toBeUndefined();
+  });
+});
