@@ -228,7 +228,10 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
           !dose.comparator && !dose.clinicalQuantity && dose.divisionCount === undefined;
       });
     let selected = selectPrnSequenceAmount(target, exactAmount ? [first] : [], predecessor);
-    const donor = exactAmount ? first : predecessor;
+    const donor = exactAmount ? first : antecedents.find(member =>
+      member.synsem.head.method === selected.synsem.head.method && member.synsem.head.dose?.actionBinding &&
+      member.synsem.valence.instructionActions?.some(action =>
+        selectedActionOwnsMethod(action, selected.synsem.head.method!))) ?? predecessor;
     const dose = selected.synsem.head.dose;
     if (dose) selected = changedMember(selected, { ...selected.synsem,
       valence: { ...selected.synsem.valence,
@@ -237,14 +240,18 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
           doseRanges: donor.synsem.valence.temporal?.doseRanges } } });
     selected = shareAlternativeTime(selected, donor, context, "hpsg.cx.regimen.addition-selected-head");
     let synsem = selected.synsem;
+    const actualTimes = synsem.cont.eventSelections?.reduce<AdviceArgument[]>((args, event) =>
+      args.concat(event.timing?.arguments ?? []), []) ?? [];
+    for (const clock of synsem.valence.temporal?.clocks ?? []) actualTimes.push(...clock.arguments ?? []);
     for (const action of synsem.valence.instructionActions ?? []) {
+      // ADD selects this new occurrence's actual Time. The donor's Amount is
+      // shared only when unique; its preceding Time and Course stay there.
       const removed = action.args.filter(argument =>
         !dose && argument === donor.synsem.head.dose?.actionBinding?.argument ||
-        argument.role === AdviceArgumentRole.Duration && argument.span &&
-        donor.synsem.valence.temporal?.durations?.some(duration =>
-          duration.sourceRange.start <= argument.span!.start && argument.span!.end <= duration.sourceRange.end) &&
-        !synsem.valence.temporal?.durations?.some(duration =>
-          duration.sourceRange.start <= argument.span!.start && argument.span!.end <= duration.sourceRange.end));
+        temporalArgument(argument, action) && actualTimes.indexOf(argument) < 0 &&
+        !(argument.role === AdviceArgumentRole.Duration && argument.span &&
+          synsem.valence.temporal?.durations?.some(duration =>
+            duration.sourceRange.start <= argument.span!.start && argument.span!.end <= duration.sourceRange.end)));
       const frame = selectActionArguments(action, removed);
       if (frame !== action) synsem = publishSelectedAdministrationAction(
         synsem, synsem.head.method, frame, synsem.valence.instructionActions!.map(value => value === action ? frame : value));
@@ -5477,7 +5484,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
       const value = utterance(left), members = closeTerminalSource(value.members, right);
-      const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context, true);
+      const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,
+        left.span.start === 0);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     const connective = marker(left);
