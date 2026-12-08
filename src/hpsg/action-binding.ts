@@ -1422,8 +1422,25 @@ function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection):
 }
 
 /** Complete the derived row only while its selected binding is still private. */
-function completeBoundEvent(frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean): HpsgEventSelection {
+function completeBoundEvent(
+  frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
+  ownerInstruction?: CanonicalAdditionalInstructionExpr
+): HpsgEventSelection {
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
+  const full = ownerInstruction ?? event.instruction;
+  const original = full?.frames?.length === 1 ? full.frames[0] : undefined;
+  // A selected WITH complement completes its actual authored warning. Its
+  // provisional adjunct row does not introduce another warning occurrence.
+  if (full?.attachment === "independent" && !full.coding && original &&
+      frame.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate &&
+      selectedActionOrigin(original) === selectedActionOrigin(frame) &&
+      original.span.start === frame.span.start && original.span.end === frame.span.end &&
+      event.representation === "instruction" && event.daughters.length === 1 &&
+      event.daughters[0].relation === AdviceRelation.With && event.arguments?.length &&
+      event.arguments.every(argument => frame.args.indexOf(argument) >= 0)) {
+    return { ...event, owner: frame,
+      instruction: original === frame ? full : { ...full, frames: [frame] } };
+  }
   if (boundMaterialComplement(frame, event)) return event.owner === frame && !event.instruction
     ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
@@ -1440,7 +1457,11 @@ function completeBoundEvent(frame: AdviceFrame, event: HpsgEventSelection, actio
   return { ...event, instruction: { ...instruction, frames: [local] }, owner: frame };
 }
 
-function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (start: number, end: number) => string): AdviceFrame {
+function bindEvent(
+  frame: AdviceFrame, event: HpsgEventSelection,
+  sourceText?: (start: number, end: number) => string,
+  ownerInstruction?: CanonicalAdditionalInstructionExpr
+): AdviceFrame {
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
@@ -1507,7 +1528,7 @@ function bindEvent(frame: AdviceFrame, event: HpsgEventSelection, sourceText?: (
   bindings.set(next, { origin: prior?.origin ?? frame, events: selectedEvents,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   // The row and actual Action retain the same completed Event identity.
-  selectedEvents.push(completeBoundEvent(next, event, actionEvent));
+  selectedEvents.push(completeBoundEvent(next, event, actionEvent, ownerInstruction));
   return next;
 }
 
@@ -1660,7 +1681,14 @@ export function bindSelectedActionEvents(
     const reading = closedBinding ? event : selectEventTimeReading(owner, event);
     const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
-    const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText);
+    const ownerInstruction = !actionEvent && owner.force === AdviceForce.Warning &&
+      owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
+      reading.daughters[0].relation === AdviceRelation.With
+      ? rows?.find(row => row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
+        selectedActionOrigin(row.frames[0]) === selectedActionOrigin(owner) &&
+        row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end)
+      : undefined;
+    const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction);
     // A changed or cached frame ends with the event completed by bindEvent.
     const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
@@ -1669,6 +1697,14 @@ export function bindSelectedActionEvents(
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
+    }
+    if (ownerInstruction && boundReading.instruction?.attachment === "independent" &&
+        boundReading.instruction.frames?.[0] === bound) {
+      rows = rows!.filter(row => row !== event.instruction || row === ownerInstruction)
+        .map(row => row === ownerInstruction ? boundReading.instruction! : row);
+      selectedEvents = (selectedEvents ?? []).map(selectedEvent =>
+        selectedEvent === reading ? boundReading : selectedEvent);
+      continue;
     }
     if (actionEvent) {
       rows = rows?.filter(row => row !== event.instruction);
