@@ -1,7 +1,7 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin } from "./action-binding";
 import type {
   HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
@@ -103,6 +103,59 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
         condition.sourceEnd <= relation.to.sourceRange.start) return false;
   }
   return true;
+}
+
+/** Adjacent completed procedural daughters close the grammar's implicit
+ * sequence. The actual boundary Actions, rather than source text or a later
+ * graph traversal, own the relation. */
+export function completeImplicitProcedureSequence(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  inheritedContent?: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers">
+): HpsgSynsem {
+  if (left.span.end !== right.span.start ||
+      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+      synsem.valence.instructionCondition || synsem.valence.prn ||
+      synsem.cont.clinicalAdjunct?.condition || synsem.cont.scopedAdministrations?.length)
+    return synsem;
+  const boundaryAction = (sign: HpsgSign, preceding: boolean): AdviceFrame | undefined => {
+    const boundary = preceding ? sign.tokens[sign.tokens.length - 1]?.sourceEnd : sign.tokens[0]?.sourceStart;
+    let selected: AdviceFrame | undefined;
+    for (const action of sign.synsem.valence.instructionActions ?? []) {
+      if ((preceding ? action.span.end : action.span.start) !== boundary) continue;
+      const current = synsem.valence.instructionActions?.find(frame =>
+        selectedActionOrigin(frame) === selectedActionOrigin(action));
+      if (!current || current.span.start !== action.span.start || current.span.end !== action.span.end)
+        continue;
+      if (selected && selectedActionOrigin(selected) !== selectedActionOrigin(current)) return undefined;
+      selected = current;
+    }
+    return selected;
+  };
+  const from = boundaryAction(left, true), to = boundaryAction(right, false);
+  if (!from || !to || selectedActionOrigin(from) === selectedActionOrigin(to) ||
+      from.force !== AdviceForce.Sequence || to.force !== AdviceForce.Sequence ||
+      from.polarity === AdvicePolarity.Negate || to.polarity === AdvicePolarity.Negate ||
+      from.modality || to.modality) return synsem;
+  const fromEndpoint = { action: from, sourceRange: selectedActionOrigin(from).span };
+  const toEndpoint = { action: to, sourceRange: selectedActionOrigin(to).span };
+  const administration = (sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean =>
+    ownsAdministrationAmount(sign, endpoint) || Boolean(sign.synsem.head.method?.headClass === "administration" &&
+      sign.synsem.head.method.sourceRange && endpoint.action &&
+      contains(endpoint.action.span, sign.synsem.head.method.sourceRange));
+  if (administration(left, fromEndpoint) || administration(right, toEndpoint)) return synsem;
+  const kind = getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
+  if (!kind) return synsem;
+  const relation: HpsgInstructionRelation = { kind, from: fromEndpoint, to: toEndpoint,
+    sourceRange: { start: from.span.end, end: to.span.start }, implicit: true };
+  if (!permitted(relation, synsem)) return synsem;
+  const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
+  if (inherited.instructionRelationMarkers?.some(marker =>
+      relation.sourceRange.start <= marker.sourceRange.start &&
+      marker.sourceRange.end <= relation.sourceRange.end)) return synsem;
+  const relations = inherited.instructionRelations?.slice() ?? [];
+  appendRelation(relations, relation);
+  return { ...synsem, cont: { ...synsem.cont, ...inherited, instructionRelations: relations } };
 }
 
 /** An intrinsic temporal linker is complete only after its actual event

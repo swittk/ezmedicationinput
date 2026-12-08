@@ -4,7 +4,7 @@ import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { composeInstructionRelations, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -3647,7 +3647,7 @@ export function combineSigns(
   // Ordinary unification already merged these exact source relations. Reuse
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
-  const inheritedRelations = selectedConstruction.construction.operation === "scope"
+  let inheritedRelations = selectedConstruction.construction.operation === "scope"
     ? preposedConditionRelationContent(nonHead, target)
     : selectedConstruction.construction.operation === "unify" &&
     selectedConstruction.motherType !== "site-coordination-phrase" &&
@@ -3659,6 +3659,13 @@ export function combineSigns(
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
   const relationLeft = actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...left, synsem: selectedLeft } : left;
   const relationRight = actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...right, synsem: selectedRight } : right;
+  if (selectedConstruction.construction.kind === "procedure-sequence") {
+    const completed = completeImplicitProcedureSequence(relationLeft, relationRight, synsem, inheritedRelations);
+    if (completed !== synsem) {
+      synsem = completed;
+      inheritedRelations = synsem.cont;
+    }
+  }
   const preparedRelations = prepareInstructionRelationView(relationLeft, relationRight, synsem, inheritedRelations);
   if (preparedRelations === null) return undefined;
   const relationView = acceptMother?.nativeInstructionRelations &&
