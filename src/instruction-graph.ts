@@ -3469,7 +3469,19 @@ function instructionGraphCondition(
       if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
           !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
       const selected = localizedValue(argument.i18n, targetLocale);
-      if (selected) { selectedInlineBody = selected; break; }
+      if (selected) {
+        const condition = relation.condition;
+        selectedInlineBody = selected;
+        if (condition && !("operator" in condition) && condition.aspect) {
+          const adapter = getInstructionActionLocaleAdapter(targetLocale);
+          const completeAspect = condition.aspect === "persists"
+            ? adapter.parseConditionPersistence(selected).persists
+            : Boolean(adapter.parseConditionWorsening?.(selected));
+          if (!completeAspect) selectedInlineBody = realizeCodedCondition({ ...condition,
+            i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
+        }
+        break;
+      }
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);

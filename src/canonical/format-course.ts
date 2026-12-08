@@ -1185,7 +1185,8 @@ function formatCanonicalBaseNative(
     // One untyped or ordered dose appears in the primary clause. Multiple
     // entries and other roles remain complete, labelled native amounts.
     if (labelled && amount.quantity) {
-      const unit = amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
+      const unit = measureUnitTranslation(amount.quantity, env.locale) ??
+        amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
       const fallback = (amount.quantity.value === undefined ? words.unspecified
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
@@ -1601,6 +1602,35 @@ export function formatCanonicalCourse(
       if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
         needsLabel = true;
         break;
+      }
+    }
+    if (!needsLabel && (group.choiceGroups?.size ?? 0) > 1) {
+      // Two independent choices can spend the same allowance in one branch.
+      // Mutually exclusive branches and ancestor-only memberships stay local.
+      const stageMembers = oneOrCourse.stages[group.firstStage].administrations;
+      for (let leftIndex = 0; leftIndex < stageMembers.length && !needsLabel; leftIndex++) {
+        const left = stageMembers[leftIndex];
+        if (left.schedule?.recurrence?.sharedCount?.groupId !== groupId || !left.choice) continue;
+        for (let rightIndex = leftIndex + 1; rightIndex < stageMembers.length && !needsLabel; rightIndex++) {
+          const right = stageMembers[rightIndex];
+          if (right.schedule?.recurrence?.sharedCount?.groupId !== groupId || !right.choice) continue;
+          let compatible = true, leftIndependent = false, rightIndependent = false;
+          for (let selected: CanonicalAdministration["choice"] = left.choice; selected; selected = selected.nested) {
+            let matched = false;
+            for (let other: CanonicalAdministration["choice"] = right.choice; other; other = other.nested) if (other.groupId === selected.groupId) {
+              matched = true;
+              if (other.branchId !== selected.branchId) compatible = false;
+            }
+            if (!matched) leftIndependent = true;
+          }
+          for (let selected: CanonicalAdministration["choice"] = right.choice; selected; selected = selected.nested) {
+            let matched = false;
+            for (let other: CanonicalAdministration["choice"] = left.choice; other; other = other.nested)
+              if (other.groupId === selected.groupId) matched = true;
+            if (!matched) rightIndependent = true;
+          }
+          needsLabel = compatible && leftIndependent && rightIndependent;
+        }
       }
     }
     if (!needsLabel) continue;
