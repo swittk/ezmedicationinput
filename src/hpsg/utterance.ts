@@ -2362,6 +2362,8 @@ function fuseTimedMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem;
+  // Timed fusion selects two measured members of the same coordination phase.
+  if (link.kind !== "coordination" || left.phase !== right.phase || !a.head.dose || !b.head.dose) return undefined;
   const method = a.head.method ?? b.head.method;
   const omitted = a.head.method ? b : a, headed = a.head.method ? a : b;
   const omittedBinding = omitted.head.dose?.actionBinding;
@@ -2376,8 +2378,7 @@ function fuseTimedMembers(
   // A selected conditional branch retains its authored administrations.
   // An actual shared Amount can still govern multiple coordinated Times.
   const sharedAmount = from && to && from.start === to.start && from.end === to.end;
-  if (link.kind !== "coordination" || left.phase !== right.phase || !a.head.dose || !b.head.dose ||
-      (left.choice || right.choice) && !sharedAmount ||
+  if ((left.choice || right.choice) && !sharedAmount ||
       !sameFields(a.head.dose, b.head.dose, AMOUNT_SOURCE) ||
       !compatibleMethod ||
       !sameFields(a.head.route, b.head.route, ROUTE_SOURCE) ||
