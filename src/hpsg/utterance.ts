@@ -95,41 +95,41 @@ function administration(sign: HpsgSign): boolean {
 /** An authored Amount can carry a side whose anatomical head is still open. */
 function lateralSiteFragment(sign: HpsgSign): boolean {
   const s = sign.synsem, amount = s.head.dose;
-  return !s.cont.utterance && Boolean(s.valence.site?.lateralComplement) && closed(sign, true) &&
+  return !s.cont.utterance && Boolean(s.valence.site?.lateralComplement) &&
     Boolean(amount && !amount.defaulted && amount.attachmentClass !== "procedure" && s.head.method?.headClass !== "procedure" &&
-      (amount.value !== undefined || amount.range || amount.clinicalQuantity) &&
-      s.valence.temporal?.doseRanges?.some(range =>
-        sign.tokens[0].sourceStart <= range.start && range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd));
+      (amount.value !== undefined || amount.range || amount.clinicalQuantity)) && closed(sign, true) &&
+    Boolean(s.valence.temporal?.doseRanges?.some(range =>
+      sign.tokens[0].sourceStart <= range.start && range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd));
 }
 /** A selected anatomical complement can retain an omitted administration head.
  * Its actual preceding Wait/Then daughter must discharge that obligation. */
 function recipientFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose &&
-    Boolean(s.valence.site?.range && s.valence.site.attachmentClass !== "procedure");
+  return !s.cont.utterance && !s.head.method && !s.head.dose &&
+    Boolean(s.valence.site?.range && s.valence.site.attachmentClass !== "procedure") && closed(sign);
 }
 function eventFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return closed(sign) && !s.head.method && !s.head.dose && !s.valence.site &&
+  return !s.head.method && !s.head.dose && !s.valence.site &&
     Boolean(s.head.schedule?.calendarEvents?.length || s.head.schedule?.dayOfWeek?.length ||
-      s.cont.eventSelections?.length && s.cont.eventSelections.every(event => event.representation === "schedule"));
+      s.cont.eventSelections?.length && s.cont.eventSelections.every(event => event.representation === "schedule")) && closed(sign);
 }
 /** An actual Activity Time awaits the administration head of its OR mother. */
 function pendingActivityTime(sign: HpsgSign): boolean {
   const s = sign.synsem, events = s.cont.eventSelections;
-  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
+  return !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
     !s.valence.instructionActions?.length && Boolean(events?.length && events.every(event =>
-      event.representation === "instruction" && !event.owner && event.timing?.schedule.activityTiming?.length));
+      event.representation === "instruction" && !event.owner && event.timing?.schedule.activityTiming?.length)) && closed(sign);
 }
 function clockFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return closed(sign) && !s.head.method && !s.head.dose && !s.valence.site &&
-    !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length);
+  return !s.head.method && !s.head.dose && !s.valence.site &&
+    !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length) && closed(sign);
 }
 function cadenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return closed(sign) && !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
-    hasScheduleKeys(s.head.schedule, CADENCE);
+  return !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
+    hasScheduleKeys(s.head.schedule, CADENCE) && closed(sign);
 }
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
@@ -249,16 +249,18 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
+  const connective = marker(left);
+  if (!connective || connective.kind !== "independent" && connective.kind !== "coordination") return undefined;
   const negative = negativeAdjunct(right);
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
-  const limit = scheduleAdjunct(right) && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
-  const calendar = scheduleAdjunct(right) && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
+  const schedule = scheduleAdjunct(right);
+  const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
+  const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
   const course = continuationCourseAdjunct(right);
-  const connective = marker(left);
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   const temporal = connective?.kind === "coordination" && connective.implicit === true &&
-    scheduleAdjunct(right) && (right.synsem.head.schedule!.duration !== undefined ||
+    schedule && (right.synsem.head.schedule!.duration !== undefined ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
         (conditional || clock || temporal || (limit || course) && connective.implicit)) ||
@@ -3385,20 +3387,20 @@ function join(
 }
 function scheduleAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return closed(sign) && Boolean(s.head.schedule) && !s.head.method && !s.head.dose && !s.valence.site &&
-    !s.valence.instructionActions?.length && !s.cont.clinicalAdjunct;
+  return Boolean(s.head.schedule) && !s.head.method && !s.head.dose && !s.valence.site &&
+    !s.valence.instructionActions?.length && !s.cont.clinicalAdjunct && closed(sign);
 }
 /** The selected continuation head and its actual Duration share a course.
  * The canonical action identity also admits caller-registered surface forms. */
 function continuationCourseAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, schedule = s.head.schedule, actions = s.valence.instructionActions;
-  if (!closed(sign) || s.head.method || s.head.dose || s.valence.site ||
+  if (s.head.method || s.head.dose || s.valence.site ||
       schedule?.duration === undefined || !schedule.durationUnit || actions?.length !== 1) return false;
-  const frame = actions[0], closure = selectedDirectiveClosure(sign);
-  if (!closure.closed || frame.predicate.lemma !== "continue-treatment" ||
-      frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frame.args.some(argument => argument.role !== AdviceArgumentRole.Duration) ||
-      !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return false;
+  const frame = actions[0];
+  if (frame.predicate.lemma !== "continue-treatment" || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.args.some(argument => argument.role !== AdviceArgumentRole.Duration) || !closed(sign)) return false;
+  const closure = selectedDirectiveClosure(sign);
+  if (!closure.closed || !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return false;
   return frame.args.some(argument => argument.span && argument.quantity && argument.quantity.value === schedule.duration &&
     argument.quantity.unit === schedule.durationUnit && s.valence.temporal?.durations?.some(duration =>
       duration.kind === "duration" && duration.sourceRange.start <= argument.span!.start &&
@@ -3406,15 +3408,18 @@ function continuationCourseAdjunct(sign: HpsgSign): boolean {
 }
 function negativeAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return !s.head.dose && !hasOpenInstructionDirective(s) &&
+  if (s.head.dose || !s.valence.instructionActions?.length) return false;
+  for (const frame of s.valence.instructionActions) {
+    if (frame.polarity !== AdvicePolarity.Negate) continue;
+    // A selected WITHOUT body stays under its actual governing command.
+    // Only an independent negative head opens shared utterance scope.
+    if (s.valence.instructionDirectives?.some(directive =>
+      directive.complementRelation === AdviceRelation.Without &&
+      selectedActionOrigin(directive.frame) === selectedActionOrigin(frame))) continue;
     // A complete positive reference command with its own warning is a member.
-    !(s.head.method?.doseReference && administration(sign)) &&
-    Boolean(s.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate &&
-      // A selected WITHOUT body stays under its actual governing command.
-      // Only an independent negative head opens shared utterance scope.
-      !s.valence.instructionDirectives?.some(directive =>
-        directive.complementRelation === AdviceRelation.Without &&
-        selectedActionOrigin(directive.frame) === selectedActionOrigin(frame))));
+    return !hasOpenInstructionDirective(s) && !(s.head.method?.doseReference && administration(sign));
+  }
+  return false;
 }
 function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
   return Boolean(schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.activityTiming?.length ||
