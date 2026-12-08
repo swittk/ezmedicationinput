@@ -3287,3 +3287,33 @@ describe("registered alternative cue origin", () => {
     }
   });
 });
+
+
+describe("registered guard cue origin", () => {
+  it.each(["iyu", "giyu"])("keeps a later intrinsic guard with a selected-origin source cue (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en"), features = original.medicationConditions!;
+    const cue = new RegExp(features.sourceCue.source, flags);
+    const source = "Take 1 tablet only if SBP is no greater than 100 mmHg";
+    const options = { locale: "en" }, optionsBefore = JSON.stringify(options);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...features, sourceCue: cue } });
+      const parsed = parseSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const before = JSON.stringify(input);
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "le", value: 100 });
+        expect(members[0].asNeeded).not.toBe(true);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(optionsBefore);
+      expect(cue.lastIndex).toBe(0);
+    } finally {
+      registerAdviceLocaleAdapter(original);
+    }
+  });
+});

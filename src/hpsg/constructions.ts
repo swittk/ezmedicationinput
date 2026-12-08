@@ -1465,12 +1465,8 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   if (cache.has(start)) return cache.get(start);
   const lead = context.tokens[start];
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, undefined); return undefined; }
-  const lexical = context.clinicalCache.guardLeadCue === false
-    ? undefined
-    : medicationGuardLeadLexeme(
-        context.state.input.slice(lead.sourceStart), true,
-        medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
-      );
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
   const relation = lexical?.start === 0
     ? lexical.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If
     : resolveActionRelationSurface(normalizeTokenLower(lead));

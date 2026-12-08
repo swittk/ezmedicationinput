@@ -288,7 +288,6 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   // full-source readers. The caller's options object remains unchanged.
   if (!context.options?.locale) context.options = { ...context.options, locale };
   const hasMedicationGuardLead = medicationConditionLexicalFeatures(locale).sourceCue.test(source);
-  context.clinicalCache.guardLeadCue = hasMedicationGuardLead;
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
