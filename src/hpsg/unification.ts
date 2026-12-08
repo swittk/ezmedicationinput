@@ -4,8 +4,8 @@ import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { composeInstructionRelations, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
@@ -2555,16 +2555,26 @@ export function unifySynsem(
   // slots unify. Thus a later independent course bound retains its own slot.
   if (!instructionCondition) instructionActions = bindSelectedRelativeClockDaughters(
     temporalContext?.clocks, instructionActions, method, context.sourceText);
-  const constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
+  let constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
   const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
   let eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
     instructionActions, dose, method);
+  const leftCadence = selectDirectEventCadence(left, eventAnchors);
+  const rightCadence = selectDirectEventCadence(right, eventAnchors);
+  if (leftCadence) {
+    constraints = [...(constraints ?? []), leftCadence];
+    leftTemporal = { ...leftTemporal, recurrenceRanges: undefined, independentFrequency: undefined };
+  }
+  if (rightCadence) {
+    constraints = [...(constraints ?? []), rightCadence];
+    rightTemporal = { ...rightTemporal, recurrenceRanges: undefined, independentFrequency: undefined };
+  }
   const hasPrn = Boolean(left.valence.prn || right.valence.prn);
   const leftDurationSchedule = bindDurationForSource(left, method, temporalContext, dose, hasPrn);
   const rightDurationSchedule = bindDurationForSource(right, method, temporalContext, dose, hasPrn);
-  let leftSchedule = scopeScheduleConstraints(
+  let leftSchedule = leftCadence ? undefined : scopeScheduleConstraints(
     scopeDirectEventSchedule(scopeClockSchedule(leftDurationSchedule, clocks), eventAnchors), constraints);
-  let rightSchedule = scopeScheduleConstraints(
+  let rightSchedule = rightCadence ? undefined : scopeScheduleConstraints(
     scopeDirectEventSchedule(scopeClockSchedule(rightDurationSchedule, clocks), eventAnchors), constraints);
   if (leftDurationSchedule !== left.head.schedule && leftTemporal) {
     leftTemporal = markTemporalDurationScope(leftTemporal, selectedDurationKind(left.head.schedule, leftDurationSchedule));
@@ -4005,7 +4015,7 @@ export function combineSigns(
   // Ordinary unification already merged these exact source relations. Reuse
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
-  const inheritedRelations = operation === "scope"
+  let inheritedRelations = operation === "scope"
     ? preposedConditionRelationContent(nonHead, target)
     : operation === "unify" &&
     selectedConstruction.motherType !== "site-coordination-phrase" &&
@@ -4019,6 +4029,13 @@ export function combineSigns(
     ? Object.assign({}, left, { synsem: selectedLeft }) : left;
   const relationRight = actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned
     ? Object.assign({}, right, { synsem: selectedRight }) : right;
+  if (selectedConstruction.construction.kind === "procedure-sequence") {
+    const completed = completeImplicitProcedureSequence(relationLeft, relationRight, synsem, inheritedRelations);
+    if (completed !== synsem) {
+      synsem = completed;
+      inheritedRelations = synsem.cont;
+    }
+  }
   const preparedRelations = prepareInstructionRelationView(relationLeft, relationRight, synsem, inheritedRelations);
   if (preparedRelations === null) return undefined;
   const relationView = acceptMother?.nativeInstructionRelations &&

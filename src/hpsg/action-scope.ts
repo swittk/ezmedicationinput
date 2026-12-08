@@ -1040,6 +1040,32 @@ export function selectDirectEventAnchors(
   });
 }
 
+/** A complete recurring Event selected by a procedure remains that head's
+ * typed cadence, rather than an independent medication schedule. */
+export function selectDirectEventCadence(
+  source: HpsgSynsem, anchors: readonly EventAnchor[] | undefined
+): HpsgScheduleConstraintDaughter | undefined {
+  const schedule = source.head.schedule, temporal = source.valence.temporal;
+  if (schedule?.when?.length !== 1 || !schedule.sourceRanges?.length ||
+      !temporal?.recurrenceRanges?.length || temporal.countCadences?.length ||
+      temporal.weeklySelectorFrequency) return undefined;
+  const cadenceFields = ["when", "frequency", "frequencyMax", "period", "periodMax",
+    "periodUnit", "timingCode", "sourceRanges", "attachmentClass"];
+  if (Object.keys(schedule).some(field => cadenceFields.indexOf(field) < 0 &&
+      schedule[field as keyof HpsgScheduleFeature] !== undefined)) return undefined;
+  for (const anchor of anchors ?? []) {
+    if (anchor.event !== schedule.when[0] || anchor.selectedScope !== "procedure" || !anchor.owner ||
+        !schedule.sourceRanges.every(range => sameRange(range, anchor.sourceRange)) ||
+        !temporal.recurrenceRanges.every(range => sameRange(range, anchor.sourceRange))) continue;
+    const argument = anchor.owner.args.find(value => value.role === AdviceArgumentRole.Time &&
+      !value.quantity && !value.relation && value.normalized === anchor.event &&
+      value.span && sameRange(value.span, anchor.sourceRange));
+    if (argument) return { sourceRange: anchor.sourceRange, argument, value: schedule,
+      owner: anchor.owner, selectedScope: "procedure" };
+  }
+  return undefined;
+}
+
 export function scopeDirectEventSchedule(
   schedule: HpsgScheduleFeature | undefined, anchors: readonly EventAnchor[] | undefined
 ): HpsgScheduleFeature | undefined {

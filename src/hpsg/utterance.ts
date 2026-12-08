@@ -1222,6 +1222,8 @@ function shareAlternativeTime(
     instructionDirectives: source.valence.instructionDirectives?.filter(value => selectedActionOrigin(value.frame) === origin),
     temporal: { ...target.synsem.valence.temporal, ...(clocks ? { clocks: clocks.map(clock =>
       ({ ...clock, owner: frame, selectedScope: "administration" as const })) } : {}) } } };
+  if (synsem.head.method) synsem = publishSelectedAdministrationAction(
+    synsem, synsem.head.method, frame, synsem.valence.instructionActions!);
   if (events) synsem = selectEventDaughters(synsem, [frame], synsem.head.dose, synsem.head.method, undefined, source);
   const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem,
     "hpsg.cx.utterance.shared-alternative-time");
