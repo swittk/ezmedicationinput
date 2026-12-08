@@ -27,6 +27,7 @@ import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
 import {
   getAdviceLocaleAdapter,
+  getDosageAlternativeChoice,
   importCanonicalCourse,
   parseSig,
   projectCanonicalCourse,
@@ -3271,9 +3272,11 @@ describe("registered alternative cue origin", () => {
         expect(members[0].choice?.groupId).toBeDefined();
         expect(members[1].choice?.groupId).toBe(members[0].choice?.groupId);
         expect(members[1].choice?.branchId).not.toBe(members[0].choice?.branchId);
-        expect(members.map(member => member.choice?.selectionBehavior)).toEqual(["exactly-one", "exactly-one"]);
         expect(JSON.stringify(input)).toBe(before);
       }
+      for (const dosages of [parsed.fhir, toFhirR5Dosages(parsed.fhirNext)])
+        expect(dosages.map(dosage => getDosageAlternativeChoice(dosage)?.selectionBehavior))
+          .toEqual(["exactly-one", "exactly-one"]);
       expect(parsed.input).toBe(source);
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(parsed)).toBe(saved);
