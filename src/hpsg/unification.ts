@@ -1257,6 +1257,29 @@ function refinedAdministrationSchedule(
 
 }
 
+/** A targeted phase selector identifies an existing Event; its bare selector
+ * is not a second measured occurrence beside the replacement's actual Event. */
+function selectedAdjustmentEventSchedule(
+  target: HpsgSynsem, following: HpsgSynsem,
+  targetSchedule: HpsgScheduleFeature | undefined, followingSchedule: HpsgScheduleFeature | undefined
+): HpsgScheduleFeature | undefined {
+  if (target.cont.regimenAdjustment !== "replace-target" ||
+      !target.head.dose && !following.head.dose || target.cont.eventSelections?.length ||
+      targetSchedule?.when?.length !== 1 || followingSchedule?.when?.length !== 1 ||
+      targetSchedule.when[0] !== followingSchedule.when[0] ||
+      targetSchedule.offset !== undefined || targetSchedule.offsetMin !== undefined ||
+      targetSchedule.offsetMax !== undefined || targetSchedule.eventAlternatives?.length) return undefined;
+  const event = following.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
+    selected.timing?.schedule.when?.length === 1 &&
+    selected.timing.schedule.when[0] === targetSchedule.when![0] &&
+    selected.timing.schedule.offset === followingSchedule.offset &&
+    selected.timing.schedule.offsetMin === followingSchedule.offsetMin &&
+    selected.timing.schedule.offsetMax === followingSchedule.offsetMax &&
+    targetSchedule.sourceRanges?.every(range => range.end <= selected.source.start));
+  if (!event) return undefined;
+  return mergeSchedule({ ...targetSchedule, when: undefined }, followingSchedule);
+}
+
 function mergeSchedule(
   left: HpsgScheduleFeature | undefined,
   right: HpsgScheduleFeature | undefined
@@ -2646,7 +2669,9 @@ function unifySelectedScheduleAndRelative(
       refinedAdministrationSchedule(rightSchedule, leftSchedule, rightTemporal, leftTemporal,
         instructionActions, dose, left.cont.eventSelections)
     : undefined;
-  let schedule = eventRefinement?.schedule ?? mergeSchedule(leftSchedule, rightSchedule);
+  const adjustmentSchedule = left.cont.regimenAdjustment === "replace-target"
+    ? selectedAdjustmentEventSchedule(left, right, leftSchedule, rightSchedule) : undefined;
+  let schedule = eventRefinement?.schedule ?? adjustmentSchedule ?? mergeSchedule(leftSchedule, rightSchedule);
   if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
   // The selected method, scalar Amount and elapsed daughter form one quantity
   // here. An intervening route does not remove their dimensional relation.
