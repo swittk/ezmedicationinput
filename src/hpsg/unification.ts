@@ -2358,8 +2358,22 @@ export function unifySynsem(
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
   if (coordinationMarker && closesMixedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
     coordinationMarker = undefined;
+  let closedTemporalDelimiter: TextRange | undefined;
+  const elapsedJoin = coordinationMarker?.sourceRange;
+  const beforeDuration = left.valence.temporal?.durations;
+  const afterDuration = right.valence.temporal?.durations;
+  // An implicit delimiter can join two unlike local temporal complements.
+  // An independent right Action or Amount keeps its own sequence obligation.
+  if (elapsedJoin && coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      left.head.schedule && right.head.schedule && !right.head.method && !right.head.dose &&
+      !right.valence.instructionActions?.length && beforeDuration?.length === 1 && afterDuration?.length === 1 &&
+      beforeDuration[0].kind !== afterDuration[0].kind &&
+      beforeDuration[0].sourceRange.end <= elapsedJoin.start &&
+      elapsedJoin.end <= afterDuration[0].sourceRange.start) {
+    closedTemporalDelimiter = elapsedJoin;
+    coordinationMarker = undefined;
+  }
   const calendarJoin = coordinationMarker?.sourceRange;
-  let closedCalendarDelimiter: typeof calendarJoin;
   const leftDays = left.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
   const rightDays = right.valence.temporal?.constraints?.filter(value => value.value.dayOfWeek?.length);
   // The connective closes only between its actual weekday daughters. An
@@ -2381,7 +2395,7 @@ export function unifySynsem(
         calendarDays.some(day => day.sourceRange.end <= range.start) &&
         calendarDays.some(day => range.end <= day.sourceRange.start));
     if (!interveningAmount) {
-      if (coordinationMarker.implicit) closedCalendarDelimiter = calendarJoin;
+      if (coordinationMarker.implicit) closedTemporalDelimiter = calendarJoin;
       coordinationMarker = undefined;
     }
   }
@@ -2455,13 +2469,13 @@ export function unifySynsem(
     coordinationMarker
   };
   Object.assign(content, mergeInstructionRelationContent(left, right));
-  // This selected comma is the nominal list delimiter, not an open sequence
+  // This selected comma joins the temporal complements, rather than an open sequence
   // between administrations. Keep every other authored relation marker intact.
-  if (closedCalendarDelimiter) {
+  if (closedTemporalDelimiter) {
     const remaining = content.instructionRelationMarkers?.filter(marker =>
       !(marker.implicit && marker.kind === AdviceRelation.Then &&
-        marker.sourceRange.start === closedCalendarDelimiter.start &&
-        marker.sourceRange.end === closedCalendarDelimiter.end));
+        marker.sourceRange.start === closedTemporalDelimiter.start &&
+        marker.sourceRange.end === closedTemporalDelimiter.end));
     content.instructionRelationMarkers = remaining?.length ? remaining : undefined;
   }
   const result: HpsgSynsem = {
