@@ -3909,13 +3909,12 @@ function realizeInstructionGraphInternal(
           output += `. ${text}`;
         }
         else {
-          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") &&
-            !explicitRelation?.implicit && !coordinated;
+          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
           const opaqueBoundary = (previous.actionIndex === undefined && previous.conditionTargetActionIndex === undefined ||
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
             previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
-          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation) : sentence ? ". " : "; ";
+          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, explicitRelation?.implicit) : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
             : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&

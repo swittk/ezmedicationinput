@@ -113,7 +113,7 @@ export interface InstructionActionLocaleAdapter {
   joinConditionLead(lead: string, body: string): string;
   conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
-  sequenceSeparator(sharedGuard?: boolean): string;
+  sequenceSeparator(sharedGuard?: boolean, implicit?: boolean): string;
   coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
@@ -1469,7 +1469,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `, ${scoped}`;
   },
   postposedCondition(text) { return ` ${text}`; },
-  sequenceSeparator(sharedGuard) { return sharedGuard ? ", then " : "; then "; },
+  sequenceSeparator(sharedGuard, implicit) { return implicit && !sharedGuard ? "; " : sharedGuard ? ", then " : "; then "; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
