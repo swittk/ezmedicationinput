@@ -609,78 +609,111 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined } });
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
-  const selected = featureNode("synsem", { ...base.features,
-    ...(synsem.head.method?.procedureHead || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation ? { HEAD: featureNode("head", {
-      ...(base.features.HEAD as HpsgFeatureNode).features,
-      ...(synsem.head.method?.procedureHead ? { METHOD: featureNode("method-feature", {
+  const selectedFeatures: HpsgFeatureNode["features"] = { ...base.features };
+  if (synsem.head.method?.procedureHead || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
+    const headFeatures: HpsgFeatureNode["features"] = { ...(base.features.HEAD as HpsgFeatureNode).features };
+    if (synsem.head.method?.procedureHead) {
+      headFeatures.METHOD = featureNode("method-feature", {
         PROCEDURE_HEAD: featureAtom(true, "boolean"),
         HEAD_CLASS: featureAtom(synsem.head.method.headClass ?? "administration", "string")
-      }) } : {}),
-      ...(synsem.head.dose?.actionBinding || synsem.head.dose?.allocation
-        ? { DOSE: selectedDoseFeature(synsem.head.dose) } : {})
-    }) } : {}),
-    VALENCE: synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange ? featureNode("valence", {
-      ...valence.features,
-      ...(synsem.valence.instructionCondition ? { INSTRUCTION_CONDITION: instructionConditionFeature(synsem.valence.instructionCondition) } : {}),
-      ...(synsem.valence.instructionConditionAntecedents?.length ? { CONDITION_ANTECEDENTS: instructionConditionDaughtersFeature(synsem.valence.instructionConditionAntecedents) } : {}),
-      ...(synsem.valence.instructionWithholding?.length ? { INSTRUCTION_WITHHOLDING: instructionWithholdingFeature(synsem.valence.instructionWithholding) } : {}),
-      ...(synsem.valence.nominalArgument ? { NOMINAL: selectedActionArgumentFeature(synsem.valence.nominalArgument) } : {}),
-      ...(synsem.valence.instructionAmounts?.length ? { AMOUNTS: selectedAmountsFeature(synsem.valence.instructionAmounts) } : {}),
-      ...(hasTemporalDaughters(synsem) ? { TEMPORAL: temporalDaughtersFeature(synsem) } : {}),
-      ...(hasInstructionComplements(synsem) ? { INSTRUCTION_COMPLEMENTS: instructionComplementsFeature(synsem) } : {}),
-      ...(synsem.valence.instructionActions?.length
-        ? { ACTIONS: selectedActionValenceFeature(synsem.valence.instructionActions) } : {}),
-      ...(synsem.valence.instructionSiteEllipsis ? { INSTRUCTION_ELLIPSIS: featureNode("instruction-site-ellipsis-feature", {
+      });
+    }
+    if (synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
+      headFeatures.DOSE = selectedDoseFeature(synsem.head.dose);
+    }
+    selectedFeatures.HEAD = featureNode("head", headFeatures);
+  }
+  const hasTemporal = hasTemporalDaughters(synsem);
+  const hasComplements = hasInstructionComplements(synsem);
+  if (synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length ||
+      synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length ||
+      synsem.valence.nominalArgument || hasTemporal || hasComplements ||
+      synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis ||
+      synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange) {
+    const valFeatures: HpsgFeatureNode["features"] = { ...valence.features };
+    if (synsem.valence.instructionCondition)
+      valFeatures.INSTRUCTION_CONDITION = instructionConditionFeature(synsem.valence.instructionCondition);
+    if (synsem.valence.instructionConditionAntecedents?.length)
+      valFeatures.CONDITION_ANTECEDENTS = instructionConditionDaughtersFeature(synsem.valence.instructionConditionAntecedents);
+    if (synsem.valence.instructionWithholding?.length)
+      valFeatures.INSTRUCTION_WITHHOLDING = instructionWithholdingFeature(synsem.valence.instructionWithholding);
+    if (synsem.valence.nominalArgument)
+      valFeatures.NOMINAL = selectedActionArgumentFeature(synsem.valence.nominalArgument);
+    if (synsem.valence.instructionAmounts?.length)
+      valFeatures.AMOUNTS = selectedAmountsFeature(synsem.valence.instructionAmounts);
+    if (hasTemporal)
+      valFeatures.TEMPORAL = temporalDaughtersFeature(synsem);
+    if (hasComplements)
+      valFeatures.INSTRUCTION_COMPLEMENTS = instructionComplementsFeature(synsem);
+    if (synsem.valence.instructionActions?.length)
+      valFeatures.ACTIONS = selectedActionValenceFeature(synsem.valence.instructionActions);
+    if (synsem.valence.instructionSiteEllipsis) {
+      valFeatures.INSTRUCTION_ELLIPSIS = featureNode("instruction-site-ellipsis-feature", {
         GOVERNOR: selectedActionFeature(synsem.valence.instructionSiteEllipsis.governor),
         ARGUMENT: selectedActionArgumentFeature(synsem.valence.instructionSiteEllipsis.argument),
         POLARITY: featureAtom("negate", "string"),
         SOURCE_START: featureAtom(synsem.valence.instructionSiteEllipsis.span.start, "number"),
         SOURCE_END: featureAtom(synsem.valence.instructionSiteEllipsis.span.end, "number")
-      }) } : {}),
-      ...(synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.nominalRange) ? { SITE: featureNode("site-feature", {
-        ...(valence.features.SITE as HpsgFeatureNode).features,
-        ...(synsem.valence.site.actionOwner ? { OWNER: selectedActionFeature(synsem.valence.site.actionOwner) } : {}),
-        ...(synsem.valence.site.nominalRange ? {
-          NOMINAL_START: featureAtom(synsem.valence.site.nominalRange.start, "number"),
-          NOMINAL_END: featureAtom(synsem.valence.site.nominalRange.end, "number")
-        } : {}),
-        ...(synsem.valence.site.administrationOwner
-          ? { ADMINISTRATION_OWNER: selectedActionFeature(synsem.valence.site.administrationOwner) } : {}),
-        ...(synsem.valence.site.preparationHeads?.length
-          ? { PREPARATION_HEADS: selectedActionValenceFeature(synsem.valence.site.preparationHeads) } : {}),
-        ...(synsem.valence.site.treatmentLocus ? { TREATMENT_LOCUS: featureAtom(true, "boolean") } : {})
-      }) } : {})
-    }) : valence,
-    CONT: featureNode("content", { ...content.features,
-      ...(synsem.cont.guard?.nominalComplements?.length ? { GUARD: featureNode("guard-feature", {
-        NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard.nominalComplements)
-      }) } : {}),
-      ...(synsem.cont.utterance ? { UTTERANCE: utteranceFeature(synsem.cont.utterance) } : {}),
-      ...(synsem.cont.administrationTechnique ? { ADMINISTRATION_TECHNIQUE: featureNode("administration-technique-feature", {
-        KIND: featureAtom(synsem.cont.administrationTechnique.kind, "string"),
-        HEAD: selectedActionFeature(synsem.cont.administrationTechnique.head),
-        COMPLEMENT: selectedActionFeature(synsem.cont.administrationTechnique.complement),
-        ...(synsem.cont.administrationTechnique.continuation ? {
-          CONTINUATION: selectedActionFeature(synsem.cont.administrationTechnique.continuation)
-        } : {})
-      }) } : {}),
-      ...(synsem.cont.condition ? { CONDITION: featureNode("condition-feature",
-        synsem.cont.condition.predicateDaughter ? {
-          PREDICATE_DAUGHTER: instructionConditionFeature(synsem.cont.condition.predicateDaughter)
-        } : {}) } : {}),
-      ...(synsem.cont.scopedAdministrations?.length ? {
-        SCOPED_ADMINISTRATION: featureNode("scoped-administration-feature",
-          predicateDaughters?.length ? { PREDICATE_DAUGHTERS: instructionConditionDaughtersFeature(predicateDaughters) } : {})
-      } : {}),
-      ...(synsem.cont.eventSyntax ? { EVENT_SYNTAX: eventSyntaxFeature(synsem.cont.eventSyntax) } : {}),
-      ...(synsem.cont.eventSelections?.length ? { EVENTS: eventSelectionsFeature(synsem.cont.eventSelections) } : {}),
-      ...(synsem.cont.instructionRelations?.length
-        ? { INSTRUCTION_RELATIONS: instructionRelationsFeature(synsem.cont.instructionRelations) } : {}),
-      ...(synsem.cont.instructionRelationMarkers?.length
-        ? { INSTRUCTION_LINKERS: instructionRelationsFeature(synsem.cont.instructionRelationMarkers) } : {})
-    })
-  });
-  return selected.features;
+      });
+    }
+    if (synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.nominalRange)) {
+      const siteFeatures: HpsgFeatureNode["features"] = { ...(valence.features.SITE as HpsgFeatureNode).features };
+      if (synsem.valence.site.actionOwner)
+        siteFeatures.OWNER = selectedActionFeature(synsem.valence.site.actionOwner);
+      if (synsem.valence.site.nominalRange) {
+        siteFeatures.NOMINAL_START = featureAtom(synsem.valence.site.nominalRange.start, "number");
+        siteFeatures.NOMINAL_END = featureAtom(synsem.valence.site.nominalRange.end, "number");
+      }
+      if (synsem.valence.site.administrationOwner)
+        siteFeatures.ADMINISTRATION_OWNER = selectedActionFeature(synsem.valence.site.administrationOwner);
+      if (synsem.valence.site.preparationHeads?.length)
+        siteFeatures.PREPARATION_HEADS = selectedActionValenceFeature(synsem.valence.site.preparationHeads);
+      if (synsem.valence.site.treatmentLocus)
+        siteFeatures.TREATMENT_LOCUS = featureAtom(true, "boolean");
+      valFeatures.SITE = featureNode("site-feature", siteFeatures);
+    }
+    selectedFeatures.VALENCE = featureNode("valence", valFeatures);
+  } else {
+    selectedFeatures.VALENCE = valence;
+  }
+  const contFeatures: HpsgFeatureNode["features"] = { ...content.features };
+  if (synsem.cont.guard?.nominalComplements?.length) {
+    contFeatures.GUARD = featureNode("guard-feature", {
+      NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard.nominalComplements)
+    });
+  }
+  if (synsem.cont.utterance)
+    contFeatures.UTTERANCE = utteranceFeature(synsem.cont.utterance);
+  if (synsem.cont.administrationTechnique) {
+    const techFeatures: HpsgFeatureNode["features"] = {
+      KIND: featureAtom(synsem.cont.administrationTechnique.kind, "string"),
+      HEAD: selectedActionFeature(synsem.cont.administrationTechnique.head),
+      COMPLEMENT: selectedActionFeature(synsem.cont.administrationTechnique.complement)
+    };
+    if (synsem.cont.administrationTechnique.continuation)
+      techFeatures.CONTINUATION = selectedActionFeature(synsem.cont.administrationTechnique.continuation);
+    contFeatures.ADMINISTRATION_TECHNIQUE = featureNode("administration-technique-feature", techFeatures);
+  }
+  if (synsem.cont.condition) {
+    contFeatures.CONDITION = featureNode("condition-feature",
+      synsem.cont.condition.predicateDaughter
+        ? { PREDICATE_DAUGHTER: instructionConditionFeature(synsem.cont.condition.predicateDaughter) }
+        : {});
+  }
+  if (synsem.cont.scopedAdministrations?.length) {
+    contFeatures.SCOPED_ADMINISTRATION = featureNode("scoped-administration-feature",
+      predicateDaughters.length ? { PREDICATE_DAUGHTERS: instructionConditionDaughtersFeature(predicateDaughters) } : {});
+  }
+  if (synsem.cont.eventSyntax)
+    contFeatures.EVENT_SYNTAX = eventSyntaxFeature(synsem.cont.eventSyntax);
+  if (synsem.cont.eventSelections?.length)
+    contFeatures.EVENTS = eventSelectionsFeature(synsem.cont.eventSelections);
+  if (synsem.cont.instructionRelations?.length)
+    contFeatures.INSTRUCTION_RELATIONS = instructionRelationsFeature(synsem.cont.instructionRelations);
+  if (synsem.cont.instructionRelationMarkers?.length)
+    contFeatures.INSTRUCTION_LINKERS = instructionRelationsFeature(synsem.cont.instructionRelationMarkers);
+  selectedFeatures.CONT = featureNode("content", contFeatures);
+  return featureNode("synsem", selectedFeatures).features;
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
