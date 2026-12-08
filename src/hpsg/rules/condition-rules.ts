@@ -549,7 +549,7 @@ function withholdingDoseTarget(
   const nominalSpans: Array<AdviceFrame["span"] & {
     allowsSite: boolean; selectedNominal: boolean;
     measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax" |
-      "offsetMinExclusive" | "offsetMaxExclusive">;
+      "offsetMinExclusive" | "offsetMaxExclusive" | "offsetUnresolved">;
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
@@ -600,6 +600,9 @@ function withholdingDoseTarget(
                 ? { offsetMax: minutes, ...(quantity.comparator === "<" ? { offsetMaxExclusive: true as const } : {}) }
                 : { offset: minutes }) };
         }
+        // A measured Time cannot become an unmeasured event target merely
+        // because its selected quantity has no executable offset predicate.
+        if (when && !measuredEvent) measuredEvent = { when: [when], offsetUnresolved: true };
       }
       nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
         selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n), measuredEvent });

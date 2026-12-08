@@ -421,8 +421,8 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
   { parts: ["สวน", "ล้าง"], canonical: "douche" },
   { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
-  { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["เดือน", "ละ"], canonical: "monthly" },
+  { parts: ["สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
+  { parts: ["เดือน", "ละ"], canonical: "monthly", unitDenominator: true },
   { parts: ["วัน", "ละ"], canonical: "daily" }
 ];
 

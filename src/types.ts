@@ -2386,6 +2386,9 @@ export interface CanonicalClinicalAdjuncts {
     /** Strict authored boundaries on this selected relative-event target. */
     offsetMinExclusive?: true;
     offsetMaxExclusive?: true;
+    /** Parse-only selected event quantity whose comparator or unit has no
+     * executable offset target. The complete quantity remains on the action. */
+    offsetUnresolved?: true;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */

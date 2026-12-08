@@ -4524,11 +4524,13 @@ function actionTailIsRegimenModifier(
   if (!token) return false;
   // A withholding verb can select an elliptical temporal DOSE nominal. That
   // argument is not an additional global administration timing modifier.
+  // A complete registered nominal may place its dose head after coordinated
+  // events. A later event outside that selected prefix remains independent.
   if (definition?.argumentParserConfig?.medicationConditionEffect &&
       (DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[token]) ||
        DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
        (EVENT_TIMING_TOKENS[token] &&
-        isMedicationDoseSlotNominal(parts.slice(argumentStart, index + 1).map(key), options)))) return false;
+        (medicationDoseSlotNominalEnd(parts.slice(argumentStart).map(key), options) ?? 0) > index - argumentStart))) return false;
   // A quantified ocular target belongs to its withholding nominal only
   // beside an already explicit ocular dose and independent cadence. Retain
   // the complete source for the Site grammar; standalone OD stays ambiguous.
