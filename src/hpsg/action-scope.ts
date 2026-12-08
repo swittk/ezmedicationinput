@@ -1091,6 +1091,19 @@ export function selectedProcedurePrnDaughtersCompatible(
       };
       if (!selected(head) || !selected(amount.span) || !selected(duration.span)) continue;
       let end = frame.span.end;
+      const binding = mother.head.dose?.actionBinding;
+      if (binding?.argument === amount &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+          mother.valence.temporal?.independentFrequency) {
+        // This measured procedure's selected recurrence remains part of its
+        // extent when authored after its intrinsic Duration complement.
+        for (const range of mother.valence.temporal.recurrenceRanges ?? []) {
+          if (end <= range.start && range.end <= antecedent.sourceStart && selected(range) &&
+              mother.head.schedule?.sourceRanges?.some(source =>
+                source.start === range.start && source.end === range.end) &&
+              sourceText?.(end, range.start).trim() === "") end = range.end;
+        }
+      }
       for (const event of mother.cont.eventSelections ?? []) {
         if (event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(frame) &&
             end <= event.source.start && event.source.end <= antecedent.sourceStart &&
