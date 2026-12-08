@@ -1017,6 +1017,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   if (operator === "all" || operator === "any" || operator === "not") {
     const operands: CanonicalInstructionCondition[] = [];
     let text: string | undefined, start: number | undefined, end: number | undefined;
+    let spanStart: FhirExtension | undefined, spanEnd: FhirExtension | undefined;
     let sourceExtensions: FhirExtension[] | undefined;
     for (const field of extension.extension ?? []) {
       if (field.url === "text") {
@@ -1025,12 +1026,12 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
         continue;
       }
       if (field.url === "spanStart") {
-        start ??= field.valueInteger;
+        if (start == null) { start = field.valueInteger; spanStart = field; }
         if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
         continue;
       }
       if (field.url === "spanEnd") {
-        end ??= field.valueInteger;
+        if (end == null) { end = field.valueInteger; spanEnd = field; }
         if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
         continue;
       }
@@ -1046,20 +1047,31 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
       if (!child) return undefined;
       operands.push(child);
     }
-    const source = { ...(extension.id !== undefined ? {sourceId: extension.id} : {}),
-      ...(text !== undefined ? {text} : {}),
-      ...(start !== undefined && end !== undefined ? {span: {start, end}} : {}),
-      ...(sourceExtensions ? {sourceExtensions} : {}) };
-    if (operator === "not") return operands.length === 1 ? {...source, operator, operands: [operands[0]]} : undefined;
-    return operands.length > 1 ? {...source, operator, operands} : undefined;
+    sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
+    const source = {} as Extract<CanonicalInstructionCondition, { operator: string }>;
+    if (extension.id !== undefined) source.sourceId = extension.id;
+    if (text !== undefined) source.text = text;
+    if (start !== undefined && end !== undefined) source.span = {start, end};
+    if (sourceExtensions) source.sourceExtensions = sourceExtensions;
+    if (operator === "not") {
+      if (operands.length !== 1) return undefined;
+      source.operator = operator;
+      source.operands = [operands[0]];
+      return source;
+    }
+    if (operands.length <= 1) return undefined;
+    source.operator = operator;
+    source.operands = operands;
+    return source;
   }
   const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
     ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
   if (leaf?.role !== AdviceArgumentRole.Condition) return undefined;
-  const condition: CanonicalInstructionCondition = {
-    ...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})
-  };
+  // The argument decoder just created this private record. Complete it in
+  // place; its nested wire references keep their established ownership.
+  const condition: Extract<CanonicalInstructionCondition, AdviceArgument> = leaf;
+  if (aspect === "persists" || aspect === "worsens") condition.aspect = aspect;
   const node = extension.extension?.find(field => field.url === "measurement");
   if (node) {
     let name: string | undefined, operation: string | undefined, value: number | undefined;
@@ -1083,8 +1095,10 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
     if (name !== undefined && value !== undefined &&
         (operation === "gt" || operation === "ge" || operation === "lt" ||
          operation === "le" || operation === "eq" || operation === "ne")) {
-      condition.measurement = { kind: "measurement", name, operation, value,
-        ...(unit !== undefined ? { unit } : {}), text: text ?? leaf.text };
+      const measurement = { kind: "measurement", name, operation, value } as NonNullable<typeof condition.measurement>;
+      if (unit !== undefined) measurement.unit = unit;
+      measurement.text = text ?? leaf.text;
+      condition.measurement = measurement;
       if (!retainSource && text !== undefined) {
         const source = condition.sourceExtensions?.filter(field => field !== node);
         condition.sourceExtensions = source?.length ? source : undefined;
@@ -1184,13 +1198,19 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   const relation=getGraphRelationByCoding(value)??firstRelation(undefined,kind?.valueCode);
   if(!relation||to?.valueInteger===undefined)return undefined;
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
-  return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
-    ...(condition ? { condition } : {}),
-    ...(conditionTiming ? { conditionTiming } : {}),
-    ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
-    ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
-    ...(sourceExtensions ? {sourceExtensions} : {}),
-    span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
+  const result = {kind: relation} as CanonicalInstructionRelation;
+  if (value) result.sourceKindCoding = readCoding(value);
+  result.fromActionIndex = from?.valueInteger;
+  result.toActionIndex = to.valueInteger;
+  result.text = text?.valueString;
+  if (condition) result.condition = condition;
+  if (conditionTiming) result.conditionTiming = conditionTiming;
+  if (targetBindingComplete?.valueBoolean !== undefined) result.targetBindingComplete = targetBindingComplete.valueBoolean;
+  if (extension.id !== undefined) result.sourceId = extension.id;
+  if (sourceExtensions) result.sourceExtensions = sourceExtensions;
+  result.span = start?.valueInteger !== undefined && end?.valueInteger !== undefined
+    ? {start: start.valueInteger, end: end.valueInteger} : undefined;
+  return result;
 }
 function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;

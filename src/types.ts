@@ -1037,8 +1037,10 @@ export interface FormatOptions {
 
 export interface FormatBatchOptions extends FormatOptions {
   /**
-   * String inserted between formatted clauses. For ordinary same-stage rows,
-   * defaults to a space between complete long sentences, otherwise ", ".
+   * String inserted between formatted clauses. Ordinary formatSigBatch rows
+   * default to a space between complete long sentences, otherwise ", ".
+   * Without a separator, formatCanonicalCourse uses its locale-specific course
+   * wording and timed-stage separators.
    */
   separator?: string;
 }
