@@ -4341,12 +4341,18 @@ function extend(
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   const targets = conditionalTargets ?? eventTargets;
+  // A complete selected conditional Site distinguishes recipients through the
+  // same per-target anatomy as a calendar restriction, before target matching.
+  const anatomicalTargets = conditionalTargets
+    ? conditionalTargets.filter(target => target.site && !target.hasUnconsumedSource &&
+        !target.durationBounded && !target.allocationUnresolved && !target.condition)
+    : eventTargets;
   let eventTargetHasSite = false;
-  if (eventTargets) {
-    for (let i = 0; i < eventTargets.length; i++) if (eventTargets[i].site) { eventTargetHasSite = true; break; }
+  if (anatomicalTargets) {
+    for (let i = 0; i < anatomicalTargets.length; i++) if (anatomicalTargets[i].site) { eventTargetHasSite = true; break; }
   }
   if (anatomical || eventTargetHasSite)
-    value = refineAnatomicalMembers(value, adjunct, eventTargets);
+    value = refineAnatomicalMembers(value, adjunct, anatomicalTargets);
   if (targets) {
     let refineCal = !conditionalTargets;
     if (conditionalTargets) {
