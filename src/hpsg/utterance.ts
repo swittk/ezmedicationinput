@@ -1357,14 +1357,11 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     independentlyTimedAmount(first) && independentlyTimedAmount(second));
 }
 /** A binary mother retains the actual selected operands and their unified value. */
-/** Only native ordered index arrays bypass Set. The original path preserves
- * all other iteration behavior, including Set's signed-zero normalization. */
 function isStrictlyAscending(indices: readonly number[]): boolean {
-  if (!Array.isArray(indices) || indices[Symbol.iterator] !== Array.prototype[Symbol.iterator]) return false;
   let previous = -1;
   for (let index = 0; index < indices.length; index++) {
     const value = indices[index];
-    if (!Number.isInteger(value) || value <= previous || value === 0 && Object.is(value, -0)) return false;
+    if (value <= previous) return false;
     previous = value;
   }
   return true;
@@ -1379,7 +1376,7 @@ function tokensAreStrictlyAscending(tokens: HpsgSign["tokens"]): boolean {
   let previous = -1;
   for (let index = 0; index < tokens.length; index++) {
     const value = tokens[index].index;
-    if (!Number.isInteger(value) || value <= previous) return false;
+    if (value <= previous) return false;
     previous = value;
   }
   return true;
