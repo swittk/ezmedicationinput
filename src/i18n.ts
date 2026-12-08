@@ -1672,8 +1672,11 @@ function formatSiteThai(
   const selectedTranslation = authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
       clause.site?.coding && bodySiteWordingIncludesTarget(text, clause.site.coding, resolvedSite?.coding)
     ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
-    : authoredTranslation && nominalBaseTranslation === authoredTranslation
-    ? applyBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers)
+    : authoredTranslation && resolvedSite?.nominalModifiers?.length &&
+        (nominalBaseTranslation === authoredTranslation ||
+          normalizeBodySiteKey(authoredTranslation) === resolvedSite.resolutionCanonical)
+    ? getInstructionActionLocaleAdapter("th").bodySiteNominalModifiers?.(
+        authoredTranslation, resolvedSite.nominalModifiers) ?? text
     : authoredTranslation && unqualifiedBaseTranslation === authoredTranslation && selectedLaterality &&
       !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
   // A supplied complete translation owns this concept's visible wording.

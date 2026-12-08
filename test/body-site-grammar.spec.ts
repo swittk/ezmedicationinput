@@ -1405,3 +1405,46 @@ it.each([false, true])("retains a complete known symptom as a governed Site with
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("Thai selected anatomical head keeps its modifiers", () => {
+  const r5: bodySitePublic.FhirDosage[] = [{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}];
+  const r6: bodySitePublic.FhirR6DosageInstruction = {"step":[{"component":[{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"concept":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}}]}]};
+  for (const label of ["hand", "Hand"]) for (const available of [true, false]) {
+    it(`retains focus with supplied head ${label} and modifier capability=${available}`, () => {
+      const original = getInstructionActionLocaleAdapter("th");
+      registerInstructionActionLocaleAdapter({ ...original,
+        bodySiteNominalModifiers: available ? (head, modifiers) => `[${modifiers.join(", ")}] ${head}` : undefined
+      });
+      try {
+        const source = structuredClone(r5), wire = structuredClone(r6);
+        source[0].site!._text!.extension![0].extension![1].valueString = label;
+        wire.step![0].component![0].site!.concept!._text!.extension![0].extension![1].valueString = label;
+        for (const input of [bodySitePublic.importCanonicalCourse(source), source, wire]) {
+          const before = structuredClone(input), course = bodySitePublic.importCanonicalCourse(input);
+          const member = course.stages[0].administrations[0];
+          expect(member.target).toMatchObject({ text: "hand only", coding: [{ code: "85562004" }] });
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+          for (const style of ["short", "long"] as const) {
+            const text = bodySitePublic.formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+            expect(text).toContain(available ? `[only] ${label}` : "hand only");
+            expect(text.split("only")).toHaveLength(2);
+            expect(bodySitePublic.formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+              .toContain("the hand only");
+          }
+          expect(input).toStrictEqual(before);
+        }
+      } finally { registerInstructionActionLocaleAdapter(original); }
+    });
+  }
+  it.each(["hand only", "clinic treatment area", "เฉพาะบริเวณมือ"])("retains a complete supplied site translation: %s", label => {
+    const input = structuredClone(r5);
+    input[0].site!._text!.extension![0].extension![1].valueString = label;
+    const before = structuredClone(input);
+    for (const style of ["short", "long"] as const) {
+      expect(bodySitePublic.formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(label);
+    }
+    expect(input).toStrictEqual(before);
+  });
+});
