@@ -1855,7 +1855,8 @@ describe("punctuation and typed treatment-phase sequencing", () => {
     expect(parsed.input).toBe(source);
     expect(parsed.fhirNext.step).toHaveLength(2);
     const plan = createBoundaryPlan(source, undefined, { trace: true });
-    expect(plan.relations.some(link => link.kind === "sequence")).toBe(true);
+    expect(plan.selectedHpsgSign?.synsem.cont.utterance?.links.some(link =>
+      link.kind === "sequence" && link.phaseBoundary)).toBe(true);
     for (const regimen of [parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
       expect(dueOn(regimen, "2026-11-02")).toEqual(["08:00", "13:00", "19:00"]);
       expect(dueOn(regimen, "2026-11-09")).toEqual(["08:00", "19:00"]);
