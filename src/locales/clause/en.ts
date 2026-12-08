@@ -1557,45 +1557,43 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const sequenceRelation = getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
   if (!sequenceRelation) throw new Error("Missing declarative default sequence relation");
   const sequenceSurface = localizeAdviceRelation(sequenceRelation, locale) ?? sequenceRelation;
-  const compose = (base: string): string => {
-    let effectiveBase = richGraphAdministrationSentence ?? primarySourceSentence ?? base;
-    effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause, adviceLocale);
-    // Independent graph conditions remain attached to this administration
-    // alongside its current structured clinical guard.
-    if (primaryConditions?.length)
-      effectiveBase = attachInstructionGraphPrimaryConditions(effectiveBase, primaryConditions, locale, Boolean(condition));
-    if (preFlowsIntoAdministration && preGraphInstruction) {
-      const rawPre = preGraphInstruction.replace(/[.!?]+$/, "");
-      const pre = rawPre ? rawPre.charAt(0).toUpperCase() + rawPre.slice(1) : rawPre;
-      const separator = instructionPreview.preAdministrationSeparator ?? `; ${sequenceSurface} `;
-      effectiveBase = `${pre}${separator}${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
-    }
-    if (postFlowsFromAdministration && postGraphInstruction) {
-      const post = postGraphInstruction.charAt(0).toLowerCase() + postGraphInstruction.slice(1);
-      const separator = instructionPreview.postAdministrationSeparator ?? `; ${sequenceSurface} `;
-      effectiveBase = `${effectiveBase.replace(/[.!?]+$/, "")}${separator}${post}`;
-      if (!/[.!?]$/.test(effectiveBase)) effectiveBase += ".";
-    }
-    if (deferredDirections?.current && trailingInstructionText)
-      effectiveBase = formatPatientInstructionSentence(effectiveBase)!;
-    if (leadingInstructionText && effectiveBase && entersPrimaryWithThen) {
-      const leading = leadingInstructionText.replace(/[.!?]+$/, "");
-      return [
-        `${leading}; ${sequenceSurface} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`,
-        trailingInstructionText
-      ].filter(Boolean).join(" ").trim();
-    }
-    const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
-      ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
-      : trailingInstructionText;
-    return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
-  };
   if (!body) {
     if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !primaryConditions?.length)
       return condition ? appendClinicalConditionText(`${verb}.`, condition, words, adviceLocale) : `${verb}.`;
-    return hasExplicitMethod ? compose(`${verb}.`) : compose("");
+
   }
-  return compose(`${verb} ${body}.`);
+  const base = body ? `${verb} ${body}.` : hasExplicitMethod ? `${verb}.` : "";
+  let effectiveBase = richGraphAdministrationSentence ?? primarySourceSentence ?? base;
+  effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause, adviceLocale);
+  // Independent graph conditions remain attached to this administration
+  // alongside its current structured clinical guard.
+  if (primaryConditions?.length)
+    effectiveBase = attachInstructionGraphPrimaryConditions(effectiveBase, primaryConditions, locale, Boolean(condition));
+  if (preFlowsIntoAdministration && preGraphInstruction) {
+    const rawPre = preGraphInstruction.replace(/[.!?]+$/, "");
+    const pre = rawPre ? rawPre.charAt(0).toUpperCase() + rawPre.slice(1) : rawPre;
+    const separator = instructionPreview.preAdministrationSeparator ?? `; ${sequenceSurface} `;
+    effectiveBase = `${pre}${separator}${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
+  }
+  if (postFlowsFromAdministration && postGraphInstruction) {
+    const post = postGraphInstruction.charAt(0).toLowerCase() + postGraphInstruction.slice(1);
+    const separator = instructionPreview.postAdministrationSeparator ?? `; ${sequenceSurface} `;
+    effectiveBase = `${effectiveBase.replace(/[.!?]+$/, "")}${separator}${post}`;
+    if (!/[.!?]$/.test(effectiveBase)) effectiveBase += ".";
+  }
+  if (deferredDirections?.current && trailingInstructionText)
+    effectiveBase = formatPatientInstructionSentence(effectiveBase)!;
+  if (leadingInstructionText && effectiveBase && entersPrimaryWithThen) {
+    const leading = leadingInstructionText.replace(/[.!?]+$/, "");
+    return [
+      `${leading}; ${sequenceSurface} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`,
+      trailingInstructionText
+    ].filter(Boolean).join(" ").trim();
+  }
+  const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
+    ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
+    : trailingInstructionText;
+  return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
 }
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
