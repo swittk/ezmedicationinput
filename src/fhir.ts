@@ -1701,13 +1701,9 @@ export function serializeCanonicalContext(
       ? instruction.frames : undefined;
     if (!frames && instruction.frames?.some(frame => frame.modality !== undefined ||
         frame.force === AdviceForce.Warning && frame.polarity !== AdvicePolarity.Negate)) {
-      const system = codingSystemWithSnomedDefault(instruction.coding);
-      const recovered = instruction.coding?.code && system !== undefined
-        ? buildAdditionalInstructionFramesFromCoding(system, instruction.coding.code)
-        : undefined;
-      // Omit a carrier only when the recovered stock frame retains every supplied fact.
-      if (!recovered || instruction.frames.some(selected =>
-          !recovered.some(template => equalStructuredValues(selected, template)))) frames = instruction.frames;
+      // A bare code recovers a template in the importing row's context, not
+      // these selected occurrences. Retain their complete supplied frames.
+      frames = instruction.frames;
     }
     let coverage: CanonicalInstructionCoverage | undefined;
     if (!instruction.coding?.code && instruction.frames?.length &&

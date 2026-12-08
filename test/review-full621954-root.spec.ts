@@ -1782,3 +1782,27 @@ describe("FULL623589 root source-date, onset and retained wording", () => {
       expect(input).toStrictEqual(saved);
     });
 });
+
+
+describe("FULL623865 selected coded-warning carrier retention", () => {
+  it.each(forms)("retains the complete selected stock-warning occurrence through %s", form => {
+    const source = "May cause drowsiness";
+    const input = parsedViews(source)[forms.indexOf(form)];
+    const saved = structuredClone(input);
+    const course = importCanonicalCourse(input);
+    const instruction = course.stages[0].administrations[0].syntax?.additionalInstructions?.[0];
+    expect(instruction?.coding?.code).toBe("418639000");
+    expect(instruction?.frames).toHaveLength(1);
+    const frame = instruction!.frames![0];
+    expect(frame.sourceText).toBe(source);
+    expect(frame.span).toStrictEqual({ start: 0, end: 20 });
+    expect(frame.modality).toBe("may");
+    expect(frame.force).toBe("warning");
+    expect(frame.predicate).toMatchObject({ lemma: "cause", semanticClass: "effect" });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("May cause drowsiness.");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+      .match(/อาจทำให้ง่วงซึม/gu)).toHaveLength(1);
+    expect(input).toStrictEqual(saved);
+  });
+});
