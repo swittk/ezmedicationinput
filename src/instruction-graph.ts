@@ -126,7 +126,7 @@ import {
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
-  frameWithReconciledAmount, argumentWithoutSourceAmount,
+  frameWithReconciledAmount, argumentWithoutSourceAmount, argumentSourceAmountLabelOffset,
   instructionHasCompleteFrameEvidence,
   instructionSourceRange,
   primaryInstructionOwnership,
@@ -2566,12 +2566,17 @@ function realizeAction(
   let objectText = objectArg ? argumentText(objectArg) : undefined;
   if (objectArg) {
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
-    const objectSource = normalizedInstructionSurface(objectArg.text);
-    const amountSource = normalizedInstructionSurface(amountArg?.text ?? "");
-    const containsAmount = objectSource && amountSource &&
-      (" " + objectSource + " ").includes(" " + amountSource + " ") &&
-      (!objectArg.span || !amountArg?.span ||
-        objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end);
+    let containsAmount = false;
+    if (amountArg) {
+      if (objectArg.span && amountArg.span)
+        containsAmount = argumentSourceAmountLabelOffset(objectArg, amountArg) >= 0;
+      else {
+        const objectSource = normalizedInstructionSurface(objectArg.text);
+        const amountSource = normalizedInstructionSurface(amountArg.text);
+        containsAmount = Boolean(objectSource && amountSource &&
+          (" " + objectSource + " ").includes(" " + amountSource + " "));
+      }
+    }
     if (objectText && amountArg && argumentContainsAmountOccurrence(objectArg, amountArg)) amount = undefined;
     else if (containsAmount) {
       // Source overlap identifies one nominal; only its actual realization can

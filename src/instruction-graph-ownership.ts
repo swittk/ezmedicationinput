@@ -756,11 +756,23 @@ function sourceAmountLabelOffset(text: string, label: string): number {
     (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
 }
 
+/** A located Amount is represented only by its exact selected source slice.
+ * A repeated label elsewhere in the nominal can describe a concentration. */
+export function argumentSourceAmountLabelOffset(arg: AdviceArgument, sourceAmount: AdviceArgument): number {
+  const text = arg.text ?? "", label = sourceAmount.text ?? "";
+  if (arg.span && sourceAmount.span) {
+    if (arg.span.start > sourceAmount.span.start || arg.span.end < sourceAmount.span.end || !label) return -1;
+    const offset = sourceAmount.span.start - arg.span.start;
+    return text.slice(offset, offset + label.length).toLowerCase() === label.toLowerCase() ? offset : -1;
+  }
+  return sourceAmountLabelOffset(text, label);
+}
+
 /** Remove only the selected Amount occurrence from its containing nominal. */
 export function argumentWithoutSourceAmount(arg: AdviceArgument, sourceAmount: AdviceArgument): AdviceArgument | undefined {
   if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
     const text = arg.text ?? "";
-    const labelOffset = sourceAmountLabelOffset(text, sourceAmount.text ?? "");
+    const labelOffset = argumentSourceAmountLabelOffset(arg, sourceAmount);
     // Disjoint source spans identify independent quantities even when
     // their values and units happen to match.
     const ownsSource = arg.span && sourceAmount.span

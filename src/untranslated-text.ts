@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, localizedMedicationMeasurementName } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, localizedMedicationMeasurementName, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -274,7 +274,13 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
       !compatibleLocale(sourceLocale, locale) && !getInstructionActionLocaleAdapter(locale).renderConditionWorsening)
     return true;
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
-  if (condition.measurement) return untranslatedCondition(condition.measurement, locale, sourceLocale);
+  if (condition.measurement) {
+    if (untranslatedCondition(condition.measurement, locale, sourceLocale)) return true;
+    if (compatibleLocale(sourceLocale, locale)) return false;
+    const canonical = realizeMedicationMeasurement(condition.measurement);
+    const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
+    return retainedMedicationMeasurementWording(condition.measurement.text, canonical, comparison, condition.normalized) !== undefined;
+  }
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);

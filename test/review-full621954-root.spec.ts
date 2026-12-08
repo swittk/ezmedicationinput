@@ -1649,3 +1649,135 @@ describe("FULL623425 root configured meal source-day ownership", () => {
     expect(input).toStrictEqual(saved);
   });
 });
+
+
+describe("FULL623589 root source-date, onset and retained wording", () => {
+  const view = (row: FhirDosage, form: typeof forms[number]) =>
+    form === "native" ? importCanonicalCourse(row) : form === "r5" ? fresh(row)
+      : fresh({ step: [{ component: [{ ...row }] }] });
+
+  for (const from of ["2026-12-09T08:00:00Z", "2026-12-09T08:45:00Z", "2026-12-09T09:01:00Z"])
+    it.each(forms)("I03 keeps configured source-date eligibility from " + from + " in %s", form => {
+      const row: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: {
+          when: [Q901.EventTiming["After Breakfast"]],
+          boundsDuration: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" },
+          extension: [{ url: "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+            valueCode: "event-source-day" }]
+        } }
+      };
+      const input = view(row, form), saved = structuredClone(input);
+      const options = { orderedAt: "2026-12-08T08:30:00Z", from, timeZone: "UTC", limit: 4,
+        eventClock: { CM: "08:00" }, mealOffsets: { PCM: 60 } };
+      const expected = from === "2026-12-09T09:01:00Z" ? [] : ["2026-12-09T09:00:00+00:00"];
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.offset).toBeUndefined();
+      expect(recurrence?.count).toBeUndefined();
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(Q901.nextDueDosesDetailed(input, options).map(item => item.time)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      expect(input).toStrictEqual(saved);
+    });
+
+  for (const condition of ["rash", "rash develops", "rash persists"]) it.each(forms)(
+    "I04 retains the full procedural condition " + condition + " in %s", form => {
+      const parsed = parseSig("Call your doctor if " + condition);
+      const original = structuredClone(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course!
+        : form === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      const graph = course.stages.flatMap(stage => stage.administrations)
+        .map(member => member.syntax?.instructionGraph).find(item => item?.relations?.some(edge => edge.kind === AdviceRelation.If));
+      const leaf = graph?.relations?.find(edge => edge.kind === AdviceRelation.If)?.condition;
+      expect(leaf).toBeDefined();
+      if (!leaf || "operator" in leaf) throw new Error("Expected the complete procedural condition leaf");
+      expect(leaf.coding).toMatchObject({ system: "http://snomed.info/sct", code: "271807003" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(condition);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (condition === "rash develops") {
+        expect(thai).toContain("rash develops");
+        expect(Q901.hasUntranslatedText(input, "th")).toBe(true);
+      } else {
+        expect(thai).toContain(condition === "rash persists" ? "ยัง" : "มีผื่น");
+        expect(thai).not.toContain("rash");
+      }
+      expect(input).toStrictEqual(saved);
+      expect(parsed).toStrictEqual(original);
+    });
+
+  it.each(forms)("I06 preserves concentration while removing the selected final dose occurrence in %s", form => {
+    const theme = "cream (1 g per 100 g), 1 g", source = "Apply " + theme;
+    const amountStart = source.lastIndexOf("1 g");
+    const graph: Q901.CanonicalInstructionGraph = {
+      sourceText: source, sourceLocale: "en",
+      primaryAdministrationSpan: { start: 0, end: source.length },
+      actions: [{
+        force: Q901.AdviceForce.Instruction, predicate: { lemma: "apply", display: "Apply" },
+        args: [
+          { role: AdviceArgumentRole.Theme, text: theme, span: { start: 6, end: source.length } },
+          { role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" },
+            span: { start: amountStart, end: amountStart + 3 } }
+        ],
+        span: { start: 0, end: source.length }, sourceText: source
+      }]
+    };
+    const row: FhirDosage = {
+      method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      extension: [Q901.buildInstructionGraphExtension(graph)!]
+    };
+    const input = view(row, form), saved = structuredClone(input);
+    const importedGraphBefore = structuredClone(
+      importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph
+    );
+    expect(importedGraphBefore).toBeDefined();
+    const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(english).toContain("cream (1 g per 100 g)");
+    expect(english).not.toContain("( per 100 g)");
+    expect(english.match(/1 g/g)).toHaveLength(2);
+    const imported = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(imported.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+    const importedGraph = imported.syntax?.instructionGraph;
+    expect(importedGraph?.actions[0].args).toHaveLength(graph.actions[0].args.length);
+    expect(importedGraph?.actions[0].args).toMatchObject(graph.actions[0].args);
+    expect(importedGraph).toStrictEqual(importedGraphBefore);
+    expect(input).toStrictEqual(saved);
+  });
+
+  for (const variant of ["qualified", "canonical", "translated"] as const) it.each(forms)(
+    "B04 audits retained measurement wording " + variant + " in %s", form => {
+      const text = variant === "canonical" ? "SBP < 90 mmHg" : "SBP below 90 mmHg when seated";
+      const translation = "ความดันตัวบนต่ำกว่า 90 มม.ปรอท ขณะนั่ง";
+      const graph: Q901.CanonicalInstructionGraph = {
+        sourceText: "Call the clinic", sourceLocale: "en",
+        actions: [{
+          force: Q901.AdviceForce.Instruction, predicate: { lemma: "call", display: "Call" },
+          args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+          span: { start: 0, end: 15 }, sourceText: "Call the clinic"
+        }],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+          condition: {
+            role: AdviceArgumentRole.Condition, text,
+            ...(variant === "translated" ? { i18n: { "th-TH": translation } } : {}),
+            measurement: { kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mmHg", text }
+          }
+        }]
+      };
+      const row: FhirDosage = { extension: [Q901.buildInstructionGraphExtension(graph)!] };
+      const input = view(row, form), saved = structuredClone(input);
+      const thai = formatSig(input, "long", { locale: "th-TH", realizationMode: "normalized" });
+      if (variant === "qualified") expect(thai).toContain(text);
+      else if (variant === "translated") {
+        expect(thai).toContain(translation);
+        expect(thai).not.toContain("when seated");
+      } else {
+        expect(thai).toContain("90 mmHg");
+        expect(thai).not.toContain("when seated");
+      }
+      expect(Q901.hasUntranslatedText(input, "th-TH")).toBe(variant === "qualified");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition)
+        .toMatchObject({ measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg", text } });
+      expect(input).toStrictEqual(saved);
+    });
+});

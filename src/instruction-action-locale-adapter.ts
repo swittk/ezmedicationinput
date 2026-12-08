@@ -146,6 +146,18 @@ export function localizedMedicationMeasurementName(
     ? undefined : translated;
 }
 
+/** Rendering and audit share the decision to retain a complete authored
+ * comparison beside the live typed measurement. */
+export function retainedMedicationMeasurementWording(
+  text: string, canonical: string, comparison: string, normalized?: string
+): string | undefined {
+  const authored = text.trim();
+  if (!authored) return undefined;
+  const wording = authored.toLowerCase();
+  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
+    ? undefined : authored;
+}
+
 /** A typed measurement supplies its live operator, value and unit. The
  * language provider owns only the registered observation name. */
 export function realizeMedicationMeasurement(
@@ -158,14 +170,9 @@ export function realizeMedicationMeasurement(
   const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
   const canonical = condition.name + value;
   const comparison = (localizedMedicationMeasurementName(condition.name, words) ?? condition.name) + value;
-  const authored = preserveAuthoredWording && condition.text.trim();
-  if (!authored) return comparison;
-  const wording = authored.toLowerCase();
-  // A selected complete comparison may retain its canonical normalization.
-  // It covers authored grammar only while the current typed comparison agrees.
-  // Independently supplied qualifications remain complete beside that comparison.
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
-    ? comparison : comparison + " (" + authored + ")";
+  const authored = preserveAuthoredWording &&
+    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
+  return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
 /** A complete registered governor can introduce the same selected Time head.

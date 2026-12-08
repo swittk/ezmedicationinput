@@ -8036,6 +8036,10 @@ function visitClockOccurrences(
   const endTime = courseEnd?.getTime();
   const elapsedRange = clockOffsetRange(expanded);
   let currentDay = firstClockAnchorDay(from, expanded, timeZone, clockOrigin ?? orderedAt, elapsedRange);
+  // A source-day course end bounds civil source dates, even when an unshifted
+  // clock walk can otherwise reuse the query instant. Exact event-source and
+  // actual-time fences still decide whether each candidate is admitted.
+  if (eventSourceDayEnd) currentDay = startOfLocalDay(currentDay, timeZone);
   const firstShift = expanded[0].dayShift;
   // The existing weekday-series allowance also owns explicit clocks: frequency
   // counts administrations across the selected weekday/clock opportunities.
