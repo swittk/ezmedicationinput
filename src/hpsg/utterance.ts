@@ -258,18 +258,24 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length);
   const course = continuationCourseAdjunct(right);
+  // An already closed administration instruction selects its local delimiter
+  // without supplying a numeric limit or another administration Amount.
+  const instruction = !limit && !calendar && !course && schedule &&
+    right.synsem.head.schedule?.attachmentClass === "administration" &&
+    Boolean(right.synsem.valence.instructions?.length) &&
+    right.synsem.valence.instructions!.every(item => item.attachment === "administration" && !item.frames?.length);
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   const temporal = connective?.kind === "coordination" && connective.implicit === true &&
     schedule && (right.synsem.head.schedule!.duration !== undefined ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || (limit || course) && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal || !closed(right)) return undefined;
+        (conditional || clock || temporal || (limit || course || instruction) && connective.implicit)) ||
+      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
-  const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  const type = calendar || course || instruction ? "head-marker-phrase" : "utterance-adjunct-phrase";
   const markers = anatomical && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
@@ -277,7 +283,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
         : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
-        : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
+        : course ? "hpsg.cx.utterance.continuation-course-adjunct"
+        : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
 }
 function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
