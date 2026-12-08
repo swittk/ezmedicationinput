@@ -1480,3 +1480,172 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
   });
 });
 }
+
+
+describe("FULL623425 root selected administration ownership", () => {
+  it.each(forms)("I06 leaves three positions unresolved after an independent Monday exclusion in %s", form => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at bedtime. " +
+      "Skip the bedtime dose on Mondays. Hold both doses on Fridays.";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    expect(parsed.warnings).toContain(
+      "Unresolved medication-condition target: confirm which administration the instruction refers to.");
+    const input = form === "native" ? parsed.meta.canonical.course!
+      : form === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.schedule?.recurrence?.anchors))
+      .toEqual([["HS"], ["ACM", "ACV"], ["PCM", "PCV"]]);
+    expect(members.map(member => member.schedule?.recurrence?.dayOfWeek))
+      .toEqual([["tue", "wed", "thu", "fri", "sat", "sun"], undefined, undefined]);
+    expect(members.every(member => member.predicate === undefined)).toBe(true);
+    for (const [index, hours] of [["07:30", "17:30"], ["09:00", "19:00"]].entries()) {
+      const choice = members[index + 1].choice!;
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3,
+        eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId }
+      };
+      expect(nextDueDoses(input, options))
+        .toEqual([...hours, "22:00"].map(clock => "2027-01-01T" + clock + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+      const monday = { ...options, from: "2027-01-04T00:00:00Z" };
+      expect(nextDueDoses(input, monday).filter(date => date.startsWith("2027-01-04")))
+        .toEqual(hours.map(clock => "2027-01-04T" + clock + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...monday, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/hold both doses[^.]*on Fridays/iu);
+    expect(input).toStrictEqual(saved);
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it.each(forms)("I06 preserves a real conjunctive site pair with one clock in %s", form => {
+    const source = "Instill 1 drop into the right eye and left eye at 08:00. Hold both doses on Fridays.";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    expect(parsed.warnings).not.toContain(
+      "Unresolved medication-condition target: confirm which administration the instruction refers to.");
+    const input = form === "native" ? parsed.meta.canonical.course!
+      : form === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = structuredClone(input);
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+    expect(nextDueDoses(input, options).filter(date => date.startsWith("2027-01-01"))).toEqual([]);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 0, unit: "drop" });
+    expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-02T00:00:00Z", durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit: "drop" });
+    expect(input).toStrictEqual(saved);
+    expect(parsed).toStrictEqual(original);
+  });
+});
+
+
+describe("FULL623425 root complete state wording", () => {
+  it.each(forms)("B05 retains unsupported onset without changing its finding or observation key in %s", form => {
+    const source = "Take 1 tablet daily only when rash develops or itching persists.";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    const input = form === "native" ? parsed.meta.canonical.course!
+      : form === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext);
+    const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    const predicate = member.predicate;
+    expect(predicate?.kind).toBe("any");
+    if (predicate?.kind !== "any") throw new Error("Expected the selected OR predicate");
+    expect(predicate.conditions).toHaveLength(2);
+    expect(predicate.conditions[0]).toMatchObject({
+      kind: "state", name: "rash develops", text: "rash develops", expected: true,
+      finding: { system: "http://snomed.info/sct", code: "271807003" },
+      wording: { role: AdviceArgumentRole.Condition, text: "rash develops" }
+    });
+    expect(predicate.conditions[1]).toMatchObject({
+      kind: "state", name: "itching persists", expected: true, wording: { aspect: "persists" }
+    });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("rash develops");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("rash develops หรือ ยังคัน");
+    expect(Q901.hasUntranslatedText(input, "th")).toBe(true);
+    for (const [onset, persistence] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const state = { rash: true, "rash develops": onset, "itching persists": persistence };
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 1,
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+        evaluateCondition: (condition: Parameters<typeof Q901.evaluateMedicationCondition>[0]) =>
+          Q901.evaluateMedicationCondition(condition, state)
+      };
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: onset || persistence ? 1 : 0, unit: "tab" });
+    }
+    const plain = parseSig("Take 1 tablet daily only when rash or itching.");
+    const plainInput = form === "native" ? plain.meta.canonical.course!
+      : form === "r5" ? fresh(toFhirR5Dosages(plain.fhir, plain.course)) : fresh(plain.fhirNext);
+    expect(formatSig(plainInput, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("มีผื่น หรือ คัน");
+    expect(input).toStrictEqual(saved);
+    expect(parsed).toStrictEqual(original);
+  });
+});
+
+
+describe("FULL623425 root configured meal source-day ownership", () => {
+  const row = (elapsed: boolean): FhirDosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: {
+      count: 2, when: [Q901.EventTiming["After Breakfast"], Q901.EventTiming["After Dinner"]],
+      ...(elapsed ? { offset: 60 } : {}),
+      boundsDuration: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" },
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        valueCode: "event-source-day" }]
+    } }
+  });
+  const scenarios = [
+    { name: "configured UTC", timeZone: "UTC", from: "2027-01-02T00:00:00Z", breakfast: "08:00", elapsed: false,
+      expected: ["2027-01-02T09:00:00+00:00", "2027-01-03T00:30:00+00:00"], withinOneDay: 1 },
+    { name: "configured fall-back civil clock", timeZone: "America/New_York", from: "2027-11-07T00:00:00-04:00",
+      breakfast: "01:30", elapsed: false,
+      expected: ["2027-11-07T02:30:00-05:00", "2027-11-08T00:30:00-05:00"], withinOneDay: 1 },
+    { name: "authored fall-back elapsed offset", timeZone: "America/New_York", from: "2027-11-07T00:00:00-04:00",
+      breakfast: "01:30", elapsed: true,
+      expected: ["2027-11-07T01:30:00-05:00", "2027-11-08T00:30:00-05:00"], withinOneDay: 1 },
+    { name: "configured spring-gap civil clock", timeZone: "America/New_York", from: "2027-03-14T00:00:00-05:00",
+      breakfast: "01:30", elapsed: false,
+      expected: ["2027-03-15T00:30:00-04:00"], withinOneDay: 0 },
+    { name: "authored spring-gap elapsed offset", timeZone: "America/New_York", from: "2027-03-14T00:00:00-05:00",
+      breakfast: "01:30", elapsed: true,
+      expected: ["2027-03-14T03:30:00-04:00", "2027-03-15T00:30:00-04:00"], withinOneDay: 1 }
+  ];
+  for (const scenario of scenarios) it.each(forms)("I01 retains " + scenario.name + " in %s", form => {
+    const wire = row(scenario.elapsed);
+    const input = form === "native" ? importCanonicalCourse(wire) : form === "r5" ? fresh(wire)
+      : fresh({ step: [{ component: [{ doseAndRate: wire.doseAndRate, timing: wire.timing }] }] });
+    const saved = structuredClone(input);
+    const options = {
+      orderedAt: scenario.from, from: scenario.from, timeZone: scenario.timeZone, limit: 6,
+      eventClock: { CM: scenario.breakfast, CV: "23:30" }, mealOffsets: { PCM: 60, PCV: 60 }
+    };
+    expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.offset)
+      .toBe(scenario.elapsed ? 60 : undefined);
+    expect(nextDueDoses(input, options)).toEqual(scenario.expected);
+    expect(Q901.nextDueDosesDetailed(input, options).map(item => item.time)).toEqual(scenario.expected);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: scenario.expected.length, unit: "tab" });
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: scenario.withinOneDay, unit: "tab" });
+    expect(input).toStrictEqual(saved);
+  });
+
+  it.each(forms)("I01 retains an independent actual phase end in %s", form => {
+    const course = importCanonicalCourse(row(false));
+    course.stages[0].end = { anchor: "treatment-start", displacement: { value: 1, unit: "d", code: "d",
+      system: "http://unitsofmeasure.org" } };
+    const projected = Q901.projectCanonicalCourse(course);
+    const input = form === "native" ? course : form === "r5" ? fresh(projected.fhir) : fresh(projected.fhirNext);
+    const saved = structuredClone(input);
+    const options = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z", timeZone: "UTC", limit: 6,
+      eventClock: { CM: "08:00", CV: "23:30" }, mealOffsets: { PCM: 60, PCV: 60 } };
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-02T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+    expect(input).toStrictEqual(saved);
+  });
+});

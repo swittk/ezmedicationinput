@@ -1957,6 +1957,7 @@ export function scopeMedicationConditionTargets(
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
       let opportunities = 0, administrations = 0, consistentOpportunities = true, consistentAdministrations = true;
+      let conjunctiveSiteTargets = true;
       let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"],
         Map<number | undefined, { opportunities: number; administrations: number }>> | undefined;
       for (let index = 0; index <= donorIndex; index += 1) {
@@ -1968,7 +1969,10 @@ export function scopeMedicationConditionTargets(
         const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;
         if (!matchesConditionTarget(clause, member)) continue;
-        const administrationCount = unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
+        const siteTargets = unexpandedAdministrationTargets(states[index].clauses);
+        const administrationCount = siteTargets?.length ?? 1;
+        if (member.quantifier === "both" && conjunctiveSiteTargets && !siteTargets &&
+            selectedAdministrationTargetIndex(clause) === undefined) conjunctiveSiteTargets = false;
         if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
           const anchors = selectedConditionAnchors(clause, member);
           const count = anchors.times.length + anchors.events.length;
@@ -2034,8 +2038,10 @@ export function scopeMedicationConditionTargets(
         unresolved = true;
         continue;
       }
+      // A row split by an earlier calendar rule is not an anatomical pair.
+      // Only actual conjunctive site owners can supply the site-count alternative.
       if (member.quantifier === 'both' && (!consistentOpportunities || opportunities !== 2) &&
-          (!consistentAdministrations || administrations !== 2)) {
+          (!conjunctiveSiteTargets || !consistentAdministrations || administrations !== 2)) {
         unresolved = true;
         // A source-named pair may retain its one unambiguous match while the
         // other named slot is missing. Outer groups and excessive selections

@@ -701,7 +701,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
   switch (value.kind) {
     case "predicate": {
       const predicate = value.value;
-      const wording = predicate.kind === "state" && value.instruction?.condition.aspect
+      let wording = predicate.kind === "state" && value.instruction?.condition.aspect
         ? value.instruction.condition : undefined;
       if (eligibility && predicate.kind === "state") {
         const options = eligibility.options;
@@ -711,8 +711,15 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         let definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
         if (!definition) {
           name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
-          if (name !== predicate.name)
+          if (name !== predicate.name) {
             definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
+            if (definition && !wording) {
+              // Nominal lookup identifies the finding, not an unrepresented
+              // qualifier such as onset. Keep the complete observed predicate.
+              wording = { role: AdviceArgumentRole.Condition, text: predicate.text };
+              if (value.instruction?.condition.span) wording.span = value.instruction.condition.span;
+            }
+          }
         }
         const coding = definition?.coding;
         if (coding?.system && coding.code) {

@@ -271,7 +271,7 @@ interface ExpandedTime {
   time: string;
   dayShift: number;
   origins?: DueDoseOrigin[];
-  /** An authored event offset is elapsed from its resolved local event. */
+  /** Original local event clock, retained for civil source-day ownership. */
   eventTime?: string;
   eventClock?: ClockParts;
   elapsedOffsetMinutes?: number;
@@ -279,7 +279,6 @@ interface ExpandedTime {
 function exactEventClock(time: string, minutes: number): ExpandedTime {
   const shifted = applyOffset(time, minutes);
   if (minutes) {
-    shifted.eventTime = time;
     shifted.eventClock = parseClockParts(time);
     shifted.elapsedOffsetMinutes = minutes;
   }
@@ -287,13 +286,31 @@ function exactEventClock(time: string, minutes: number): ExpandedTime {
 }
 /** Source-day ownership stays civil; only an authored event offset is elapsed. */
 function resolveExpandedTime(day: Date, entry: ExpandedTime, zone: string): Date | null {
-  if (entry.eventTime !== undefined) {
+  if (entry.elapsedOffsetMinutes !== undefined) {
     const event = makeZonedDateFromDay(day, zone, entry.eventClock!);
     if (event) event.setTime(event.getTime() + entry.elapsedOffsetMinutes! * 60000);
     return event;
   }
   const targetDay = entry.dayShift ? addLocalDays(day, entry.dayShift, zone) : day;
   return makeZonedDateFromDay(targetDay, zone, entry.time);
+}
+/** A configured meal shift changes a civil clock. Its source is compared in
+ * civil coordinates even across a gap/fold; authored offsets remain elapsed. */
+function beforeEventSourceDayEnd(
+  actual: Date, entry: string | ExpandedTime | undefined, end: Date, zone: string
+): boolean {
+  if (typeof entry !== "object" || entry.eventTime === undefined) return actual < end;
+  if (entry.elapsedOffsetMinutes !== undefined)
+    return actual.getTime() - entry.elapsedOffsetMinutes * 60000 < end.getTime();
+  const sourceDay = entry.dayShift
+    ? addLocalDays(startOfLocalDay(actual, zone), -entry.dayShift, zone) : actual;
+  const source = getTimeParts(sourceDay, zone), limit = getTimeParts(end, zone);
+  if (source.year !== limit.year) return source.year < limit.year;
+  if (source.month !== limit.month) return source.month < limit.month;
+  if (source.day !== limit.day) return source.day < limit.day;
+  const clock = parseClockParts(entry.eventTime);
+  return ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds <
+    ((limit.hour * 60 + limit.minute) * 60 + limit.second) * 1000 + end.getUTCMilliseconds();
 }
 /** Existing walkers invert this elapsed range to bound their source-day scan. */
 function clockOffsetRange(
@@ -309,19 +326,36 @@ function clockOffsetRange(
   }
   return low || high ? { low, high, differingOffsets } : undefined;
 }
-/** An event-source-day upper bound is tested before the existing elapsed event
- * offset. This actual search fence includes that offset's positive overhang;
- * the clock owners still test every unshifted source instant against the cap.
- * It never relaxes a separately represented actual opening or end. */
+/** Extend only the search fence by the same displacement used for clocks.
+ * Source admission still tests the original event, and actual bounds remain
+ * independent. A missing civil fence may use the calendar-boundary policy;
+ * occurrence construction continues to reject a nonexistent dose clock. */
 function eventSourceDayHorizon(
-  timing: CanonicalTiming | undefined, end: Date | null, config: NextDueDoseConfig
+  timing: CanonicalTiming | undefined, end: Date | null, config: NextDueDoseConfig, zone: string
 ): Date | null {
   if (!end || timing?.recurrence?.courseLengthReference !== "event-source-day" ||
       timing.explicitEvents?.length) return end;
   const repeat = executionRecurrence(timing, config)!;
   const entries = resolveExplicitClockEntries(repeat, config, Boolean(repeat.dayOfWeek?.length));
   const overhang = clockOffsetRange(entries)?.high ?? 0;
-  return overhang ? new Date(end.getTime() + overhang) : end;
+  let horizon = overhang ? new Date(end.getTime() + overhang) : end;
+  for (const entry of entries) {
+    if (entry.eventTime === undefined || entry.elapsedOffsetMinutes !== undefined) continue;
+    const source = parseClockParts(entry.eventTime), target = parseClockParts(entry.time);
+    const seconds = entry.dayShift * 86400 + (target.hour - source.hour) * 3600 +
+      (target.minute - source.minute) * 60 + target.second - source.second;
+    if (seconds <= 0) continue;
+    const shifted = applyOffset(toLocalClock(end, zone), seconds / 60);
+    const day = shifted.dayShift ? addLocalDays(end, shifted.dayShift, zone) : end;
+    const date = getTimeParts(day, zone), clock = parseClockParts(shifted.time);
+    const fence = calendarBoundaryDate(zone, date.year, date.month, date.day,
+      clock.hour, clock.minute, clock.second);
+    if (fence) {
+      if (end.getUTCMilliseconds()) fence.setUTCMilliseconds(end.getUTCMilliseconds());
+      if (fence > horizon) horizon = fence;
+    }
+  }
+  return horizon;
 }
 
 function doseUnitSupportsPerTargetMultiplication(
@@ -495,10 +529,12 @@ function applyOffset(clock: string, offsetMinutes: number): ExpandedTime {
   const remainder = totalSeconds % secondsPerHour;
   const adjustedMinute = Math.floor(remainder / SECONDS_PER_MINUTE);
   const adjustedSecond = remainder % SECONDS_PER_MINUTE;
-  return {
+  const result: ExpandedTime = {
     time: `${pad(adjustedHour)}:${pad(adjustedMinute)}:${pad(adjustedSecond)}${fraction}`,
     dayShift,
   };
+  if (offsetMinutes) result.eventTime = clock;
+  return result;
 }
 function parseBoundsDurationUnit(quantity: CanonicalMeasure | undefined): DurationUnit | undefined {
   return getQuantityDurationUnit(quantity);
@@ -3302,7 +3338,7 @@ function resolveAdministrationWindow(
     ? displacement ? new Date(durationEnd.getTime() - displacement) : durationEnd : undefined;
   let endExclusive = earlierDate(
     eventSourceDayEnd
-      ? eventSourceDayHorizon(administration.schedule, durationEnd, resolveExecutionConfig(options ?? {}, timeZone))
+      ? eventSourceDayHorizon(administration.schedule, durationEnd, resolveExecutionConfig(options ?? {}, timeZone), timeZone)
       : durationEnd,
     absoluteEnd
   );
@@ -6906,7 +6942,7 @@ function nextDueDosesSingle(
   if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
     options = Object.assign({}, options, { eventSourceDayEnd });
   const courseEnd = earlierDate(
-    timing && repeat ? earlierDate(eventSourceDayHorizon(timing, durationEnd, config), boundsPeriod.end) : null,
+    timing && repeat ? earlierDate(eventSourceDayHorizon(timing, durationEnd, config, timeZone), boundsPeriod.end) : null,
     (options as PhaseCountOptions).eligibleUntil ?? null
   );
   if (timing) {
@@ -7707,7 +7743,7 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
         origin = entry;
         const dayShift = typeof entry === "object" ? entry.dayShift : 0;
         shiftedClock = dayShift !== 0;
-        elapsedEvent = typeof entry === "object" && entry.eventTime !== undefined;
+        elapsedEvent = typeof entry === "object" && entry.elapsedOffsetMinutes !== undefined;
         // Cross-midnight shifted clocks are already accounted for by their
         // source day; an extra shifted anchor could invent a next-cycle dose.
         if (index >= frequency && shiftedClock) continue;
@@ -7770,8 +7806,7 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
         (!shiftedClock && !elapsedEvent && (candidate < cycleStart || candidate >= cycleEnd)) ||
         (orderedAt && candidate < orderedAt) ||
         (upperBound && candidate >= upperBound) ||
-        (eventSourceDayEnd && candidate.getTime() -
-          (typeof origin === "object" ? origin.elapsedOffsetMinutes ?? 0 : 0) * 60000 >= eventSourceDayEnd.getTime()) ||
+        (eventSourceDayEnd && !beforeEventSourceDayEnd(candidate, origin, eventSourceDayEnd, timeZone)) ||
         (dayFilter && !dayFilter.has(getLocalWeekday(candidate, timeZone))) ||
         !matchesCalendarDaySelection(candidate, calendarDays, timeZone) ||
         (calendarEligibility && !calendarEligibility(candidate, spanDays))
@@ -8067,7 +8102,7 @@ function visitClockOccurrences(
       if (elapsedRange || firstShift !== 0 || expanded[expanded.length - 1].dayShift !== 0) {
         const actualDay = startOfLocalDay(actualDate, timeZone);
         for (const entry of expanded) {
-          const nominalDay = entry.eventTime !== undefined
+          const nominalDay = entry.elapsedOffsetMinutes !== undefined
             ? startOfLocalDay(new Date(at - entry.elapsedOffsetMinutes! * 60000), timeZone)
             : entry.dayShift ? addLocalDays(actualDay, -entry.dayShift, timeZone) : actualDay;
           const sourceDay = getLocalDayNumber(nominalDay, timeZone);
@@ -8187,7 +8222,7 @@ function visitClockOccurrences(
         for (const entry of expanded) {
           const date = resolveExpandedTime(currentDay, entry, timeZone);
           if (date && (!eventSourceDayEnd ||
-              date.getTime() - (entry.elapsedOffsetMinutes ?? 0) * 60000 < eventSourceDayEnd.getTime())) {
+              beforeEventSourceDayEnd(date, entry, eventSourceDayEnd, timeZone))) {
             resolved.push(date);
             if (entry.origins) selectedOrigins?.set(date, entry.origins);
           }
@@ -8197,7 +8232,7 @@ function visitClockOccurrences(
       for (let index = 0; index < (resolved?.length ?? expanded.length); index++) {
         const zoned = resolved ? resolved[index] : resolveExpandedTime(currentDay, expanded[index], timeZone);
         if (!zoned || !resolved && eventSourceDayEnd &&
-            zoned.getTime() - (expanded[index].elapsedOffsetMinutes ?? 0) * 60000 >= eventSourceDayEnd.getTime()) continue;
+            !beforeEventSourceDayEnd(zoned, expanded[index], eventSourceDayEnd, timeZone)) continue;
         const at = zoned.getTime();
         if (endTime !== undefined && at >= endTime) {
           // This branch already emits in order; only a queue may retain earlier events.
@@ -9506,7 +9541,7 @@ function calculateTotalUnitsSingle(
   if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
     options = Object.assign({}, options, { eventSourceDayEnd });
   const durationHorizon = eventSourceDayEnd
-    ? eventSourceDayHorizon(dosage.schedule, eventSourceDayEnd, config)
+    ? eventSourceDayHorizon(dosage.schedule, eventSourceDayEnd, config, timeZone)
     : resolveRepeatDurationCapEnd(dosage, baseTime, timeZone);
   endDay = minDate(endDay, durationHorizon && admissionDisplacement
     ? new Date(durationHorizon.getTime() + admissionDisplacement) : durationHorizon);

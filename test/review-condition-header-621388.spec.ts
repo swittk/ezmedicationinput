@@ -146,7 +146,7 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
   it.each([
     { body: "rash or itching persists", keys: ["rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
     { body: "rash or itching worsens", keys: ["rash worsens", "itching worsens"], aspects: ["worsens", "worsens"], thai: "ผื่นมากขึ้น หรือ คันมากขึ้น" },
-    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "มีผื่น หรือ ยังคัน" },
+    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "rash develops หรือ ยังคัน" },
     { body: "rash or itching", keys: ["rash", "itching"], aspects: [undefined, undefined], thai: "มีผื่น หรือ คัน" }
   ])("retains qualifier scope in the shared guard for $body", ({ body, keys, aspects, thai }) => {
     const source = "Take 1 tablet daily only when " + body;
