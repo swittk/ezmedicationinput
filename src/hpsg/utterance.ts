@@ -1816,14 +1816,23 @@ function selectedClockTargetDomains(
 }
 
 /** Partition selected Time daughters; the existing helper retains their allowance. */
-function refineEventCalendarMembers(value: HpsgUtterance, targets?: readonly SelectedCalendarTarget[]): HpsgUtterance {
+function refineEventCalendarMembers(
+  value: HpsgUtterance, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
+): HpsgUtterance {
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
   let changed = false;
   for (const item of value.members) {
     first.push(members.length);
     const schedule = item.synsem.head.schedule;
-    const event = schedule?.eventAlternatives?.length && !item.choice
+    const adjustmentSchedule = adjustment?.synsem.head.schedule;
+    const adjustmentChoice = !adjustment || item.phase === value.members[value.members.length - 1].phase &&
+      Boolean(adjustment.synsem.head.dose && item.synsem.head.dose &&
+        adjustment.synsem.head.dose.unit === item.synsem.head.dose.unit &&
+        administrationHeadCompatible(adjustment.synsem, item.synsem) &&
+        adjustmentSchedule?.when?.length === 1 && !adjustmentSchedule.timeOfDay?.length &&
+        schedule?.eventAlternatives?.every(option => option.when?.some(event => event === adjustmentSchedule.when![0])));
+    const event = adjustmentChoice && schedule?.eventAlternatives?.length && !item.choice
       ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
     const projections = event && eventAlternativeScheduleProjections(schedule!,
@@ -3714,6 +3723,45 @@ function applyJoinLateralSite(
   return { successor: changedMember(successor, nextSynsem), recipientDomain };
 }
 
+/** A selected target inherits Time only from its actual preceding Event
+ * branch. Any authored replacement bound, including zero, owns all offsets. */
+function adjustmentEventTargets(
+  value: HpsgUtterance, predecessor: HpsgUtteranceMember,
+  target: HpsgUtteranceMember
+): HpsgUtteranceMember[] | undefined {
+  const after = target.synsem.head.schedule, amount = target.synsem.head.dose;
+  if (!amount || typeof amount.value !== "number" || target.choice ||
+      after?.when?.length !== 1 || after.timeOfDay?.length || after.eventAlternatives?.length) return undefined;
+  const donors = value.members.filter(prior => prior.phase === predecessor.phase &&
+    typeof prior.synsem.head.dose?.value === "number" && prior.synsem.head.dose.unit === amount.unit &&
+    administrationHeadCompatible(target.synsem, prior.synsem) &&
+    prior.synsem.head.schedule?.when?.some(event => event === after.when![0]) &&
+    prior.synsem.cont.eventSelections?.some(event => event.representation === "schedule" &&
+      event.timing?.anchors?.some(anchor => anchor.event === after.when![0])));
+  if (!donors.length) return undefined;
+  if (donors.length > 1) {
+    const group = donors[0].choice?.groupId;
+    if (!group || donors.some((donor, index) => donor.choice?.groupId !== group ||
+        donors.some((other, before) => before < index && other.choice?.branchId === donor.choice?.branchId))) return undefined;
+  }
+  const results: HpsgUtteranceMember[] = [];
+  for (const donor of donors) {
+    const before = donor.synsem.head.schedule!;
+    let schedule = after;
+    if (after.offset === undefined && after.offsetMin === undefined && after.offsetMax === undefined) {
+      schedule = { ...after };
+      for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+        if (before[field] !== undefined) schedule[field] = before[field];
+    }
+    const synsem: HpsgSynsem = { ...target.synsem, head: { ...target.synsem.head, schedule } };
+    const selected = clauseMother(memberSigns.get(donor)!, memberSigns.get(target)!, synsem,
+      "hpsg.cx.regimen.adjustment-selected-event");
+    if (!selected) return undefined;
+    results.push(changedMember(target, synsem, selected, target.phase, donor.choice));
+  }
+  return results;
+}
+
 function applyJoinRegimenAdjustment(
   a: HpsgUtterance, predecessor: HpsgUtteranceMember, leftMembers: HpsgUtteranceMember[],
   rightMembers: HpsgUtteranceMember[], operation: NonNullable<HpsgSynsem["cont"]["regimenAdjustment"]>,
@@ -3727,11 +3775,11 @@ function applyJoinRegimenAdjustment(
       if (retained) leftMembers.push(retained);
     }
   }
-  const nextRight = new Array<HpsgUtteranceMember>(rightMembers.length);
+  const nextRight: HpsgUtteranceMember[] = [];
   for (let i = 0; i < rightMembers.length; i++) {
     const item = rightMembers[i];
     if (!item.synsem.cont.regimenAdjustment || item.phase !== phaseOffset) {
-      nextRight[i] = item;
+      nextRight.push(item);
       continue;
     }
     let selected = item;
@@ -3746,9 +3794,11 @@ function applyJoinRegimenAdjustment(
         }));
       }
     }
-    nextRight[i] = changedMember(selected, Object.assign({}, selected.synsem, {
-      cont: Object.assign({}, selected.synsem.cont, { regimenAdjustment: undefined })
-    }));
+    const targets = operation === "replace-target" ? adjustmentEventTargets(a, predecessor, selected) : undefined;
+    for (const target of targets ?? [selected])
+      nextRight.push(changedMember(target, Object.assign({}, target.synsem, {
+        cont: Object.assign({}, target.synsem.cont, { regimenAdjustment: undefined })
+      })));
   }
   return nextRight;
 }
@@ -3803,6 +3853,9 @@ function join(
     if (!selected) return undefined;
     leftValue = closeSequenceCadence(selected, context);
   }
+  if (connective.kind === "sequence" && next.synsem.cont.regimenAdjustment === "replace-target" &&
+      next.synsem.head.dose && !next.choice)
+    leftValue = refineEventCalendarMembers(leftValue, undefined, next);
   const a = connective.condition ? conditionalDaughters(leftValue) : leftValue;
   let continued = false;
   if ((connective.kind === "coordination" || connective.kind === "alternative") && a.adjuncts) {
