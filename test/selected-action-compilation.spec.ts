@@ -64,9 +64,9 @@ describe("selected action compilation", () => {
     const source = "Do not crush or chew";
     const candidates = parseInstructionActionProgram(source);
     expect(candidates.frames.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
-    expect(selectedActionOrigin(candidates.frames[1]).polarity).toBeUndefined();
     const sign = parseClauseSign(source)!;
     const program = { frames: selectedInstructionActions(sign.synsem) };
+    expect(selectedActionOrigin(program.frames[1]).polarity).toBeUndefined();
     const graph = buildInstructionGraph(source, sourceClause(source, source.indexOf("chew")),
       undefined, undefined, program, { relations: sign.synsem.cont.instructionRelations })!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew"]);
@@ -311,9 +311,9 @@ describe("selected directive and nested action API", () => {
     const source = "Do not chew or immediately swallow the tablet";
     const candidates = parseInstructionActionProgram(source).frames;
     expect(candidates.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
-    expect(candidates.map(frame => selectedActionOrigin(frame).polarity)).toEqual([AdvicePolarity.Negate, undefined]);
     const sign = parseClauseSign(source)!;
     const actions = selectedInstructionActions(sign.synsem);
+    expect(actions.map(frame => selectedActionOrigin(frame).polarity)).toEqual([AdvicePolarity.Negate, undefined]);
     expect(actions.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
     expect(actions[0].args.some(argument => argument.conceptId === "immediacy")).toBe(false);
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "immediacy" }));
