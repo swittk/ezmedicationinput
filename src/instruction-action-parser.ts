@@ -5626,6 +5626,17 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
+      // An authored separator leaves a complete temporal daughter outside the
+      // preceding affirmative Action. Whole registered nominals were selected
+      // above; a negative directive retains its own complement scope.
+      const detachedTime = index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate &&
+          LIST_SEPARATORS.has(key(parts[index - 1])) &&
+          relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
+        ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
+      if (detachedTime) {
+        end = index - 1;
+        break;
+      }
       const nextHead = heads[index];
       // A temporal valence can select a coordinated nominal whose member also
       // has an imperative spelling. Only complete typed daughters grant it.

@@ -2434,6 +2434,61 @@ function fuseFollowingProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A Site-bound administration and its unmeasured procedural conjunct close
+ * through the ordinary Action mother. Independent targets and local Times do
+ * not acquire the preceding administration's Site or recurrence. */
+function fuseSiteProcedureMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, method = a.head.method, procedure = b.head.method;
+  const site = a.valence.site, actions = b.valence.instructionActions;
+  if (link.kind !== "coordination" || link.implicit || left.phase !== right.phase ||
+      left.choice || right.choice || left.allowance || right.allowance ||
+      !method || method.headClass === "procedure" || !procedure?.procedureHead || procedure.doseReference ||
+      a.head.dose || b.head.dose || b.valence.site || !site?.actionOwner ||
+      !site.range || !unqualifiedRecipient(a) || !unqualifiedRecipient(b) ||
+      b.head.route && (b.head.route.code !== site.routeHint || !b.head.route.sourceRange ||
+        b.head.route.sourceRange.start !== procedure.sourceRange?.start ||
+        b.head.route.sourceRange.end !== procedure.sourceRange?.end ||
+        b.head.route.sourceRanges?.some(range => range.start !== procedure.sourceRange?.start ||
+          range.end !== procedure.sourceRange?.end)) ||
+      !actions?.length || !hasScheduleKeys(b.head.schedule, CADENCE) ||
+      !b.valence.temporal?.recurrenceRanges?.length || b.valence.temporal.clocks?.length) return undefined;
+  const owner = a.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
+  const head = actions.find(action => selectedActionOwnsMethod(action, procedure));
+  if (!owner || !head || selectedActionOrigin(owner) !== selectedActionOrigin(site.actionOwner) ||
+      !owner.args.some(argument => argument.role === AdviceArgumentRole.Site && argument.span &&
+        argument.span.start === site.range!.start && argument.span.end === site.range!.end) ||
+      actions.some(action => action.polarity === AdvicePolarity.Negate || action.modality ||
+        action.force !== AdviceForce.Sequence || action.args.some(argument =>
+          argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time)) ||
+      hasAnchors(b.head.schedule) && (!b.cont.eventSelections?.length ||
+        b.cont.eventSelections.some(event => a.cont.eventSelections?.indexOf(event) === undefined ||
+          a.cont.eventSelections.indexOf(event) < 0))) return undefined;
+  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      !closed(first) || !closed(second)) return undefined;
+  const scoped = changedMember(right, { ...b, head: { ...b.head,
+    method: { ...procedure, headClass: "procedure" },
+    route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined } });
+  const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps,
+    "hpsg.cx.utterance.marked-site-procedure");
+  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.site-procedure");
+  if (!selected || !closed(selected) || selected.synsem.head.dose || !selected.synsem.head.method ||
+      !selectedActionOwnsMethod(owner, selected.synsem.head.method) ||
+      !CADENCE.every(key => b.head.schedule?.[key] === undefined ||
+        equalStructuredValues(b.head.schedule[key], selected.synsem.head.schedule?.[key])) ||
+      actions.some(action => selectedActionAttachment(action, undefined, selected.synsem.head.method) !== "procedure" ||
+        !selected.synsem.valence.instructionActions?.some(frame =>
+          selectedActionOrigin(frame) === selectedActionOrigin(action) &&
+          action.args.every(argument => frame.args.indexOf(argument) >= 0)))) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem,
+    daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
 /** An actual untimed procedural conjunct belongs beside the selected dose.
  * Its Site and Action remain local; it does not add an unmeasured medication. */
 function fuseUnmeasuredProcedureMembers(
@@ -2917,6 +2972,7 @@ function composeUtteranceDaughters(
         fusePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
         fuseFollowingProcedureMembers(members[members.length - 1], current, link, context) ??
+        fuseSiteProcedureMembers(members[members.length - 1], current, link, context) ??
         fuseUnmeasuredProcedureMembers(members[members.length - 1], current, link, context) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??

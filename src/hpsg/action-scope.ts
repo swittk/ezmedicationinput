@@ -841,6 +841,49 @@ export function selectEventDaughters(
         if (!hasAmount) isInstruction = true;
       }
     }
+    // A selected locative Time remains the unmeasured procedure's complement.
+    // Actual Amount, Site or independent cadence supplies a regimen license;
+    // a lexical method's administration capability alone does not.
+    const localArgument = scope.argument;
+    if (!isInstruction && owner && localArgument?.role === AdviceArgumentRole.Time &&
+        localArgument.relation === AdviceRelation.In && localArgument.span && !localArgument.quantity &&
+        method?.procedureHead && !method.doseReference && !dose &&
+        selectedActionOwnsMethod(ownerOrigin!, method) &&
+        event.daughters.length === 1 && !event.daughters[0].quantity) {
+      let selectedTime = false;
+      for (let i = 0; i < event.timing.arguments.length; i++) {
+        const argument = event.timing.arguments[i];
+        if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.In &&
+            argument.span && sameRange(argument.span, localArgument.span)) {
+          selectedTime = true;
+          break;
+        }
+      }
+      let hasRegimenLicense = false;
+      if (selectedTime) {
+        for (let i = 0; i < owner.args.length; i++) {
+          const argument = owner.args[i];
+          if (argument.role === AdviceArgumentRole.Site ||
+              argument.role === AdviceArgumentRole.Amount && argument.quantity) {
+            hasRegimenLicense = true;
+            break;
+          }
+        }
+        for (let i = 0; i < 2 && !hasRegimenLicense; i++) {
+          const daughter = i === 0 ? source : sibling;
+          if (daughter?.valence.site?.actionOwner &&
+              selectedActionOrigin(daughter.valence.site.actionOwner) === ownerOrigin) {
+            hasRegimenLicense = true;
+            break;
+          }
+          const ranges = daughter?.valence.temporal?.recurrenceRanges;
+          for (let j = 0; ranges && j < ranges.length; j++) {
+            if (!sameRange(ranges[j], event.source)) { hasRegimenLicense = true; break; }
+          }
+        }
+        if (!hasRegimenLicense) isInstruction = true;
+      }
+    }
     if (!isInstruction && owner && selectedActionLocalDuration(owner)) {
       // An elapsed procedure keeps its local Time unless an actual preceding
       // cadence of that same head licenses the event as medication timing.
