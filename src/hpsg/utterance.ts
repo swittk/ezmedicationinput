@@ -4678,7 +4678,9 @@ function featureMaskBound(active: HpsgActiveConstraint): number {
 function constraintOwnedSourceBound(active: HpsgActiveConstraint): number | undefined {
   const state = active as UtteranceConstraint;
   if (state.hasExternalRange || state.ownCore === undefined || state.ownFull === undefined) return undefined;
-  return state.envelope && state.envelope.missingAdminRoute === 0 ? state.ownCore : state.ownFull;
+  // A possible inherited route does not prove that every actual member accepted it.
+  // Keep the full retained source envelope until that ownership is established.
+  return state.ownFull;
 }
 function constraintIsPending(active: HpsgActiveConstraint): boolean {
   return Boolean((active as UtteranceConstraint).pending);
