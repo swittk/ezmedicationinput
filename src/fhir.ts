@@ -1,4 +1,5 @@
 import { resolveCourseLanguage, resolveSigWordingLocale } from "./i18n";
+import { localizedValue } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
@@ -1297,6 +1298,12 @@ function codeableConceptTranslationI18n(
   // Keep an explicit whole-concept map separate from Coding/stock fallback;
   // locale selection can then prefer its compatible base label over a regional Coding label.
   const text = getPrimitiveTranslations(concept?._text);
+  if (text && textFallback) {
+    const selected = { ...text };
+    for (const locale of Object.keys(textFallback))
+      if (localizedValue(text, locale) === undefined) selected[locale] = textFallback[locale];
+    return { text: selected, display };
+  }
   return { text: text ?? textFallback, display };
 }
 
@@ -2564,9 +2571,13 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   if (doseAndRate?.doseRange) {
     const extracted = extractCanonicalDoseRange(doseAndRate.doseRange);
     if (extracted.range) {
+      const endpoint = doseAndRate.doseRange.low?.value !== undefined
+        ? doseAndRate.doseRange.low : doseAndRate.doseRange.high;
+      const translatedUnit = getPrimitiveTranslation(endpoint?._unit,
+        resolveSigWordingLocale(options?.locale, options?.i18n));
       clause.dose = {
         range: extracted.range,
-        unit: extracted.unit
+        unit: translatedUnit?.trim() ? translatedUnit : extracted.unit
       };
       clause.warnings = appendWarning(clause.warnings, extracted.warning);
     }

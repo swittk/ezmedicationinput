@@ -2034,9 +2034,20 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = localizedValue(reason.i18n, locale);
   const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason), locale);
-  let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);
+  // Imported stock labels can share reason.i18n with authored whole wording.
+  // Retain source-language propositions unless the selected whole label is
+  // independent of both that stock wording and the Coding fallback tier.
+  const selectedDefinition = sourceIsThai && reasonTranslation && reasonTranslation !== sourceText &&
+    coding?.code && system !== undefined
+    ? findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code) : undefined;
+  const independentTranslation = sourceIsThai && reasonTranslation && reasonTranslation !== sourceText &&
+    reasonTranslation !== localizedValue(coding?.i18n, locale) &&
+    reasonTranslation !== selectedDefinition?.i18n?.th?.trim() &&
+    reasonTranslation !== selectedDefinition?.conditionI18n?.th?.trim()
+    ? reasonTranslation : undefined;
+  let text = sourceIsThai ? independentTranslation ?? sourceText : translated ?? sourceText;
   const findingSite = system === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   const wording = resolveLocatedPrnWording(reason, text);
@@ -2055,7 +2066,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
     !wording?.symptom;
   if (coding?.code && system !== undefined && !composedWording) {
-    const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code);
+    const definition = selectedDefinition ?? findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code);
     if (sourceIsThai) {
       const normalizeSurface = (value: string | undefined) =>
         value?.trim().toLowerCase().replace(/\s+/g, " ");
@@ -2068,7 +2079,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
       const sourceIsRegisteredSurface = Boolean(
         normalizedSource && terminologySurfaces.indexOf(normalizedSource) !== -1
       );
-      if (sourceIsRegisteredSurface) {
+      if (sourceIsRegisteredSurface && !independentTranslation) {
         text = definition?.conditionI18n?.th ?? text;
       }
     } else if (!(authoredQualifier && !translated) && (!translated ||

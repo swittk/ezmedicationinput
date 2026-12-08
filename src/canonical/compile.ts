@@ -648,13 +648,17 @@ function prnReasonForDisplay(reason: CanonicalPrnReasonExpr | undefined): Canoni
 /** The grammar's compact dose range has one shared unit and no endpoint
  * operators. Rich native ranges must retain each independently authored
  * endpoint instead of compressing them into a misleading scalar-unit view. */
-export function doseRangeNeedsEndpointPreview(range: CanonicalRange): boolean {
+export function doseRangeNeedsEndpointPreview(range: CanonicalRange, locale?: string): boolean {
   const low = range.low, high = range.high;
   if (low?.comparator || high?.comparator) return true;
   if (low?.value === undefined || high?.value === undefined) return false;
   const lowUnit = low.unit || getDoseQuantityUnit(low);
   const highUnit = high.unit || getDoseQuantityUnit(high);
-  return lowUnit !== highUnit;
+  if (lowUnit !== highUnit) return true;
+  const lowTranslation = getPrimitiveTranslation((low as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  const highTranslation = getPrimitiveTranslation((high as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  return (lowTranslation?.trim() ? lowTranslation : lowUnit) !==
+    (highTranslation?.trim() ? highTranslation : highUnit);
 }
 
 /** Project native live facts back into the existing grammar realization view.
@@ -698,10 +702,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       result.dose.defaultedUnit = base.dose.defaultedUnit;
     }
     if(value.quantity.comparator)result.dose.comparator=value.quantity.comparator;
-  }else if(value?.range && !doseRangeNeedsEndpointPreview(value.range))result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
-    unit: getDoseQuantityUnit(value.range.low?.value !== undefined ? value.range.low : value.range.high) ||
-      getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined};
-  else result.dose=undefined;
+  }else if(value?.range && !doseRangeNeedsEndpointPreview(value.range,
+      resolveSigWordingLocale(options?.locale, options?.i18n))){
+    const endpoint = value.range.low?.value !== undefined ? value.range.low : value.range.high;
+    const translatedUnit = getPrimitiveTranslation(
+      (endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit,
+      resolveSigWordingLocale(options?.locale, options?.i18n));
+    result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
+      unit: translatedUnit?.trim() ? translatedUnit : getDoseQuantityUnit(endpoint) ||
+        getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined};
+  }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){
     const schedule:NonNullable<CanonicalSigClause["schedule"]>=base?.schedule?Object.assign({},base.schedule):{};

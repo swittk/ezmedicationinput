@@ -1187,14 +1187,15 @@ function formatCanonicalBaseNative(
         (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
-    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range))) {
+    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
       const text = rateRangePreview(amount.range, env.locale);
       if (text) {
         let dose: CanonicalDoseExpr | string = text;
-        if (!doseRangeNeedsEndpointPreview(amount.range)) {
+        if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
           const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
           const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
-          const unit = low?.unit || getDoseQuantityUnit(low) || high?.unit || getDoseQuantityUnit(high) || undefined;
+          const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
+            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
         ranges.push(amountLabel(amount, "dose", words, env.locale) + (formatDose.call(env.localization, dose, style, scope) ??

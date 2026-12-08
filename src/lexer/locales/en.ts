@@ -18,6 +18,13 @@ for (const phrase of getRelationLocalePhrases("en")) {
   if (entries) entries.push(phrase);
   else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
 }
+// These English event spellings use the same provider cursor and source-span
+// projection as other registered phrases; shared grammar sees canonical codes.
+for (const [surface, canonical] of [
+  ["before-breakfast", "acm"], ["after-breakfast", "pcm"],
+  ["before-lunch", "acd"], ["after-lunch", "pcd"],
+  ["before-dinner", "acv"], ["after-dinner", "pcv"]
+]) RELATION_PHRASES.set(surface, [{ parts: [surface], canonical }]);
 
 /** Match registered phrases and English grammar particles at the provider
  * cursor. Particles keep their literal spelling, including authored labels;

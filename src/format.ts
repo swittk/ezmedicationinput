@@ -6,7 +6,7 @@ import type { CourseLanguage } from "./localization";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 
 import { ParserState } from "./parser-state";
-import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
+import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, resolveSigWordingLocale, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
@@ -832,8 +832,9 @@ export function formatNativeCanonicalClause(
     const coding = cycle.cycleConcept;
     const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
     const namedTiming = named && words.namedCycleTiming;
+    const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
     const { text: dayOneText, sourceText: dayOneSource } =
-      selectedCycleDayOneWording(cycle, localization?.locale ?? "en", words);
+      selectedCycleDayOneWording(cycle, wordingLocale, words);
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
@@ -853,7 +854,7 @@ export function formatNativeCanonicalClause(
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
       }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote);
-      const qualifier = selectedCycleQualifierWording(cycle, localization?.locale ?? "en", words,
+      const qualifier = selectedCycleQualifierWording(cycle, wordingLocale, words,
         clause.sourceProjectionVerified, named || undefined).text;
       const withCycle = !namedTiming && alreadyRealized ? rendered
         : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;

@@ -413,7 +413,7 @@ export function bodySiteTextWithInheritedLaterality(
   if (!sourceBase?.code || !(sourceBase.code === coding.code ||
       refinesBodySite(sourceBase.code, coding.code) || refinesBodySite(coding.code, sourceBase.code))) return text;
   const lateralized = bodySiteTextWithLaterality(
-    resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode, undefined, wording
+    resolved?.resolutionCanonical ?? text, inherited.lateralityCode, undefined, wording
   );
   return lateralized && resolved?.nominalModifiers?.length
     ? (wording ? wording.bodySiteNominalModifiers?.(lateralized, resolved.nominalModifiers)

@@ -7,7 +7,7 @@ import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministrat
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
   rateRangePreview, formatDoseLimits } from "./canonical/format-course";
-import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
+import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
 import { hasAmountRole } from "./canonical/course";
@@ -1287,7 +1287,8 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
     (range.low.unit ?? getDoseQuantityUnit(range.low)) !==
-    (range.high.unit ?? getDoseQuantityUnit(range.high))));
+    (range.high.unit ?? getDoseQuantityUnit(range.high)) ||
+    doseRangeNeedsEndpointPreview(range, resolveSigWordingLocale(options?.locale, options?.i18n))));
 }
 
 /** Apply display defaults without changing the supplied plain options. */
