@@ -1112,7 +1112,8 @@ export function opaqueInstructionDaughters(
  * heads retain their separate event rather than choosing a source neighbour. */
 export function eventHeadDaughters(
   left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
-  leftSynsem = left.synsem, rightSynsem = right.synsem
+  leftSynsem = left.synsem, rightSynsem = right.synsem,
+  sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   if (left.span.end !== right.span.start || leftSynsem.valence.opaqueInstruction ||
       rightSynsem.valence.opaqueInstruction) return undefined;
@@ -1139,7 +1140,7 @@ export function eventHeadDaughters(
       !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
       (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
     return undefined;
-  const selected = events.map(event => event.owner ? event : { ...event, owner });
+  let retained = events;
   let valence = adjunct.valence;
   // The actual enclosing head decides the WITHOUT body's polarity. Known
   // action daughters become negative directives only under an affirmative
@@ -1154,11 +1155,17 @@ export function eventHeadDaughters(
       const directive = synsem.valence.instructionDirectives?.find(value =>
         selectedActionOrigin(value.frame) === selectedActionOrigin(original));
       if (!directive) return undefined;
+      const governor = !daughter.bare
+        ? adjunctSign.tokens.find(token => token.index === daughter.start) : undefined;
+      const span = governor && governor.sourceStart < original.span.start
+        ? { start: governor.sourceStart, end: original.span.end } : original.span;
       const frame = original.polarity === AdvicePolarity.Negate ? original
         : preserveSelectedActionOrigin(original, { ...original, polarity: AdvicePolarity.Negate,
-          polaritySource: "shared", force: AdviceForce.Warning });
+          polaritySource: "shared", force: AdviceForce.Warning, span,
+          sourceText: sourceText?.(span.start, span.end) ?? original.sourceText });
       negative.push(frame);
-      directives.push({ ...directive, frame, complementRelation: AdviceRelation.Without });
+      directives.push({ ...directive, frame, complementRelation: AdviceRelation.Without,
+        complementSource: event.source });
       instructions.push({ ...selectAdditionalInstructionFromFrames(frame.sourceText ?? "", [frame]),
         attachment: "administration" });
     }
@@ -1166,11 +1173,18 @@ export function eventHeadDaughters(
       instructionActions: [...(valence.instructionActions ?? []), ...negative],
       instructionDirectives: [...(valence.instructionDirectives ?? []), ...directives],
       instructions: [...(valence.instructions ?? []), ...instructions] };
+    // The actual affirmative head has selected this WITHOUT body as negative
+    // Actions. Its pending Activity complement is now discharged by that mother.
+    retained = retained.filter(candidate => candidate !== event);
   }
+  const selected = retained.map(event => event.owner ? event : { ...event, owner });
   const syntax = adjunct.cont.eventSyntax;
-  const bound = { ...adjunct, valence, cont: { ...adjunct.cont, eventSelections: selected,
-    ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
-      selection: selected.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) } };
+  const selectedSyntax = syntax?.kind === "phrase"
+    ? selected.find(event => event.source === syntax.selection.source) : undefined;
+  const bound = { ...adjunct, valence, cont: { ...adjunct.cont,
+    eventSelections: selected.length ? selected : undefined,
+    ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
+      ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
 }
 

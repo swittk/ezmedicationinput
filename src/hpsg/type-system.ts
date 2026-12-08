@@ -570,6 +570,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" }, FORM: { valueType: "string" },
     IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" }, CLOSED: { valueType: "boolean" },
     DIRECT_OBJECT_ROLE: { valueType: "string" }, DIRECT_OBJECT_CATEGORY: { valueType: "string" },
+    COMPLEMENT_START: { valueType: "number" }, COMPLEMENT_END: { valueType: "number" },
     LEFT_ARGUMENT: { valueType: "action-argument-feature" }, RIGHT_ARGUMENT: { valueType: "action-argument-feature" },
     COORDINATE: { valueType: "selected-action-feature" }, COORDINATION: { valueType: "string" }
   } },

@@ -66,6 +66,8 @@ function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: 
           ranges.push(argument.span);
       }
     }
+    for (const directive of valence.instructionDirectives ?? [])
+      if (directive.complementSource) ranges.push(directive.complementSource);
     if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
     for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
     if (head.dose) {

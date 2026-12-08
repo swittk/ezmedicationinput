@@ -92,6 +92,9 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(directive.directObjectRole ? { DIRECT_OBJECT_ROLE: featureAtom(directive.directObjectRole, "string") } : {}),
     ...(directive.directObjectCategory ? { DIRECT_OBJECT_CATEGORY: featureAtom(directive.directObjectCategory, "string") } : {}),
     ...(directive.complementRelation ? { RELATION: featureAtom(directive.complementRelation, "string") } : {}),
+    ...(directive.complementSource ? {
+      COMPLEMENT_START: featureAtom(directive.complementSource.start, "number"),
+      COMPLEMENT_END: featureAtom(directive.complementSource.end, "number") } : {}),
     ...(directive.requiredPolarity ? { POLARITY: featureAtom(directive.requiredPolarity, "string") } : {})
     }));
     for (const nominal of directive.directObjectCoordinations ?? []) members.push(featureNode("instruction-complement-feature", {

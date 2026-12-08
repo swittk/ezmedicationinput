@@ -331,6 +331,41 @@ describe("main-chart event candidate selection", () => {
     expect(temporal.synsem.valence.instructionActions).toBeUndefined();
   });
 
+  it.each([
+    { source: "Swallow two tablets whole without chewing", complement: "without chewing", actions: ["chew"] },
+    { source: "Take 2 capsules whole without crushing or chewing twice daily",
+      complement: "without crushing or chewing", actions: ["crush", "chew"] }
+  ])("retains discharged instruction complement source and formal Action reentrancy: $source", fixture => {
+    const selected = parseClauseSign(fixture.source)!;
+    expect(selected.synsem.cont.eventSelections).toBeUndefined();
+    const directives = selected.synsem.valence.instructionDirectives!
+      .filter(directive => directive.complementRelation === AdviceRelation.Without);
+    expect(directives.map(directive => directive.frame.predicate.lemma)).toEqual(fixture.actions);
+    const start = fixture.source.indexOf(fixture.complement);
+    const list = (value: HpsgFeatureNode): HpsgFeatureNode[] => {
+      const items: HpsgFeatureNode[] = [];
+      for (let current = value; current.features.FIRST; current = current.features.REST as HpsgFeatureNode)
+        items.push(current.features.FIRST as HpsgFeatureNode);
+      return items;
+    };
+    const valence = ((selected.fs.features.SYNSEM as HpsgFeatureNode).features.VALENCE as HpsgFeatureNode).features;
+    const actions = list((valence.ACTIONS as HpsgFeatureNode).features.MEMBERS as HpsgFeatureNode);
+    const complements = list(valence.INSTRUCTION_COMPLEMENTS as HpsgFeatureNode);
+    for (const directive of directives) {
+      expect(directive.complementSource).toEqual({ start, end: start + fixture.complement.length });
+      expect(directive.complementSource).toBe(directives[0].complementSource);
+      expect(directive.frame.polarity).toBe("negate");
+      const index = selected.synsem.valence.instructionActions!.indexOf(directive.frame);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const formal = complements.find(node => node.features.OWNER === actions[index])!;
+      expect(formal).toBeDefined();
+      expect(formal.features.COMPLEMENT_START).toMatchObject({ kind: "atom", type: "number", value: start });
+      expect(formal.features.COMPLEMENT_END).toMatchObject({
+        kind: "atom", type: "number", value: start + fixture.complement.length });
+    }
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
   it("does not discharge an open event head through generic clause adjacency", () => {
     const selected = parseClauseSign("Take 1 tablet before daily")!;
     expect(selected.synsem.cont.eventSyntax).toBeUndefined();

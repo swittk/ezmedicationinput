@@ -350,6 +350,8 @@ export interface HpsgInstructionDirective {
     amount: AdviceArgument; nominal: AdviceArgument; sourceRange: TextRange;
   }[];
   complementRelation?: import("../types").AdviceRelation.Without;
+  /** Exact source owned by the actual complement selected by this directive. */
+  complementSource?: TextRange;
   requiredPolarity?: import("../types").AdvicePolarity;
 }
 

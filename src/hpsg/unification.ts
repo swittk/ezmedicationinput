@@ -3387,9 +3387,9 @@ export function combineSigns(
   const eventRight = treatment?.right ?? preparation?.right ?? directives?.right ?? refinement.right;
   const eventHead = selectedConstruction.construction.operation === "unify"
     ? selectedConstruction.construction.headSide
-      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight)
-      : eventHeadDaughters(left, right, "left", eventLeft, eventRight) ??
-        eventHeadDaughters(left, right, "right", eventLeft, eventRight)
+      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight, context.sourceText)
+      : eventHeadDaughters(left, right, "left", eventLeft, eventRight, context.sourceText) ??
+        eventHeadDaughters(left, right, "right", eventLeft, eventRight, context.sourceText)
     : undefined;
   // A nested action is a complete event complement, but its relation still
   // requires the actual outer head. A following unrelated command cannot
