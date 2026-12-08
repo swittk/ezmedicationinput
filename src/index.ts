@@ -1386,16 +1386,19 @@ export function formatSig(
   // Other format modes need that proof only when the live dose was removed.
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  const rendered = formatCanonicalClause(clause, style, localization, options);
-  let displayed = displayCondition && style !== "long"
-    ? appendMedicationConditionText(rendered, displayCondition, options)
-    : rendered;
-  if (style !== "long" && displayExcludedDates.length) {
-    displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-  }
-  if (style !== "long" && displayExcludedWeekdays.length) {
-    displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-  }
+  const nativeDefault = displayCondition || displayExcludedDates.length || displayExcludedWeekdays.length
+    ? (target: "short" | "long") => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (displayCondition) body = appendMedicationConditionText(body, displayCondition, options);
+        if (displayExcludedDates.length)
+          body = appendMedicationExcludedDatesText(body, displayExcludedDates, options);
+        if (displayExcludedWeekdays.length)
+          body = appendMedicationExcludedWeekdaysText(body, displayExcludedWeekdays, options);
+      }
+      return body;
+    } : undefined;
+  const displayed = formatCanonicalClause(clause, style, localization, options, nativeDefault);
   return appendSourceLessRateRanges(displayed, dosage,
     resolveCourseLanguage(options?.locale,options?.i18n,localization),
       localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
@@ -1930,16 +1933,16 @@ function buildParseResult(
   let longText = useOriginalText
     ? clause.rawText
     : formatNativeCanonicalClause(clause, "long", localization, options);
-  // An adjunct inherited by a typed coordination construction has no local
-  // source span in this daughter. Realize that already-resolved meaning before
-  // the one FHIR projection instead of deleting and regenerating Dosage.text.
+  // Source replay can already display a local guard. A regenerated short
+  // preview must realize the resolved condition even when its source span remains.
+  const condition = adjunct?.condition;
+  if (condition && !guardRenderedByInstruction && (!useOriginalText || !adjunct?.localRanges?.length)) {
+    shortText = appendMedicationConditionText(shortText, condition, options);
+    if (useOriginalText)
+      longText = appendMedicationConditionText(longText, condition, options);
+  }
+  // An inherited date exclusion has no local source span in this daughter.
   if (clause.clinicalAdjuncts && !clause.clinicalAdjuncts.localRanges?.length) {
-    const condition = clause.clinicalAdjuncts.condition;
-    if (condition && !guardRenderedByInstruction) {
-      shortText = appendMedicationConditionText(shortText, condition, options);
-      if (useOriginalText)
-        longText = appendMedicationConditionText(longText, condition, options);
-    }
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
