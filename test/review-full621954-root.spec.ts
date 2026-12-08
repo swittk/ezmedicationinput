@@ -1806,3 +1806,3092 @@ describe("FULL623865 selected coded-warning carrier retention", () => {
     expect(input).toStrictEqual(saved);
   });
 });
+
+type Root623865Fixture = {
+  id: string; kind: "source" | "independent-r5"; source?: string;
+  input?: FhirDosage | FhirDosage[]; literalR6?: ReturnType<typeof toDosageDetails>;
+  querySets: { kind: string; options: Parameters<typeof nextDueDoses>[1];
+    supply: { durationValue: number; durationUnit: "d" }; expandChoices?: boolean }[];
+  expectedDue?: string[]; expectedTotal?: number | "timing-required"; expectedAmounts?: number[];
+  expectedClocks?: string[]; expectedDays?: number[]; expectedTargets?: string[];
+  expectedThaiContains?: string;
+};
+const root623865Fixtures = [
+  {
+    "id": "I04 dated dinner retains its January 2 source",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        },
+        "event": [
+          "2027-01-02"
+        ]
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                },
+                "event": [
+                  "2027-01-02"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          },
+          "mealOffsets": {
+            "PCV": 60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-03T00:30:00+00:00"
+    ],
+    "expectedTotal": 1
+  },
+  {
+    "id": "I04 later source is excluded after backward displacement",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "ACM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        },
+        "event": [
+          "2027-01-03"
+        ]
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "ACM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                },
+                "event": [
+                  "2027-01-03"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "00:30"
+          },
+          "mealOffsets": {
+            "ACM": -60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": 0
+  },
+  {
+    "id": "I04 mixed absolute timestamp keeps its actual fence",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        },
+        "event": [
+          "2027-01-02",
+          "2027-01-03T00:15:00Z"
+        ]
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                },
+                "event": [
+                  "2027-01-02",
+                  "2027-01-03T00:15:00Z"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          },
+          "mealOffsets": {
+            "PCV": 60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-03T00:30:00+00:00"
+    ],
+    "expectedTotal": 1
+  },
+  {
+    "id": "I05 independent exact clock survives unresolved meal offset",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+              "valueInteger": 30
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+              "valueInteger": 60
+            }
+          ],
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+                      "valueInteger": 30
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+                      "valueInteger": 60
+                    }
+                  ],
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "07:00"
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-02T08:00:00+00:00"
+    ],
+    "expectedTotal": "timing-required"
+  },
+  {
+    "id": "I07 civil meal shift before 0 minute administration delay",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-11-06T00:45:00-04:00",
+          "from": "2027-11-07T00:00:00-04:00",
+          "timeZone": "America/New_York",
+          "limit": 6,
+          "eventClock": {
+            "CM": "00:30"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-11-07T02:30:00-05:00"
+    ],
+    "expectedTotal": 1
+  },
+  {
+    "id": "I07 civil meal shift before 120 minute administration delay",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      },
+      "modifierExtension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+          "valueQuantity": {
+            "value": 120,
+            "unit": "min",
+            "code": "min",
+            "system": "http://unitsofmeasure.org"
+          }
+        }
+      ]
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+                  "valueQuantity": {
+                    "value": 120,
+                    "unit": "min",
+                    "code": "min",
+                    "system": "http://unitsofmeasure.org"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-11-06T00:45:00-04:00",
+          "from": "2027-11-07T00:00:00-04:00",
+          "timeZone": "America/New_York",
+          "limit": 6,
+          "eventClock": {
+            "CM": "00:30"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-11-07T04:30:00-05:00"
+    ],
+    "expectedTotal": 1
+  },
+  {
+    "id": "B13 each finite successor occurrence owns its dose",
+    "kind": "source",
+    "source": "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast, then take 2 tablets at the same times for 3 doses",
+    "freshProjection": "parsed-wire",
+    "querySets": [
+      {
+        "kind": "finite alternatives",
+        "options": {
+          "orderedAt": "2027-01-01T00:00:00Z",
+          "from": "2027-01-01T00:00:00Z",
+          "timeZone": "UTC",
+          "eventClock": {
+            "CM": "08:00"
+          },
+          "limit": 6
+        },
+        "supply": {
+          "durationValue": 5,
+          "durationUnit": "d"
+        },
+        "expandChoices": true
+      }
+    ],
+    "expectedClocks": [
+      "07:30",
+      "09:00"
+    ],
+    "expectedAmounts": [
+      1,
+      2,
+      2,
+      2
+    ],
+    "expectedDays": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "expectedTotal": 7
+  },
+  {
+    "id": "B15 Saturday doses retain both eye targets",
+    "kind": "source",
+    "source": "Instill 1 drop into the right eye and left eye at 08:00. Hold both doses on Fridays.",
+    "freshProjection": "parsed-wire",
+    "querySets": [
+      {
+        "kind": "Friday exclusion",
+        "options": {
+          "orderedAt": "2027-01-01T00:00:00Z",
+          "from": "2027-01-01T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 2
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      },
+      {
+        "kind": "Saturday exact targets",
+        "options": {
+          "orderedAt": "2027-01-01T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 2
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedTargets": [
+      "1290032005",
+      "1290031003"
+    ]
+  },
+  {
+    "id": "B16 Thai SBP retains the less-than threshold",
+    "kind": "independent-r5",
+    "input": {
+      "extension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+          "extension": [
+            {
+              "url": "sourceText",
+              "valueString": "Call the clinic"
+            },
+            {
+              "url": "sourceLocale",
+              "valueCode": "en"
+            },
+            {
+              "url": "action",
+              "extension": [
+                {
+                  "url": "force",
+                  "valueCode": "instruction"
+                },
+                {
+                  "url": "predicateLemma",
+                  "valueString": "call"
+                },
+                {
+                  "url": "predicateDisplay",
+                  "valueString": "Call"
+                },
+                {
+                  "url": "spanStart",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "spanEnd",
+                  "valueInteger": 15
+                },
+                {
+                  "url": "sourceText",
+                  "valueString": "Call the clinic"
+                },
+                {
+                  "url": "argument",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "object"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "the clinic"
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "คลินิก"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "url": "graphRelation",
+              "extension": [
+                {
+                  "url": "kind",
+                  "valueCode": "if"
+                },
+                {
+                  "url": "toActionIndex",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "condition",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "condition"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "SBP < 90 mmHg"
+                    },
+                    {
+                      "url": "measurement",
+                      "extension": [
+                        {
+                          "url": "name",
+                          "valueString": "sbp"
+                        },
+                        {
+                          "url": "operation",
+                          "valueCode": "lt"
+                        },
+                        {
+                          "url": "value",
+                          "valueDecimal": 90
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "SBP < 90 mmHg"
+                        },
+                        {
+                          "url": "unit",
+                          "valueString": "mmHg"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+                  "extension": [
+                    {
+                      "url": "sourceText",
+                      "valueString": "Call the clinic"
+                    },
+                    {
+                      "url": "sourceLocale",
+                      "valueCode": "en"
+                    },
+                    {
+                      "url": "action",
+                      "extension": [
+                        {
+                          "url": "force",
+                          "valueCode": "instruction"
+                        },
+                        {
+                          "url": "predicateLemma",
+                          "valueString": "call"
+                        },
+                        {
+                          "url": "predicateDisplay",
+                          "valueString": "Call"
+                        },
+                        {
+                          "url": "spanStart",
+                          "valueInteger": 0
+                        },
+                        {
+                          "url": "spanEnd",
+                          "valueInteger": 15
+                        },
+                        {
+                          "url": "sourceText",
+                          "valueString": "Call the clinic"
+                        },
+                        {
+                          "url": "argument",
+                          "extension": [
+                            {
+                              "url": "role",
+                              "valueCode": "object"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "the clinic"
+                            },
+                            {
+                              "url": "translation",
+                              "extension": [
+                                {
+                                  "url": "locale",
+                                  "valueCode": "th"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "คลินิก"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "url": "graphRelation",
+                      "extension": [
+                        {
+                          "url": "kind",
+                          "valueCode": "if"
+                        },
+                        {
+                          "url": "toActionIndex",
+                          "valueInteger": 0
+                        },
+                        {
+                          "url": "condition",
+                          "extension": [
+                            {
+                              "url": "role",
+                              "valueCode": "condition"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "SBP < 90 mmHg"
+                            },
+                            {
+                              "url": "measurement",
+                              "extension": [
+                                {
+                                  "url": "name",
+                                  "valueString": "sbp"
+                                },
+                                {
+                                  "url": "operation",
+                                  "valueCode": "lt"
+                                },
+                                {
+                                  "url": "value",
+                                  "valueDecimal": 90
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "SBP < 90 mmHg"
+                                },
+                                {
+                                  "url": "unit",
+                                  "valueString": "mmHg"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [],
+    "expectedThaiContains": "SBP < 90 mmHg"
+  },
+  {
+    "id": "B18 or clock rinse retains ordered disposal",
+    "kind": "source",
+    "source": "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am or 8 pm, then spit out",
+    "freshProjection": "parsed-wire",
+    "querySets": []
+  },
+  {
+    "id": "B18 and clock rinse retains ordered disposal",
+    "kind": "source",
+    "source": "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am and 8 pm, then spit out",
+    "freshProjection": "parsed-wire",
+    "querySets": []
+  },
+  {
+    "id": "I06 breakfast search extension does not occupy the next day",
+    "kind": "independent-r5",
+    "input": [
+      {
+        "sequence": 1,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "PCM"
+            ],
+            "boundsDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day"
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 0
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 1
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "sequence": 2,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 2,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 1
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 2
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              },
+              {
+                "url": "step",
+                "extension": [
+                  {
+                    "url": "start",
+                    "extension": [
+                      {
+                        "url": "contextCode",
+                        "valueCodeableConcept": {
+                          "coding": [
+                            {
+                              "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                              "code": "previous-phase-next-day"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "previous-phase-next-day"
+                }
+              ]
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 2,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "source-day predecessor completion",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 4,
+          "eventClock": {
+            "CM": "08:00"
+          },
+          "mealOffsets": {
+            "PCM": 60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-02T09:00:00+00:00",
+      "2027-01-03T08:00:00+00:00",
+      "2027-01-04T08:00:00+00:00",
+      "2027-01-05T08:00:00+00:00"
+    ],
+    "expectedAmounts": [
+      1,
+      2,
+      2,
+      2
+    ],
+    "expectedTotal": 5
+  },
+  {
+    "id": "I06 a displaced dinner really occupies the following day",
+    "kind": "independent-r5",
+    "input": [
+      {
+        "sequence": 1,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "PCV"
+            ],
+            "boundsDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day"
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 0
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 1
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "sequence": 2,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 2,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 1
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 2
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              },
+              {
+                "url": "step",
+                "extension": [
+                  {
+                    "url": "start",
+                    "extension": [
+                      {
+                        "url": "contextCode",
+                        "valueCodeableConcept": {
+                          "coding": [
+                            {
+                              "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                              "code": "previous-phase-next-day"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "previous-phase-next-day"
+                }
+              ]
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 2,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "source-day predecessor completion",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 4,
+          "eventClock": {
+            "CV": "23:30"
+          },
+          "mealOffsets": {
+            "PCV": 60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-03T00:30:00+00:00",
+      "2027-01-04T08:00:00+00:00",
+      "2027-01-05T08:00:00+00:00",
+      "2027-01-06T08:00:00+00:00"
+    ],
+    "expectedAmounts": [
+      1,
+      2,
+      2,
+      2
+    ],
+    "expectedTotal": 3
+  },
+  {
+    "id": "I06 administration duration keeps the following day occupied",
+    "kind": "independent-r5",
+    "input": [
+      {
+        "sequence": 1,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "PCM"
+            ],
+            "boundsDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day"
+              }
+            ],
+            "duration": 18,
+            "durationUnit": "h"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 0
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 1
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "sequence": 2,
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 2,
+              "unit": "tab"
+            }
+          }
+        ],
+        "modifierExtension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+            "extension": [
+              {
+                "url": "rowIndex",
+                "valueInteger": 1
+              },
+              {
+                "url": "sequence",
+                "valueInteger": 2
+              },
+              {
+                "url": "stepCount",
+                "valueInteger": 2
+              },
+              {
+                "url": "countScope",
+                "valueCode": "step"
+              },
+              {
+                "url": "step",
+                "extension": [
+                  {
+                    "url": "start",
+                    "extension": [
+                      {
+                        "url": "contextCode",
+                        "valueCodeableConcept": {
+                          "coding": [
+                            {
+                              "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                              "code": "previous-phase-next-day"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ],
+                  "duration": 18,
+                  "durationUnit": "h"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "previous-phase-next-day"
+                }
+              ]
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 2,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "source-day predecessor completion",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-02T00:00:00Z",
+          "timeZone": "UTC",
+          "limit": 4,
+          "eventClock": {
+            "CM": "08:00"
+          },
+          "mealOffsets": {
+            "PCM": 60
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-01-02T09:00:00+00:00",
+      "2027-01-04T08:00:00+00:00",
+      "2027-01-05T08:00:00+00:00",
+      "2027-01-06T08:00:00+00:00"
+    ],
+    "expectedAmounts": [
+      1,
+      2,
+      2,
+      2
+    ],
+    "expectedTotal": 3
+  }
+] as unknown as Root623865Fixture[];
+
+describe("FULL623865 root scheduling boundaries and full output", () => {
+  for (const fixture of root623865Fixtures) it.each(forms)(fixture.id + " in %s", form => {
+    const parsed = fixture.kind === "source" ? parseSig(fixture.source!) : undefined;
+    const parsedBefore = structuredClone(parsed);
+    const input = parsed
+      ? form === "native" ? parsed.meta.canonical.course!
+        : form === "r5" ? fresh(toFhirR5Dosages(parsed.fhir, parsed.course)) : fresh(parsed.fhirNext)
+      : form === "native" ? importCanonicalCourse(fresh(fixture.input!))
+        : form === "r5" ? fresh(fixture.input!) : fresh(fixture.literalR6!);
+    const saved = structuredClone(input);
+    const course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+    if (/^I0[4567] /.test(fixture.id)) {
+      const recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.courseLengthReference).toBe("event-source-day");
+      expect(recurrence?.count).toBeUndefined();
+      for (const query of fixture.querySets) {
+        const options = structuredClone(query.options), optionsBefore = structuredClone(options);
+        expect(nextDueDoses(input, options)).toEqual(fixture.expectedDue);
+        expect(Q901.nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, value: dose.administration.amounts?.[0].quantity.value,
+          unit: dose.administration.amounts?.[0].quantity.unit
+        }))).toEqual(fixture.expectedDue!.map((time, index) => ({
+          time, value: fixture.expectedAmounts?.[index] ?? 1, unit: "tab"
+        })));
+        const supply = () => calculateTotalUnits({ dosage: input, ...options, ...query.supply });
+        if (fixture.expectedTotal === "timing-required")
+          expect(supply).toThrow("event offset range does not specify an exact administration time");
+        else expect(supply()).toMatchObject({ totalUnits: fixture.expectedTotal, unit: "tab" });
+        expect(options).toStrictEqual(optionsBefore);
+      }
+    } else if (fixture.id.startsWith("B13 ")) {
+      const query = fixture.querySets[0];
+      expect(() => Q901.nextDueDosesDetailed(input, query.options)).toThrow(/Choose one branch/);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(course.stages[1].administrations.map(member => member.schedule?.recurrence?.count)).toEqual([3, 3]);
+      for (const [index, clock] of fixture.expectedClocks!.entries()) {
+        const choice = members[index].choice!;
+        const options = { ...structuredClone(query.options),
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const before = structuredClone(options);
+        const expected = fixture.expectedDays!.map((day, position) => ({
+          time: "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00",
+          value: fixture.expectedAmounts![position], unit: "tab"
+        }));
+        expect(Q901.nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, value: dose.administration.amounts?.[0].quantity.value,
+          unit: dose.administration.amounts?.[0].quantity.unit
+        }))).toEqual(expected);
+        expect(nextDueDoses(input, options)).toEqual(expected.map(item => item.time));
+        expect(calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
+          .toMatchObject({ totalUnits: 7, unit: "tab" });
+        expect(options).toStrictEqual(before);
+      }
+    } else if (fixture.id.startsWith("B15 ")) {
+      const friday = fixture.querySets[0], saturday = fixture.querySets[1];
+      expect(nextDueDoses(input, friday.options).filter(time => time.startsWith("2027-01-01"))).toEqual([]);
+      expect(calculateTotalUnits({ dosage: input, ...friday.options, ...friday.supply }))
+        .toMatchObject({ totalUnits: 0, unit: "drop" });
+      const actual = Q901.nextDueDosesDetailed(input, saturday.options).map(dose => ({
+        time: dose.time,
+        target: dose.administration.target?.coding?.find(coding => coding.system === "http://snomed.info/sct")?.code,
+        value: dose.administration.amounts?.[0].quantity.value,
+        unit: dose.administration.amounts?.[0].quantity.unit
+      }));
+      expect(actual).toEqual(fixture.expectedTargets!.map(target => ({
+        time: "2027-01-02T08:00:00+00:00", target, value: 1, unit: "drop"
+      })));
+      expect(calculateTotalUnits({ dosage: input, ...saturday.options, ...saturday.supply }))
+        .toMatchObject({ totalUnits: 2, unit: "drop" });
+    } else if (fixture.id.startsWith("B16 ")) {
+      const thai = formatSig(input, "long", { locale: "th-TH", realizationMode: "normalized" });
+      expect(thai).toContain("SBP < 90 mmHg");
+      expect(thai).not.toMatch(/SBP\s*(?:>|≥|>=|เท่ากับ|มากกว่า)/u);
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition)
+        .toMatchObject({ measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg" } });
+      expect(Q901.hasUntranslatedText(input, "th-TH")).toBe(false);
+    } else {
+      expect(fixture.id.startsWith("B18 ")).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en"
+          ? /\bswish\s+(?<![\d.])5\s*mL\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
+          : /กลั้วปาก\s*(?:ครั้งละ\s*)?(?<![\d.])5\s*มิลลิลิตร(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
+        expect(text).toMatch(locale === "en"
+          ? /\bswish\b[\s\S]*\bthen\s+spit\s+out\b/iu
+          : /กลั้วปาก[\s\S]*(?:จากนั้น|แล้ว)\s*บ้วนทิ้ง/u);
+      }
+    }
+    expect(course).toStrictEqual(courseBefore);
+    expect(input).toStrictEqual(saved);
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+});
+
+const root623865WholeCourseFixtures = [
+  {
+    "id": "I07 whole-course civil meal shift before 0 minute administration delay",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      },
+      "sequence": 1,
+      "modifierExtension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+          "extension": [
+            {
+              "url": "rowIndex",
+              "valueInteger": 0
+            },
+            {
+              "url": "sequence",
+              "valueInteger": 1
+            },
+            {
+              "url": "stepCount",
+              "valueInteger": 1
+            },
+            {
+              "url": "countScope",
+              "valueCode": "step"
+            },
+            {
+              "url": "step",
+              "extension": [
+                {
+                  "url": "end",
+                  "extension": [
+                    {
+                      "url": "contextCode",
+                      "valueCodeableConcept": {
+                        "coding": [
+                          {
+                            "system": "http://hl7.org/fhir/evidence-variable-event",
+                            "code": "treatment-start"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "url": "offsetDuration",
+                      "valueQuantity": {
+                        "value": 3,
+                        "unit": "d",
+                        "code": "d",
+                        "system": "http://unitsofmeasure.org"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "end": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "http://hl7.org/fhir/evidence-variable-event",
+                  "code": "treatment-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 3,
+              "unit": "d",
+              "code": "d",
+              "system": "http://unitsofmeasure.org"
+            }
+          }
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-11-06T00:45:00-04:00",
+          "from": "2027-11-07T00:00:00-04:00",
+          "timeZone": "America/New_York",
+          "limit": 6,
+          "eventClock": {
+            "CM": "00:30"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-11-07T02:30:00-05:00"
+    ],
+    "expectedTotal": 1
+  },
+  {
+    "id": "I07 whole-course civil meal shift before 120 minute administration delay",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      },
+      "modifierExtension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+          "valueQuantity": {
+            "value": 120,
+            "unit": "min",
+            "code": "min",
+            "system": "http://unitsofmeasure.org"
+          }
+        },
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details",
+          "extension": [
+            {
+              "url": "rowIndex",
+              "valueInteger": 0
+            },
+            {
+              "url": "sequence",
+              "valueInteger": 1
+            },
+            {
+              "url": "stepCount",
+              "valueInteger": 1
+            },
+            {
+              "url": "countScope",
+              "valueCode": "step"
+            },
+            {
+              "url": "step",
+              "extension": [
+                {
+                  "url": "end",
+                  "extension": [
+                    {
+                      "url": "contextCode",
+                      "valueCodeableConcept": {
+                        "coding": [
+                          {
+                            "system": "http://hl7.org/fhir/evidence-variable-event",
+                            "code": "treatment-start"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "url": "offsetDuration",
+                      "valueQuantity": {
+                        "value": 3,
+                        "unit": "d",
+                        "code": "d",
+                        "system": "http://unitsofmeasure.org"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "sequence": 1
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+                  "valueQuantity": {
+                    "value": 120,
+                    "unit": "min",
+                    "code": "min",
+                    "system": "http://unitsofmeasure.org"
+                  }
+                }
+              ]
+            }
+          ],
+          "end": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "http://hl7.org/fhir/evidence-variable-event",
+                  "code": "treatment-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 3,
+              "unit": "d",
+              "code": "d",
+              "system": "http://unitsofmeasure.org"
+            }
+          }
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-11-06T00:45:00-04:00",
+          "from": "2027-11-07T00:00:00-04:00",
+          "timeZone": "America/New_York",
+          "limit": 6,
+          "eventClock": {
+            "CM": "00:30"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 3,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [
+      "2027-11-07T04:30:00-05:00"
+    ],
+    "expectedTotal": 1
+  }
+] as unknown as Root623865Fixture[];
+
+describe("FULL623865 whole-course source-day horizons", () => {
+  for (const fixture of root623865WholeCourseFixtures) it.each(forms)(fixture.id + " in %s", form => {
+    const input = form === "native" ? importCanonicalCourse(fresh(fixture.input!))
+      : form === "r5" ? fresh(fixture.input!) : fresh(fixture.literalR6!);
+    const saved = structuredClone(input);
+    const course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].end).toMatchObject({
+      anchor: "treatment-start", displacement: { value: 3, unit: "d", code: "d" }
+    });
+    const member = course.stages[0].administrations[0];
+    expect(member.schedule?.recurrence?.courseLengthReference).toBe("event-source-day");
+    expect(member.schedule?.recurrence?.count).toBeUndefined();
+    for (const query of fixture.querySets) {
+      const options = structuredClone(query.options), optionsBefore = structuredClone(options);
+      expect(nextDueDoses(input, options)).toEqual(fixture.expectedDue);
+      expect(Q901.nextDueDosesDetailed(input, options).map(dose => ({
+        time: dose.time, value: dose.administration.amounts?.[0].quantity.value,
+        unit: dose.administration.amounts?.[0].quantity.unit
+      }))).toEqual(fixture.expectedDue!.map(time => ({ time, value: 1, unit: "tab" })));
+      expect(calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
+        .toMatchObject({ totalUnits: fixture.expectedTotal, unit: "tab" });
+      expect(options).toStrictEqual(optionsBefore);
+    }
+    for (const locale of ["en", "th"] as const) for (const mode of ["normalized", "roundtrip"] as const)
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale, realizationMode: mode }).length).toBeGreaterThan(0);
+    expect(input).toStrictEqual(saved);
+    expect(course).toStrictEqual(courseBefore);
+  });
+});
+
+const root623865PartialCalendarFixtures = [
+  {
+    "id": "I04 mixed month retains a possible late clock",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01",
+          "2027-01-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01",
+                  "2027-01-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T12:00:00Z",
+          "from": "2027-01-03T12:30:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "11:00"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": "timing-required"
+  },
+  {
+    "id": "I04 month-only retains a possible late clock",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01"
+        ],
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T12:00:00Z",
+          "from": "2027-01-03T12:30:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "11:00"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": "timing-required"
+  },
+  {
+    "id": "I04 year-only retains a possible late clock",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027"
+        ],
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T12:00:00Z",
+          "from": "2027-01-03T12:30:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "11:00"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": "timing-required"
+  },
+  {
+    "id": "I04 later month is wholly outside the source window",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCM"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCM"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T12:00:00Z",
+          "from": "2027-01-03T12:30:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CM": "11:00"
+          },
+          "mealOffsets": {
+            "PCM": 120
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": 0
+  }
+] as unknown as Root623865Fixture[];
+
+describe("FULL623865 partial calendar source-day possibilities", () => {
+  for (const fixture of root623865PartialCalendarFixtures) it.each(forms)(fixture.id + " in %s", form => {
+    const input = form === "native" ? importCanonicalCourse(fresh(fixture.input!))
+      : form === "r5" ? fresh(fixture.input!) : fresh(fixture.literalR6!);
+    const saved = structuredClone(input);
+    const course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+    const timing = course.stages[0].administrations[0].schedule;
+    expect(timing?.recurrence?.courseLengthReference).toBe("event-source-day");
+    expect(timing?.explicitEvents).toEqual((fixture.input as FhirDosage).timing!.event);
+    for (const query of fixture.querySets) {
+      const options = structuredClone(query.options), optionsBefore = structuredClone(options);
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(Q901.nextDueDosesDetailed(input, options)).toEqual([]);
+      if (fixture.expectedTotal === "timing-required") {
+        let error: unknown;
+        try { calculateTotalUnits({ dosage: input, ...options, ...query.supply }); }
+        catch (caught) { error = caught; }
+        expect(error).toMatchObject({ code: "timing-required" });
+      } else {
+        expect(calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
+          .toMatchObject({ totalUnits: 0, unit: "tab" });
+      }
+      expect(options).toStrictEqual(optionsBefore);
+    }
+    expect(input).toStrictEqual(saved);
+    expect(course).toStrictEqual(courseBefore);
+  });
+});
+
+const root623865RangeCalendarFixtures = [
+  {
+    "id": "I04 bounded range retains next-day uncertainty",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+              "valueInteger": 30
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+              "valueInteger": 60
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+                      "valueInteger": 30
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+                      "valueInteger": 60
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-03T00:15:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedTotal": "timing-required",
+    "expectedOffsetMin": 30,
+    "expectedOffsetMax": 60
+  },
+  {
+    "id": "I04 bounded range is past its latest opportunity",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+              "valueInteger": 30
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+              "valueInteger": 60
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+                      "valueInteger": 30
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+                      "valueInteger": 60
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-03T00:31:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedDue": [],
+    "expectedTotal": 0,
+    "expectedOffsetMin": 30,
+    "expectedOffsetMax": 60
+  },
+  {
+    "id": "I04 lower-only range retains next-day uncertainty",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+              "valueInteger": 30
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+                      "valueInteger": 30
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-03T00:15:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedTotal": "timing-required",
+    "expectedOffsetMin": 30
+  },
+  {
+    "id": "I04 upper-only range retains next-day uncertainty",
+    "kind": "independent-r5",
+    "input": {
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "timing": {
+        "event": [
+          "2027-01-02"
+        ],
+        "repeat": {
+          "when": [
+            "PCV"
+          ],
+          "boundsDuration": {
+            "value": 1,
+            "unit": "d",
+            "code": "d",
+            "system": "http://unitsofmeasure.org"
+          },
+          "extension": [
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+              "valueCode": "event-source-day"
+            },
+            {
+              "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+              "valueInteger": 60
+            }
+          ]
+        }
+      }
+    },
+    "literalR6": {
+      "step": [
+        {
+          "component": [
+            {
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "timing": {
+                "event": [
+                  "2027-01-02"
+                ],
+                "repeat": {
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "code": "d",
+                    "system": "http://unitsofmeasure.org"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+                      "valueInteger": 60
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "querySets": [
+      {
+        "kind": "complete due/detail/supply",
+        "options": {
+          "orderedAt": "2027-01-02T00:00:00Z",
+          "from": "2027-01-03T00:15:00Z",
+          "timeZone": "UTC",
+          "limit": 6,
+          "eventClock": {
+            "CV": "23:30"
+          }
+        },
+        "supply": {
+          "durationValue": 1,
+          "durationUnit": "d"
+        }
+      }
+    ],
+    "expectedTotal": "timing-required",
+    "expectedOffsetMax": 60
+  }
+] as unknown as (Root623865Fixture & { expectedOffsetMin?: number; expectedOffsetMax?: number })[];
+
+describe("FULL623865 unresolved offset source-day possibilities", () => {
+  for (const fixture of root623865RangeCalendarFixtures) it.each(forms)(fixture.id + " in %s", form => {
+    const input = form === "native" ? importCanonicalCourse(fresh(fixture.input!))
+      : form === "r5" ? fresh(fixture.input!) : fresh(fixture.literalR6!);
+    const saved = structuredClone(input);
+    const course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+    const timing = course.stages[0].administrations[0].schedule;
+    expect(timing?.recurrence?.courseLengthReference).toBe("event-source-day");
+    expect(timing?.explicitEvents).toEqual((fixture.input as FhirDosage).timing!.event);
+    expect(timing?.recurrence?.offsetMin).toBe(fixture.expectedOffsetMin);
+    expect(timing?.recurrence?.offsetMax).toBe(fixture.expectedOffsetMax);
+    for (const query of fixture.querySets) {
+      const options = structuredClone(query.options), optionsBefore = structuredClone(options);
+      if (fixture.expectedTotal === "timing-required") {
+        for (const invoke of [
+          () => nextDueDoses(input, options),
+          () => Q901.nextDueDosesDetailed(input, options),
+          () => calculateTotalUnits({ dosage: input, ...options, ...query.supply })
+        ]) {
+          let error: unknown;
+          try { invoke(); }
+          catch (caught) { error = caught; }
+          expect(error).toMatchObject({ code: "timing-required" });
+        }
+      } else {
+        expect(nextDueDoses(input, options)).toEqual([]);
+        expect(Q901.nextDueDosesDetailed(input, options)).toEqual([]);
+        expect(calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
+          .toMatchObject({ totalUnits: 0, unit: "tab" });
+      }
+      expect(options).toStrictEqual(optionsBefore);
+    }
+    expect(input).toStrictEqual(saved);
+    expect(course).toStrictEqual(courseBefore);
+  });
+});
