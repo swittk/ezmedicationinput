@@ -1151,7 +1151,16 @@ function formatCanonicalBaseNative(
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? a.text : undefined;
   const ranges: string[] = [];
-  const labelled = Boolean(a.amounts?.length && !primaryAdministrationAmount(a));
+  const primaryAmount = primaryAdministrationAmount(a);
+  const labelled = Boolean(a.amounts?.length && !primaryAmount);
+  // The ordered Coding selects the primary quantity; independently authored
+  // role wording still qualifies that same administration.
+  const primaryRole = primaryAmount?.role;
+  const primaryRoleText = primaryRole?.text?.trim();
+  const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
+  if (primaryRoleText && orderedRole && primaryRoleText.toLowerCase() !== orderedRole.code &&
+      primaryRoleText.toLowerCase() !== orderedRole.display?.trim().toLowerCase())
+    ranges.push(suppliedAmountRoleWording(primaryRole, env.locale) ?? primaryRoleText);
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&

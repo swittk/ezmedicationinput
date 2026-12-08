@@ -2205,11 +2205,17 @@ describe("FULL623425 complete locale and preview owners", () => {
           expect(texts.th).toContain("ขนาดยาเริ่มต้นตามแนวทางไต");
           expect(texts.th).not.toContain("ขนาดยาเริ่มต้นตามคลินิก");
         } else {
-          // The standard ordered role retains primary-dose ownership; its
-          // independent text remains recorded without a new wording claim.
+          // The standard ordered role retains primary-dose ownership and
+          // its complete independently qualified wording in both styles.
           expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "mg" });
           expect(texts.en).toMatch(/(?<![\d.])2\s+mg\b/u);
           expect(texts.th).toMatch(/(?<![\d.])2\s*มิลลิกรัม/u);
+          for (const style of ["short", "long"] as const) {
+            expect(release623425.formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+              .toContain("Ordered dose with renal qualifier");
+            expect(release623425.formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+              .toContain("ขนาดยาที่สั่งพร้อมข้อกำหนดไต");
+          }
         }
         expect(release623425.hasUntranslatedText(input, "th")).toBe(fixture.id === "loading-qualified-text");
       } else if (fixture.finding === "B12") {
