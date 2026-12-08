@@ -237,7 +237,7 @@ type CompleteCoordMarkerFields = AssertNoMissingFields<
 type CompleteEventNominalFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventNominal,
     "start" | "end" | "kind" | "event" | "lead" | "argument" | "temporalActivity" | "specificity" |
-    "adjuncts" | "locations" | "action" | "actionSynsem" | "siteValence">
+    "adjuncts" | "locations" | "action" | "actionSynsem" | "administrationRange" | "siteValence">
 >;
 type CompleteEventComplementFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventComplement,
