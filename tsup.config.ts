@@ -1,6 +1,23 @@
+import { readFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import ts from "typescript";
 import { defineConfig } from "tsup";
 
 export default defineConfig({
+  esbuildPlugins: [{
+    name: "typescript-es2015",
+    setup(build) {
+      build.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+        if (!path.startsWith(resolve("src") + sep)) return undefined;
+        const source = await readFile(path, "utf8");
+        const compiled = ts.transpileModule(source, {
+          fileName: path,
+          compilerOptions: { target: ts.ScriptTarget.ES2015, module: ts.ModuleKind.ESNext }
+        });
+        return { contents: compiled.outputText, loader: "js" };
+      });
+    }
+  }],
   entry: ["src/index.ts"],
   format: ["esm", "cjs"],
   dts: false,
