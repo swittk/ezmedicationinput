@@ -2848,6 +2848,15 @@ function trailingTimeArgument(
       return { start: index, argument: declared };
     }
     if (index === start && (declared || isMedicationDoseSlotNominal(canonical, options))) return undefined;
+    // The recurring head and its complete registered Event are one Time
+    // daughter; the head must not remain in the preceding opaque Object.
+    const recurringEvent = !declared && EVERY_INTERVAL_TOKENS.has(canonical[0]) &&
+      !EVENT_PREPOSITIONS.has(canonical[0]) ? resolveEventTimingExpression(canonical, 1) : undefined;
+    if (recurringEvent && 1 + recurringEvent.length === canonical.length) return {
+      start: index, argument: { role: AdviceArgumentRole.Time,
+        text: trimSemanticText(sourceFor(parts, index, end, input)), normalized: recurringEvent.timing,
+        span: rangeFor(parts, index, end, offset) }
+    };
     const governor = governorIndex >= start && governorIndex < index &&
       parts.slice(governorIndex + 1, index).every(part => EVENT_ARTICLE_TOKENS.has(key(part)))
       ? governingRelation : undefined;
@@ -5419,6 +5428,7 @@ export function instructionActionLexicalCandidates(
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
+    let completedTime: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       // A registered phase operator after a coordinator closes the withholding
@@ -5493,6 +5503,17 @@ export function instructionActionLexicalCandidates(
       }
       const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
       if (cadenceEnd === undefined) continue;
+      // The declared object-time valence owns this complete Time daughter.
+      // Its closed frame cannot also end before that selected argument.
+      if (leadingCoordination === "unknown" && definition.argumentParser === "object-time" && cadenceEnd === end) {
+        const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+          options, prefix, undefined, undefined, elapsed, match);
+        if (complete?.frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+            argument.span?.start === parts[index].sourceStart && argument.span.end === parts[end - 1].sourceEnd)) {
+          completedTime = complete;
+          break;
+        }
+      }
       if (leadingCoordination === "unknown" && prefix?.polarity !== AdvicePolarity.Negate &&
           (definition.argumentParser === "amount-duration" ||
            definition.argumentParser === "site-relation" && definition.acceptsAmount)) {
@@ -5522,7 +5543,7 @@ export function instructionActionLexicalCandidates(
       // The coordinator and its nominal never become this head's direct Object.
       end = argumentStart;
     }
-    const built = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+    const built = completedTime ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
     const candidates = governedNominal && governedNominal.frame.span.end > built.frame.span.end

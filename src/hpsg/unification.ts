@@ -5,7 +5,7 @@ import { isFirstAdministrationReference } from "../instruction-concept-terminolo
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
@@ -2244,15 +2244,25 @@ export function unifySynsem(
   // slots unify. Thus a later independent course bound retains its own slot.
   if (!instructionCondition) instructionActions = bindSelectedRelativeClockDaughters(
     temporalContext?.clocks, instructionActions, method, context.sourceText);
-  const constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
+  let constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
   const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
   let eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
     instructionActions, dose, method);
+  const leftCadence = selectDirectEventCadence(left, eventAnchors);
+  const rightCadence = selectDirectEventCadence(right, eventAnchors);
+  if (leftCadence) {
+    constraints = [...(constraints ?? []), leftCadence];
+    leftTemporal = { ...leftTemporal, recurrenceRanges: undefined, independentFrequency: undefined };
+  }
+  if (rightCadence) {
+    constraints = [...(constraints ?? []), rightCadence];
+    rightTemporal = { ...rightTemporal, recurrenceRanges: undefined, independentFrequency: undefined };
+  }
   const leftDurationSchedule = bindDuration(left), rightDurationSchedule = bindDuration(right);
   const scopedSchedule = (schedule: HpsgScheduleFeature | undefined) =>
     scopeScheduleConstraints(scopeDirectEventSchedule(scopeClockSchedule(schedule, clocks), eventAnchors), constraints);
-  let leftSchedule = scopedSchedule(leftDurationSchedule);
-  let rightSchedule = scopedSchedule(rightDurationSchedule);
+  let leftSchedule = leftCadence ? undefined : scopedSchedule(leftDurationSchedule);
+  let rightSchedule = rightCadence ? undefined : scopedSchedule(rightDurationSchedule);
   const selectedDurationKind = (source: HpsgScheduleFeature | undefined, selected: HpsgScheduleFeature | undefined) =>
     source?.administrationOffsetMinutes !== undefined && selected?.administrationOffsetMinutes === undefined
       ? "relative-interval" : "duration";
