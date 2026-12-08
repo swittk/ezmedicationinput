@@ -335,7 +335,7 @@ export function canonicalFeatureStructure(value: HpsgFeatureValue): CanonicalFea
 const SIGN_TYPES = [
   "event-nominal-sign", "event-modifier-sign", "event-head-sign", "event-measure-sign", "event-coordinator-sign",
   "method-sign", "route-sign", "site-sign", "dose-sign", "schedule-sign",
-  "prn-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
+  "prn-sign", "procedure-duration-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
   "guard-predicate-sign", "guard-operator-sign", "guard-marker-sign",
   "adjustment-sign", "connector-sign", "site-relative-marker-sign",
   "site-predicate-sign"

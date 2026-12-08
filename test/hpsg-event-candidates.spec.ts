@@ -73,6 +73,45 @@ describe("main-chart event candidate selection", () => {
     }
   });
 
+  it.each([["warm water", "clean water"], ["clean water", "warm water"]])(
+    "binds the elapsed duration only to the second rinse after %s and %s", (first, second) => {
+      const source = `Rinse with ${first} and then rinse with ${second} for 30 seconds`;
+      const sign = parseClauseSign(source)!;
+      const actions = sign.synsem.valence.instructionActions!;
+      const secondHead = source.indexOf("rinse");
+      expect(sign.synsem.head.method?.sourceRanges).toEqual([{ start: 0, end: 5 }, { start: secondHead, end: secondHead + 5 }]);
+      expect(actions.map(frame => frame.predicate.lemma)).toEqual(["rinse", "rinse"]);
+      expect(actions.map(frame => frame.sourceText)).toEqual([`Rinse with ${first}`, source.slice(secondHead)]);
+      const events = sign.synsem.cont.eventSelections!;
+      expect(events).toHaveLength(2);
+      for (const [index, text] of [first, second].entries()) {
+        const event = events[index], start = source.indexOf(text);
+        expect(event.owner).toBe(actions[index]);
+        expect(event.arguments?.[0]).toMatchObject({ text, span: { start, end: start + text.length } });
+        expect(actions[index].args).toContain(event.arguments![0]);
+      }
+      const durations = actions.map(frame => frame.args.filter(arg => arg.role === AdviceArgumentRole.Duration));
+      expect(durations[0]).toEqual([]);
+      expect(durations[1]).toEqual([expect.objectContaining({ relation: AdviceRelation.For, quantity: { value: 30, unit: "s" },
+        span: { start: source.indexOf("for"), end: source.length } })]);
+      expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    });
+
+  it("keeps the primary Wash method and the second Rinse duration through both projections", () => {
+    const source = "Wash with warm water and then rinse with clean water for 30 seconds";
+    const parsed = parseSig(source);
+    for (const input of [parsed.fhir, parsed.fhirNext]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.method?.text).toBe("Wash");
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.map(frame => frame.predicate.lemma)).toEqual(["wash", "rinse"]);
+      expect(actions.map(frame => frame.sourceText)).toEqual(["Wash with warm water", source.slice(source.indexOf("rinse"))]);
+      expect(actions[0].args.map(value => value.text)).toEqual(["warm water"]);
+      expect(actions[1].args.map(value => value.text)).toEqual(["clean water", "for 30 seconds"]);
+      expect(actions[1].args[1].quantity).toEqual({ value: 30, unit: "s" });
+    }
+  });
+
   it("packs a registered Substance reached through lexical and modifier daughters", () => {
     const source = "with clean water";
     const chart = eventChart(lexInput(source), undefined, undefined, source);

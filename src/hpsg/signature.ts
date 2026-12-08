@@ -81,6 +81,7 @@ export type HpsgType =
   | "dose-sign"
   | "schedule-sign"
   | "prn-sign"
+  | "procedure-duration-sign"
   | "instruction-sign"
   | "conditional-sign"
   | "clinical-adjunct-sign"

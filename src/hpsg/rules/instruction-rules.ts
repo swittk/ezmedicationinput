@@ -6,7 +6,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
-import { preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective } from "../action-binding";
+import { extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective } from "../action-binding";
 import { combineSigns } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -368,6 +368,62 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   };
 }
 
+/** A Duration following a governed nominal is a daughter in its own right.
+ * Its lexical supplier may also be a verb inside that nominal. Only an actual
+ * selected head can assert a predicate when the phrase closes. */
+export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.cx.procedure.elapsed-complement",
+  right: "procedure-duration-sign",
+  combine(context, left, right) {
+    const duration = right.synsem.valence.nominalArgument;
+    if (!duration?.quantity || !duration.span || left.span.end !== right.span.start) return undefined;
+    const target = left.synsem, method = target.head.method;
+    const actions = target.valence.instructionActions;
+    const intrinsic = target.valence.instructionDirectives?.some(directive =>
+      directive.frame.args.indexOf(duration) >= 0 &&
+      actions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(directive.frame)));
+    const amount = target.head.dose?.actionBinding;
+    let synsem = target;
+    if (!intrinsic && !(amount && amount.frame.args.indexOf(duration) >= 0)) {
+      const events = target.cont.eventSelections;
+      if (method?.headClass !== "procedure" || !method.procedureHead || actions?.length !== 1 ||
+          events?.length !== 1 || target.head.dose || target.head.schedule) return undefined;
+      const owner = actions[0], event = events[0], daughter = event.daughters[0];
+      const material = event.arguments?.[0];
+      if (event.owner !== owner || event.representation !== "instruction" || event.daughters.length !== 1 ||
+          daughter.relation !== AdviceRelation.With || daughter.nominal.action ||
+          (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material" && daughter.nominal.kind !== "opaque") ||
+          event.arguments?.length !== 1 || !material || owner.args.indexOf(material) < 0 ||
+          event.source.end !== owner.span.end || event.source.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
+          !selectedActionOwnsMethod(owner, method) || owner.polarity === AdvicePolarity.Negate || owner.modality ||
+          owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
+      const definition = frameActionDefinition(owner, context.options);
+      if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
+          definition.argumentParser !== "site-relation" && definition.argumentParser !== "amount-duration") return undefined;
+      const text = context.state.input.slice(owner.span.start, duration.span.end);
+      const { frame, selected } = extendLocalDuration(owner, event, duration, text);
+      const replace = (value: AdviceFrame) => value === owner ? frame : value;
+      synsem = { ...target, valence: { ...target.valence, instructionActions: [frame],
+        instructionDirectives: target.valence.instructionDirectives?.map(directive =>
+          directive.frame === owner ? { ...directive, frame } : directive),
+        instructions: target.valence.instructions?.map(row =>
+          row.frames && row.frames.indexOf(owner) >= 0 ? { ...row, frames: row.frames.map(replace) } : row) },
+        cont: { ...target.cont, eventSelections: [selected],
+          ...(target.cont.eventSyntax?.kind === "phrase" && target.cont.eventSyntax.selection === event ?
+            { eventSyntax: { ...target.cont.eventSyntax, selection: selected } } : {}) } };
+    }
+    const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", "left", synsem);
+    if (!fs) return undefined;
+    const consumedTokenIndices = left.consumedTokenIndices.concat(right.consumedTokenIndices);
+    return { ...left, type: "head-complement-phrase", fs, synsem,
+      span: { start: left.span.start, end: right.span.end }, tokens: left.tokens.concat(right.tokens),
+      consumedTokenIndices, score: left.score + right.score,
+      evidence: [...left.evidence, ...right.evidence, { rule: this.id, tokenIndices: consumedTokenIndices }],
+      construction: { kind: "head-complement", operation: "unify", headSide: "left",
+        leftType: left.type, rightType: right.type } };
+  }
+};
+
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
     let frameStart = start;
@@ -392,13 +448,17 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         token.sourceEnd <= durationRange.end);
       if (members.length && members[members.length - 1].sourceEnd === durationRange.end &&
           members.every(token => !context.state.consumed.has(token.index))) {
-        // This exact declared complement contributes its existing action meaning.
-        // The chart composes its real source daughter beside Amount and cadence;
-        // it is not a course/runtime duration and reserves no distant tokens.
-        signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.durationComplement",
-          lexicalCategory: "instruction", tokens: members,
-          synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] },
-            cont: { clauseKind: "administration" } }, score: 12 + members.length }));
+        const nominal = candidates.governedElapsedNominals?.get(durationOwner!.frame);
+        if (nominal?.span?.start === durationRange.start && nominal.span.end === durationRange.end) {
+          signs.push(lexicalSign({ type: "procedure-duration-sign", rule: "hpsg.lex.action.elapsedNominal",
+            lexicalCategory: "instruction", tokens: members,
+            synsem: { head: {}, valence: { nominalArgument: nominal }, cont: {} }, score: 12 + members.length }));
+        } else {
+          signs.push(lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.durationComplement",
+            lexicalCategory: "instruction", tokens: members,
+            synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] },
+              cont: { clauseKind: "administration" } }, score: 12 + members.length }));
+        }
       }
     }
     const resultArgument = durationOwner?.frame.args.find(argument => argument.role === AdviceArgumentRole.Result &&

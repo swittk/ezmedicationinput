@@ -39,7 +39,7 @@ import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } fro
 import {
   instructionLexicalRule,
   negativeSiteEllipsisLexicalRule,
-  NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
+  NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE,
   proceduralActionLexicalRule,
   workflowLexicalRule
 } from "./rules/instruction-rules";
@@ -290,10 +290,11 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  prepareInstructionCandidates(context);
+  const candidates = prepareInstructionCandidates(context);
+  const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
       !context.options?.enableMealDashSyntax)
-    return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
+    return context.options?.routeMap ? withConfiguredRouteOwnership(base) : base;
 
   const lexicalRules = [CONDITION_RULE];
   if (context.options?.enableMealDashSyntax) lexicalRules.push(MEAL_PATTERN_RULE);
@@ -304,7 +305,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
     const rule = LEXICAL_RULES[index];
     lexicalRules.push(BOUND_LEXICAL_RULES[index]);
   }
-  const grammar = { lexicalRules, phraseRules: PHRASE_RULES };
+  const grammar = { lexicalRules, phraseRules: base.phraseRules };
   return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;
 }
 
@@ -587,18 +588,29 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), {
+const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   daughterKeys: [{ left: generalConstructionDaughter, right: generalConstructionDaughter }],
   combine: (context, left, right, acceptMother) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
       left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined)
-}, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
+};
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), UNIFY_ADJACENT,
+  MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...BOUND_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
+};
+
+const elapsedGeneralDaughter = (sign: HpsgSign) =>
+  sign.type !== "procedure-duration-sign" && generalConstructionDaughter(sign);
+const ELAPSED_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
+  lexicalRules: BASE_GRAMMAR.lexicalRules,
+  phraseRules: [...PHRASE_RULES.map(rule => rule === UNIFY_ADJACENT ?
+    { ...rule, daughterKeys: [{ left: elapsedGeneralDaughter, right: elapsedGeneralDaughter }] } : rule),
+    PROCEDURE_DURATION_RULE]
 };
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {

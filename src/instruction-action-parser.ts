@@ -5321,6 +5321,7 @@ export interface InstructionActionProgram {
   frames: AdviceFrame[];
   opaqueSpans?: CanonicalSourceSpan[];
   interleavedCadences?: Map<AdviceFrame, InterleavedCadence>;
+  governedElapsedNominals?: Map<AdviceFrame, AdviceArgument>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -5397,7 +5398,7 @@ function governedMixNominalOwnsHead(
  * hides or completes another head. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options)
-): Pick<InstructionActionProgram, "frames" | "interleavedCadences"> {
+): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals"> {
   const heads = parts.map((part, start) => {
     const prefix = prefixedActionAt(parts, start, options);
     const match = prefix?.match ?? actionMatchAt(parts, start, options, true);
@@ -5408,6 +5409,7 @@ export function instructionActionLexicalCandidates(
   });
   const frames: AdviceFrame[] = [];
   let interleavedCadences: InstructionActionProgram["interleavedCadences"];
+  let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
   for (const head of heads) {
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
@@ -5626,11 +5628,21 @@ export function instructionActionLexicalCandidates(
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
       frames.push(frame);
+      // A bare verb in the complement of WITH may instead be part of its
+      // material nominal. Keep the elapsed argument available to either head.
+      if (start > 0 && !prefix && definition.procedural && frame.args.length >= 2 &&
+          actionArgumentRelation(key(parts[start - 1])) === AdviceRelation.With) {
+        const elapsed = frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
+          argument.relation === AdviceRelation.For && argument.span && argument.quantity &&
+          (argument.quantity.unit === FhirPeriodUnit.Second || argument.quantity.unit === FhirPeriodUnit.Minute ||
+           argument.quantity.unit === FhirPeriodUnit.Hour));
+        if (elapsed) (governedElapsedNominals ??= new Map()).set(frame, elapsed);
+      }
       if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)
         (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
     }
   }
-  return { frames, interleavedCadences };
+  return { frames, interleavedCadences, governedElapsedNominals };
 }
 
 /** Compatibility output for internal callers: interpretation comes exclusively

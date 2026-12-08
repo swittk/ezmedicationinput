@@ -180,6 +180,19 @@ export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFr
 
 const selectedActionIndexes = new WeakMap<readonly AdviceFrame[], ReadonlyMap<AdviceFrame, number>>();
 
+/** The selected Event and the extended Action share the new owner. Keep the
+ * same association for a later mother that composes this Event again. */
+export function extendLocalDuration(
+  owner: AdviceFrame, event: HpsgEventSelection, duration: AdviceArgument, sourceText: string
+): { frame: AdviceFrame; selected: HpsgEventSelection } {
+  const frame = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(duration),
+    span: { start: owner.span.start, end: duration.span!.end }, sourceText });
+  const selected = { ...event, owner: frame };
+  const prior = bindings.get(frame)!;
+  bindings.set(frame, { ...prior, events: prior.events.map(value => value.source === event.source ? selected : value) });
+  return { frame, selected };
+}
+
 /** Index only immutable selected daughters, never a preliminary action program. */
 function selectedActionIndex(actions: readonly AdviceFrame[]): ReadonlyMap<AdviceFrame, number> {
   let index = selectedActionIndexes.get(actions);
