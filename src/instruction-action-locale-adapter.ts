@@ -250,15 +250,27 @@ function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
     : frame.predicate.display !== undefined && frame.predicate.display !== definition?.display;
 }
 
-function stockObjectHead(input: InstructionActionRealizationInput, heads: Readonly<Record<string, string>>): string | undefined {
-  const definition = input.definition;
-  if (!input.selectedObject || !input.theme || !definition) return undefined;
-  const head = heads[definition.code];
-  return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;
+/** A stock predicate with an incorporated object uses its declared bare head
+ * beside an actual nominal. Caller-selected wording keeps its complete label. */
+export function selectedInstructionActionObjectHead(
+  definition: MedicationInstructionActionDefinition | undefined, locale: string, label: string,
+  object: AdviceArgument | undefined, language: string
+): string | undefined {
+  if (!object || !definition || label !== (localizedValue(definition.i18n, locale) ?? definition.display))
+    return undefined;
+  const heads = language === "th" ? TH_EXPLICIT_OBJECT_HEADS
+    : language === "en" ? EN_EXPLICIT_OBJECT_HEADS : undefined;
+  return heads?.[definition.code];
 }
 
-const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult" };
-const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา" };
+function stockObjectHead(input: InstructionActionRealizationInput, language: "en" | "th"): string | undefined {
+  return input.theme || input.substance
+    ? selectedInstructionActionObjectHead(input.definition, input.locale, input.label, input.selectedObject, language)
+    : undefined;
+}
+
+const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult", "eat-food": "Eat" };
+const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา", "eat-food": "รับประทาน" };
 
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
@@ -1341,7 +1353,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       !input.selectedObject && !input.theme && !input.site && !input.amount &&
       input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale)
       ? "Take by mouth" : undefined;
-    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
+    const label = stockObjectHead(input, "en") ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
@@ -1553,7 +1565,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
     const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
-    const label = stockObjectHead(input, TH_EXPLICIT_OBJECT_HEADS) ?? patchLabel;
+    const label = stockObjectHead(input, "th") ?? patchLabel;
     const realized = classifier || label
       ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(label ? { label } : {}) }
       : input;

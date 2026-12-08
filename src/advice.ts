@@ -28,6 +28,7 @@ import { getMedicationInstructionAction, medicationInstructionActionCodings, res
 import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
+import { instructionActionDefinitionForRealization, selectedInstructionActionObjectHead } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
 import {
@@ -2644,10 +2645,23 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
   const relationText = localizeAdviceRelation(activity?.relation ?? frame.relation, locale,
     frame.args.some(arg => arg.role === AdviceArgumentRole.MealState) ? "complement" : undefined);
   const lexeme = findVerbLexeme(frame.predicate.lemma);
-  const sharedAction = resolveMedicationInstructionAction(frame.predicate.lemma);
-  const localizedPredicate = localizedValue(lexeme?.i18n, locale) ??
+  const sharedAction = getMedicationInstructionAction(frame.predicate.lemma);
+  const label = localizedValue(lexeme?.i18n, locale) ??
+    localizedValue(frame.predicate.i18n, locale) ??
     localizedValue(sharedAction?.i18n, locale) ??
-    frame.predicate.lemma;
+    frame.predicate.display ?? sharedAction?.display ?? frame.predicate.lemma;
+  const object = frame.args.find(argument => !argument.relation &&
+    (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+      argument.role === AdviceArgumentRole.Substance));
+  const predicate = selectedInstructionActionObjectHead(
+    instructionActionDefinitionForRealization(frame), locale, label, object, adapter.locale) ?? label;
+  const selectedLabel = localizedValue(frame.predicate.i18n, locale) ?? frame.predicate.display;
+  const stockLabel = localizedValue(sharedAction?.i18n, locale) ?? sharedAction?.display;
+  // The advice lexicon already supplies base forms. A selected stock Action
+  // display also needs that base casing; caller-selected wording stays exact.
+  const localizedPredicate = localizedValue(lexeme?.i18n, locale) === undefined && sharedAction && adapter.locale === "en" &&
+    (selectedLabel === undefined || selectedLabel === stockLabel)
+    ? predicate.charAt(0).toLowerCase() + predicate.slice(1) : predicate;
   return adapter.realize({
     frame,
     predicate: localizedPredicate,
