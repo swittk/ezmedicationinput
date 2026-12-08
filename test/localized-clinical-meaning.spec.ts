@@ -3364,13 +3364,19 @@ describe("selected procedural ownership before fallback", () => {
   it.each([
     { source: "Take 1 tablet daily. If dizzy, do not crush and do not chew.",
       actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
-      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy" },
+      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy", conditionCode: "404640003",
+      sharedEnglish: "take 1 tablet orally once daily. if dizzy, do not crush and do not chew.",
+      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และ ห้ามเคี้ยว." },
     { source: "Take 1 tablet daily. If irritated, wash hands and cover wound.",
       actions: ["wash", "cover"], en: ["wash hands", "cover the wound"],
-      th: ["ล้างมือ", "ปิดคลุมแผล"], condition: "irritated" },
+      th: ["ล้างมือ", "ปิดคลุมแผล"], condition: "irritated", conditionCode: "257553007",
+      sharedEnglish: "take 1 tablet orally once daily. if irritated, wash hands and cover the wound.",
+      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าระคายเคืองให้ล้างมือ และ ปิดคลุมแผล." },
     { source: "Take 1 tablet daily. If dizzy, do not crush, and do not chew.",
       actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
-      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy" }
+      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy", conditionCode: "404640003",
+      sharedEnglish: "take 1 tablet orally once daily. if dizzy, do not crush and do not chew.",
+      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และ ห้ามเคี้ยว." }
   ])("retains each selected conditional daughter once: $source", fixture => {
     const parsed = parseSig(fixture.source), clause = parsed.meta.canonical.clauses[0];
     expect(clause.prn).toBeUndefined();
@@ -3384,13 +3390,37 @@ describe("selected procedural ownership before fallback", () => {
       expect(graph.relations?.filter(relation => relation.kind === "if" &&
         relation.fromActionIndex === undefined).map(relation =>
           graph.actions[relation.toActionIndex].predicate.lemma)).toEqual(fixture.actions);
+      // One selected antecedent owns both authored conjuncts. Keep that
+      // predicate/source proof even when its wording is emitted only once.
+      const guards = graph.relations!.filter(relation => relation.kind === "if" &&
+        relation.fromActionIndex === undefined);
+      const sourceStart = fixture.source.indexOf("If ");
+      const sourceEnd = fixture.source.indexOf(",", sourceStart) + 1;
+      const predicateStart = fixture.source.indexOf(fixture.condition, sourceStart);
+      expect(graph.sourceText).toBe(fixture.source);
+      for (const guard of guards) {
+        expect(guard.span).toEqual({ start: sourceStart, end: sourceEnd });
+        expect(guard.text).toBe(fixture.source.slice(sourceStart, sourceEnd));
+        expect(guard.condition).toMatchObject({
+          role: "condition", text: fixture.condition,
+          coding: { system: "http://snomed.info/sct", code: fixture.conditionCode },
+          span: { start: predicateStart, end: predicateStart + fixture.condition.length }
+        });
+      }
+      expect(guards[0].condition).toEqual(guards[1].condition);
+      const connector = graph.connectorSpans?.find(value => value.coordination === "conjunction" &&
+        graph.actions[0].span.end <= value.start && value.end <= graph.actions[1].span.start);
+      expect(connector).toBeDefined();
+      expect(fixture.source.slice(connector!.start, connector!.end)).toBe(connector!.text);
+      expect(graph.relations!.some(relation => relation.kind === "then")).toBe(false);
       expect(component.asNeeded).not.toBe(true);
       expect(component.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       for (const locale of ["en", "th"] as const) {
         const text = normalized(input, locale).toLowerCase();
         for (const action of fixture[locale]) expect(text.split(action)).toHaveLength(2);
-        if (locale === "en") expect(text.split("if " + fixture.condition)).toHaveLength(3);
+        if (locale === "en") expect(text).toBe(fixture.sharedEnglish);
         else {
+          expect(text).toBe(fixture.sharedThai);
           expect(text).not.toContain("and do not");
           expect(text).not.toContain("hands and cover");
         }
