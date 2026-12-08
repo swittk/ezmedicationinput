@@ -75,7 +75,8 @@ function administrationDaughter(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   return Boolean(cont.utterance ||
     head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
-    head.method && (head.schedule || valence.site || head.method.doseReference));
+    head.method && (head.schedule || valence.site || head.method.doseReference ||
+      cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
@@ -85,7 +86,7 @@ function administration(sign: HpsgSign): boolean {
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
-      head.method && (head.schedule || valence.site)) return true;
+      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;
   // A complete selected medication reference is an administration without
@@ -315,6 +316,33 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
     ? { kind, sourceRange: relation[0].sourceRange, implicit: true }
     : { kind, sourceRange: relation[0].sourceRange });
 }
+/** A complete measured Event choice can repeat an administration head without
+ * introducing another Amount. Its actual Event daughters own every argument;
+ * the ordinary daughter unifier still checks the preceding Method and Dose. */
+function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
+  const s = sign.synsem, method = s.head.method, actions = s.valence.instructionActions;
+  const events = s.cont.eventSelections;
+  if (!events?.some(event => event.coordination === "disjunction" &&
+        event.daughters.some(daughter => daughter.quantity)) ||
+      method?.headClass !== "administration" || !method.sourceRange || s.head.dose ||
+      s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard ||
+      s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length || actions?.length !== 1)
+    return false;
+  const frame = actions[0], origin = selectedActionOrigin(frame);
+  if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
+      !selectedActionOwnsMethod(frame, method)) return false;
+  return events.some(event => event.daughters.some(daughter =>
+      daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After)) &&
+    events.every(event => event.owner && selectedActionOrigin(event.owner) === origin &&
+      method.sourceRange!.end <= event.source.start && event.daughters.every(daughter =>
+        daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After ||
+        daughter.relation === AdviceRelation.With)) &&
+    frame.args.every(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+      events.some(event => event.source.start <= argument.span!.start && argument.span!.end <= event.source.end) ||
+      events.some(event => event.arguments && event.arguments.indexOf(argument) >= 0));
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -2525,6 +2553,37 @@ function fuseMedicationReferenceAdvice(
   return result;
 }
 
+/** A repeated temporal head restricts the preceding measured administration.
+ * The same actual marked daughter unifies here as in ordinary adjunction, so a
+ * clause boundary cannot create a second Amount-less administration. */
+function fuseRepeatedEventMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const dose = left.synsem.head.dose;
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" ||
+      left.choice || right.choice || left.allowance || right.allowance ||
+      link.kind !== "independent" && link.kind !== "coordination") return undefined;
+  const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  const connector = connectiveSigns.get(link);
+  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      !closed(first) || !closed(second) || !repeatedEventHeadAdjunct(second)) return undefined;
+  const connective = marker(connector);
+  if (!connective?.implicit ||
+      connective.kind !== "independent" && connective.kind !== "coordination") return undefined;
+  // This construction selects the actual delimiter as the adjunct marker.
+  // Ordinary independent utterance daughters remain available to other heads.
+  const marked = clauseMother(connector, second, second.synsem,
+    "hpsg.cx.utterance.marked-event-choice");
+  const selected = marked && combineSigns(first, marked, context.deps,
+    "hpsg.cx.utterance.repeated-event-administration");
+  if (!selected || !closed(selected) || selected.synsem.head.dose !== dose) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
+
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -2806,6 +2865,7 @@ function composeUtteranceDaughters(
         fuseUnmeasuredProcedureMembers(members[members.length - 1], current, link, context) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
+        fuseRepeatedEventMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
@@ -3939,20 +3999,25 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
-/** An unmarked postposed predicate closes its selected recurrence clause.
+/** An unmarked postposed modifier closes its selected recurrence clause.
  * An earlier independently measured, locally recurring administration has
  * already closed that domain; inherited or still-open cadence remains shared. */
-function postposedPredicateHasLocalRecurrence(
+function postposedAdjunctHasLocalRecurrence(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign
 ): boolean {
-  const predicate = adjunct.synsem.valence.instructionCondition;
-  if (!predicate?.predicate || !predicate.clinicalGuard || !predicate.clinicalCondition) return false;
+  const predicate = adjunct.synsem.valence.instructionCondition, prn = adjunct.synsem.valence.prn;
+  const localPrn = prn?.enabled && prn.sourceRange && !adjunct.synsem.head.schedule;
+  const clinicalPredicate = predicate?.predicate && predicate.clinicalGuard && predicate.clinicalCondition;
+  if (!localPrn && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
-  if (!first || !last || first.end > last.start) return false;
-  return Boolean(prior.synsem.valence.temporal?.recurrenceRanges?.some(range =>
-    first.end <= range.start && range.end <= last.start) &&
-    adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
-      last.end <= range.start && range.end <= predicate.sourceStart));
+  if (!first || !last || first.end > last.start ||
+      !prior.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+        first.end <= range.start && range.end <= last.start)) return false;
+  // A new authored Amount selects its own trailing PRN modifier. It does not
+  // reopen the standing recurrence already completed before that Amount.
+  if (localPrn && last.end <= prn.sourceRange!.start) return true;
+  return Boolean(clinicalPredicate && adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+    last.end <= range.start && range.end <= predicate!.sourceStart));
 }
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
@@ -4257,7 +4322,7 @@ function extend(
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && headSide === "left" && !entirePhrase &&
-        postposedPredicateHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
+        postposedAdjunctHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
     if (index !== edge && calendarAmount) {
       const amount = doseSource(memberSigns.get(members[index])!);
       if (!amount || amount.start !== calendarAmount.start || amount.end !== calendarAmount.end) continue;
