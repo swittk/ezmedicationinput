@@ -2404,37 +2404,33 @@ function formatLongThai(
   )
     ? undefined
     : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
-  const richPrimaryGraphAction = options?.realizationMode === "roundtrip"
-    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
-    : instructionGraphRichPrimaryAction(clause);
-  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
-    ? { singleScheduledEvent: false } : undefined;
-  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
-    ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
-  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
-    : undefined;
-  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  const hasRichInstructions = Boolean(
+    clause.instructionGraph || clause.additionalInstructions?.length ||
+    clause.patientInstruction || clause.warnings?.length
+  );
   const roundTrip = options?.realizationMode === "roundtrip";
-  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
-    clause.instructionGraph?.relations?.length ? [] : undefined;
-  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
-    primaryConditions,
-    includeWarnings: true,
-    omitCanonicalAdministration: clause,
-    amountOwner,
-    instructionActionMap: options?.instructionActionMap,
-    preferSourceText: roundTrip,
-    roundtripSafe: roundTrip,
-    omitRenderedAction: richPrimaryGraphAction,
-    displayedWarnings
-  }, instruction => {
-    const independent = independentTemporalInstructions?.get(instruction);
-    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
-      : formatPatientInstructionSentence(independent, false);
-  },
-    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
+  let richPrimaryGraphAction: AdviceFrame | undefined;
+  let richPrimaryCoverage: { singleScheduledEvent: boolean } | undefined;
+  let amountOwner: ReturnType<typeof primaryDoseAmountOwner> | null | undefined;
+  let richPrimaryPreparations: string[] | undefined;
+  let richPrimaryGraphText: string | undefined;
+  let richPrimaryCoversSingleEvent = false;
+  let primaryConditions: InstructionGraphPrimaryCondition[] | undefined;
+  let instructionPreview: ReturnType<typeof realizeClauseInstructions> | undefined;
+  if (hasRichInstructions) {
+    const preview = prepareRichThaiInstructions(
+      clause, options, adviceLocale, baseVerb, roundTrip,
+      integratedQualifiers, temporalQualifiers, independentTemporalInstructions, displayedWarnings
+    );
+    richPrimaryGraphAction = preview.richPrimaryGraphAction;
+    richPrimaryCoverage = preview.richPrimaryCoverage;
+    amountOwner = preview.amountOwner;
+    richPrimaryPreparations = preview.richPrimaryPreparations;
+    richPrimaryGraphText = preview.richPrimaryGraphText;
+    richPrimaryCoversSingleEvent = preview.richPrimaryCoversSingleEvent;
+    primaryConditions = preview.primaryConditions;
+    instructionPreview = preview.instructionPreview;
+  }
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2454,7 +2450,7 @@ function formatLongThai(
   if (schedule.timeOfDay?.length) {
     const timeStrings: string[] = [];
     for (const time of schedule.timeOfDay) {
-      if ((instructionPreview.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;
+      if ((instructionPreview?.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;
       const clock = formatAdministrationClockThai(time);
       if (clock) timeStrings.push(clock);
     }
@@ -2556,6 +2552,101 @@ function formatLongThai(
   }
   if (!siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  if (hasCanonicalAdministration && !instructionPreview && !richPrimaryGraphText &&
+      !authoredPrimary && !deferredDirections?.current && !deferredDirections?.postInstructions &&
+      !clause.clinicalAdjuncts && !roundTrip && !clause.instructionGraph) {
+    const plain = joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix)).replace(/[.!?]+$/u, "");
+    return /[.!?]$/u.test(plain) ? plain : `${plain}.`;
+  }
+  return finalizeLongThaiComplex(
+    clause, options, words, grammar, retainedRoute, conditionLocale, verb, body,
+    Boolean(qualifierSuffix), hasCanonicalAdministration, routePart, sitePart, bothSites,
+    frequencyPart, temporalQualifiers, timingText, clockPart, asNeeded, timingParts,
+    administrationTimingNote, authoredPrimary, deferredDirections, roundTrip,
+    richPrimaryGraphAction, richPrimaryGraphText, richPrimaryCoversSingleEvent,
+    richPrimaryPreparations, primaryConditions,
+    instructionPreview ?? {}
+  );
+}
+
+function prepareRichThaiInstructions(
+  clause: CanonicalSigClause,
+  options: TimingSummaryOptions | undefined,
+  adviceLocale: string,
+  baseVerb: string,
+  roundTrip: boolean,
+  integratedQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string>,
+  temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined,
+  independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined,
+  displayedWarnings: Set<string> | undefined
+) {
+  const richPrimaryGraphAction = roundTrip
+    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
+    : instructionGraphRichPrimaryAction(clause);
+  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
+    ? { singleScheduledEvent: false } : undefined;
+  const amountOwner = richPrimaryGraphAction && clause.instructionGraph
+    ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
+  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && !roundTrip ? [] : undefined;
+  const richPrimaryGraphText = richPrimaryGraphAction
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    : undefined;
+  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
+    clause.instructionGraph?.relations?.length ? [] : undefined;
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
+    primaryConditions,
+    includeWarnings: true,
+    omitCanonicalAdministration: clause,
+    amountOwner,
+    instructionActionMap: options?.instructionActionMap,
+    preferSourceText: roundTrip,
+    roundtripSafe: roundTrip,
+    omitRenderedAction: richPrimaryGraphAction,
+    displayedWarnings
+  }, instruction => {
+    const independent = independentTemporalInstructions?.get(instruction);
+    return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
+      : formatPatientInstructionSentence(independent, false);
+  },
+    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
+  return {
+    richPrimaryGraphAction, richPrimaryCoverage, amountOwner, richPrimaryPreparations,
+    richPrimaryGraphText, richPrimaryCoversSingleEvent, primaryConditions, instructionPreview
+  };
+}
+
+function finalizeLongThaiComplex(
+  clause: CanonicalSigClause,
+  options: TimingSummaryOptions | undefined,
+  words: CourseLanguage,
+  grammar: ReturnType<typeof resolveRouteGrammarThai>,
+  retainedRoute: Parameters<typeof buildRoutePhraseThai>[3],
+  conditionLocale: string,
+  verb: string,
+  body: string,
+  hasQualifierSuffix: boolean,
+  hasCanonicalAdministration: boolean,
+  routePart: string | undefined,
+  sitePart: string | undefined,
+  bothSites: string | undefined,
+  frequencyPart: string | undefined,
+  temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined,
+  timingText: string | undefined,
+  clockPart: string | undefined,
+  asNeeded: string | undefined,
+  timingParts: Parameters<typeof appendLongAdministrationTiming>[1],
+  administrationTimingNote: string | undefined,
+  authoredPrimary: string | undefined,
+  deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined,
+  roundTrip: boolean,
+  richPrimaryGraphAction: AdviceFrame | undefined,
+  richPrimaryGraphText: string | undefined,
+  richPrimaryCoversSingleEvent: boolean,
+  richPrimaryPreparations: string[] | undefined,
+  primaryConditions: InstructionGraphPrimaryCondition[] | undefined,
+  instructionPreview: ReturnType<typeof realizeClauseInstructions>
+): string {
   const richPrimaryDefinition = richPrimaryGraphAction
     ? getMedicationInstructionAction(richPrimaryGraphAction.predicate.lemma, options)
     : undefined;
@@ -2630,7 +2721,7 @@ function formatLongThai(
   }
 
   let administrationText = richGraphAdministrationText ??
-    joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix));
+    joinThaiVerbAndBody(verb, body, hasQualifierSuffix);
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
     clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionLocale);
   // Current amount fragments retain punctuation supplied by their qualifiers.

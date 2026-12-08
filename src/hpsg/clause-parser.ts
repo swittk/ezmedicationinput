@@ -13,6 +13,7 @@ import { selectClauseDurationValence } from "./duration-valence";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, generalConstructionDaughter } from "./unification";
+import { generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
   cycleScheduleRule,
@@ -287,6 +288,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   // full-source readers. The caller's options object remains unchanged.
   if (!context.options?.locale) context.options = { ...context.options, locale };
   const hasMedicationGuardLead = medicationConditionLexicalFeatures(locale).sourceCue.test(source);
+  context.clinicalCache.guardLeadCue = hasMedicationGuardLead;
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
@@ -588,9 +590,14 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
+function unifyAdjacentDaughter(sign: HpsgSign): boolean {
+  return generalConstructionDaughter(sign) && generalEventOperandClosed(sign) &&
+    !sign.synsem.valence.instructionSiteEllipsis;
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
-  daughterKeys: [{ left: generalConstructionDaughter, right: generalConstructionDaughter }],
+  daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine: (context, left, right, acceptMother) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
       left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined)

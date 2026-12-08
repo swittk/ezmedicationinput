@@ -1010,6 +1010,31 @@ export function buildInstructionGraph(
     }
   }
   if (!actions.length && !opaqueSpans.length) return undefined;
+  return finalizeInstructionGraph(
+    input, clause, sourceLocale, actions, opaqueSpans,
+    primaryAdministrationSpan, projectedAdministrationRange, selectedPrimaryAction, selection
+  );
+}
+
+function finalizeInstructionGraph(
+  input: string,
+  clause: CanonicalSigClause,
+  sourceLocale: string,
+  actions: AdviceFrame[],
+  opaqueSpans: CanonicalSourceSpan[],
+  primaryAdministrationSpan: TextRange | undefined,
+  projectedAdministrationRange: TextRange | undefined,
+  selectedPrimaryAction: AdviceFrame | null,
+  selection: {
+    primaryAdministrationSpan?: TextRange;
+    administrationHead?: AdviceFrame;
+    administrationHeadSpan?: TextRange;
+    administrationSpans?: readonly TextRange[];
+    clocks?: readonly HpsgClockDaughter[];
+    dose?: HpsgDoseFeature["actionBinding"];
+    relations?: readonly HpsgInstructionRelation[];
+  }
+): CanonicalInstructionGraph {
   // HPSG evidence can own the entire ", but <instruction>" span while the
   // action frame correctly begins at the verb. Retain the closed-class
   // discourse daughter separately so graph realization does not turn

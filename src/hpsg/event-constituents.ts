@@ -866,17 +866,17 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
       span: sourceRange(context, nominal.start, end), components } };
 }
 
-/** All alternatives live in the main chart. Head/complement, coordinator/tail,
- * and shared-relation constructions produce actual typed daughter graphs. */
-export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
-  id: "hpsg.cx.event.constituents",
-  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
-  combine(context, left, right, acceptMother) {
-    const l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
+function combineEventLeftWithClinicalRight(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A selected procedural location completes its activity nominal. Anatomical
     // administration sites retain their independent site valence.
     const site = right.synsem.valence.site;
-    if (l && !r && site?.range &&
+    if (site?.range &&
         site.range.end === context.tokens[right.span.end - 1].sourceEnd &&
         !right.synsem.valence.instructions?.length && !right.synsem.valence.patientInstruction &&
         !right.synsem.valence.instructionActions?.length &&
@@ -943,7 +943,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     }
     // A selected unheaded Amount is an administration endpoint, not an opaque
     // Activity name. Retain that actual constituent; do not invent an Action.
-    if (!r && l?.kind === "head" && l.heads.length === 1 &&
+    if (l.kind === "head" && l.heads.length === 1 &&
         (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
         !l.heads[0].quantity && !l.heads[0].recurring && !l.heads[0].cadence &&
         right.synsem.head.dose && !right.synsem.head.dose.actionBinding &&
@@ -981,9 +981,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // BEFORE/AFTER can select an already completed action constituent. Its
     // method, Amount, Site and Time remain inside that actual event daughter;
     // only the governing event phrase participates in the outer administration.
-    if (!r && (l?.kind === "head" && l.heads.length === 1 &&
+    if ((l.kind === "head" && l.heads.length === 1 &&
         (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
-        l?.kind === "connector") &&
+        l.kind === "connector") &&
         right.synsem.valence.instructionActions?.length === 1 &&
         !right.synsem.cont.coordinationMarker && !right.synsem.cont.utterance?.pending &&
         !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
@@ -1119,7 +1119,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // A neutral temporal governor selects the actual weekday Calendar. Keep
     // the Calendar SYNSEM; the complete daughter then fills an Action's Time.
     const calendar = right.synsem, calendarConstraints = calendar.valence.temporal?.constraints;
-    if (l?.kind === "head" && l.heads.length === 1 && !r &&
+    if (l.kind === "head" && l.heads.length === 1 &&
         l.heads[0].argumentRelation === AdviceRelation.On && !l.heads[0].relation &&
         !l.heads[0].quantity && !l.heads[0].cadence && !l.heads[0].recurring &&
         !l.heads[0].nominalRelation && !l.heads[0].unresolved &&
@@ -1155,7 +1155,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           rule: "hpsg.cx.calendar.governor", tokenIndices: consumedTokenIndices
         }], score: left.score + right.score + 1 };
     }
-    if (!l || !r) return undefined;
+    return undefined;
+}
+
+function combineEventNonHeadNominal(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  r: HpsgEventSyntax,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A registered Activity noun selects a complete registered product nominal.
     // The noun daughter owns internal anatomy/route words before the temporal
     // governor closes the Activity; they are not outer medication complements.
@@ -1283,24 +1293,6 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         selection: { ...r.selection, start: left.span.start,
           source: sourceRange(context, left.span.start, right.span.end) } }, "right");
     }
-    if (l.kind === "head" && r.kind === "nominal") {
-      if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
-      // A registered headed nominal (for example AFTER + the first dose)
-      // already has a lexical owner. Its separate material adjunct must not
-      // make that known Time eligible for the unresolved activity construction.
-      if ((r.nominal.kind === "opaque" || r.nominal.kind === "activity") && r.nominal.adjuncts?.length &&
-          l.heads.some(head => nominalArgument(context, head.end - 1, r.nominal.adjuncts![0].start)?.role === AdviceArgumentRole.Time))
-        return undefined;
-      const daughters = l.heads.map((head, index) => ({
-        ...head, end: r.nominal.end, nominal: l.coordination === "disjunction" && l.heads.length > 1
-          ? r.nominal : governedEventNominal(context, r.nominal, head.relation),
-        connector: index ? (l.coordination === "conjunction" ? "and" : "or") : ""
-      }));
-      const selected = selection(context, left.span.start, right.span.end, daughters,
-        l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
-      return eventMother(context, acceptMother, left, right, l.heads.length > 1
-        ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
-    }
     // A bounded measure beside an event nominal with no licensed directional
     // head remains one complete authored Time; its known suffix cannot donate
     // an executable event independently.
@@ -1391,7 +1383,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             })), "daypart-relation", "conjunction") }, "right");
       }
     }
-    if (r.kind !== "tail") return undefined;
+    return undefined;
+}
+
+function combineEventTail(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  r: Extract<HpsgEventSyntax, { kind: "tail" }>,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A closed choice of temporal heads retains its shared nominal scope.
     // A separately headed Event forms an outer utterance choice; unpacking the
     // closed head choice here would erase its nested branch ownership.
@@ -1455,6 +1457,67 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const selected = selection(context, left.span.start, right.span.end, daughters,
       "coordination", r.coordination);
     return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
+}
+
+/** All alternatives live in the main chart. Head/complement, coordinator/tail,
+ * and shared-relation constructions produce actual typed daughter graphs. */
+export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.cx.event.constituents",
+  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
+  combine(context, left, right, acceptMother) {
+    const l = left.synsem.cont.eventSyntax;
+    if (!l) return undefined;
+    const r = right.synsem.cont.eventSyntax;
+    if (!r) {
+      const rs = right.synsem;
+      if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {
+        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+      }
+      if (l.kind === "head" && l.heads.length === 1) {
+        const h = l.heads[0];
+        if ((h.relation === "before" || h.relation === "after") && !h.quantity && !h.recurring && !h.cadence &&
+            rs.head.dose && !rs.head.method &&
+            rs.valence.temporal?.doseRanges?.length === 1 &&
+            rs.valence.temporal.doseRanges[0].start === context.tokens[right.span.start].sourceStart ||
+            h.argumentRelation === AdviceRelation.On && !h.relation && rs.valence.temporal?.constraints?.length ||
+            (h.relation === "before" || h.relation === "after" || h.relation === "without") &&
+            rs.valence.instructionActions?.length === 1) {
+          return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+        }
+      } else if (l.kind === "connector" && rs.valence.instructionActions?.length === 1) {
+        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+      }
+      return undefined;
+    }
+    if (l.kind === "head" && r.kind === "nominal") {
+      if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+      // A registered headed nominal (for example AFTER + the first dose)
+      // already has a lexical owner. Its separate material adjunct must not
+      // make that known Time eligible for the unresolved activity construction.
+      if ((r.nominal.kind === "opaque" || r.nominal.kind === "activity") && r.nominal.adjuncts?.length &&
+          l.heads.some(head => nominalArgument(context, head.end - 1, r.nominal.adjuncts![0].start)?.role === AdviceArgumentRole.Time))
+        return undefined;
+      const daughters = l.heads.map((head, index) => ({
+        ...head, end: r.nominal.end, nominal: l.coordination === "disjunction" && l.heads.length > 1
+          ? r.nominal : governedEventNominal(context, r.nominal, head.relation),
+        connector: index ? (l.coordination === "conjunction" ? "and" : "or") : ""
+      }));
+      const selected = selection(context, left.span.start, right.span.end, daughters,
+        l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
+      return eventMother(context, acceptMother, left, right, l.heads.length > 1
+        ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
+    }
+    if (r.kind === "tail" && r.daughter.kind !== "head") {
+      return combineEventTail(context, left, right, l, r, acceptMother);
+    }
+    if (l.kind === "modifier" && r.kind !== "nominal") return undefined;
+    if (l.kind === "nominal" && r.kind !== "nominal" && r.kind !== "phrase") return undefined;
+    if (l.kind === "phrase" && r.kind === "measure" &&
+        !r.quantity.bound && r.quantity.unit === FhirPeriodUnit.Day &&
+        Number.isInteger(r.quantity.value) && r.quantity.value >= 1) {
+      return undefined;
+    }
+    return combineEventNonHeadNominal(context, left, right, l, r, acceptMother);
   }
 };
 

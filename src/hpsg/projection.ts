@@ -358,6 +358,153 @@ function applyClinicalAdjunct(
   return unresolvedRanges;
 }
 
+function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
+  if (site.text !== undefined) {
+    state.siteText = site.text;
+  }
+  if (site.i18n !== undefined) {
+    state.siteI18n = site.i18n;
+  }
+  if (site.source !== undefined) {
+    state.siteSource = site.source;
+  }
+  if (site.coding !== undefined) {
+    state.siteCoding = site.coding;
+  }
+  if (site.spatialRelation !== undefined) {
+    state.siteSpatialRelation = site.spatialRelation;
+  }
+  if (site.restrictions?.length) {
+    state.primaryClause.site = {
+      ...state.primaryClause.site,
+      restrictions: cloneSiteRestrictions(site.restrictions)
+    };
+  }
+  if (site.lookupRequest !== undefined) {
+    state.siteLookupRequest = site.lookupRequest;
+  }
+  if (site.administrationTargetCount !== undefined) {
+    state.siteAdministrationTargetCount = site.administrationTargetCount;
+  }
+  if (site.range !== undefined) {
+    state.primaryClause.site = {
+      ...state.primaryClause.site,
+      range: { ...site.range }
+    };
+  }
+  if (site.coordination) {
+    state.administrationTargetGroup = {
+      coordination: site.coordination.coordination,
+      sourceText: site.coordination.sourceText,
+      range: { ...site.coordination.range },
+      targets: site.coordination.targets.map((target) => ({
+        text: target.text,
+        i18n: target.i18n ? { ...target.i18n } : undefined,
+        source: target.source,
+        coding: target.coding?.code ? {
+          code: target.coding.code,
+          system: target.coding.system,
+          display: target.coding.display,
+          i18n: target.coding.i18n ? { ...target.coding.i18n } : undefined
+        } : undefined,
+        spatialRelation: target.spatialRelation ? { ...target.spatialRelation } : undefined,
+        ...(target.restrictions?.length
+          ? { restrictions: cloneSiteRestrictions(target.restrictions) } : {}),
+        administrationTargetCount: target.administrationTargetCount,
+        range: target.range ? { ...target.range } : undefined
+      }))
+    };
+  }
+}
+
+function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]>, state: ParserState): void {
+  state.asNeeded = true;
+  if (prn.reasonText !== undefined) {
+    state.asNeededReason = prn.reasonText;
+  }
+  if (prn.triggerPhase !== undefined) {
+    state.asNeededReasonTriggerPhase = prn.triggerPhase;
+  }
+  if (prn.reasons?.length) {
+    state.asNeededReasons = prn.reasons.map((reason) => ({
+      text: reason.text,
+      triggerPhase: reason.triggerPhase
+    }));
+  }
+  if (prn.lookupRequests?.length) {
+    state.prnReasonLookupRequests = prn.lookupRequests.slice();
+  }
+  if (prn.lookupRequest !== undefined) {
+    state.prnReasonLookupRequest = prn.lookupRequest;
+  }
+}
+
+function projectInstructionsToState(
+  instructions: readonly NonNullable<HpsgSign["synsem"]["valence"]["instructions"]>[number][],
+  state: ParserState
+): void {
+  const existing = state.additionalInstructions.slice();
+  for (const instruction of instructions) {
+    if (
+      !existing.some((candidate) =>
+        candidate.text === instruction.text &&
+        candidate.coding?.code === instruction.coding?.code &&
+        sameInstructionSourceOccurrence(candidate, instruction)
+      )
+    ) {
+      const projected: CanonicalAdditionalInstructionExpr = {
+        text: instruction.text,
+        i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
+        coding: instruction.coding,
+        // Emitted shells receive occurrence IDs after clause projection.
+        frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
+        attachment: instruction.attachment,
+        evidence: instruction.evidence,
+        ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})
+      };
+      const sourceStart = instructionSourceStart(projected);
+      const following = sourceStart === undefined ? -1 : existing.findIndex((candidate) => {
+        const candidateStart = instructionSourceStart(candidate);
+        return candidateStart !== undefined && candidateStart > sourceStart;
+      });
+      if (following === -1) existing.push(projected);
+      else existing.splice(following, 0, projected);
+    }
+  }
+  state.additionalInstructions = existing;
+}
+
+function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState): void {
+  for (const scoped of sign.synsem.cont.scopedAdministrations ?? []) {
+    const condition = scoped.condition;
+    const consequent = sign.synsem.valence.instructionConditionAntecedents?.find(daughter =>
+      daughter.consequentMarker && daughter.sourceStart === condition.sourceStart &&
+      daughter.sourceEnd === condition.sourceEnd && daughter.targetStart === condition.targetStart &&
+      daughter.targetEnd === condition.targetEnd)?.consequentMarker;
+    // The complete authored scope retains its selected consequent delimiter;
+    // the clinical predicate and its own extent remain unchanged.
+    const sourceEnd = consequent?.sourceRange.end ?? condition.sourceEnd;
+    const scopes = state.primaryClause.instructionScopes ?? (state.primaryClause.instructionScopes = []);
+    const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
+    for (const target of targets) {
+      const boundWithholdingTargets = condition.boundWithholdingActions?.filter(action =>
+        target.start <= action.span.start && action.span.end <= target.end).map(action => ({ ...action.span }));
+      if (!scopes.some(scope => scope.kind === condition.relation &&
+          scope.span.start === condition.sourceStart && scope.span.end === sourceEnd &&
+          scope.target.start === target.start && scope.target.end === target.end)) {
+        scopes.push({
+          kind: condition.relation,
+          span: { start: condition.sourceStart, end: sourceEnd },
+          target,
+          ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
+          ...(condition.predicate ? { condition: condition.predicate } : {}),
+          ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
+        });
+      }
+    }
+  }
+}
+
 export function projectHpsgSignToState(
   sign: HpsgSign,
   state: ParserState,
@@ -397,85 +544,12 @@ export function projectHpsgSignToState(
 
   const site = sign.synsem.valence.site;
   if (site && site.attachmentClass !== "procedure") {
-    if (site.text !== undefined) {
-      state.siteText = site.text;
-    }
-    if (site.i18n !== undefined) {
-      state.siteI18n = site.i18n;
-    }
-    if (site.source !== undefined) {
-      state.siteSource = site.source;
-    }
-    if (site.coding !== undefined) {
-      state.siteCoding = site.coding;
-    }
-    if (site.spatialRelation !== undefined) {
-      state.siteSpatialRelation = site.spatialRelation;
-    }
-    if (site.restrictions?.length) {
-      state.primaryClause.site = {
-        ...state.primaryClause.site,
-        restrictions: cloneSiteRestrictions(site.restrictions)
-      };
-    }
-    if (site.lookupRequest !== undefined) {
-      state.siteLookupRequest = site.lookupRequest;
-    }
-    if (site.administrationTargetCount !== undefined) {
-      state.siteAdministrationTargetCount = site.administrationTargetCount;
-    }
-    if (site.range !== undefined) {
-      state.primaryClause.site = {
-        ...state.primaryClause.site,
-        range: { ...site.range }
-      };
-    }
-    if (site.coordination) {
-      state.administrationTargetGroup = {
-        coordination: site.coordination.coordination,
-        sourceText: site.coordination.sourceText,
-        range: { ...site.coordination.range },
-        targets: site.coordination.targets.map((target) => ({
-          text: target.text,
-          i18n: target.i18n ? { ...target.i18n } : undefined,
-          source: target.source,
-          coding: target.coding?.code ? {
-            code: target.coding.code,
-            system: target.coding.system,
-            display: target.coding.display,
-            i18n: target.coding.i18n ? { ...target.coding.i18n } : undefined
-          } : undefined,
-          spatialRelation: target.spatialRelation ? { ...target.spatialRelation } : undefined,
-          ...(target.restrictions?.length
-            ? { restrictions: cloneSiteRestrictions(target.restrictions) } : {}),
-          administrationTargetCount: target.administrationTargetCount,
-          range: target.range ? { ...target.range } : undefined
-        }))
-      };
-    }
+    projectSiteToState(site, state);
   }
 
   const prn = sign.synsem.valence.prn;
   if (prn) {
-    state.asNeeded = true;
-    if (prn.reasonText !== undefined) {
-      state.asNeededReason = prn.reasonText;
-    }
-    if (prn.triggerPhase !== undefined) {
-      state.asNeededReasonTriggerPhase = prn.triggerPhase;
-    }
-    if (prn.reasons?.length) {
-      state.asNeededReasons = prn.reasons.map((reason) => ({
-        text: reason.text,
-        triggerPhase: reason.triggerPhase
-      }));
-    }
-    if (prn.lookupRequests?.length) {
-      state.prnReasonLookupRequests = prn.lookupRequests.slice();
-    }
-    if (prn.lookupRequest !== undefined) {
-      state.prnReasonLookupRequest = prn.lookupRequest;
-    }
+    projectPrnToState(prn, state);
   }
 
   const dose = sign.synsem.head.dose;
@@ -500,35 +574,7 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    const existing = state.additionalInstructions.slice();
-    for (const instruction of instructions) {
-      if (
-        !existing.some((candidate) =>
-          candidate.text === instruction.text &&
-          candidate.coding?.code === instruction.coding?.code &&
-          sameInstructionSourceOccurrence(candidate, instruction)
-        )
-      ) {
-        const projected: CanonicalAdditionalInstructionExpr = {
-          text: instruction.text,
-          i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
-          coding: instruction.coding,
-          // Emitted shells receive occurrence IDs after clause projection.
-          frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
-          attachment: instruction.attachment,
-          evidence: instruction.evidence,
-          ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})
-        };
-        const sourceStart = instructionSourceStart(projected);
-        const following = sourceStart === undefined ? -1 : existing.findIndex((candidate) => {
-          const candidateStart = instructionSourceStart(candidate);
-          return candidateStart !== undefined && candidateStart > sourceStart;
-        });
-        if (following === -1) existing.push(projected);
-        else existing.splice(following, 0, projected);
-      }
-    }
-    state.additionalInstructions = existing;
+    projectInstructionsToState(instructions, state);
   }
 
   const patientInstruction = sign.synsem.valence.patientInstruction;
@@ -538,33 +584,8 @@ export function projectHpsgSignToState(
       : patientInstruction.text;
   }
 
-  for (const scoped of sign.synsem.cont.scopedAdministrations ?? []) {
-    const condition = scoped.condition;
-    const consequent = sign.synsem.valence.instructionConditionAntecedents?.find(daughter =>
-      daughter.consequentMarker && daughter.sourceStart === condition.sourceStart &&
-      daughter.sourceEnd === condition.sourceEnd && daughter.targetStart === condition.targetStart &&
-      daughter.targetEnd === condition.targetEnd)?.consequentMarker;
-    // The complete authored scope retains its selected consequent delimiter;
-    // the clinical predicate and its own extent remain unchanged.
-    const sourceEnd = consequent?.sourceRange.end ?? condition.sourceEnd;
-    const scopes = state.primaryClause.instructionScopes ?? (state.primaryClause.instructionScopes = []);
-    const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
-    for (const target of targets) {
-      const boundWithholdingTargets = condition.boundWithholdingActions?.filter(action =>
-        target.start <= action.span.start && action.span.end <= target.end).map(action => ({ ...action.span }));
-      if (!scopes.some(scope => scope.kind === condition.relation &&
-          scope.span.start === condition.sourceStart && scope.span.end === sourceEnd &&
-          scope.target.start === target.start && scope.target.end === target.end)) {
-        scopes.push({
-          kind: condition.relation,
-          span: { start: condition.sourceStart, end: sourceEnd },
-          target,
-          ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
-          ...(condition.predicate ? { condition: condition.predicate } : {}),
-          ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
-        });
-      }
-    }
+  if (sign.synsem.cont.scopedAdministrations?.length) {
+    projectScopedAdministrationsToState(sign, state);
   }
 
   if (dose && dose.attachmentClass !== "procedure") {

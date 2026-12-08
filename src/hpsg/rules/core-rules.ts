@@ -7,6 +7,7 @@ import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -1457,6 +1458,288 @@ export function mealPatternLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   } };
 }
 
+function matchDoseNominalPrefix(
+  context: HpsgClauseContext,
+  start: number,
+  nominalPrefixes: readonly (readonly string[])[],
+  distributive: boolean
+): HpsgSign[] | undefined {
+  for (const prefix of nominalPrefixes) {
+    if (!prefix.every((part, index) => context.tokens[start + index] &&
+        normalizeTokenLower(context.tokens[start + index]) === part)) continue;
+    const prefixTokens = tokensAvailable(context, start, prefix.length);
+    if (!prefixTokens) return [];
+    const marker = lexicalSign({ type: "connector-sign",
+      rule: distributive ? "hpsg.lex.dose.perTargetNominal" : "hpsg.lex.dose.totalNominal",
+      tokens: prefixTokens, synsem: emptySynsem(), score: prefix.length });
+    const signs: HpsgSign[] = [];
+    for (const amount of doseLexicalRule().match(context, start + prefix.length)) {
+      if (!amount.synsem.head.dose || marker.span.end !== amount.span.start) continue;
+      const range = rangeFromTokens(amount.tokens);
+      if (!range) continue;
+      const selectedDose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end, amount.span.start);
+      const dose = distributive && selectedDose
+        ? { ...selectedDose, allocation: "per-target" as const } : selectedDose;
+      const synsem = { ...amount.synsem, head: { ...amount.synsem.head, dose } };
+      const daughter = { ...amount, synsem, fs: signFeatureStructure(amount.type, synsem) };
+      const nominal = combineSigns(marker, daughter, context.deps,
+        distributive ? "hpsg.cx.dose.per-target-nominal" : "hpsg.cx.dose.total-nominal");
+      if (nominal) signs.push(nominal);
+    }
+    return signs;
+  }
+  return undefined;
+}
+
+function matchDoseQualitative(
+  context: HpsgClauseContext,
+  token: Token,
+  following: Token
+): HpsgSign[] {
+  const phrase = joinTokenText([token, following]);
+  const source = rangeFromTokens([token, following]);
+  // The existing structural advice matcher already licenses certain
+  // qualitative amount styles (e.g. topical thin-film application).
+  // Preserve that SNOMED-coded meaning rather than demoting it to
+  // uncoded free text. Unrecognized shapes remain editable directions:
+  // a thin ribbon is NOT an invented one-centimetre ribbon.
+  const selected = source && selectedActionValenceAt(context, source.start, source.end);
+  const argument = selected?.complements.find(complement =>
+    complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
+  const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
+    ? [{ ...selected.frame, args: [argument], sourceText: phrase, span: source! }] : []);
+  const coded = matched.coding?.code ? { ...matched, attachment: "administration" as const } : undefined;
+  return [lexicalSign({
+    type: "instruction-sign",
+    rule: "hpsg.lex.dose.qualitativePresentation",
+    tokens: [token, following],
+    synsem: {
+      head: {},
+      valence: coded
+        ? { instructions: [coded] }
+        : { patientInstruction: { text: phrase } },
+      cont: { clauseKind: "administration" }
+    },
+    score: 11
+  })];
+}
+
+function matchDoseRangeOrWordForm(
+  context: HpsgClauseContext,
+  start: number,
+  tokens: Token[],
+  token: Token,
+  lower: string,
+  numerator: number | undefined,
+  wordFraction: number | undefined,
+  amount: ReturnType<typeof medicationAmountAt>,
+  denominatorToken: Token | undefined,
+  denominator: number | undefined,
+  rangedNumber: ReturnType<typeof doseRangeNumberAt>,
+  millionValue: number | undefined
+): HpsgSign[] | undefined {
+  if (amount?.range && amount.unit) {
+    const terminalDot = tokensAvailable(context, amount.end, 1)?.[0];
+    const rangeEnd = terminalDot && dottedDoseUnitAt(context.tokens, amount.end - 1) ? amount.end + 1 : amount.end;
+    const rangeTokens = context.tokens.slice(start, rangeEnd);
+    const signs = [lexicalSign({
+      type: "dose-sign", rule: "hpsg.lex.dose.completeRange",
+      tokens: rangeTokens,
+      synsem: { head: { dose: { range: amount.range, unit: amount.unit } },
+        valence: {}, cont: { clauseKind: "administration" } },
+      score: 12
+    })];
+    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+    for (const member of rangeTokens) owned.add(member.index);
+    (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+    return signs;
+  }
+  if (numerator !== undefined && denominatorToken && denominator !== undefined) {
+    const fraction = numerator * denominator;
+    const scaled = millionDoseNumberAt(context.tokens, start + 1, context.limit, fraction);
+    const numericEnd = scaled ? scaled.numericIndex + 1 : start + 2;
+    const unit = unitAfter(context, numericEnd);
+    const numberTokens = scaled ? context.tokens.slice(start, numericEnd) : [token, denominatorToken];
+    return [
+      lexicalSign({
+        type: "dose-sign",
+        rule: "hpsg.lex.dose.wordFractionNumerator",
+        tokens: unit ? [...numberTokens, ...unit.tokens] : numberTokens,
+        synsem: {
+          head: {
+            dose: {
+              value: scaled?.value ?? fraction,
+              unit: unit?.unit
+            }
+          },
+          valence: {},
+          cont: { clauseKind: "administration" }
+        },
+        score: scaled && unit ? 19 + numberTokens.length + unit.tokens.length : unit ? 10 : 5
+      })
+    ];
+  }
+  if (rangedNumber && tokensAvailable(context, start, rangedNumber.numericIndex + 1 - start)) {
+    const unit = unitAfter(context, rangedNumber.numericIndex + 1);
+    const following = context.tokens[rangedNumber.numericIndex + 1];
+    // A known time unit owns the range even when its following activity is
+    // opaque. It cannot supply an omitted-unit medication amount.
+    if (!unit && following && mapIntervalUnit(normalizeTokenLower(following))) return [];
+    const separated = rangedNumber.numericIndex !== start;
+    // A separated range needs its medication unit to distinguish it from
+    // another numeric constituent; compact ranges already own their bounds.
+    if (!separated || unit) {
+      const numbers = context.tokens.slice(start, rangedNumber.numericIndex + 1);
+      const rangeTokens = unit ? [...numbers, ...unit.tokens] : numbers;
+      const signs = [lexicalSign({
+        type: "dose-sign",
+        rule: separated ? "hpsg.lex.dose.separatedRange" : "hpsg.lex.dose.range",
+        tokens: rangeTokens,
+        synsem: {
+          head: { dose: { range: rangedNumber.range, unit: unit?.unit } },
+          valence: {},
+          cont: { clauseKind: "administration" }
+        },
+        score: separated ? 12 : 8
+      })];
+      if (unit) {
+        const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+        for (const member of rangeTokens) owned.add(member.index);
+        // Later lexical consumers reuse the admitted sign after its complete
+        // range has claimed the numeric tokens, as dimensional doses do.
+        (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+      }
+      return signs;
+    }
+  }
+  const millionNumerator = numerator ?? wordFraction;
+  if (millionNumerator !== undefined && Number.isFinite(millionNumerator)) {
+    const millions = millionDoseNumberAt(context.tokens, start, context.limit, millionNumerator);
+    if (millions &&
+        tokensAvailable(context, start, millions.numericIndex + 1 - start)) {
+      const unit = unitAfter(context, millions.numericIndex + 1);
+      if (unit) return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.million",
+        tokens: [...context.tokens.slice(start, millions.numericIndex + 1), ...unit.tokens],
+        synsem: { head: { dose: { value: millions.value, unit: unit.unit } },
+          valence: {}, cont: { clauseKind: "administration" } },
+        score: 19 + millions.numericIndex - start + unit.tokens.length
+      })];
+    }
+  }
+  if (millionValue !== undefined) {
+    const unit = unitAfter(context, start + 1);
+    return [
+      lexicalSign({
+        type: "dose-sign",
+        rule: "hpsg.lex.dose.million",
+        tokens: unit ? [...tokens, ...unit.tokens] : tokens,
+        synsem: {
+          head: {
+            dose: {
+              value: millionValue,
+              unit: unit?.unit
+            }
+          },
+          valence: {},
+          cont: { clauseKind: "administration" }
+        },
+        score: unit ? 10 : 6
+      })
+    ];
+  }
+  if (wordFraction !== undefined) {
+    const unit = unitAfter(context, start + 1);
+    return [
+      lexicalSign({
+        type: "dose-sign",
+        rule: "hpsg.lex.dose.wordFraction",
+        tokens: unit ? [...tokens, ...unit.tokens] : tokens,
+        synsem: {
+          head: {
+            dose: {
+              value: wordFraction,
+              unit: unit?.unit
+            }
+          },
+          valence: {},
+          cont: { clauseKind: "administration" }
+        },
+        score: unit ? 9 : 4
+      })
+    ];
+  }
+  if (numerator !== undefined) {
+    const modifier = context.tokens[start + 1];
+    const modifierLower = modifier && !context.state.consumed.has(modifier.index)
+      ? normalizeTokenLower(modifier) : undefined;
+    const modifiedUnit = modifierLower && (
+      DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
+    ) ? unitAfter(context, start + 2) : undefined;
+    const qualifiedProduct = modifier && modifiedUnit &&
+      productRouteHint(joinTokenText([modifier, ...modifiedUnit.tokens]));
+    if (modifiedUnit && (qualifiedProduct || !unitAfter(context, start + 1))) {
+      // A declared compound unit keeps its full span unless a registered
+      // qualified product supplies a separate nominal daughter. The numeral
+      // selects its unit; the route stays composable for digits and words.
+      return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.numberBeforeRouteQualifiedForm",
+        tokens: [token],
+        synsem: {
+          head: { dose: { value: numerator, unit: modifiedUnit.unit } },
+          valence: {}, cont: { clauseKind: "administration" }
+        },
+        score: 10
+      })];
+    }
+  }
+  if (numerator !== undefined && token.kind !== LexKind.Number) {
+    const unit = unitAfter(context, start + 1);
+    if (!unit) {
+      const modifier = context.tokens[start + 1];
+      const modifierLower = modifier && !context.state.consumed.has(modifier.index)
+        ? normalizeTokenLower(modifier) : undefined;
+      const previous = context.tokens[start - 1];
+      if (previous &&
+          isMedicationAdministrationMethod(normalizeTokenLower(previous), context.options) &&
+          modifierLower && SITE_ANCHORS.has(modifierLower)) {
+        // A counted ellipsis ("put one in the other eye") supplies a REAL
+        // cardinal, but no new unit. The ordinary typed antecedent/carry
+        // supplies the unit when one exists; no tablet/drop is fabricated.
+        for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
+          const siteTokens = tokensAvailable(context, start + 2, length);
+          if (!siteTokens) break;
+          const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
+            bodySiteContext: context.options?.context?.bodySiteContext
+          });
+          if (!site?.coding && !site?.definition) continue;
+          return [lexicalSign({
+            type: "dose-sign", rule: "hpsg.lex.dose.cardinalSiteEllipsis",
+            tokens: [token], synsem: { head: { dose: { value: numerator } },
+              valence: {}, cont: { clauseKind: "administration" } }, score: 12
+          })];
+        }
+      }
+    }
+    if (unit) {
+      return [
+        lexicalSign({
+          type: "dose-sign",
+          rule: "hpsg.lex.dose.numberWord",
+          tokens: [token, ...unit.tokens],
+          synsem: {
+            head: { dose: { value: numerator, unit: unit.unit } },
+            valence: {},
+            cont: { clauseKind: "administration" }
+          },
+          score: 10
+        })
+      ];
+    }
+  }
+  return undefined;
+}
+
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   const match: HpsgLexicalRule<HpsgClauseContext>["match"] = (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1468,29 +1751,9 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
     const distributivePrefixes = DOSE_PER_TARGET_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
     const nominalPrefixes = distributivePrefixes ?? DOSE_TOTAL_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
-    if (nominalPrefixes) for (const prefix of nominalPrefixes) {
-      if (!prefix.every((part, index) => context.tokens[start + index] &&
-          normalizeTokenLower(context.tokens[start + index]) === part)) continue;
-      const prefixTokens = tokensAvailable(context, start, prefix.length);
-      if (!prefixTokens) return [];
-      const marker = lexicalSign({ type: "connector-sign",
-        rule: distributivePrefixes ? "hpsg.lex.dose.perTargetNominal" : "hpsg.lex.dose.totalNominal",
-        tokens: prefixTokens, synsem: emptySynsem(), score: prefix.length });
-      const signs: HpsgSign[] = [];
-      for (const amount of doseLexicalRule().match(context, start + prefix.length)) {
-        if (!amount.synsem.head.dose || marker.span.end !== amount.span.start) continue;
-        const range = rangeFromTokens(amount.tokens);
-        if (!range) continue;
-        const selectedDose = selectedDoseArgumentBinding(context, amount.synsem.head.dose, range.start, range.end, amount.span.start);
-        const dose = distributivePrefixes && selectedDose
-          ? { ...selectedDose, allocation: "per-target" as const } : selectedDose;
-        const synsem = { ...amount.synsem, head: { ...amount.synsem.head, dose } };
-        const daughter = { ...amount, synsem, fs: signFeatureStructure(amount.type, synsem) };
-        const nominal = combineSigns(marker, daughter, context.deps,
-          distributivePrefixes ? "hpsg.cx.dose.per-target-nominal" : "hpsg.cx.dose.total-nominal");
-        if (nominal) signs.push(nominal);
-      }
-      return signs;
+    if (nominalPrefixes) {
+      const matched = matchDoseNominalPrefix(context, start, nominalPrefixes, Boolean(distributivePrefixes));
+      if (matched) return matched;
     }
     const supplementalDose = supplementalDoseAfter(context, start);
     if (supplementalDose) return [supplementalDose];
@@ -1526,54 +1789,13 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       : undefined;
     if (QUALITATIVE_DOSE_MODIFIERS.has(lower) && following &&
         followingUnit && QUALITATIVE_DOSE_UNITS.has(followingUnit)) {
-      const phrase = joinTokenText([token, following]);
-      const source = rangeFromTokens([token, following]);
-      // The existing structural advice matcher already licenses certain
-      // qualitative amount styles (e.g. topical thin-film application).
-      // Preserve that SNOMED-coded meaning rather than demoting it to
-      // uncoded free text. Unrecognized shapes remain editable directions:
-      // a thin ribbon is NOT an invented one-centimetre ribbon.
-      const selected = source && selectedActionValenceAt(context, source.start, source.end);
-      const argument = selected?.complements.find(complement =>
-        complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
-      const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
-        ? [{ ...selected.frame, args: [argument], sourceText: phrase, span: source! }] : []);
-      const coded = matched.coding?.code ? { ...matched, attachment: "administration" as const } : undefined;
-      return [lexicalSign({
-        type: "instruction-sign",
-        rule: "hpsg.lex.dose.qualitativePresentation",
-        tokens: [token, following],
-        synsem: {
-          head: {},
-          valence: coded
-            ? { instructions: [coded] }
-            : { patientInstruction: { text: phrase } },
-          cont: { clauseKind: "administration" }
-        },
-        score: 11
-      })];
+      return matchDoseQualitative(context, token, following);
     }
     const percentBodyAreaDose = percentBodyAreaDoseAfter(context, start, lower);
     if (percentBodyAreaDose) {
       return percentBodyAreaDose;
     }
     const amount = medicationAmountAt(context, start);
-    if (amount?.range && amount.unit) {
-      const terminalDot = tokensAvailable(context, amount.end, 1)?.[0];
-      const rangeEnd = terminalDot && dottedDoseUnitAt(context.tokens, amount.end - 1) ? amount.end + 1 : amount.end;
-      const rangeTokens = context.tokens.slice(start, rangeEnd);
-      const signs = [lexicalSign({
-        type: "dose-sign", rule: "hpsg.lex.dose.completeRange",
-        tokens: rangeTokens,
-        synsem: { head: { dose: { range: amount.range, unit: amount.unit } },
-          valence: {}, cont: { clauseKind: "administration" } },
-        score: 12
-      })];
-      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-      for (const member of rangeTokens) owned.add(member.index);
-      (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
-      return signs;
-    }
     const numerator = doseNumeratorValue(token, lower);
     const denominatorToken = context.tokens[start + 1];
     const denominatorLower = denominatorToken && !context.state.consumed.has(denominatorToken.index)
@@ -1582,197 +1804,30 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const denominator = denominatorLower
       ? DOSE_FRACTION_DENOMINATOR_WORDS.get(denominatorLower)
       : undefined;
-    if (numerator !== undefined && denominatorToken && denominator !== undefined) {
-      const fraction = numerator * denominator;
-      const scaled = millionDoseNumberAt(context.tokens, start + 1, context.limit, fraction);
-      const numericEnd = scaled ? scaled.numericIndex + 1 : start + 2;
-      const unit = unitAfter(context, numericEnd);
-      const numberTokens = scaled ? context.tokens.slice(start, numericEnd) : [token, denominatorToken];
-      return [
-        lexicalSign({
-          type: "dose-sign",
-          rule: "hpsg.lex.dose.wordFractionNumerator",
-          tokens: unit ? [...numberTokens, ...unit.tokens] : numberTokens,
-          synsem: {
-            head: {
-              dose: {
-                value: scaled?.value ?? fraction,
-                unit: unit?.unit
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: scaled && unit ? 19 + numberTokens.length + unit.tokens.length : unit ? 10 : 5
-        })
-      ];
-    }
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
-    if (rangedNumber && tokensAvailable(context, start, rangedNumber.numericIndex + 1 - start)) {
-      const unit = unitAfter(context, rangedNumber.numericIndex + 1);
-      const following = context.tokens[rangedNumber.numericIndex + 1];
-      // A known time unit owns the range even when its following activity is
-      // opaque. It cannot supply an omitted-unit medication amount.
-      if (!unit && following && mapIntervalUnit(normalizeTokenLower(following))) return [];
-      const separated = rangedNumber.numericIndex !== start;
-      // A separated range needs its medication unit to distinguish it from
-      // another numeric constituent; compact ranges already own their bounds.
-      if (!separated || unit) {
-        const numbers = context.tokens.slice(start, rangedNumber.numericIndex + 1);
-        const rangeTokens = unit ? [...numbers, ...unit.tokens] : numbers;
-        const signs = [lexicalSign({
-          type: "dose-sign",
-          rule: separated ? "hpsg.lex.dose.separatedRange" : "hpsg.lex.dose.range",
-          tokens: rangeTokens,
-          synsem: {
-            head: { dose: { range: rangedNumber.range, unit: unit?.unit } },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: separated ? 12 : 8
-        })];
-        if (unit) {
-          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-          for (const member of rangeTokens) owned.add(member.index);
-          // Later lexical consumers reuse the admitted sign after its complete
-          // range has claimed the numeric tokens, as dimensional doses do.
-          (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
-        }
-        return signs;
-      }
-    }
-
-    // Ordinary spelled million and comparator-qualified million share
-    // one numeric multiplier; do not issue a fictitious 1-unit dose when
-    // the actual known amount is 1,000,000 units.
     const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
-    const millionNumerator = numerator ?? wordFraction;
-    if (millionNumerator !== undefined && Number.isFinite(millionNumerator)) {
-      const millions = millionDoseNumberAt(context.tokens, start, context.limit, millionNumerator);
-      if (millions &&
-          tokensAvailable(context, start, millions.numericIndex + 1 - start)) {
-        const unit = unitAfter(context, millions.numericIndex + 1);
-        if (unit) return [lexicalSign({
-          type: "dose-sign", rule: "hpsg.lex.dose.million",
-          tokens: [...context.tokens.slice(start, millions.numericIndex + 1), ...unit.tokens],
-          synsem: { head: { dose: { value: millions.value, unit: unit.unit } },
-            valence: {}, cont: { clauseKind: "administration" } },
-          score: 19 + millions.numericIndex - start + unit.tokens.length
-        })];
-      }
-    }
     const lexicalWord = token.canonical ?? token.lower;
     const millionValue = compactMillionDoseNumber(lexicalWord.startsWith(".")
       ? lexicalWord.replace(/\.+$/gu, "") : lower);
-    if (millionValue !== undefined) {
-      const unit = unitAfter(context, start + 1);
-      return [
-        lexicalSign({
-          type: "dose-sign",
-          rule: "hpsg.lex.dose.million",
-          tokens: unit ? [...tokens, ...unit.tokens] : tokens,
-          synsem: {
-            head: {
-              dose: {
-                value: millionValue,
-                unit: unit?.unit
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: unit ? 10 : 6
-        })
-      ];
-    }
-    if (wordFraction !== undefined) {
-      const unit = unitAfter(context, start + 1);
-      return [
-        lexicalSign({
-          type: "dose-sign",
-          rule: "hpsg.lex.dose.wordFraction",
-          tokens: unit ? [...tokens, ...unit.tokens] : tokens,
-          synsem: {
-            head: {
-              dose: {
-                value: wordFraction,
-                unit: unit?.unit
-              }
-            },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: unit ? 9 : 4
-        })
-      ];
-    }
-    if (numerator !== undefined) {
-      const modifier = context.tokens[start + 1];
-      const modifierLower = modifier && !context.state.consumed.has(modifier.index)
-        ? normalizeTokenLower(modifier) : undefined;
-      const modifiedUnit = modifierLower && (
-        DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
-      ) ? unitAfter(context, start + 2) : undefined;
-      const qualifiedProduct = modifier && modifiedUnit &&
-        productRouteHint(joinTokenText([modifier, ...modifiedUnit.tokens]));
-      if (modifiedUnit && (qualifiedProduct || !unitAfter(context, start + 1))) {
-        // A declared compound unit keeps its full span unless a registered
-        // qualified product supplies a separate nominal daughter. The numeral
-        // selects its unit; the route stays composable for digits and words.
-        return [lexicalSign({
-          type: "dose-sign", rule: "hpsg.lex.dose.numberBeforeRouteQualifiedForm",
-          tokens: [token],
-          synsem: {
-            head: { dose: { value: numerator, unit: modifiedUnit.unit } },
-            valence: {}, cont: { clauseKind: "administration" }
-          },
-          score: 10
-        })];
-      }
-    }
-    if (numerator !== undefined && token.kind !== LexKind.Number) {
-      const unit = unitAfter(context, start + 1);
-      if (!unit) {
-        const modifier = context.tokens[start + 1];
-        const modifierLower = modifier && !context.state.consumed.has(modifier.index)
-          ? normalizeTokenLower(modifier) : undefined;
-        const previous = context.tokens[start - 1];
-        if (previous &&
-            isMedicationAdministrationMethod(normalizeTokenLower(previous), context.options) &&
-            modifierLower && SITE_ANCHORS.has(modifierLower)) {
-          // A counted ellipsis ("put one in the other eye") supplies a REAL
-          // cardinal, but no new unit. The ordinary typed antecedent/carry
-          // supplies the unit when one exists; no tablet/drop is fabricated.
-          for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
-            const siteTokens = tokensAvailable(context, start + 2, length);
-            if (!siteTokens) break;
-            const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
-              bodySiteContext: context.options?.context?.bodySiteContext
-            });
-            if (!site?.coding && !site?.definition) continue;
-            return [lexicalSign({
-              type: "dose-sign", rule: "hpsg.lex.dose.cardinalSiteEllipsis",
-              tokens: [token], synsem: { head: { dose: { value: numerator } },
-                valence: {}, cont: { clauseKind: "administration" } }, score: 12
-            })];
-          }
-        }
-      }
-      if (unit) {
-        return [
-          lexicalSign({
-            type: "dose-sign",
-            rule: "hpsg.lex.dose.numberWord",
-            tokens: [token, ...unit.tokens],
-            synsem: {
-              head: { dose: { value: numerator, unit: unit.unit } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 10
-          })
-        ];
-      }
+    const hasSpecialModifier = numerator !== undefined && Boolean(
+      denominatorLower && (
+        MILLION_DOSE_MULTIPLIER_TOKENS.has(denominatorLower) ||
+        DEFAULT_ROUTE_SYNONYMS[denominatorLower] ||
+        denominatorToken && getRouteMeaning(denominatorToken)
+      )
+    );
+    if (amount?.range && amount.unit ||
+        numerator !== undefined && denominatorToken && denominator !== undefined ||
+        rangedNumber ||
+        millionValue !== undefined ||
+        wordFraction !== undefined ||
+        hasSpecialModifier ||
+        numerator !== undefined && token.kind !== LexKind.Number) {
+      const special = matchDoseRangeOrWordForm(
+        context, start, tokens, token, lower, numerator, wordFraction,
+        amount, denominatorToken, denominator, rangedNumber, millionValue
+      );
+      if (special) return special;
     }
     const implicitUnit = unitAfter(context, start);
     if (implicitUnit && IMPLICIT_SINGLE_DOSE_UNITS.has(implicitUnit.unit)) {
@@ -1939,6 +1994,8 @@ function overBelongsToTypedClinicalQuantity(context: HpsgClauseContext, position
 }
 
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  const eventPhraseRule = eventTimingPhraseRule();
+  const siteRule = siteLexicalRule();
   return lexicalRule("hpsg.lex.connector", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!token) {
@@ -1980,22 +2037,26 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A complete typed Time constituent owns IN together with its Event.
     // Empty connector admission would also attach the bare Event, losing the
     // governor's source and multiplying equivalent morning/evening readings.
-    if (lower === AdviceRelation.In && eventTimingPhraseRule().match(context, start)
+    if (lower === AdviceRelation.In && eventPhraseRule.match(context, start)
       .some(sign => Boolean(sign.synsem.head.schedule?.when?.length))) return [];
     const lexicalRelation = resolveActionRelationSurface(lower);
-    // A registered Activity closes BEFORE/AFTER through the actual Event
-    // governor. A free relation marker would also execute its nominal as an
-    // independent command, outside that selected temporal dependency.
-    if ((lexicalRelation === AdviceRelation.Before || lexicalRelation === AdviceRelation.After) &&
-        eventTimingPhraseRule().match(context, start).some(sign =>
-          sign.synsem.cont.eventSelections?.some(selection => selection.daughters.length &&
-            selection.daughters.every(daughter => daughter.relation === lexicalRelation &&
-              daughter.nominal.kind === "activity" && daughter.nominal.temporalActivity &&
-              daughter.nominal.argument?.role === AdviceArgumentRole.Activity)))) return [];
+    // A registered Activity or meal/sleep Event closes BEFORE/AFTER through
+    // the actual Event governor. A free relation marker would also attach to
+    // the bare nominal as an independent command or bare meal schedule.
+    if (lexicalRelation === AdviceRelation.Before || lexicalRelation === AdviceRelation.After) {
+      if (quantityTokenAvailable(context, start + 1) &&
+          !actionMatchAt(context.tokens, start + 1, context.options) &&
+          relatedEventTimingExpression(eventExpressionPartsAt(context, start + 1).parts, lexicalRelation)) return [];
+      if (eventPhraseRule.match(context, start).some(sign =>
+            sign.synsem.cont.eventSelections?.some(selection => selection.daughters.length &&
+              selection.daughters.every(daughter => daughter.relation === lexicalRelation &&
+                daughter.nominal.kind === "activity" && daughter.nominal.temporalActivity &&
+                daughter.nominal.argument?.role === AdviceArgumentRole.Activity)))) return [];
+    }
     // A complete coded Site owns its locative governor. Keep the ordinary
     // connector fallback when the Site grammar has no such actual daughter.
     if (CONNECTORS.has(lower) && lexicalRelation && relationHasSemanticClass(lexicalRelation, "locative") &&
-        siteLexicalRule().match(context, start).some(sign =>
+        siteRule.match(context, start).some(sign =>
           sign.synsem.valence.site?.locativeGovernor === lexicalRelation &&
           Boolean(sign.synsem.valence.site.coding?.code))) return [];
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")

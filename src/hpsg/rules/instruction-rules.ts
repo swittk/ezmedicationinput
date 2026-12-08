@@ -424,22 +424,16 @@ export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
-export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
-    let frameStart = start;
-    // Existing punctuation signs retain their connector evidence and scope.
-    // Only an otherwise unowned instruction separator joins this daughter.
-    while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
-        !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
-      if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
-      frameStart++;
-    }
-    const startToken = context.tokens[frameStart];
-    if (!startToken || context.state.consumed.has(startToken.index)) return [];
+function matchProceduralActionAt(
+  context: HpsgClauseContext,
+  start: number,
+  frameStart: number,
+  startToken: Token,
+  candidates: ReturnType<typeof getInstructionActionCandidates>,
+  durationOwner: ReturnType<typeof selectedActionValenceAt>
+): HpsgSign[] {
     const signs: HpsgSign[] = [];
-    const candidates = getInstructionActionCandidates(context);
     const selectedFrames = candidates.frames;
-    const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
     const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
       durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
         argument.span?.start === startToken.sourceStart)?.span);
@@ -882,6 +876,63 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       if (coordinated) signs.push(coordinated);
     }
     return signs;
+}
+
+export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
+    let frameStart = start;
+    // Existing punctuation signs retain their connector evidence and scope.
+    // Only an otherwise unowned instruction separator joins this daughter.
+    while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
+        !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
+      if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
+      frameStart++;
+    }
+    const startToken = context.tokens[frameStart];
+    if (!startToken || context.state.consumed.has(startToken.index)) return [];
+    const candidates = getInstructionActionCandidates(context);
+    const selectedFrames = candidates.frames;
+    const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
+    const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
+      durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
+        argument.span?.start === startToken.sourceStart)?.span);
+    const hasResultAtStart = Boolean(durationOwner?.frame.args.some(argument =>
+      argument.role === AdviceArgumentRole.Result && argument.span && argument.relation &&
+      context.tokens[frameStart + 1]?.sourceStart === argument.span.start &&
+      resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation));
+    if (durationRange?.start !== startToken.sourceStart && !hasResultAtStart) {
+      const startLower = normalizeTokenLower(startToken);
+      const subjectLead = ACTION_DIRECTIVE_SUBJECTS.has(startLower);
+      let hasEligibleAtStart = false;
+      for (let i = 0; i < selectedFrames.length; i++) {
+        const f = selectedFrames[i];
+        if (f.span.start !== startToken.sourceStart) continue;
+        if (f.modality !== undefined || subjectLead ||
+            isProceduralInstructionFrame(context, f) ||
+            Boolean(frameActionDefinition(f, context.options)?.procedural)) {
+          hasEligibleAtStart = true;
+          break;
+        }
+        if (f.args.length > 0) {
+          let hasAmount = false, hasDirectNominal = false, hasRef = false, hasTimeOrManner = false;
+          for (let a = 0; a < f.args.length; a++) {
+            const arg = f.args[a];
+            if (arg.role === AdviceArgumentRole.Amount) hasAmount = true;
+            else if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+                arg.role === AdviceArgumentRole.Substance) hasDirectNominal = true;
+            else if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Manner) hasTimeOrManner = true;
+            if (isFirstAdministrationReference(arg) ||
+                arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") hasRef = true;
+          }
+          if (hasRef || hasTimeOrManner || (hasDirectNominal && !hasAmount)) {
+            hasEligibleAtStart = true;
+            break;
+          }
+        }
+      }
+      if (!hasEligibleAtStart) return [];
+    }
+    return matchProceduralActionAt(context, start, frameStart, startToken, candidates, durationOwner);
   });
 }
 
@@ -1604,6 +1655,39 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!licensedBody && !unresolvedTail) {
       return [];
     }
+    // An exact affirmative support head already has a method daughter;
+    // keep the cold licensed instruction body uncompiled on ordinary verbs.
+    if (selectedFrame && selectedAction?.supportVerb && selectedAction.administrationMethod && !selectedFrame.args.length &&
+        !selectedFrame.modality && selectedFrame.polarity !== AdvicePolarity.Negate &&
+        firstBodyToken && selectedFrame.span.end === firstBodyToken.sourceEnd &&
+        resolveAdviceRelationSurface(firstBodyLower) !== AdviceRelation.Without) {
+      return [];
+    }
+    return matchLicensedInstructionBody(
+      context, start, cursor, consumed, firstBodyToken, firstBodyLower, selectedFrame, selectedAction,
+      registeredAdvice, bodyRelation, boundedTemporalNominal, boundedTemporalOwner,
+      licensedBody, unresolvedCircumstance, unresolvedTail
+    );
+  });
+}
+
+function matchLicensedInstructionBody(
+  context: HpsgClauseContext,
+  start: number,
+  cursor: number,
+  consumed: Token[],
+  firstBodyToken: Token | undefined,
+  firstBodyLower: string,
+  selectedFrame: AdviceFrame | undefined,
+  selectedAction: ReturnType<typeof frameActionDefinition>,
+  registeredAdvice: ReturnType<typeof resolveRegisteredAdditionalInstruction>,
+  bodyRelation: AdviceRelation | undefined,
+  boundedTemporalNominal: false | ReturnType<typeof eventOffsetQuantityAt>,
+  boundedTemporalOwner: false | AdviceFrame | undefined,
+  licensedBody: boolean | ReturnType<typeof resolveRegisteredAdditionalInstruction> | ReturnType<typeof eventOffsetQuantityAt>,
+  unresolvedCircumstance: boolean,
+  unresolvedTail: boolean
+): HpsgSign[] {
     // A separator alone does not turn a typed medication complement into advice.
     if (consumed.length > 0 && startsTypedAdministrationComplement(context, cursor)) return [];
     // A separator before "up to 3 doses" is not a license to swallow a
@@ -1699,7 +1783,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // replace the administration merely by contributing an extra prose row.
     if (selectedFrame && selectedAction?.supportVerb && selectedAction.administrationMethod && !selectedFrame.args.length &&
         !selectedFrame.modality && selectedFrame.polarity !== AdvicePolarity.Negate &&
-        selectedFrame.span.end === firstBodyToken.sourceEnd)
+        firstBodyToken && selectedFrame.span.end === firstBodyToken.sourceEnd)
       return [];
     const adviceFrame = selectedFrame &&
       (registeredAdvice || selectedAction?.adviceClauseHead ||
@@ -1979,5 +2063,4 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 8 + instructions.length
       })
     ];
-  });
 }

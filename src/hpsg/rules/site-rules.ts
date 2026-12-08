@@ -577,65 +577,88 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       return signs;
     }
     const siteCandidate = getPrimarySiteMeaningCandidate(token);
-    const previous = context.tokens[start - 1];
-    const previousRoutePhrase = previous && !context.state.consumed.has(previous.index)
-      ? `${normalizeTokenLower(previous)} ${normalizeTokenLower(token)}`
-      : undefined;
-    // The selected lexical abbreviation proves a Site even when the action
-    // parser retained the same source as an otherwise untyped object.
-    if (
-      siteCandidate &&
-      !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
-      !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
-    ) {
-      const abbreviationTokens = [token];
-      for (let cursor = start + 1; cursor < context.limit; cursor++) {
-        const next = context.tokens[cursor];
-        if (!next || context.state.consumed.has(next.index) ||
-            !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next)) ||
-            isMedicationGuardMarker(context, cursor)) break;
-        abbreviationTokens.push(next);
-      }
-      const abbreviationText = abbreviationTokens.length > 1
-        ? `${siteCandidate.text} ${joinTokenText(abbreviationTokens.slice(1))}` : siteCandidate.text;
-      const resolvedCandidate = resolveBodySiteLexeme(abbreviationText, context.options?.siteCodeMap, {
-        bodySiteContext: context.options?.context?.bodySiteContext
-      });
-      signs.push(
-        lexicalSign({
-          type: "site-sign",
-          rule: "hpsg.lex.site.abbreviation",
-          tokens: abbreviationTokens,
-          synsem: {
-            head: { route: siteCandidate.route ? { code: siteCandidate.route } : undefined },
-            valence: {
-              site: {
-                text: resolvedCandidate?.displayText ?? abbreviationText,
-                i18n: resolvedCandidate?.siteI18n
-                  ? { ...resolvedCandidate.definition?.i18n, ...resolvedCandidate.siteI18n }
-                  : resolvedCandidate?.definition?.i18n,
-                source: "abbreviation",
-                coding: resolvedCandidate?.coding,
-                routeHint: routeHintForSite(resolvedCandidate, context.options?.siteCodeMap) ?? siteCandidate.route,
-                treatmentLocus: resolvedCandidate?.definition?.treatmentLocus ? true : undefined,
-                administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount ??
-                  getBodySiteAdministrationTargetCount({ text: resolvedCandidate?.displayText ?? abbreviationText,
-                    coding: resolvedCandidate?.coding?.code ? { ...resolvedCandidate.coding, code: resolvedCandidate.coding.code } : undefined }),
-                range: rangeFromTokens(abbreviationTokens)
-              }
-            },
-            cont: { clauseKind: "administration" }
-          },
-          siteTokenIndices: abbreviationTokens.map(part => part.index),
-          score: 7 + abbreviationTokens.length
-        })
-      );
+    if (siteCandidate) {
+      matchSiteAbbreviation(context, start, token, lower, governorStart, siteCandidate, signs);
     }
     // Registered anatomical spatial relations (under, below, around, ...)
     // are also locative heads, not stray leftovers outside site grammar.
     if (!SITE_ANCHORS.has(lower) && !SITE_SELF_DISPLAY_ANCHORS.has(lower)) {
       return signs;
     }
+    return matchAnchoredSite(context, start, token, lower, signs);
+  });
+}
+function matchSiteAbbreviation(
+  context: HpsgClauseContext,
+  start: number,
+  token: Token,
+  lower: string,
+  governorStart: number | undefined,
+  siteCandidate: NonNullable<ReturnType<typeof getPrimarySiteMeaningCandidate>>,
+  signs: HpsgSign[]
+): void {
+  const previous = context.tokens[start - 1];
+  const previousRoutePhrase = previous && !context.state.consumed.has(previous.index)
+    ? `${normalizeTokenLower(previous)} ${normalizeTokenLower(token)}`
+    : undefined;
+  // The selected lexical abbreviation proves a Site even when the action
+  // parser retained the same source as an otherwise untyped object.
+  if (
+    !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
+    !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
+  ) {
+    const abbreviationTokens = [token];
+    for (let cursor = start + 1; cursor < context.limit; cursor++) {
+      const next = context.tokens[cursor];
+      if (!next || context.state.consumed.has(next.index) ||
+          !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next)) ||
+          isMedicationGuardMarker(context, cursor)) break;
+      abbreviationTokens.push(next);
+    }
+    const abbreviationText = abbreviationTokens.length > 1
+      ? `${siteCandidate.text} ${joinTokenText(abbreviationTokens.slice(1))}` : siteCandidate.text;
+    const resolvedCandidate = resolveBodySiteLexeme(abbreviationText, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    });
+    signs.push(
+      lexicalSign({
+        type: "site-sign",
+        rule: "hpsg.lex.site.abbreviation",
+        tokens: abbreviationTokens,
+        synsem: {
+          head: { route: siteCandidate.route ? { code: siteCandidate.route } : undefined },
+          valence: {
+            site: {
+              text: resolvedCandidate?.displayText ?? abbreviationText,
+              i18n: resolvedCandidate?.siteI18n
+                ? { ...resolvedCandidate.definition?.i18n, ...resolvedCandidate.siteI18n }
+                : resolvedCandidate?.definition?.i18n,
+              source: "abbreviation",
+              coding: resolvedCandidate?.coding,
+              routeHint: routeHintForSite(resolvedCandidate, context.options?.siteCodeMap) ?? siteCandidate.route,
+              treatmentLocus: resolvedCandidate?.definition?.treatmentLocus ? true : undefined,
+              administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount ??
+                getBodySiteAdministrationTargetCount({ text: resolvedCandidate?.displayText ?? abbreviationText,
+                  coding: resolvedCandidate?.coding?.code ? { ...resolvedCandidate.coding, code: resolvedCandidate.coding.code } : undefined }),
+              range: rangeFromTokens(abbreviationTokens)
+            }
+          },
+          cont: { clauseKind: "administration" }
+        },
+        siteTokenIndices: abbreviationTokens.map(part => part.index),
+        score: 7 + abbreviationTokens.length
+      })
+    );
+  }
+}
+
+function matchAnchoredSite(
+  context: HpsgClauseContext,
+  start: number,
+  token: Token,
+  lower: string,
+  signs: HpsgSign[]
+): HpsgSign[] {
     // A selected temporal quantity owns its governor even when the following
     // event complement is unknown. WITHIN plus anatomy remains a site.
     if (DURATION_ARGUMENT_LEAD_TOKENS.has(lower) && eventOffsetQuantityAt(context, start)) return signs;
@@ -952,7 +975,6 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       })
     );
     return signs;
-  });
 }
 
 /** A nominal may fill a site slot after a locative or an admitted dose.
