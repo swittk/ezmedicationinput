@@ -987,22 +987,43 @@ function courseHasClinicalFacts(course: CanonicalCourse): boolean {
   return false;
 }
 
+/** A supplied role translation covers the whole role or its selected Coding
+ * display, never an independently qualified role text. Both rendering and
+ * audit consume this same selection without copying the role or its Coding. */
+export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?: string): string | undefined {
+  if (!role) return undefined;
+  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
+  const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
+  if (whole !== undefined) return whole;
+  const coding = role.coding?.find(item => item.display?.trim() || item.code) as FhirCoding | undefined;
+  const text = role.text?.trim();
+  if (!text || text === coding?.display?.trim())
+    return localizedValue(coding?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale);
+  return undefined;
+}
+
+/** Independent role wording qualifies the selected coded amount itself. */
+function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding): string | undefined {
+  const text = role?.text?.trim() || coding.display?.trim();
+  return text && text.toLowerCase() !== coding.code ? text : undefined;
+}
+
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
-function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string): string {
+function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string, roleAlreadyCovered = false): string {
   const ordinary = kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
+  const translated = suppliedAmountRoleWording(role, locale);
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole)
-      return words.amountRoleLabel(kind, standardRole, source ?? coding.display ?? standardRole);
+      return words.amountRoleLabel(kind, !roleAlreadyCovered && independentAmountRoleText(role, coding) ? undefined : standardRole,
+        translated ?? source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
-  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
-  const text = source ? localizedValue(authored.i18n, locale) ??
-    getPrimitiveTranslation(authored._text, locale) ?? source : undefined;
+  const text = source ? translated ?? source : undefined;
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
@@ -1114,7 +1135,15 @@ function formatCanonicalBaseNative(
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? a.text : undefined;
   const ranges: string[] = [];
-  const labelled = Boolean(a.amounts?.length && !primaryAdministrationAmount(a));
+  const primaryAmount = primaryAdministrationAmount(a);
+  const labelled = Boolean(a.amounts?.length && !primaryAmount);
+  // The ordered Coding selects the primary quantity; independently authored
+  // role wording still qualifies that same administration.
+  const primaryRole = primaryAmount?.role;
+  const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
+  const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole);
+  if (primaryRoleText)
+    ranges.push(suppliedAmountRoleWording(primaryRole, env.locale) ?? primaryRoleText);
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
@@ -1137,7 +1166,7 @@ function formatCanonicalBaseNative(
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
         ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
-      ranges.push(amountLabel(amount, "dose", words, env.locale) +
+      ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
         (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
@@ -1151,7 +1180,7 @@ function formatCanonicalBaseNative(
           const unit = low?.unit || getDoseQuantityUnit(low) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
-        ranges.push(amountLabel(amount, "dose", words, env.locale) + (formatDose.call(env.localization, dose, style, scope) ??
+        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) + (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
       }
     }
@@ -1682,6 +1711,8 @@ export function formatCanonicalCourse(
           }
           for (let amountIndex = 0; amountIndex < (component.amounts?.length ?? 0); amountIndex++) {
             const amount = component.amounts![amountIndex];
+            // A selected primary amount's role is already in its primary directions.
+            const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
             // Keep their actual amount visible in source-less R6 suggestions,
             // without introducing invalid R5 dose/rate choices.
@@ -1689,7 +1720,7 @@ export function formatCanonicalCourse(
               const rate = amount.rate;
               const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
               expressions.push(
-                amountLabel(amount, "rate", words, environment.locale) +
+                amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
                   (rate.value === undefined
                     ? words.unspecified
                     : (getQuantityComparator(rate) ?? "") + rate.value) +
@@ -1716,7 +1747,7 @@ export function formatCanonicalCourse(
                   ? unspecified
                   : (getQuantityComparator(denominator) ?? "") + denominator.value;
               expressions.push(
-                amountLabel(amount, "rate", words, environment.locale) +
+                amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
                   numeratorValue +
                   (numeratorUnit ? " " + numeratorUnit : "") +
                   (carrierMaterial ? " " + carrierMaterial : "") +
@@ -1726,12 +1757,12 @@ export function formatCanonicalCourse(
               );
             }
             const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
-            if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale) + rateRange);
+            if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
             if (amount.expression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale) : "") +
+              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered) : "") +
                 unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
             if (amount.rateExpression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words, environment.locale) : "") +
+              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) : "") +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
           }
           if (component.carrierVolume) {

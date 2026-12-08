@@ -3,7 +3,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -307,6 +307,7 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
+  if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
   let source = role?.text?.trim() || undefined;
   for (const coding of role?.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
