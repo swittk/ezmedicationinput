@@ -628,6 +628,22 @@ export function selectEventDaughters(
       selectedActionOwnsMethod(selectedActionOrigin(scope.owner), method) &&
       !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(scope.owner)) &&
       !scope.owner.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+    // A selected locative Time remains the unmeasured procedure's complement.
+    // A method's administration capability alone does not donate that Time to
+    // a regimen; its actual Amount, Site or independent cadence supplies that license.
+    const localProcedureTime = scope.owner && scope.argument?.role === AdviceArgumentRole.Time &&
+      scope.argument.relation === AdviceRelation.In && scope.argument.span && !scope.argument.quantity &&
+      method?.procedureHead && !method.doseReference && !dose &&
+      selectedActionOwnsMethod(selectedActionOrigin(scope.owner), method) &&
+      event.daughters.length === 1 && !event.daughters[0].quantity &&
+      event.timing.arguments.some(argument => argument.role === AdviceArgumentRole.Time &&
+        argument.relation === AdviceRelation.In && argument.span && sameRange(argument.span, scope.argument!.span!)) &&
+      !scope.owner.args.some(argument => argument.role === AdviceArgumentRole.Site ||
+        argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+      ![source, sibling].some(daughter => daughter && (
+        daughter.valence.site?.actionOwner &&
+          selectedActionOrigin(daughter.valence.site.actionOwner) === selectedActionOrigin(scope.owner!) ||
+        daughter.valence.temporal?.recurrenceRanges?.some(range => !sameRange(range, event.source))));
     const elapsedOwner = scope.owner && selectedActionLocalDuration(scope.owner)
       ? selectedActionOrigin(scope.owner) : undefined;
     // An elapsed procedure keeps its local Time unless an actual preceding
@@ -635,7 +651,7 @@ export function selectEventDaughters(
     const localElapsedTime = elapsedOwner && ![source, sibling].some(daughter =>
       daughter?.valence.temporal?.recurrenceRanges?.some(range =>
         elapsedOwner.span.start <= range.start && range.end <= event.source.start));
-    const representation = conditional || preparedActivity || unboundActivity || localActivity || localElapsedTime ||
+    const representation = conditional || preparedActivity || unboundActivity || localActivity || localProcedureTime || localElapsedTime ||
       scope.attachmentClass === "procedure" ? "instruction" : "schedule";
     const owner = scope.owner;
     const administrationSelected = representation === "schedule" && owner

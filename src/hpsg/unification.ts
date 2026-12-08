@@ -2205,6 +2205,7 @@ export function unifySynsem(
   const materialReferences = composeMaterialReferenceInstructions(
     left, right, instructionActions, mergedInstructions, context.sourceLocale);
   if (materialReferences) instructionActions = materialReferences.actions;
+  const priorEventActions = instructionActions;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
     materialReferences?.instructions ?? mergedInstructions, context.sourceText, instructionAmounts);
   instructionActions = bound.actions;
@@ -2680,6 +2681,12 @@ export function unifySynsem(
   // Publish that same object through the existing Amount/directive carriers.
   for (const frame of selectedClockActions ?? []) {
     if (priorClockActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
+    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
+  }
+  // A completed local Event also refines its selected Action's arguments.
+  // Current carriers follow that exact frame; lexical origin daughters remain.
+  for (const frame of bound.actions ?? []) {
+    if (priorEventActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
     result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
   }
   return result;
