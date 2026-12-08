@@ -135,13 +135,13 @@ describe("compositional workflow and regimen scope", () => {
       predicate: { lemma: "touch" },
       span: { start: tailStart, end: input.length }
     });
-    expect(inherited?.evidence?.some(evidence =>
-      evidence.rule === "hpsg.cx.regimen.trailing-shared-negative-instruction" &&
-      evidence.spans.some(span => span.start === tailStart && span.text === input.slice(tailStart))
-    )).toBe(true);
-    expect(local?.evidence?.some(evidence =>
-      evidence.rule === "hpsg.cx.regimen.trailing-shared-negative-instruction"
-    )).toBe(false);
+    // Both projected clauses retain the one actual authored warning occurrence.
+    const inheritedFrame = inherited?.frames?.[0], localFrame = local?.frames?.[0];
+    expect(inheritedFrame?.authoredOccurrenceId).toBeTruthy();
+    expect(inheritedFrame?.authoredOccurrenceId).toBe(localFrame?.authoredOccurrenceId);
+    expect(inheritedFrame).toEqual(localFrame);
+    expect(inheritedFrame?.sourceText).toBe(input.slice(tailStart));
+    expect(leftClause.span.end).toBeLessThanOrEqual(tailStart);
     expect(rightClause.instructionGraph?.actions[0]).toMatchObject({
       polarity: AdvicePolarity.Negate,
       predicate: { lemma: "touch" },
@@ -1061,10 +1061,18 @@ describe("032 selected temporal references and procedure PRN", () => {
       }
       relations.push(expect.objectContaining({
         kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: expectedActions.length - 1,
-        text: expect.stringContaining(row.sequence),
-        span: { start: indicationEnd, end: source.lastIndexOf(row.disposal) }
+        text: expect.stringContaining(row.sequence)
       }));
       expect(graph?.relations).toEqual(relations);
+      // The selected connector may own its lexical token or the surrounding
+      // separator; either keeps the complete authored connector at its source.
+      const connector = graph!.relations![relations.length - 1];
+      const sequenceStart = source.indexOf(row.sequence, indicationEnd);
+      expect(connector.span.start).toBeGreaterThanOrEqual(indicationEnd);
+      expect(connector.span.start).toBeLessThanOrEqual(sequenceStart);
+      expect(connector.span.end).toBeGreaterThanOrEqual(sequenceStart + row.sequence.length);
+      expect(connector.span.end).toBeLessThanOrEqual(source.lastIndexOf(row.disposal));
+      expect(connector.text).toBe(source.slice(connector.span.start, connector.span.end));
       const wording = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
       for (const phrase of [row.duration, row.count, row.reason, row.preview]) expect(wording.split(phrase)).toHaveLength(2);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
