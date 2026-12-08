@@ -815,6 +815,18 @@ function selection(context: HpsgClauseContext, start: number, end: number,
     sourceText: source(context, start, end),
     ...(coordination ? { coordination } : {}) };
 }
+/** An actual regimen Time slot selects a complete registered Event nominal.
+ * This closes only that lexical operand; it does not admit a free bare Event. */
+export function selectedRegimenEventNominal(
+  context: HpsgClauseContext, start: number, end: number, timing: EventTiming
+): HpsgSynsem | undefined {
+  const nominal = eventNominalCandidates(context, start).find(value =>
+    value.end === end && value.event?.timing === timing);
+  if (!nominal) return undefined;
+  return selectionSynsem(context, selection(context, start, end,
+    [{ start, end, nominal, connector: "", ...eventTimingNominalFacts(timing).bare ? { bare: true as const } : {} }],
+    "complement"));
+}
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
   // A registered action may fill a temporal activity argument. WITHOUT keeps
   // its action-head valence and cannot turn that verb into an opaque noun.

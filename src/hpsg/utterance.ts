@@ -228,8 +228,29 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
           !dose.comparator && !dose.clinicalQuantity && dose.divisionCount === undefined;
       });
     let selected = selectPrnSequenceAmount(target, exactAmount ? [first] : [], predecessor);
-    selected = changedMember(selected, { ...selected.synsem,
-      cont: { ...selected.synsem.cont, regimenAdjustment: undefined } });
+    const donor = exactAmount ? first : predecessor;
+    const dose = selected.synsem.head.dose;
+    if (dose) selected = changedMember(selected, { ...selected.synsem,
+      valence: { ...selected.synsem.valence,
+        instructionAmounts: [{ dose, method: selected.synsem.head.method }],
+        temporal: { ...selected.synsem.valence.temporal,
+          doseRanges: donor.synsem.valence.temporal?.doseRanges } } });
+    selected = shareAlternativeTime(selected, donor, context, "hpsg.cx.regimen.addition-selected-head");
+    let synsem = selected.synsem;
+    for (const action of synsem.valence.instructionActions ?? []) {
+      const removed = action.args.filter(argument =>
+        !dose && argument === donor.synsem.head.dose?.actionBinding?.argument ||
+        argument.role === AdviceArgumentRole.Duration && argument.span &&
+        donor.synsem.valence.temporal?.durations?.some(duration =>
+          duration.sourceRange.start <= argument.span!.start && argument.span!.end <= duration.sourceRange.end) &&
+        !synsem.valence.temporal?.durations?.some(duration =>
+          duration.sourceRange.start <= argument.span!.start && argument.span!.end <= duration.sourceRange.end));
+      const frame = selectActionArguments(action, removed);
+      if (frame !== action) synsem = publishSelectedAdministrationAction(
+        synsem, synsem.head.method, frame, synsem.valence.instructionActions!.map(value => value === action ? frame : value));
+    }
+    selected = changedMember(selected, { ...synsem,
+      cont: { ...synsem.cont, regimenAdjustment: undefined } });
     const retained = antecedents.map(prior => retainedAntecedent(prior, selected, "add", target.phase, context))
       .filter((member): member is HpsgUtteranceMember => member !== undefined);
     const offset = link.to, added = retained.length;
@@ -1252,7 +1273,8 @@ function inheritHead(
 /** A disjunctive Time complement reuses the actual selected head and Amount.
  * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
-  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext
+  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext,
+  rule = "hpsg.cx.utterance.shared-alternative-time"
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, binding = source.head.dose?.actionBinding;
   const clocks = target.synsem.valence.temporal?.clocks;
@@ -1287,8 +1309,7 @@ function shareAlternativeTime(
   if (synsem.head.method) synsem = publishSelectedAdministrationAction(
     synsem, synsem.head.method, frame, synsem.valence.instructionActions!);
   if (events) synsem = selectEventDaughters(synsem, [frame], synsem.head.dose, synsem.head.method, undefined, source);
-  const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem,
-    "hpsg.cx.utterance.shared-alternative-time");
+  const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem, rule);
   return selected ? changedMember(target, synsem, selected) : target;
 }
 /** A reused prepared consumer retains its actual local Immediate argument.

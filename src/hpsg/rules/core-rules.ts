@@ -1,3 +1,4 @@
+import { selectedRegimenEventNominal } from "../event-constituents";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
@@ -270,10 +271,15 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
           if (!noun || lexicalClasses.phaseDoseNouns.indexOf(normalizeTokenLower(noun)) < 0) continue;
           const members = tokensAvailable(context, start, cursor + timing.tokens.length + 1 - start);
           if (!members) continue;
+          const when = timing.synsem.head.schedule?.when;
+          const selected = when?.length === 1
+            ? selectedRegimenEventNominal(context, cursor, cursor + timing.tokens.length, when[0])
+            : undefined;
+          const timeSynsem = selected ?? timing.synsem;
           return [lexicalSign({
             type: "adjustment-sign", rule: "hpsg.lex.regimen.ellipticDoseAddition", tokens: members,
-            synsem: { head: { schedule: timing.synsem.head.schedule }, valence: {},
-              cont: { regimenAdjustment: "add" } },
+            synsem: { head: { schedule: timeSynsem.head.schedule }, valence: timeSynsem.valence,
+              cont: { ...timeSynsem.cont, regimenAdjustment: "add" } },
             score: 25 + members.length
           })];
         }
