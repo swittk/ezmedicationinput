@@ -789,7 +789,7 @@ export function bindSelectedDoseArgument(
 /** Republish an already completed selected administration through its current
  * typed carriers. Lexical origins and closed antecedent daughters stay intact. */
 export function publishSelectedAdministrationAction(
-  first: HpsgSynsem, method: HpsgMethodFeature, frame: AdviceFrame, selected: AdviceFrame[]
+  first: HpsgSynsem, method: HpsgMethodFeature | undefined, frame: AdviceFrame, selected: AdviceFrame[]
 ): HpsgSynsem {
   const origin = selectedActionOrigin(frame);
   // Publish this completed head through its current selected carriers. The
@@ -807,8 +807,8 @@ export function publishSelectedAdministrationAction(
   const rows = (values: HpsgSynsem["valence"]["instructions"]) =>
     values?.map(value => value.frames?.some(action => current(action) !== action)
       ? { ...value, frames: value.frames.map(current) } : value);
-  const site = first.valence.site, temporal = first.valence.temporal, reference = method.doseReference;
-  const selectedMethod = reference && current(reference.frame) !== reference.frame
+  const site = first.valence.site, temporal = first.valence.temporal, reference = method?.doseReference;
+  const selectedMethod = method && reference && current(reference.frame) !== reference.frame
     ? { ...method, doseReference: { ...reference, frame: current(reference.frame) } } : method;
   const condition = first.cont.condition, clinical = first.cont.clinicalAdjunct, technique = first.cont.administrationTechnique;
   const events = first.cont.eventSelections?.map(value => value.owner ? { ...value,
@@ -818,7 +818,7 @@ export function publishSelectedAdministrationAction(
     valence: { ...first.valence, instructionActions: selected,
       instructionAmounts: first.valence.instructionAmounts?.map(value => ({ ...value,
         dose: value.dose === first.head.dose ? primary! : dose(value.dose)!,
-        ...(value.method === method ? { method: selectedMethod } : {}) })),
+        ...(method && value.method === method ? { method: selectedMethod } : {}) })),
       instructionDirectives: first.valence.instructionDirectives?.map(value =>
         current(value.frame) === value.frame ? value : { ...value, frame: current(value.frame) }),
       instructionWithholding: first.valence.instructionWithholding?.map(value =>
