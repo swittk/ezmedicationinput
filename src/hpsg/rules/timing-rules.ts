@@ -1844,8 +1844,11 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
       end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
     };
   }
-  const hyphenParts = firstLower.split("-");
-  let listParts = hyphenParts.length > 2 ? hyphenParts : undefined;
+  const dash = firstLower.indexOf("-");
+  let listParts: string[] | undefined;
+  if (dash >= 0) {
+    if (firstLower.indexOf("-", dash + 1) >= 0) listParts = firstLower.split("-");
+  }
   if (!listParts) {
     for (const separator of COMPACT_LIST_SEPARATORS) {
       if (separator && firstLower.indexOf(separator) >= 0) {
@@ -1855,15 +1858,23 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
     }
   }
   if (listParts && listParts.length > 1) {
-    const days = listParts.map(dayFromSurface);
-    if (days.every(Boolean)) return { end: start + 1, dayOfWeek: days as FhirDayOfWeek[],
+    const days: FhirDayOfWeek[] = [];
+    let allDays = true;
+    for (let i = 0; i < listParts.length; i++) {
+      const day = dayFromSurface(listParts[i]);
+      if (!day) { allDays = false; break; }
+      days.push(day);
+    }
+    if (allDays) return { end: start + 1, dayOfWeek: days,
       rule: "hpsg.lex.schedule.dayList.compact", score: 13 };
   }
-  const compactRange = firstLower.match(/^(.+)-(.+)$/);
-  if (compactRange) {
-    const firstDay = dayFromSurface(compactRange[1]), lastDay = dayFromSurface(compactRange[2]);
-    if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),
-      rule: "hpsg.lex.schedule.dayRange.compact", score: 20 };
+  if (dash > 0 && dash < firstLower.length - 1) {
+    const lastDash = firstLower.lastIndexOf("-");
+    if (lastDash > 0 && lastDash < firstLower.length - 1) {
+      const firstDay = dayFromSurface(firstLower.slice(0, lastDash)), lastDay = dayFromSurface(firstLower.slice(lastDash + 1));
+      if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),
+        rule: "hpsg.lex.schedule.dayRange.compact", score: 20 };
+    }
   }
   const firstDay = dayFromSurface(firstLower);
   const second = quantityTokenAvailable(context, start + 2) ? context.tokens[start + 2] : undefined;
