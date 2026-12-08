@@ -420,7 +420,9 @@ describe("procedural instruction graph", () => {
       relation: "in"
     });
     expect(rinseAction?.args[0]).toMatchObject({ role: "time", text: "the morning",
-      normalized: "MORN", relation: AdviceRelation.In, coding: { code: "73775008" } });
+      normalized: "the morning", conceptId: "morning", relation: AdviceRelation.In,
+      coding: { code: "73775008" } });
+    expect(rinse.meta.canonical.clauses[0]?.schedule).toBeUndefined();
   });
 
   it.each([
