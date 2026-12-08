@@ -173,48 +173,47 @@ export function administrationFromClause(
     const ranged = s.durationIsRange === true ||
       s.durationMax !== undefined && (s.durationMax !== s.duration || s.durationMaxComparator !== undefined ||
         s.durationMaxUnit !== undefined && s.durationMaxUnit !== s.durationUnit);
-    recurrence = Object.assign({
+    // Populate the newly owned recurrence directly. The ES6 spread expansion
+    // otherwise creates and copies several intermediate records for this view.
+    // Keep each conditional field and each own undefined field in wire order.
+    recurrence = {
       count: s.count,
       countMax: s.countMax,
       frequency: s.frequency,
-    }, s.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}, {
-      frequencyMax: s.frequencyMax,
-      period: s.period,
-      periodMax: s.periodMax,
-      periodUnit: s.periodUnit,
-      occurrenceDuration: s.administrationDuration,
-      occurrenceDurationMax: s.administrationDurationMax,
-      occurrenceDurationUnit: s.administrationDurationUnit,
-      occurrenceDurationComparator: s.administrationDurationComparator,
-      occurrenceDurationRange: s.administrationDurationRange,
-      ...(ranged
-        ? {
-            courseLengthRange: {
-              low: quantity(s.duration, s.durationUnit, s.durationComparator),
-              high: quantity(s.durationMax, s.durationMaxUnit ?? s.durationUnit, s.durationMaxComparator),
-            },
-          }
-        : { courseLength: quantity(s.duration, s.durationUnit, s.durationComparator) }),
-      calendarWindow:
-        s.boundsStart || s.boundsEnd
-          ? {
-              ...(s.boundsStart ? { start: s.boundsStart } : {}),
-              ...(s.boundsEnd ? { end: s.boundsEnd } : {}),
-            }
-          : undefined,
-      clocks: s.timeOfDay,
-      anchors: s.when,
-      dayOfWeek: s.dayOfWeek,
-      offset: s.offset,
-      offsetMin: s.offsetMin,
-      offsetMax: s.offsetMax,
-      monthDays: s.dayOfMonth,
-      weekdayOrdinal: s.weekdayOrdinal,
-      activityTiming: s.activityTiming,
-      clockWindow: s.clockWindow,
-      eventWindow: s.eventWindow,
-      occurrenceCap: s.occurrenceCap,
-    });
+    };
+    if (s.frequencyWithinDay) recurrence.frequencyWithinDay = true;
+    recurrence.frequencyMax = s.frequencyMax;
+    recurrence.period = s.period;
+    recurrence.periodMax = s.periodMax;
+    recurrence.periodUnit = s.periodUnit;
+    recurrence.occurrenceDuration = s.administrationDuration;
+    recurrence.occurrenceDurationMax = s.administrationDurationMax;
+    recurrence.occurrenceDurationUnit = s.administrationDurationUnit;
+    recurrence.occurrenceDurationComparator = s.administrationDurationComparator;
+    recurrence.occurrenceDurationRange = s.administrationDurationRange;
+    if (ranged) recurrence.courseLengthRange = {
+      low: quantity(s.duration, s.durationUnit, s.durationComparator),
+      high: quantity(s.durationMax, s.durationMaxUnit ?? s.durationUnit, s.durationMaxComparator),
+    };
+    else recurrence.courseLength = quantity(s.duration, s.durationUnit, s.durationComparator);
+    if (s.boundsStart || s.boundsEnd) {
+      const window: NonNullable<CanonicalRecurrence["calendarWindow"]> = {};
+      if (s.boundsStart) window.start = s.boundsStart;
+      if (s.boundsEnd) window.end = s.boundsEnd;
+      recurrence.calendarWindow = window;
+    } else recurrence.calendarWindow = undefined;
+    recurrence.clocks = s.timeOfDay;
+    recurrence.anchors = s.when;
+    recurrence.dayOfWeek = s.dayOfWeek;
+    recurrence.offset = s.offset;
+    recurrence.offsetMin = s.offsetMin;
+    recurrence.offsetMax = s.offsetMax;
+    recurrence.monthDays = s.dayOfMonth;
+    recurrence.weekdayOrdinal = s.weekdayOrdinal;
+    recurrence.activityTiming = s.activityTiming;
+    recurrence.clockWindow = s.clockWindow;
+    recurrence.eventWindow = s.eventWindow;
+    recurrence.occurrenceCap = s.occurrenceCap;
     if (s.sharedCount) recurrence.sharedCount = s.sharedCount;
     if (s.courseLengthReference) recurrence.courseLengthReference = s.courseLengthReference;
     if (
