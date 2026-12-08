@@ -8475,7 +8475,7 @@ function countScheduleEvents(
   const dayFilter = new Set((repeat.dayOfWeek ?? []).map((day) => day.toLowerCase()));
   const enforceDayFilter = dayFilter.size > 0;
   const dayFilteredSeriesRepeat = resolveDayFilteredSeriesRepeat(repeat, enforceDayFilter);
-  const seen = new Set<string>();
+  const seen = new Set<string | number>();
   let count = 0;
   const timeZone = config.timeZone!;
   const calendarDays = resolveCalendarDaySelection(repeat, clockOrigin ?? baseTime, timeZone);
@@ -8503,14 +8503,21 @@ function countScheduleEvents(
     }
     return 1;
   }
-  const recordCandidate = (candidate: Date | null) => {
+  const recordCandidate = (candidate: Date | null, useInstantKey = false) => {
     // A calendar day may contain multiple prescribed clocks. Enforce the
     // exact remaining count when recording each dose, not only per-day.
     if (!candidate || count >= countLimit) return false;
     if (candidate < from || candidate >= to) return false;
-    const iso = formatZonedIso(candidate, timeZone);
-    if (seen.has(iso)) return false;
-    seen.add(iso);
+    let key: string | number;
+    if (useInstantKey) {
+      // Generated dates retain the formatter's validation and civil-domain proof.
+      const parts = getTimeParts(candidate, timeZone);
+      const civilUtc = Date.UTC(parts.year, parts.month - 1, parts.day,
+        parts.hour, parts.minute, parts.second);
+      key = Number.isFinite(civilUtc) ? candidate.getTime() : formatZonedIso(candidate, timeZone);
+    } else key = formatZonedIso(candidate, timeZone);
+    if (seen.has(key)) return false;
+    seen.add(key);
     count += 1;
     return true;
   };
@@ -8643,6 +8650,9 @@ function countScheduleEvents(
       return count;
     }
     if (clocks.length === 0) return count;
+    // No earlier immediate occurrence means this private set is empty.
+    // Freeze the key domain; fractional clock aliases still share one instant.
+    const useInstantKeys = count === 0;
     let currentDay = startOfLocalDay(from, timeZone);
     let iterations = 0;
     const maxIterations = calendarScanLimit(currentDay, to, hardLimit);
@@ -8651,7 +8661,7 @@ function countScheduleEvents(
         for (const clock of clocks) {
           if (count >= countLimit) break;
           const zoned = makeZonedDateFromDay(currentDay, timeZone, clock);
-          if (zoned) recordCandidate(zoned);
+          if (zoned) recordCandidate(zoned, useInstantKeys);
         }
       }
       currentDay = addLocalDays(currentDay, 1, timeZone);
