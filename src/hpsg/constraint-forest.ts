@@ -1,6 +1,6 @@
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import type { HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
-import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
+import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 
 interface ConstraintNode {
@@ -50,15 +50,17 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     constructivePairs: 0, accepted: 0, rejected: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
     resumptions: 0, deferredConstructions: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
-  const hashes = new WeakMap<object, number>();
+  const meaningHashes = new NativeRelationAdmissionHash();
   const families: ReturnType<typeof buildFamily>[] = [];
 
   function buildFamily(rule: HpsgPhraseRule<TContext>, ruleIndex: number) {
     const production = rule.restricted!;
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, native);
-    const nodes: ConstraintNode[] = [], byStart: ConstraintNode[][] = [], byEnd: ConstraintNode[][] = [];
     const spanStride = limit + 1;
+    const nodes: ConstraintNode[] = [];
+    const byStart: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
+    const byEnd: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
     const cellsBySpan: (Map<string, ConstraintNode> | undefined)[] | undefined =
       limit <= 256 ? new Array<Map<string, ConstraintNode> | undefined>(spanStride * spanStride) : undefined;
     const cellsBySpanMap = cellsBySpan ? undefined : new Map<number, Map<string, ConstraintNode>>();
@@ -154,11 +156,65 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function execute(wanted?: ReadonlySet<ConstraintNode>) {
       const queue: Work[] = [], deferred: Work[] = [];
-      const actualStarts: LiveValue[][] = [], actualEnds: LiveValue[][] = [];
+      const actualStarts: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
+      const actualEnds: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const deferredLeaves: ConstraintNode[] = [];
-      const meanings = new Map<string, LiveValue[]>();
+      const phraseMeaningCells: (Map<number, LiveValue[]> | undefined)[] | undefined =
+        limit <= 256 ? new Array<Map<number, LiveValue[]> | undefined>(spanStride * spanStride) : undefined;
+      const phraseMeaningMap = phraseMeaningCells ? undefined : new Map<number, Map<number, LiveValue[]>>();
+      const otherMeanings = new Map<string, Map<number, LiveValue[]>>();
       const demanded = new Set<ConstraintNode>(), completed: LiveValue[] = [];
       let lastEvent: AgendaOrder | undefined;
+      interface PendingAcceptState {
+        called: boolean;
+        bucket?: LiveValue[];
+        cell?: Map<number, LiveValue[]>;
+        hash: number;
+        replacement?: LiveValue;
+        replacementIndex: number;
+      }
+      const pendingAccept: PendingAcceptState = { called: false, hash: 0, replacementIndex: -1 };
+      function resetPendingAccept(state: PendingAcceptState): void {
+        state.called = false;
+        state.bucket = undefined;
+        state.cell = undefined;
+        state.replacement = undefined;
+        state.replacementIndex = -1;
+      }
+      const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence) => {
+        stats.admissionRequests++;
+        pendingAccept.called = true;
+        const isPhrase = type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign");
+        let cell: Map<number, LiveValue[]> | undefined;
+        if (isPhrase) {
+          const spanKey = start * spanStride + end;
+          if (phraseMeaningCells) {
+            cell = phraseMeaningCells[spanKey];
+            if (!cell) phraseMeaningCells[spanKey] = cell = new Map<number, LiveValue[]>();
+          } else {
+            cell = phraseMeaningMap!.get(spanKey);
+            if (!cell) { cell = new Map<number, LiveValue[]>(); phraseMeaningMap!.set(spanKey, cell); }
+          }
+        } else {
+          const cellKey = `${type}:${start}:${end}`;
+          cell = otherMeanings.get(cellKey);
+          if (!cell) { cell = new Map<number, LiveValue[]>(); otherMeanings.set(cellKey, cell); }
+        }
+        const hash = meaningHashes.hash(synsem);
+        const bucket = cell.get(hash);
+        pendingAccept.cell = cell;
+        pendingAccept.hash = hash;
+        pendingAccept.bucket = bucket;
+        pendingAccept.replacement = undefined;
+        pendingAccept.replacementIndex = -1;
+        if (bucket) for (let index = 0; index < bucket.length; index++) {
+          const prior = bucket[index];
+          if (!prior.live || !equalSynsemMeaning(prior.sign.synsem, synsem)) continue;
+          if (!prefer(type, synsem, consumed, score, evidence, prior.sign)) { stats.duplicateRefusals++; return false; }
+          pendingAccept.replacement = prior; pendingAccept.replacementIndex = index; break;
+        }
+        return true;
+      };
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
         stats.actualFilteringPairs++;
@@ -182,9 +238,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function admit(value: LiveValue) {
         const { start, end } = value.sign.span;
-        for (const prior of actualEnds[start] ?? []) offer(prior, value);
-        for (const following of actualStarts[end] ?? []) offer(value, following);
-        (actualStarts[start] ??= []).push(value); (actualEnds[end] ??= []).push(value);
+        const priors = actualEnds[start];
+        if (priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
+        const followings = actualStarts[end];
+        if (followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
+        const startsBucket = actualStarts[start];
+        if (startsBucket) startsBucket.push(value); else actualStarts[start] = [value];
+        const endsBucket = actualEnds[end];
+        if (endsBucket) endsBucket.push(value); else actualEnds[end] = [value];
       }
       for (const node of leaves) {
         if (wanted && !wanted.has(node)) deferredLeaves.push(node);
@@ -215,33 +276,21 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         lastEvent = work.order;
         if (!demanded.has(work.node)) { demanded.add(work.node); stats.demandedNodes++; }
         stats.constructivePairs++;
-        let bucket: LiveValue[] | undefined, key = "", replacement: LiveValue | undefined, replacementIndex = -1;
-        const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence) => {
-          stats.admissionRequests++;
-          const packed = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-          key = packed + ":" + start + ":" + end + ":" + hashStructuredValue(synsem, hashes);
-          bucket = meanings.get(key); replacement = undefined; replacementIndex = -1;
-          if (bucket) for (let index = 0; index < bucket.length; index++) {
-            const prior = bucket[index];
-            if (!prior.live || !equalStructuredValues(prior.sign.synsem, synsem)) continue;
-            if (!prefer(type, synsem, consumed, score, evidence, prior.sign)) { stats.duplicateRefusals++; return false; }
-            replacement = prior; replacementIndex = index; break;
-          }
-          return true;
-        };
+        resetPendingAccept(pendingAccept);
         const sign = rule.combine(context, work.left.sign, work.right.sign, accept);
         if (!sign) { stats.rejected++; return undefined; }
-        if (!key && !accept(sign.type, sign.span.start, sign.span.end, sign.synsem,
+        if (!pendingAccept.called && !accept(sign.type, sign.span.start, sign.span.end, sign.synsem,
             sign.consumedTokenIndices.length, sign.score, sign.evidence.length)) return undefined;
-        const value = { sign, node: work.node, live: true, slot: replacement ? replacement.slot : output.length };
+        const replacement = pendingAccept.replacement;
+        const value: LiveValue = { sign, node: work.node, live: true, slot: replacement ? replacement.slot : output.length };
         orders.set(sign, { created: work.order, first: replacement ? orders.get(replacement.sign)!.first : work.order });
         if (replacement) {
           replacement.live = false;
           output[value.slot] = sign;
-          bucket![replacementIndex] = value;
+          pendingAccept.bucket![pendingAccept.replacementIndex] = value;
         } else {
           output.push(sign); stats.accepted++;
-          if (bucket) bucket.push(value); else meanings.set(key, [value]);
+          if (pendingAccept.bucket) pendingAccept.bucket.push(value); else pendingAccept.cell!.set(pendingAccept.hash, [value]);
         }
         if (sign.span.start === 0 && sign.span.end === limit) completed.push(value);
         admit(value);

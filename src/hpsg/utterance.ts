@@ -620,8 +620,16 @@ function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
+  const leftConsumed = left.consumedTokenIndices, rightConsumed = right.consumedTokenIndices;
+  let consumed: Set<number> | undefined;
+  let consumedCount: number;
+  if (areDisjointAscending(leftConsumed, rightConsumed)) {
+    consumedCount = leftConsumed.length + rightConsumed.length;
+  } else {
+    consumed = new Set(leftConsumed);
+    for (const index of rightConsumed) consumed.add(index);
+    consumedCount = consumed.size;
+  }
   // The complete utterance closes cross-clause temporal valence after every
   // authored successor adjunct is present, still before chart selection.
   if (left.span.start === 0 && right.span.end === context.limit) {
@@ -637,7 +645,7 @@ function makeMother(
     value = closeIncompatibleEventTargets(value);
     value = closeAmbiguousClockTargets(value);
     value = closeIncompatibleQuantifiedTargets(value);
-    if (consumed.size === context.limit) value = closeRelativePointDaughters(value);
+    if (consumedCount === context.limit) value = closeRelativePointDaughters(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
@@ -645,14 +653,14 @@ function makeMother(
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
   const score = left.score + right.score + UTTERANCE_SCORE_INCREMENT;
   const evidenceCount = left.evidence.length + right.evidence.length + UTTERANCE_EVIDENCE_INCREMENT;
-  if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem, consumed.size, score, evidenceCount))
+  if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem, consumedCount, score, evidenceCount))
     return undefined;
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, undefined, synsem);
   if (!fs) return undefined;
   const tokens = [...left.tokens, ...right.tokens];
   return { type, span: { start: left.span.start, end: right.span.end }, tokens, synsem, fs,
     construction: { kind: "utterance", operation: "compose-utterance", leftType: left.type, rightType: right.type },
-    consumedTokenIndices: [...consumed],
+    consumedTokenIndices: consumed ? [...consumed] : [...leftConsumed, ...rightConsumed],
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score };
 }
@@ -1349,15 +1357,48 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     independentlyTimedAmount(first) && independentlyTimedAmount(second));
 }
 /** A binary mother retains the actual selected operands and their unified value. */
+/** Only native ordered index arrays bypass Set. The original path preserves
+ * all other iteration behavior, including Set's signed-zero normalization. */
+function isStrictlyAscending(indices: readonly number[]): boolean {
+  if (!Array.isArray(indices) || indices[Symbol.iterator] !== Array.prototype[Symbol.iterator]) return false;
+  let previous = -1;
+  for (let index = 0; index < indices.length; index++) {
+    const value = indices[index];
+    if (!Number.isInteger(value) || value <= previous || value === 0 && Object.is(value, -0)) return false;
+    previous = value;
+  }
+  return true;
+}
+
+function areDisjointAscending(left: readonly number[], right: readonly number[]): boolean {
+  return isStrictlyAscending(left) && isStrictlyAscending(right) &&
+    (!left.length || !right.length || left[left.length - 1] < right[0]);
+}
+
+function tokensAreStrictlyAscending(tokens: HpsgSign["tokens"]): boolean {
+  let previous = -1;
+  for (let index = 0; index < tokens.length; index++) {
+    const value = tokens[index].index;
+    if (!Number.isInteger(value) || value <= previous) return false;
+    previous = value;
+  }
+  return true;
+}
+
 function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule: string): HpsgSign | undefined {
   const type = "coordination-phrase";
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, undefined, synsem);
   if (!fs) return undefined;
-  const tokens = [...left.tokens, ...right.tokens].sort((a, b) => a.index - b.index);
+  const tokens = [...left.tokens, ...right.tokens];
+  if (!tokensAreStrictlyAscending(tokens)) tokens.sort((a, b) => a.index - b.index);
+  const leftConsumed = left.consumedTokenIndices, rightConsumed = right.consumedTokenIndices;
+  const consumedTokenIndices = areDisjointAscending(leftConsumed, rightConsumed)
+    ? [...leftConsumed, ...rightConsumed]
+    : [...new Set([...leftConsumed, ...rightConsumed])];
   return { type, fs, synsem, tokens,
     span: { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) },
     construction: { kind: "utterance", operation: "compose-utterance", leftType: left.type, rightType: right.type },
-    consumedTokenIndices: [...new Set([...left.consumedTokenIndices, ...right.consumedTokenIndices])],
+    consumedTokenIndices,
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score: left.score + right.score + 1 };
 }
@@ -2839,11 +2880,16 @@ function composeUtteranceDaughters(
     value = closeSequenceCadence(selected, context);
   }
   if (value.pending || value.members.length < 2) return value;
-  const members: HpsgUtteranceMember[] = [], mapping: number[] = [];
+  const sourceMembers = value.members, sourceLinks = value.links;
+  const members: HpsgUtteranceMember[] = [], mapping = new Array<number>(sourceMembers.length);
   let changed = false, refined = false;
-  for (let index = 0; index < value.members.length; index++) {
-    let current = value.members[index];
-    const link = value.links.find(edge => edge.from === index - 1 && edge.to === index);
+  for (let index = 0; index < sourceMembers.length; index++) {
+    let current = sourceMembers[index];
+    let link: HpsgUtteranceLink | undefined;
+    for (let l = 0; l < sourceLinks.length; l++) {
+      const edge = sourceLinks[l];
+      if (edge.from === index - 1 && edge.to === index) { link = edge; break; }
+    }
     // A later authored Time may complete the right daughter after its first
     // join. Refine the same selected complements once all source is present;
     // the early OR refinement still precedes inherited alternative Time.
@@ -2852,9 +2898,13 @@ function composeUtteranceDaughters(
       const predecessor = members[members.length - 1], first = memberSigns.get(predecessor)!, second = memberSigns.get(current)!;
       const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
       if (selected) {
+        const tokenIndices = new Array<number>(first.tokens.length + connector.tokens.length + second.tokens.length);
+        let tokenIndex = 0;
+        for (const token of first.tokens) tokenIndices[tokenIndex++] = token.index;
+        for (const token of connector.tokens) tokenIndices[tokenIndex++] = token.index;
+        for (const token of second.tokens) tokenIndices[tokenIndex++] = token.index;
         members[members.length - 1] = changedMember(predecessor, selected.left, { ...first,
-          evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements",
-            tokenIndices: [...first.tokens, ...connector.tokens, ...second.tokens].map(token => token.index) }] });
+          evidence: [...first.evidence, { rule: "hpsg.cx.utterance.coordinated-action-complements", tokenIndices }] });
         current = changedMember(current, selected.right);
         refined = true;
       }
@@ -2875,16 +2925,27 @@ function composeUtteranceDaughters(
     mapping[index] = members.length - 1;
   }
   if (!changed) return refined ? { ...value, members } : value;
-  const links = value.links.filter(edge => mapping[edge.from] !== mapping[edge.to])
-    .map(edge => movedLink(edge, mapping[edge.from], mapping[edge.to],
+  const links: HpsgUtteranceLink[] = [];
+  for (let l = 0; l < sourceLinks.length; l++) {
+    const edge = sourceLinks[l], from = mapping[edge.from], to = mapping[edge.to];
+    if (from !== to) links.push(movedLink(edge, from, to,
       edge.cadenceDonor === undefined ? undefined : mapping[edge.cadenceDonor]));
+  }
   const phases = new Map<number, number>();
   for (let index = 0; index < members.length; index++) {
     const phase = members[index].phase;
-    if (!phases.has(phase)) phases.set(phase, phases.size);
-    members[index] = changedMember(members[index], members[index].synsem, undefined, phases.get(phase)!);
+    let selectedPhase = phases.get(phase);
+    if (selectedPhase === undefined) { selectedPhase = phases.size; phases.set(phase, selectedPhase); }
+    members[index] = changedMember(members[index], members[index].synsem, undefined, selectedPhase);
   }
-  const adjuncts = value.adjuncts?.map(scope => movedScope(scope, mapping[scope.from], mapping[scope.to]));
+  let adjuncts: HpsgUtteranceAdjunct[] | undefined;
+  if (value.adjuncts) {
+    adjuncts = new Array<HpsgUtteranceAdjunct>(value.adjuncts.length);
+    for (let i = 0; i < value.adjuncts.length; i++) {
+      const scope = value.adjuncts[i];
+      adjuncts[i] = movedScope(scope, mapping[scope.from], mapping[scope.to]);
+    }
+  }
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
 
