@@ -3290,6 +3290,65 @@ function selectRetainedClockArguments(previous: HpsgSynsem, selected: HpsgSynsem
       ...(technique ? { administrationTechnique: { ...technique, head: owner(technique.head), complement: owner(technique.complement),
         ...(technique.continuation ? { continuation: owner(technique.continuation) } : {}) } } : {}) } };
 }
+/** Match only the actual selected nominal occurrence, never source wording. */
+function eventNominalArgument(argument: AdviceArgument, event: HpsgEventSelection, context: HpsgClauseContext): boolean {
+  return argument.role === AdviceArgumentRole.Time && Boolean(argument.span && event.daughters.some(daughter =>
+    context.tokens[daughter.nominal.start].sourceStart === argument.span!.start &&
+    context.tokens[daughter.nominal.end - 1].sourceEnd === argument.span!.end));
+}
+
+/** The selected branch supplies its actual Event daughters and measure. The
+ * retained lexical instruction alternative stays provenance of the original phrase. */
+function adjustmentEventProjection(
+  prior: HpsgUtteranceMember, event: HpsgEventSelection, when: readonly EventTiming[],
+  context: HpsgClauseContext
+): HpsgEventSelection | undefined {
+  if (event.representation !== "schedule" || !event.timing || !event.owner) return undefined;
+  const branchIndex = event.alternativeDaughters && prior.choice?.groupId ===
+    "event-choice-" + event.source.start + "-" + event.source.end
+    ? event.alternativeDaughters.findIndex((_, index) => prior.choice!.branchId === "branch-" + (index + 1)) : -1;
+  if (event.alternativeDaughters && branchIndex < 0) return undefined;
+  const branch = branchIndex < 0 ? event.daughters : event.alternativeDaughters![branchIndex];
+  const schedule = branchIndex < 0 ? event.timing.schedule : event.timing.schedule.eventAlternatives?.[branchIndex];
+  if (!schedule) return undefined;
+  const daughters = branch.filter(daughter => {
+    const nominal = daughter.nominal.event?.timing;
+    const relation = daughter.relation && MEAL_TIMING_BY_RELATION.get(daughter.relation as "before" | "after" | "with");
+    const selected = nominal && (relation?.get(nominal) ?? nominal);
+    return selected !== undefined && when.some(value => value === selected);
+  });
+  if (!daughters.length) return undefined;
+  const projected = { ...event, daughters, alternativeDaughters: undefined,
+    coordination: daughters.length > 1 ? "conjunction" as const : undefined };
+  const arguments_ = event.owner.args.filter(argument => eventNominalArgument(argument, projected, context));
+  if (!arguments_.length) return undefined;
+  const anchors = event.timing.anchors?.filter(anchor => when.some(value => value === anchor.event) &&
+    daughters.some(daughter => context.tokens[daughter.start].sourceStart === anchor.sourceRange.start &&
+      context.tokens[daughter.nominal.end - 1].sourceEnd === anchor.sourceRange.end));
+  return { ...projected, timing: { ...event.timing, arguments: arguments_, anchors,
+    schedule: { ...event.timing.schedule, eventAlternatives: undefined, when: [...when],
+      offset: schedule.offset, offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax } } };
+}
+
+/** A retained Event no longer owns the removed nominal's actual Time argument. */
+function selectRetainedEventArguments(
+  previous: HpsgSynsem, selected: HpsgSynsem, context: HpsgClauseContext
+): HpsgSynsem {
+  let result = selected;
+  for (const action of selected.valence.instructionActions ?? []) {
+    const origin = selectedActionOrigin(action);
+    const removed = action.args.filter(argument => previous.cont.eventSelections?.some(event =>
+      event.owner && selectedActionOrigin(event.owner) === origin && eventNominalArgument(argument, event, context) &&
+      selected.cont.eventSelections?.some(current => current.source === event.source &&
+        !eventNominalArgument(argument, current, context))));
+    const frame = selectActionArguments(action, removed);
+    if (frame === action) continue;
+    const actions = result.valence.instructionActions!.map(current => current === action ? frame : current);
+    result = publishSelectedAdministrationAction(result, result.head.method, frame, actions);
+  }
+  return result;
+}
+
 /** An explicit adjustment selects its target within the actual preceding phase. */
 function retainedAntecedent(
   prior: HpsgUtteranceMember, adjustment: HpsgUtteranceMember,
@@ -3310,6 +3369,9 @@ function retainedAntecedent(
   const anchors = previous.valence.temporal?.eventAnchors?.filter(anchor => when?.some(selected => selected === anchor.event));
   const selections = previous.cont.eventSelections?.map(event => {
     if (event.representation !== "schedule" || !event.timing) return event;
+    const projected = operation === "replace-target" && when?.length
+      ? adjustmentEventProjection(prior, event, when, context) : undefined;
+    if (projected) return projected;
     const selectedWhen = event.timing.schedule.when?.filter(value => when?.some(selected => selected === value));
     if (event.timing.schedule.when?.length && !selectedWhen?.length) return undefined;
     const selectedAnchors = event.timing.anchors?.filter(anchor => when?.some(selected => selected === anchor.event));
@@ -3340,6 +3402,7 @@ function retainedAntecedent(
   const cadence = adjustedClockCadence(previous, synsem);
   if (cadence) synsem = { ...synsem, head: { ...synsem.head, schedule: { ...schedule, ...cadence } } };
   synsem = selectRetainedClockArguments(previous, synsem);
+  if (operation === "replace-target") synsem = selectRetainedEventArguments(previous, synsem, context);
   const selected = clauseMother(memberSigns.get(prior)!, memberSigns.get(adjustment)!, synsem,
     "hpsg.cx.regimen.adjustment-retained-antecedent");
   if (!selected) return undefined;
@@ -3739,36 +3802,13 @@ function bindAdjustmentEventHead(
   const head = source.valence.instructionActions?.find(action => selectedActionOrigin(action) === origin);
   if (!head || head.polarity === AdvicePolarity.Negate || !selectedActionOwnsMethod(head, method)) return target;
   const range = ranges[0];
-  const sameNominal = (argument: AdviceArgument, event: HpsgEventSelection): boolean =>
-    argument.role === AdviceArgumentRole.Time && Boolean(argument.span && event.daughters.some(daughter =>
-      context.tokens[daughter.nominal.start].sourceStart === argument.span!.start &&
-      context.tokens[daughter.nominal.end - 1].sourceEnd === argument.span!.end));
   const previousEvents = source.cont.eventSelections?.filter(event => event.representation === "schedule" &&
     event.owner && selectedActionOrigin(event.owner) === origin) ?? [];
   let events = target.cont.eventSelections?.filter(event => event.timing && event.representation === "schedule");
   if (!events?.length) {
     const when = target.head.schedule?.when;
-    events = previousEvents.map(event => {
-      if (!event.timing) return undefined;
-      const branch = donor.choice?.groupId === "event-choice-" + event.source.start + "-" + event.source.end
-        ? event.alternativeDaughters?.find((_, index) => donor.choice!.branchId === "branch-" + (index + 1)) : undefined;
-      const daughters = (branch ?? event.daughters).filter(daughter => {
-        const nominal = daughter.nominal.event?.timing;
-        const relation = daughter.relation && MEAL_TIMING_BY_RELATION.get(daughter.relation as "before" | "after" | "with");
-        const selected = nominal && (relation?.get(nominal) ?? nominal);
-        return selected !== undefined && when?.some(value => value === selected);
-      });
-      if (!daughters.length) return undefined;
-      const projected = { ...event, daughters, alternativeDaughters: undefined,
-        coordination: daughters.length > 1 ? "conjunction" as const : undefined };
-      const arguments_ = head.args.filter(argument => sameNominal(argument, projected));
-      return { ...projected, timing: { ...event.timing,
-        schedule: { ...event.timing.schedule, eventAlternatives: undefined, when,
-          offset: target.head.schedule?.offset, offsetMin: target.head.schedule?.offsetMin,
-          offsetMax: target.head.schedule?.offsetMax },
-        arguments: arguments_,
-        anchors: event.timing.anchors?.filter(anchor => when?.some(value => value === anchor.event)) } };
-    }).filter((event): event is NonNullable<typeof event> => event !== undefined);
+    events = when?.length ? previousEvents.map(event => adjustmentEventProjection(donor, event, when, context))
+      .filter((event): event is NonNullable<typeof event> => event !== undefined) : [];
   }
   if (!events.length) return target;
   const argument: AdviceArgument = { role: AdviceArgumentRole.Amount,
@@ -3776,7 +3816,7 @@ function bindAdjustmentEventHead(
     quantity: { value: amount.value, range: amount.range, unit: amount.unit,
       ...(amount.comparator ? { comparator: amount.comparator } : {}) } };
   const args = head.args.filter(value => value !== binding.argument &&
-    !previousEvents.some(event => sameNominal(value, event)));
+    !previousEvents.some(event => eventNominalArgument(value, event, context)));
   for (const event of events) for (const value of event.timing!.arguments)
     if (args.indexOf(value) < 0) args.push(value);
   args.push(argument);
