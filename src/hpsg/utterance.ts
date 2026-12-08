@@ -604,7 +604,10 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         target.synsem.head.schedule?.relativeAdministrationInterval) &&
         (target.synsem.head.schedule?.count === 1 && target.synsem.head.schedule.countMax === undefined ||
           unboundedPoint(target));
-      let selected = delayedPoint ? target : shareSchedule(target, donor, CADENCE, context);
+      // A bare successor has no temporal valence to continue. Its own selected
+      // Schedule can license cadence inheritance after local adjuncts close.
+      let selected = delayedPoint || !target.synsem.head.schedule
+        ? target : shareSchedule(target, donor, CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
         selected = selectSinglePoint(selected, link, context);
