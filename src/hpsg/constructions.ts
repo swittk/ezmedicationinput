@@ -1412,7 +1412,9 @@ function intrinsicConditionSign(
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
   if (!markerTokens.length) return undefined;
-  const lead = medicationGuardLeadLexeme(context.state.input.slice(first.sourceStart, markerEnd), true, lexicon);
+  // Keep the actual registered marker witness. Its lexical lookahead may
+  // include the following predicate, outside the marker's own token extent.
+  const lead = intrinsicConditionMarkerAt(context, start)?.lexical;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: markerTokens,
     synsem: { head: {}, valence: {}, cont: { guard: {
       marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
@@ -1457,6 +1459,7 @@ function intrinsicConditionSign(
 export interface IntrinsicConditionMarker {
   relation: AdviceRelation;
   markerEnd: number;
+  lexical?: MedicationGuardLeadLexeme;
 }
 
 /** Registered marker extent only; no predicate, consequent or branch is selected. */
@@ -1471,7 +1474,8 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
     ? lexical.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If
     : resolveActionRelationSurface(normalizeTokenLower(lead));
   const marker = relation && relationHasGrammarFeature(relation, "conditionalTail")
-    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd } : undefined;
+    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd,
+        ...(lexical?.start === 0 ? { lexical } : {}) } : undefined;
   cache.set(start, marker);
   return marker;
 }

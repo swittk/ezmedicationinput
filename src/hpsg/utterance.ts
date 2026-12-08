@@ -399,8 +399,13 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
 function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, method = s.head.method, actions = s.valence.instructionActions;
   const events = s.cont.eventSelections;
-  if (!events?.some(event => event.coordination === "disjunction" &&
-        event.daughters.some(daughter => daughter.quantity)) ||
+  const measuredChoice = events?.some(event => event.coordination === "disjunction" &&
+    event.daughters.some(daughter => daughter.quantity));
+  const genericMeal = events?.length === 1 && events[0].kind === "complement" &&
+    events[0].representation === "schedule" && !events[0].coordination &&
+    !events[0].alternativeDaughters && events[0].daughters.length === 1 &&
+    events[0].daughters[0].nominal.event?.timing === EventTiming.Meal;
+  if (!measuredChoice && !genericMeal ||
       method?.headClass !== "administration" || !method.sourceRange || s.head.dose ||
       s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard ||
       s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length || actions?.length !== 1)
@@ -2764,6 +2769,19 @@ function fuseRepeatedEventMembers(
   const selected = marked && combineSigns(first, marked, context.deps,
     "hpsg.cx.utterance.repeated-event-administration");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose) return undefined;
+  const generic = second.synsem.cont.eventSelections?.length === 1 &&
+    second.synsem.cont.eventSelections[0].daughters.length === 1 &&
+    second.synsem.cont.eventSelections[0].daughters[0].nominal.event?.timing === EventTiming.Meal
+    ? second.synsem.cont.eventSelections[0] : undefined;
+  if (generic) {
+    const owner = dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
+    // This is the existing selected generic-to-specific Event refinement,
+    // not ordinary merging of another unquantified administration.
+    if (!owner || !selected.synsem.cont.eventSelections?.some(event =>
+        event.source === generic.source &&
+        event.administration?.refines?.start === owner.span.start &&
+        event.administration.refines.end === owner.span.end)) return undefined;
+  }
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
@@ -4390,17 +4408,22 @@ function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem, actions = s.valence.instructionActions;
-  // A fronted course owns its comma before the selected administration.
-  // The actual duration daughter closes that local delimiter, not a new phase.
-  let frontedCourse = false;
-  if (pending.kind === "coordination" && pending.implicit &&
+  // A fronted Course or relative interval owns its actual comma before
+  // the selected administration. Neither delimiter introduces another phase.
+  const interval = s.valence.relativeInterval;
+  let frontedSchedule = Boolean(pending.kind === "coordination" && pending.implicit &&
+    scheduleAdjunct(adjunct) && interval?.kind === "relative-interval" &&
+    s.head.schedule?.relativeAdministrationInterval &&
+    interval.sourceRange.end <= pending.sourceRange.start);
+  const frontedInterval = frontedSchedule;
+  if (!frontedSchedule && pending.kind === "coordination" && pending.implicit &&
       scheduleAdjunct(adjunct) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit) {
     const durs = s.valence.temporal?.durations;
     if (durs) {
       for (let i = 0; i < durs.length; i++) {
         const d = durs[i];
         if (d.kind === "duration" && d.relation === AdviceRelation.For && d.sourceRange.end <= pending.sourceRange.start) {
-          frontedCourse = true;
+          frontedSchedule = true;
           break;
         }
       }
@@ -4409,7 +4432,7 @@ function applyExtendPendingRight(
   // An affirmed, complete preparation owns its local procedural Time. The
   // actual sentence delimiter marks the following administration daughter;
   // ordinary adjunct composition then retains both authored Actions.
-  if (!frontedCourse) {
+  if (!frontedSchedule) {
     if (pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
         s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
         s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return undefined;
@@ -4422,9 +4445,10 @@ function applyExtendPendingRight(
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
       connector.span.end !== target.span.start) return undefined;
-  const synsem = frontedCourse ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
-  const marked = synsem && clauseMother(connector, target, synsem, frontedCourse
-    ? "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
+  const synsem = frontedSchedule ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
+  const marked = synsem && clauseMother(connector, target, synsem, frontedSchedule
+    ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
+      : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
   if (!marked) return undefined;
   const nextMembers = value.members.slice();
   nextMembers[0] = changedMember(prior, marked.synsem, marked);
@@ -5345,8 +5369,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const canDistribute = general && canDistributeGeneralAdjunct(sign);
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
-      scheduleAdjunct(sign) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
+      scheduleAdjunct(sign) && (s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
+        s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
       closed(sign) && !s.head.dose && !s.head.method && !s.valence.prn && !s.cont.guard && !s.cont.clinicalAdjunct &&
         (!s.head.schedule || s.head.schedule.attachmentClass === "procedure") &&
         s.valence.instructionActions?.length &&
