@@ -3310,6 +3310,8 @@ function realizeInstructionGraphInternal(
     sourceReplayed?: boolean;
     completeAction?: boolean;
     scheduledClocks?: string[];
+    /** Source of the typed temporal complement just emitted in this walk. */
+    temporalReferenceSource?: number;
     rowIndex?: number;
   }> = [];
   for (const actionIndex of frames) {
@@ -3794,6 +3796,12 @@ function realizeInstructionGraphInternal(
         continue;
       }
     }
+    if (!previous && node.actionIndex !== undefined && coveredPrimaryAction !== undefined &&
+        graph.relations?.some(relation => relation.fromActionIndex === coveredPrimaryAction &&
+          relation.toActionIndex === node.actionIndex && relationHasSemanticClass(relation.kind, "temporal") &&
+          !relationHasSemanticClass(relation.kind, "sequence"))) {
+      node.temporalReferenceSource = coveredPrimaryAction;
+    }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;
     if (!previous) output = presentSentence
@@ -3823,7 +3831,11 @@ function realizeInstructionGraphInternal(
         // sequence edge still joins the preceding action to that target.
         const explicitRelation = previous.understood && ownerIndex !== undefined
           ? graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
-              relation.toActionIndex === ownerIndex) : undefined;
+              relation.toActionIndex === ownerIndex) ??
+            (previous.temporalReferenceSource !== undefined
+              ? graph.relations?.find(relation => relation.fromActionIndex === previous!.temporalReferenceSource &&
+                  relation.toActionIndex === ownerIndex) : undefined)
+          : undefined;
         // A plain conjunction can carry the default sequence edge without
         // authoring an order between warnings or repeated action conditions.
         const canCoordinate = !node.understood || previous.warning && node.warning;
@@ -3852,6 +3864,13 @@ function realizeInstructionGraphInternal(
           // An explicit connective also governs a shared counted antecedent;
           // its disjunction must survive the default coordinated wording.
           output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
+        } else if (node.understood && explicitRelation &&
+            relationHasSemanticClass(explicitRelation.kind, "temporal") &&
+            !relationHasSemanticClass(explicitRelation.kind, "sequence")) {
+          output = joinLocalizedTokens(locale, [output,
+            localizeAdviceRelation(explicitRelation.kind, locale, "temporal") ?? explicitRelation.kind,
+            localeAdapter.continuationText(node.text, true)]);
+          node.temporalReferenceSource = explicitRelation.fromActionIndex;
         } else if (node.sharedGuardContinuation && previous.emittedGuard &&
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
           const moreSiblings = sameAuthoredInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
@@ -3864,7 +3883,8 @@ function realizeInstructionGraphInternal(
           output += `. ${text}`;
         }
         else {
-          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
+          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") &&
+            !explicitRelation?.implicit && !coordinated;
           const opaqueBoundary = (previous.actionIndex === undefined && previous.conditionTargetActionIndex === undefined ||
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
             previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
@@ -3932,9 +3952,14 @@ function realizeInstructionGraphInternal(
           // The selected connector remains the owner when its left action is
           // already represented by the canonical administration. AND/OR does
           // not become an authored temporal sequence at this display handoff.
-          preview.result.postAdministrationSeparator = administrationCoordinationSeparator(
-            graph, primary.end, firstPost.start, locale, localeAdapter
-          );
+          const reference = coveredPrimaryAction === undefined || firstPost.actionIndex === undefined ? undefined
+            : graph.relations?.find(relation => relation.fromActionIndex === coveredPrimaryAction &&
+                relation.toActionIndex === firstPost.actionIndex && relationHasSemanticClass(relation.kind, "temporal") &&
+                !relationHasSemanticClass(relation.kind, "sequence"));
+          const separator = localeRealizationProfile(locale).tokenSeparator;
+          preview.result.postAdministrationSeparator = reference
+            ? separator + (localizeAdviceRelation(reference.kind, locale, "temporal") ?? reference.kind) + separator
+            : administrationCoordinationSeparator(graph, primary.end, firstPost.start, locale, localeAdapter);
         }
       }
     } else preview.result.whole = output || undefined;
