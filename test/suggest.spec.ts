@@ -4,7 +4,8 @@ import {
   getMedicationLexerLocalePack, registerMedicationLexerLocalePack
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
-import { RouteCode } from "../src/types";
+import { AdviceArgumentRole, RouteCode, type ParseOptions } from "../src/types";
+import { parseClauseState } from "../src/parser";
 
 const TAB_CONTEXT = { context: { dosageForm: "tablet" } } as const;
 
@@ -1131,5 +1132,45 @@ describe("reviewc88 PRN and site suggestion ownership", () => {
     const suggestions = suggestSig(input, { locale: "th", limit: 10 });
     expect(suggestions).toContain(expected);
     expect(suggestions).not.toContain(rejected);
+  });
+});
+
+
+describe("connector and nominal ownership in unfinished directions", () => {
+  it.each([
+    { source: "กิน ครั้งละ", locale: "th", amount: "กิน ครั้งละ 1 เม็ด" },
+    { source: "Take per-dose", locale: "en", amount: "Take per-dose 1 tab" }
+  ])("keeps a declared connector outside the selected Object: $source", fixture => {
+    const state = parseClauseState(fixture.source, { locale: fixture.locale });
+    expect(state.primaryClause.method?.coding?.code).toBe("738990001");
+    expect(state.primaryClause.dose).toBeUndefined();
+    expect(state.primaryClause.evidence).toContainEqual(expect.objectContaining({
+      rule: "hpsg.lex.connector", lexicalCategory: "connector"
+    }));
+    expect(state.selectedHpsgSign?.synsem.valence.instructionActions?.[0]?.args).toEqual([]);
+    expect(state.tokens.every(token => state.consumed.has(token.index))).toBe(true);
+    expect(suggestSig(fixture.source, { locale: fixture.locale })).toContain(fixture.amount);
+  });
+
+  it("preserves a caller-defined Object whose surface also names a connector", () => {
+    const options: ParseOptions = { locale: "en", instructionConceptMap: {
+      per: { code: "clinic-object", role: AdviceArgumentRole.Object, display: "clinic object" }
+    } };
+    const before = structuredClone(options);
+    const state = parseClauseState("Take per", options);
+    expect(state.selectedHpsgSign?.synsem.valence.instructionActions?.[0]?.args)
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object,
+        text: "per", conceptId: "clinic-object" }));
+    expect(state.primaryClause.method).toBeUndefined();
+    expect(suggestSig("Take per", options)).toEqual([]);
+    expect(options).toEqual(before);
+  });
+
+  it("preserves an unresolved complete noun without adding an oral dose", () => {
+    const state = parseClauseState("Take blue cap", { locale: "en" });
+    expect(state.selectedHpsgSign?.synsem.valence.instructionActions?.[0]?.args)
+      .toEqual([expect.objectContaining({ role: AdviceArgumentRole.Object, text: "blue cap" })]);
+    expect(state.primaryClause.method).toBeUndefined();
+    expect(suggestSig("Take blue cap", { locale: "en" })).toEqual([]);
   });
 });

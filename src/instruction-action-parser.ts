@@ -846,6 +846,10 @@ function argumentFromParts(
       };
     }
   }
+  // A bare registered connector has no nominal head. Complete provider and
+  // typed nominals above keep precedence over this opaque Object fallback.
+  if ((preferredRole === undefined || preferredRole === AdviceArgumentRole.Object) &&
+      start + 1 === endExclusive && CONNECTORS.has(key(parts[start]))) return undefined;
   // A coordinator can join activity daughters, but is not an unresolved
   // activity itself. Complete configured/typed nominals above retain priority.
   if ((preferredRole === AdviceArgumentRole.Activity || preferredRole === AdviceArgumentRole.Result) &&
