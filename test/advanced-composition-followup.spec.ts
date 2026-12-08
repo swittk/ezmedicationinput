@@ -11,7 +11,7 @@ import { parseClauseSign } from "../src/parser";
 import { lexInput } from "../src/lexer/lex";
 import { annotateLexTokens } from "../src/lexer/meaning";
 import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
-import type { BodySiteRestriction } from "../src/types";
+import type { BodySiteRestriction, CanonicalScheduleExpr, CanonicalSigClause } from "../src/types";
 import { HPSG_TYPE_SYSTEM, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import {
   BODY_SITE_RESTRICTION_EXTENSION_URL,
@@ -6875,5 +6875,66 @@ describe("bounded whole-medication pronoun association", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("native recurrence presence", () => {
+  const clause = (schedule: CanonicalScheduleExpr): CanonicalSigClause => ({
+    kind: "administration", rawText: "", raw: { start: 0, end: 0, text: "" },
+    dose: { value: 1, unit: "tab" }, schedule, leftovers: [], evidence: [], confidence: 1
+  });
+  const query = { from: "2026-10-22T08:00:00+07:00", orderedAt: "2026-10-22T08:00:00+07:00",
+    timeZone: "Asia/Bangkok", limit: 4 };
+  it.each([
+    { administrationOffsetMinutes: 5 },
+    { maxDosePerAdministration: [{ amount: 2, unit: "tab" }] }
+  ] satisfies CanonicalScheduleExpr[])("keeps nonrecurring qualifiers without manufacturing recurrence: %j", schedule => {
+    const source = clause(schedule), before = JSON.stringify(source);
+    const member = administrationFromClause(source);
+    expect(member.schedule?.recurrence).toBeUndefined();
+    expect(member.syntax).toBe(source);
+    expect(member.delayMinutes).toBe(schedule.administrationOffsetMinutes);
+    if (schedule.maxDosePerAdministration)
+      expect(member.limits).toEqual([{ scope: "administration", amount: { value: 2, unit: "tab" } }]);
+    expect(JSON.stringify(source)).toBe(before);
+  });
+  it.each([
+    [{ count: 0 }, { count: 0 }],
+    [{ administrationDuration: 5, administrationDurationUnit: "min" }, {
+      occurrenceDuration: 5, occurrenceDurationUnit: "min" }],
+    [{ offset: 0 }, { offset: 0 }]
+  ] as const)("retains explicit partial recurrence facts: %j", (schedule, expected) => {
+    const source = clause(schedule), before = JSON.stringify(source);
+    expect(administrationFromClause(source).schedule?.recurrence).toMatchObject(expected);
+    expect(JSON.stringify(source)).toBe(before);
+  });
+  it("executes an explicit instant without manufacturing a recurrence", () => {
+    const member = administrationFromClause(clause({ calendarEvents: [{
+      isoDate: "2026-10-22", fhirDateTime: "2026-10-22T12:00:00+07:00",
+      calendar: "gregorian", calendarYear: 2026, month: 10, day: 22, sourceText: ""
+    }] }));
+    expect(member.schedule?.recurrence).toBeUndefined();
+    expect(nextDueDoses(member, query)).toEqual(["2026-10-22T12:00:00+07:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: member, durationValue: 1, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+  });
+  it("retains a counted delayed administration across the native and wire boundary", () => {
+    const course = courseFromAdministrations([administrationFromClause(clause({
+      administrationOffsetMinutes: 5, count: 1
+    }))], "");
+    const wire = projectCanonicalCourse(course);
+    for (const dosage of [course, wire.fhir, wire.fhirNext]) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-10-22T08:05:00+07:00"]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+  it("retains a timing code independently of recurrence fields", () => {
+    const member = administrationFromClause(clause({ timingCode: "QD" }));
+    expect(member.schedule?.recurrence).toBeUndefined();
+    expect(member.schedule?.code?.coding?.[0]?.code).toBe("QD");
+    expect(nextDueDoses(member, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: member, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
   });
 });

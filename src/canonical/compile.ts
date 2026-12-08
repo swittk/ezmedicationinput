@@ -224,6 +224,10 @@ export function administrationFromClause(
         recurrence.frequency = clocks * new Set(s.dayOfWeek).size;
     }
   }
+  // Delay, safety and phase fields alone do not define a recurrence.
+  if (recurrence && !Object.keys(recurrence).some(
+    key => recurrence![key as keyof CanonicalRecurrence] !== undefined
+  )) recurrence = undefined;
   // An anchored length constrains the absolute window without replacing it.
   const anchoredLength =
     recurrence?.calendarWindow && (recurrence.courseLength || recurrence.courseLengthRange)
