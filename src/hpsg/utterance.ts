@@ -368,6 +368,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   const temporal = connective?.kind === "coordination" && connective.implicit === true &&
     schedule && (right.synsem.head.schedule!.duration !== undefined ||
+      cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
         (conditional || clock || temporal || (limit || course || instruction || exclusion) && connective.implicit)) ||
