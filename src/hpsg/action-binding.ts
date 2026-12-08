@@ -1199,7 +1199,8 @@ export function selectCoordinatedAdministrationComplements(
     nextValence.temporal = { ...first.valence.temporal, clocks: selections };
   }
   let firstSelected: HpsgSynsem = { ...first, cont: nextCont, valence: nextValence };
-  if (selectedSite) firstSelected = publishSelectedAdministrationAction(first, method, frame, selected);
+  if (selectedSite || frame !== originalOwner)
+    firstSelected = publishSelectedAdministrationAction(firstSelected, method, frame, selected);
   if (owner === originalOwner) return { left: firstSelected, right: second };
   // Publish the selected reading through the actual Amount/head references.
   // Original lexical daughters remain reachable as derivation provenance.
