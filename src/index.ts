@@ -1181,16 +1181,19 @@ export function formatSig(
   // Other format modes need that proof only when the live dose was removed.
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  const rendered = formatCanonicalClause(clause, style, localization, options);
-  let displayed = displayCondition && style !== "long"
-    ? appendMedicationConditionText(rendered, displayCondition, options)
-    : rendered;
-  if (style !== "long" && displayExcludedDates.length) {
-    displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-  }
-  if (style !== "long" && displayExcludedWeekdays.length) {
-    displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-  }
+  const nativeDefault = displayCondition || displayExcludedDates.length || displayExcludedWeekdays.length
+    ? (target: "short" | "long") => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (displayCondition) body = appendMedicationConditionText(body, displayCondition, options);
+        if (displayExcludedDates.length)
+          body = appendMedicationExcludedDatesText(body, displayExcludedDates, options);
+        if (displayExcludedWeekdays.length)
+          body = appendMedicationExcludedWeekdaysText(body, displayExcludedWeekdays, options);
+      }
+      return body;
+    } : undefined;
+  const displayed = formatCanonicalClause(clause, style, localization, options, nativeDefault);
   return appendSourceLessRateRanges(displayed, dosage,
     resolveCourseLanguage(options?.locale,options?.i18n,localization),
       localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");

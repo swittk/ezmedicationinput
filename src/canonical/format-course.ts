@@ -881,7 +881,8 @@ export function formatDoseLimits(
     const labelled = label === undefined ? words.upTo(value) : label + value;
     if (rendered) rendered += "; ";
     if (limit.period) {
-      const period = limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
+      const period = measureUnitTranslation(limit.period, environment.locale) === undefined &&
+        limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
         getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
       rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
     } else {

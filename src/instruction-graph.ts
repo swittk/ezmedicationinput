@@ -2593,7 +2593,13 @@ function instructionGraphCondition(
       if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
           !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
       const selected = localizedValue(argument.i18n, targetLocale);
-      if (selected) { selectedInlineBody = selected; break; }
+      if (selected) {
+        const condition = relation.condition;
+        // The selected edge owns the complete measurement.
+        selectedInlineBody = condition && !("operator" in condition) && condition.measurement
+          ? realizeCodedCondition(condition, targetLocale) : selected;
+        break;
+      }
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);
