@@ -1765,6 +1765,26 @@ export function bindSelectedActionEvents(
       return completed.instruction!;
     });
   }
+  // Closing an anonymous administration can finish the same procedure after
+  // an earlier selected complement. Keep that complement's actual arguments
+  // and row, but publish its now completed current owner.
+  if (selectedEvents?.some(event => event.daughters.some(daughter => daughter.nominal.administrationRange))) {
+    for (let index = 0; index < selectedEvents.length; index++) {
+      const event = selectedEvents[index];
+      if (!event.owner || !event.arguments?.length) continue;
+      const origin = selectedActionOrigin(event.owner);
+      const current = selected.find(action => action !== event.owner && selectedActionOrigin(action) === origin);
+      if (!current || !selectedEvents.some(value => value.owner === current &&
+          value.daughters.some(daughter => daughter.nominal.administrationRange)) ||
+          !event.arguments.every(argument => current.args.indexOf(argument) >= 0)) continue;
+      const completed = completeBoundEvent(current, event, false);
+      if (completed === event) continue;
+      if (selectedEvents === events) selectedEvents = events.slice();
+      (selectedEvents as HpsgEventSelection[])[index] = completed;
+      if (event.instruction && completed.instruction && rows?.indexOf(event.instruction) !== -1)
+        rows = rows?.map(row => row === event.instruction ? completed.instruction! : row);
+    }
+  }
   // A later selected Activity may complete the same Action. Its already
   // discharged Material argument retains that final current owner as well.
   let currentEvents: HpsgEventSelection[] | undefined;
