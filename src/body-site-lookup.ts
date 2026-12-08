@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, hasStockEnglishBodySiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
@@ -743,12 +743,14 @@ export function bodySiteTextWithLaterality(
 ): string | undefined {
   const laterality = LATERALITY_TEXT_BY_CODE[lateralityCode];
   const adapter = wording ?? getInstructionActionLocaleAdapter("en");
-  // Explicit provider wording retains its own nominal; canonical stock lookup
-  // applies only when the caller has not selected a wording provider.
-  if (!wording && laterality === "both") {
+  // The stock English adapter uses the same registered bilateral nominal even
+  // when passed explicitly. Distinct provider capabilities retain their wording.
+  if ((!wording || hasStockEnglishBodySiteWording(wording)) && laterality === "both") {
     const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
     const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
     if (registered) return registered;
+    const nominal = coding && findBodySiteTextByCode(coding);
+    if (nominal) text = nominal;
     if (features?.kind === "partitive" && features.attributive && features.whole.coding) {
       const head = getBodySiteText(features.whole.coding);
       // The registered nominal head supplies number before bilateral realization.

@@ -253,6 +253,14 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
   return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
+/** Recognize the existing stock anatomical wording without replacing providers. */
+export function hasStockEnglishBodySiteWording(
+  wording: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteDisplay">
+): boolean {
+  return wording.bodySiteLaterality === EN_ADAPTER.bodySiteLaterality &&
+    wording.bodySiteDisplay === EN_ADAPTER.bodySiteDisplay;
+}
+
 function lowerInitial(value: string): string {
   return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
 }

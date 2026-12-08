@@ -845,7 +845,8 @@ export function formatDoseLimits(
     const labelled = label === undefined ? words.upTo(value) : label + value;
     if (rendered) rendered += "; ";
     if (limit.period) {
-      const period = limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
+      const period = measureUnitTranslation(limit.period, environment.locale) === undefined &&
+        limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
         getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
       rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
     } else {
@@ -981,9 +982,8 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
 
 /** Independent role wording qualifies the selected coded amount itself. */
 function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding): string | undefined {
-  const text = role?.text?.trim();
-  return text && text.toLowerCase() !== coding.code &&
-    text.toLowerCase() !== coding.display?.trim().toLowerCase() ? text : undefined;
+  const text = role?.text?.trim() || coding.display?.trim();
+  return text && text.toLowerCase() !== coding.code ? text : undefined;
 }
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
