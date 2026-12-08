@@ -2276,7 +2276,7 @@ function fuseReferencedMembers(
       selectedActionOwnsMethod(followUp.administration ?? followUp.frame, b.head.method)
       : !b.head.method && !b.head.dose.defaulted && b.head.dose.unit &&
         b.head.route?.sourceRange && b.head.route.attachmentClass !== "procedure") &&
-    (link.kind === "sequence" || link.kind === "coordination"));
+    (link.kind === "sequence" || link.kind === "coordination" || link.kind === "independent"));
   const reference = (link.kind === "sequence" || link.kind === "independent") && binding && followUp &&
     b.valence.instructionReferences?.some(value => selectedActionOrigin(value.frame) ===
       selectedActionOrigin(followUp.administration ?? followUp.frame));
@@ -3421,7 +3421,26 @@ function extend(
   // An external adjunct carries its actual head only after that head owns its
   // authored complements, including beside an administration with an omitted head.
   if (!closure.closed && !patternHead) return undefined;
-  if (value.pending && headSide === "right") return undefined;
+  if (value.pending && headSide === "right") {
+    const s = adjunct.synsem, actions = s.valence.instructionActions;
+    // An affirmed, complete preparation owns its local procedural Time. The
+    // actual sentence delimiter marks the following administration daughter;
+    // ordinary adjunct composition then retains both authored Actions.
+    if (value.pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
+        s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
+        s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length ||
+        actions.some(action => action.predicate.semanticClass !== "prepare" ||
+          action.polarity === AdvicePolarity.Negate || action.modality ||
+          action.force === AdviceForce.Warning || action.force === AdviceForce.Caution)) return undefined;
+    const connector = connectiveSigns.get(value.pending), prior = value.members[0], target = memberSigns.get(prior)!;
+    if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
+        connector.span.end !== target.span.start) return undefined;
+    const synsem = unifySynsem(connector.synsem, target.synsem, context.deps);
+    const marked = synsem && clauseMother(connector, target, synsem, "hpsg.cx.utterance.prepared-sentence-head");
+    if (!marked) return undefined;
+    value = { ...value, pending: undefined,
+      members: [changedMember(prior, marked.synsem, marked), ...value.members.slice(1)] };
+  }
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);

@@ -453,7 +453,18 @@ export function actionMatchAt(
           getMedicationInstructionAction(definition.code) !== definition ? definition : undefined;
         const separable = includeSeparable && headLength === 1
           ? separableActionMatchAt(parts, index, options, endExclusive, configured) : undefined;
-        return separable ?? { definition, length: headLength };
+        if (separable) return separable;
+        // A registered compound label may include a separately registered
+        // Manner. Preserve its lookup identity while exposing the same actual
+        // head and modifier as lexical daughters; distinct definitions stay whole.
+        if (!joined && headLength > 1) for (let prefix = headLength - 1; prefix > 0; prefix--) {
+          if (!actionPhraseCandidates(parts, index, prefix).some(surface =>
+              resolveMedicationInstructionAction(surface, options) === definition)) continue;
+          if (actionPhraseCandidates(parts, index + prefix, headLength - prefix).some(surface =>
+              resolveMedicationInstructionConcept(surface, options)?.role === AdviceArgumentRole.Manner))
+            return { definition, length: prefix };
+        }
+        return { definition, length: headLength };
       }
     }
   }

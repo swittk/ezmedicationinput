@@ -281,6 +281,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         (nominalStart !== start ? nominalArgument(context, nominalStart, end) : undefined);
       if (argument?.role === AdviceArgumentRole.Substance)
         result.push({ start, end, kind: "substance", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
+      // Registered Time nominals need not have an executable EventTiming code.
+      // Their actual Before/After governor and Action select scope in the chart.
+      else if (argument?.role === AdviceArgumentRole.Time &&
+          !result.some(nominal => nominal.end === end && nominal.argument?.role === AdviceArgumentRole.Time))
+        result.push({ start, end, kind: "event", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
       else if (argument && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           !result.some(nominal => nominal.end === end && nominal.argument?.role === argument.role &&
             nominal.argument.conceptId === argument.conceptId))

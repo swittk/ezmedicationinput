@@ -1,3 +1,4 @@
+import { directActionNominalSign } from "./core-rules";
 import { otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
@@ -429,12 +430,19 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         context.tokens[frameStart + head.length - 1]?.sourceEnd === frame.span.end
           ? head : undefined;
       if (head?.definition.procedural && head.definition.code === frame.predicate.lemma &&
-          !completeMedicalAdviceHead) signs.push(lexicalSign({
-        type: "instruction-sign", rule: "hpsg.cx.action-head",
-        tokens: context.tokens.slice(frameStart, frameStart + head.length),
-        synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
-        score: 8 + head.length
-      }));
+          !completeMedicalAdviceHead) {
+        const actionHead = lexicalSign({
+          type: "instruction-sign", rule: "hpsg.cx.action-head",
+          tokens: context.tokens.slice(frameStart, frameStart + head.length),
+          synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
+          score: 8 + head.length
+        });
+        signs.push(actionHead);
+        if (durationOwner?.frame === frame) {
+          const nominal = directActionNominalSign(context, actionHead, durationOwner, frame);
+          if (nominal) signs.push(nominal);
+        }
+      }
       // A complete typed reference complement is an independent constituent
       // candidate even for an ordinary administration verb. Its actual mother
       // binds the referenced head; the bare method alternative stays available.

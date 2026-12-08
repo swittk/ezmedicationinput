@@ -21,7 +21,7 @@ import { selectAdditionalInstructionFromFrames } from "../../advice";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import { dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
@@ -446,49 +446,54 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     // acquiring the negative-only warning-list alternative. Keep Time and
     // measured Amount as their own daughters; only this actual head and its
     // adjacent complete nominal form the positive complement construction.
-    const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
-    const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
-      ? actionValence?.complements.find(complement => {
-        const argument = complement.argument;
-        return !argument.relation && !argument.quantity && complement.span &&
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-            argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-          // An opaque product label can contain the independently licensed
-          // Amount. That measured daughter must remain available to its head.
-          (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
-          complement.span.start === context.tokens[sign.span.end]?.sourceStart;
-      }) : undefined;
-    if (selectedAction && nominal?.span) {
-      const members: Token[] = [];
-      for (let index = sign.span.end; index < context.limit; index++) {
-        const member = context.tokens[index];
-        if (!member || nominal.span.end < member.sourceEnd || context.state.consumed.has(member.index)) break;
-        members.push(member);
-      }
-      if (members.length && members[members.length - 1].sourceEnd === nominal.span.end) {
-        const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
-          lexicalCategory: "instruction", tokens: members,
-          synsem: { head: {}, valence: { nominalArgument: nominal.argument }, cont: {} }, score: members.length });
-        // A selected medication reference or actual Site keeps the method's
-        // existing administration reading. A material or other unmeasured
-        // object alone remains that action's procedural argument.
-        const synsem: HpsgSynsem = doseReference || selectedAction.args.some(argument =>
-          argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
-          head: { ...sign.synsem.head,
-            method: { ...sign.synsem.head.method!, headClass: "procedure" },
-            route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined
-          } };
-        const fs = combineSignFeatureStructures(sign.fs, noun.fs, "head-complement-phrase", "left", synsem);
-        if (fs) signs.push({ ...sign, type: "head-complement-phrase", synsem, fs,
-          tokens: [...sign.tokens, ...noun.tokens], span: { start: sign.span.start, end: noun.span.end },
-          consumedTokenIndices: [...sign.consumedTokenIndices, ...noun.consumedTokenIndices],
-          evidence: [...sign.evidence, ...noun.evidence], score: sign.score + noun.score,
-          construction: { kind: "head-complement", operation: "unify", headSide: "left",
-            leftType: sign.type, rightType: noun.type } });
-      }
-    }
+    const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
+    if (nominalSign) signs.push(nominalSign);
     return signs;
   });
+}
+
+/** The existing positive direct-nominal construction is shared by Method
+ * and procedural heads. It retains the actual selected Action and argument. */
+export function directActionNominalSign(
+  context: HpsgClauseContext, sign: HpsgSign, actionValence: ActionValenceSelection | undefined,
+  selectedAction: AdviceFrame | undefined
+): HpsgSign | undefined {
+  const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
+  const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
+    ? actionValence?.complements.find(complement => {
+      const argument = complement.argument;
+      return !argument.relation && !argument.quantity && complement.span &&
+        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+        // The independently licensed Amount remains available to its head.
+        (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
+        complement.span.start === context.tokens[sign.span.end]?.sourceStart;
+    }) : undefined;
+  if (!selectedAction || !nominal?.span) return undefined;
+  const members: Token[] = [];
+  for (let index = sign.span.end; index < context.limit; index++) {
+    const member = context.tokens[index];
+    if (!member || nominal.span.end < member.sourceEnd || context.state.consumed.has(member.index)) break;
+    members.push(member);
+  }
+  if (!members.length || members[members.length - 1].sourceEnd !== nominal.span.end) return undefined;
+  const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
+    lexicalCategory: "instruction", tokens: members,
+    synsem: { head: {}, valence: { nominalArgument: nominal.argument }, cont: {} }, score: members.length });
+  // Preserve the Method's existing reference/Site scope; a procedural head
+  // without a Method remains exactly that same actual head.
+  const method = sign.synsem.head.method;
+  const synsem: HpsgSynsem = !method || method.doseReference || selectedAction.args.some(argument =>
+    argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
+    head: { ...sign.synsem.head, method: { ...method, headClass: "procedure" },
+      route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined } };
+  const fs = combineSignFeatureStructures(sign.fs, noun.fs, "head-complement-phrase", "left", synsem);
+  return fs ? { ...sign, type: "head-complement-phrase", synsem, fs,
+    tokens: [...sign.tokens, ...noun.tokens], span: { start: sign.span.start, end: noun.span.end },
+    consumedTokenIndices: [...sign.consumedTokenIndices, ...noun.consumedTokenIndices],
+    evidence: [...sign.evidence, ...noun.evidence], score: sign.score + noun.score,
+    construction: { kind: "head-complement", operation: "unify", headSide: "left",
+      leftType: sign.type, rightType: noun.type } } : undefined;
 }
 
 function routeTokenIsTemporalPrepositionBeforeTiming(

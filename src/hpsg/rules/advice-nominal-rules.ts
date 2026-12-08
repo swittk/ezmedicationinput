@@ -4,7 +4,7 @@ import { realizeSelectedInstructionAction } from "../../instruction-graph";
 import { selectAdditionalInstructionFromFrames, resolveAdviceEllipticalEffectAt,
   resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
   resolveCompoundAdviceNominalAt } from "../../advice";
-import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { localeKeys } from "../../localization";
 import { INSTRUCTION_LEADING_SEPARATORS } from "../lexical-classes";
 import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
@@ -30,7 +30,24 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const nominalStart = start + (negative || effect ? 1 : 0);
     const nominalToken = context.tokens[nominalStart];
     if (!nominalToken) return [];
-    const style = negative || effect ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
+    let style = negative || effect ? undefined : resolveAdviceStyleAt(context.tokens, nominalStart);
+    // Registered manners use the same lexical daughter and actual Action owner
+    // as existing styles; a complete coded modifier must not remain unconsumed.
+    if (!style && !negative && !effect) {
+      const limit = Math.min(context.limit, nominalStart +
+        medicationInstructionConceptSpanLimit(normalizeTokenLower(nominalToken), context.options));
+      for (let end = limit; end > nominalStart; end--) {
+        const tokens = tokensAvailable(context, nominalStart, end - nominalStart);
+        if (!tokens) continue;
+        const text = context.state.input.slice(nominalToken.sourceStart, tokens[tokens.length - 1].sourceEnd);
+        const definition = resolveMedicationInstructionConcept(text, context.options) ??
+          resolveMedicationInstructionConcept(tokens.map(normalizeTokenLower).join(" "), context.options);
+        if (definition?.role === AdviceArgumentRole.Manner) {
+          style = { end, argument: argumentFromConceptDefinition(definition, text) };
+          break;
+        }
+      }
+    }
     const compound = negative ? resolveCompoundAdviceNominalAt(context.tokens, nominalStart) : undefined;
     const nominal = effect?.argument ?? (negative
       ? compound?.argument ?? resolveAdviceNominalArgument(normalizeTokenLower(nominalToken)) : style?.argument);
@@ -104,7 +121,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
       synsem: { head: {}, valence: {
         instructions: [row],
-        ...(owner && !independent && argument.role === AdviceArgumentRole.Manner ? {
+        ...(owner && argument.role === AdviceArgumentRole.Manner ? {
           instructionManners: [{ frame: owner.frame, argument, instruction: row }]
         } : {})
       }, cont: { clauseKind: "administration" } },

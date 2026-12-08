@@ -388,7 +388,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     const scopeDose = (dose: HpsgSynsem["head"]["dose"]) => dose?.actionBinding &&
       replace(dose.actionBinding.administration ?? dose.actionBinding.frame).polarity === AdvicePolarity.Negate
       ? { ...dose, attachmentClass: "procedure" as const } : dose;
-    return { ...synsem, head: { ...synsem.head,
+    const scoped: HpsgSynsem = { ...synsem, head: { ...synsem.head,
       method: negativeMethod ? { ...synsem.head.method!, headClass: "procedure", doseReference: undefined } : synsem.head.method,
       dose: scopeDose(synsem.head.dose),
       route: negativeMethod && synsem.head.route ? { ...synsem.head.route, attachmentClass: "procedure" } : synsem.head.route
@@ -412,6 +412,17 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
         return { ...row, frames };
       })
     } };
+    const originalRows = synsem.valence.instructions, scopedRows = scoped.valence.instructions;
+    if (originalRows && scopedRows && synsem.valence.instructionManners?.length) {
+      // A scoped row is the same lexical obligation's current carrier. Keep
+      // its actual Manner owner/argument while following this one-to-one map.
+      scoped.valence.instructionManners = synsem.valence.instructionManners.map(manner => {
+        const index = originalRows.indexOf(manner.instruction);
+        const instruction = index < 0 ? manner.instruction : scopedRows[index];
+        return instruction === manner.instruction ? manner : { ...manner, instruction };
+      });
+    }
+    return scoped;
   };
   return { left: scope(leftSynsem, true), right: scope(rightSynsem, false) };
 }
