@@ -589,3 +589,408 @@ describe("FULL623589 selected temporal boundaries", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+// FULL623865 additive owner regressions; every prior byte and identity is retained.
+import { instructionLexicalRule as q865InstructionRule } from "../src/hpsg/rules/instruction-rules";
+import { ParserState as Q865ParserState } from "../src/parser-state";
+import type { HpsgClauseContext as Q865Context } from "../src/hpsg/rule-context";
+
+interface Q865Expected { kind: string; minutes?: number; value?: number; comparator?: string | null; held?: boolean; timeText?: string; anchors?: string[]; independent?: boolean; last?: string; periodUnit?: string; canonical?: string; clock?: string; name?: string; unit?: string; }
+const q865Cases: Array<{ id: string; source: string; parseOptions: { locale: string }; expected: Q865Expected }> = [
+  {
+    "id": "I08-approx-15",
+    "source": "กิน 1 เม็ด 15 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า ประมาณ 45 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 15,
+      "value": 45,
+      "comparator": "~",
+      "held": false,
+      "timeText": "ก่อนอาหารเช้า ประมาณ 45 นาที"
+    }
+  },
+  {
+    "id": "I08-approx-45",
+    "source": "กิน 1 เม็ด 45 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า ประมาณ 45 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 45,
+      "value": 45,
+      "comparator": "~",
+      "held": false,
+      "timeText": "ก่อนอาหารเช้า ประมาณ 45 นาที"
+    }
+  },
+  {
+    "id": "I08-exact-45",
+    "source": "กิน 1 เม็ด 45 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า 45 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 45,
+      "value": 45,
+      "comparator": null,
+      "held": true,
+      "timeText": "ก่อนอาหารเช้า 45 นาที"
+    }
+  },
+  {
+    "id": "I08-strict-lower-edge",
+    "source": "กิน 1 เม็ด 30 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า มากกว่า 30 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 30,
+      "value": 30,
+      "comparator": ">",
+      "held": false,
+      "timeText": "ก่อนอาหารเช้า มากกว่า 30 นาที"
+    }
+  },
+  {
+    "id": "I08-strict-lower-inside",
+    "source": "กิน 1 เม็ด 45 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า มากกว่า 30 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 45,
+      "value": 30,
+      "comparator": ">",
+      "held": true,
+      "timeText": "ก่อนอาหารเช้า มากกว่า 30 นาที"
+    }
+  },
+  {
+    "id": "I08-strict-upper-inside",
+    "source": "กิน 1 เม็ด 45 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า น้อยกว่า 60 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 45,
+      "value": 60,
+      "comparator": "<",
+      "held": true,
+      "timeText": "ก่อนอาหารเช้า น้อยกว่า 60 นาที"
+    }
+  },
+  {
+    "id": "I08-strict-upper-edge",
+    "source": "กิน 1 เม็ด 60 นาที ก่อนอาหารเช้า. ถ้าเวียนหัว ให้งดยาก่อนอาหารเช้า น้อยกว่า 60 นาที",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "hold",
+      "minutes": 60,
+      "value": 60,
+      "comparator": "<",
+      "held": false,
+      "timeText": "ก่อนอาหารเช้า น้อยกว่า 60 นาที"
+    }
+  },
+  {
+    "id": "I12-named-meals",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner. Hold both the breakfast and dinner doses if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "namedPair",
+      "anchors": [
+        "ACM",
+        "PCM",
+        "ACV",
+        "PCV"
+      ],
+      "independent": false
+    }
+  },
+  {
+    "id": "I12-named-independent",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime. Hold both the breakfast and bedtime doses if dizzy.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "namedPair",
+      "anchors": [
+        "ACM",
+        "PCM",
+        "HS"
+      ],
+      "independent": true
+    }
+  },
+  {
+    "id": "I13-dinner-then-breakfast",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the dinner dose to 2 tablets for 7 days, then increase only the breakfast dose to 3 tablets for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "last": "breakfast"
+    }
+  },
+  {
+    "id": "I13-breakfast-then-dinner",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the breakfast dose to 2 tablets for 7 days, then increase only the dinner dose to 3 tablets for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "replacement",
+      "last": "dinner"
+    }
+  },
+  {
+    "id": "I14-week",
+    "source": "ไม่เกิน 4 เม็ด สัปดาห์ ละ",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cap",
+      "periodUnit": "wk",
+      "canonical": "weekly"
+    }
+  },
+  {
+    "id": "I14-month",
+    "source": "ไม่เกิน 4 เม็ด เดือน ละ",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "cap",
+      "periodUnit": "mo",
+      "canonical": "monthly"
+    }
+  },
+  {
+    "id": "B02-8p.m.",
+    "source": "Take 1 tablet at 8p.m.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "clock",
+      "clock": "20:00:00"
+    }
+  },
+  {
+    "id": "B02-8a.m.",
+    "source": "Take 1 tablet at 8a.m.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "clock",
+      "clock": "08:00:00"
+    }
+  },
+  {
+    "id": "B02-12a.m.",
+    "source": "Take 1 tablet at 12a.m.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "clock",
+      "clock": "00:00:00"
+    }
+  },
+  {
+    "id": "B02-12p.m.",
+    "source": "Take 1 tablet at 12p.m.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "clock",
+      "clock": "12:00:00"
+    }
+  },
+  {
+    "id": "B02-8:15p.m.",
+    "source": "Take 1 tablet at 8:15p.m.",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "clock",
+      "clock": "20:15:00"
+    }
+  },
+  {
+    "id": "B03-procedure-activity",
+    "source": "Take 1 tablet daily, after swimming call your doctor",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "procedureActivity"
+    }
+  },
+  {
+    "id": "B11-en",
+    "source": "Give 5 mL every 6 hours if temperature is over 38 C for the next 2 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "comparisonPreview",
+      "name": "temperature",
+      "unit": "C"
+    }
+  },
+  {
+    "id": "B11-th",
+    "source": "รับประทาน 5 มล. ทุก 6 ชั่วโมง ถ้าไข้สูงกว่า 38 องศา ต่ออีก 2 วัน",
+    "parseOptions": {
+      "locale": "th"
+    },
+    "expected": {
+      "kind": "comparisonPreview",
+      "name": "ไข้",
+      "unit": "องศา"
+    }
+  },
+  {
+    "id": "B19-full-phase-date",
+    "source": "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, then increase only the dinner dose to 2 tablets for 7 days",
+    "parseOptions": {
+      "locale": "en"
+    },
+    "expected": {
+      "kind": "secondPhase"
+    }
+  }
+];
+const q865Query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+  eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" } };
+describe("FULL623865 complete selected timing owners", () => {
+  for (const row of q865Cases) it(row.id, () => {
+    const parsed = parseSig(row.source, row.parseOptions), parsedBefore = structuredClone(parsed), expected = row.expected;
+    if (expected.kind === "procedureActivity") {
+      const tokens = q589Tokenize(row.source), context = { state: new Q865ParserState(row.source, tokens),
+        tokens, limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} } as Q865Context;
+      const signs = tokens.flatMap((_, index) => q865InstructionRule().match(context, index));
+      expect(signs.some(sign => sign.synsem.head.schedule?.activityTiming?.length)).toBe(false);
+    }
+    if (expected.kind === "cap") {
+      const token = q589LexInput(row.source, row.parseOptions).find(value => value.canonical === expected.canonical)!;
+      expect(token.unitDenominator).toBe(true);
+      expect(row.source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+    }
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      if (expected.kind === "hold") {
+        expect(members).toHaveLength(1);
+        const member = members[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: expected.minutes });
+        if (expected.held) expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "เวียนหัว", expected: true } });
+        else expect(member.predicate).toBeUndefined();
+        const action = member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "withhold-administration");
+        const time = action?.args.find(argument => argument.role === AdviceArgumentRole.Time);
+        expect(time).toMatchObject({ relation: AdviceRelation.Before, normalized: "CM", text: expected.timeText,
+          quantity: { value: expected.value, unit: "min" } });
+        if (expected.comparator) expect(time?.quantity?.comparator).toBe(expected.comparator);
+        if (!time?.span) throw new Error("Expected the complete measured target source span");
+        expect(row.source.slice(time.span.start, time.span.end)).toBe(expected.timeText);
+        if (!expected.held) for (const locale of ["en", "th"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toContain(locale === "en" ? "withhold administration" : "งดการให้ยา");
+          expect(text).toContain(expected.timeText!);
+          expect(text).toContain(String(expected.value));
+          if (expected.comparator === "~") expect(text).toContain("ประมาณ");
+        }
+        const totalMinutes = 480 - expected.minutes!, clock = String(Math.floor(totalMinutes / 60)).padStart(2, "0") + ":" + String(totalMinutes % 60).padStart(2, "0");
+        for (const dizzy of [false, true]) {
+          const options = { ...q865Query, evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { "เวียนหัว": dizzy }) };
+          const omitted = expected.held && dizzy;
+          expect(nextDueDoses(input, options)).toEqual(omitted ? [] : [1, 2].map(day => `2027-01-0${day}T${clock}:00+00:00`));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: omitted ? 0 : 2, unit: "tab" });
+        }
+      } else if (expected.kind === "namedPair") {
+        expect(members).toHaveLength(expected.independent ? 3 : 2);
+        expect(members.flatMap(member => member.schedule?.recurrence?.anchors ?? []).sort()).toEqual([...expected.anchors!].sort());
+        expect(members.every(member => member.amounts?.[0].quantity?.value === 1)).toBe(true);
+        for (const member of members) expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
+        const selected = members.filter(member => member.choice);
+        expect(selected).toHaveLength(2); expect(selected[0].choice!.groupId).toBe(selected[1].choice!.groupId);
+        for (const [branch, member] of selected.entries()) for (const dizzy of [false, true]) {
+          const choice = member.choice!, options = { ...q865Query, limit: 4, alternativeChoices: { [choice.groupId]: choice.branchId },
+            evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
+          const clocks = expected.independent ? [branch ? "09:00" : "07:30", "22:00"] : branch ? ["09:00", "19:00"] : ["07:30", "17:30"];
+          expect(nextDueDoses(input, options)).toEqual(dizzy ? [] : [1, 2].flatMap(day => clocks.map(clock => `2027-01-0${day}T${clock}:00+00:00`)));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: dizzy ? 0 : 4, unit: "tab" });
+        }
+      } else if (expected.kind === "replacement" || expected.kind === "secondPhase") {
+        const finalIndex = expected.kind === "replacement" ? 2 : 1;
+        expect(course.stages).toHaveLength(finalIndex + 1);
+        const final = course.stages[finalIndex].administrations, first = course.stages[0].administrations;
+        expect(final).toHaveLength(4);
+        expect(final.map(member => member.schedule?.recurrence?.anchors)).toEqual(
+          expected.kind === "replacement" && expected.last === "breakfast"
+            ? [["ACV"], ["PCV"], ["ACM"], ["PCM"]] : [["ACM"], ["PCM"], ["ACV"], ["PCV"]]);
+        expect(final.map(member => member.choice)).toEqual([first[0].choice, first[1].choice, first[0].choice, first[1].choice]);
+        const amounts = expected.kind === "secondPhase" ? [1, 2] : expected.last === "breakfast" ? [3, 2] : [2, 3];
+        expect(final.map(member => member.amounts?.[0].quantity?.value)).toEqual(
+          expected.kind === "secondPhase" ? [1, 1, 2, 2] : [2, 2, 3, 3]);
+        for (let branch = 0; branch < 2; branch++) {
+          const choice = first[branch].choice!, day = finalIndex === 2 ? "15" : "08";
+          const options = { ...q865Query, from: `2027-01-${day}T00:00:00Z`, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          expect(nextDueDosesDetailed(input, options).map(item => ({ time: item.time, amount: item.administration.amounts?.[0].quantity?.value })))
+            .toEqual((branch ? ["09:00", "19:00"] : ["07:30", "17:30"]).map((clock, i) => ({ time: `2027-01-${day}T${clock}:00+00:00`, amount: amounts[i] })));
+          expect(calculateTotalUnits({ dosage: input, ...options, from: q865Query.from, durationValue: finalIndex === 2 ? 21 : 14, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: finalIndex === 2 ? 70 : 35, unit: "tab" });
+        }
+      } else if (expected.kind === "cap") {
+        expect(members).toHaveLength(1); expect(members[0].amounts).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+        expect(members[0].limits).toMatchObject([{ scope: "period", amount: { value: 4, unit: "tab" }, period: { value: 1, unit: expected.periodUnit } }]);
+        expect(nextDueDoses(input, q865Query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...q865Query, durationValue: 2, durationUnit: "d" })).toThrow("prescribed quantity per administration is missing");
+      } else if (expected.kind === "clock") {
+        expect(members).toHaveLength(1); expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence?.clocks).toEqual([expected.clock]);
+        expect(nextDueDoses(input, q865Query)).toEqual([1, 2].map(day => `2027-01-0${day}T${expected.clock}+00:00`));
+        expect(calculateTotalUnits({ dosage: input, ...q865Query, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      } else if (expected.kind === "procedureActivity") {
+        expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []).some(action => action.predicate.lemma === "call")).toBe(true);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toMatch(/\bcall your doctor\b/iu);
+        expect(text).toMatch(/\bafter swimming\b/iu);
+      } else if (expected.kind === "comparisonPreview") {
+        expect(members).toHaveLength(1); expect(members[0].predicate).toMatchObject({ kind: "measurement", name: expected.name, operation: "gt", value: 38, unit: expected.unit });
+        const text = formatSig(input, "long", { locale: row.parseOptions.locale, realizationMode: "normalized" });
+        expect(text).toContain(`${expected.name} > 38 ${expected.unit}`);
+        const at = (value: number) => (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { [expected.name!]: value });
+        const options = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 12 };
+        expect(nextDueDoses(input, { ...options, evaluateCondition: at(38) })).toEqual([]);
+        expect(nextDueDoses(input, { ...options, evaluateCondition: at(39) })).toEqual(["01", "02"].flatMap(day => ["00", "06", "12", "18"].map(hour => `2026-12-${day}T${hour}:00:00+00:00`)));
+        expect(calculateTotalUnits({ dosage: input, ...options, evaluateCondition: at(39), durationValue: 4, durationUnit: "d" })).toMatchObject({ totalUnits: 40, unit: "mL" });
+      }
+      expect(course.instruction).toBe(row.source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+});

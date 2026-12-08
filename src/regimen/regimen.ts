@@ -1022,6 +1022,7 @@ export function expandRegimenAdjustmentPhases(
   const phases: RegimenPhase[] = [];
   for (const phase of graph.phases) {
     const members: number[] = [];
+    let projectedReplacements: ParserState[] | undefined;
     const adjustments = phase.members.filter(index =>
       states[index]?.primaryClause.regimenAdjustment === "add" ||
       states[index]?.primaryClause.regimenAdjustment === "replace-target");
@@ -1061,6 +1062,7 @@ export function expandRegimenAdjustmentPhases(
       let replacedEvent: SequenceEventTiming | undefined;
       let replacedAlternativeDonor: ParserState | undefined;
       let replacedAlternativeEvents: SequenceEventTiming[] | undefined;
+      let replacedProjectedEvents: Array<{ state: ParserState; event: SequenceEventTiming }> | undefined;
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
           [...DOSE_TARGET_EVENT_MEMBERS.values()].find(members => members.indexOf(eventTarget) >= 0) ?? [eventTarget];
@@ -1110,18 +1112,65 @@ export function expandRegimenAdjustmentPhases(
             delete target.schedule.when;
             states[adjustments[0]].eventAlternativeSource =
               selected.state.eventAlternativeSource ?? alternatives[0];
+          } else if (!candidates.length && !previous.some(state =>
+              state.primaryClause.schedule?.eventAlternatives?.some(option =>
+                option.when?.some(event => eventFamily.indexOf(event) >= 0)))) {
+            // An earlier restricted adjustment may already have projected this
+            // choice. Its selected source and branch indices still identify the
+            // named positions; equal event labels alone do not establish a group.
+            const projected: Array<{ state: ParserState; event: SequenceEventTiming }> = [];
+            for (const state of previous) {
+              if (state.eventAlternativeProjection?.alternativeIndex === undefined) continue;
+              const events = (state.primaryClause.schedule?.when ?? []).filter(event => eventFamily.indexOf(event) >= 0);
+              if (events.length === 1) projected.push({ state, event: events[0] });
+            }
+            const source = projected[0]?.state.eventAlternativeProjection?.source;
+            if (source && projected.length === matches.length && projected.every((selected, index) =>
+                selected.state.eventAlternativeProjection!.source === source &&
+                projected.findIndex(other => other.state.eventAlternativeProjection!.alternativeIndex ===
+                  selected.state.eventAlternativeProjection!.alternativeIndex) === index)) {
+              replacedProjectedEvents = projected;
+              const current = states[adjustments[0]];
+              projectedReplacements = projected.map(selected => {
+                const replacement = new ParserState(current.input, current.tokens, current.customSiteHints);
+                Object.assign(replacement.primaryClause, cloneStructuredValue(current.primaryClause));
+                replacement.clauses.push(...cloneStructuredValue(current.clauses.slice(1)));
+                replacement.consumed = new Set(current.consumed);
+                replacement.warnings = [...current.warnings];
+                replacement.siteTokenIndices = new Set(current.siteTokenIndices);
+                replacement.siteLookupRequest = cloneStructuredValue(current.siteLookupRequest);
+                replacement.siteLookups = cloneStructuredValue(current.siteLookups);
+                replacement.prnReasonLookupRequest = cloneStructuredValue(current.prnReasonLookupRequest);
+                replacement.prnReasonLookupRequests = cloneStructuredValue(current.prnReasonLookupRequests);
+                replacement.prnReasonLookups = cloneStructuredValue(current.prnReasonLookups);
+                replacement.methodVerb = current.methodVerb;
+                replacement.productFormKey = current.productFormKey;
+                replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
+                replacement.relativePhaseStart = current.relativePhaseStart;
+                replacement.eventAlternativeProjection = selected.state.eventAlternativeProjection;
+                replacement.primaryClause.sourceProjectionVerified = false;
+                const schedule = replacement.primaryClause.schedule!;
+                schedule.when = [selected.event];
+                if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+                  for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                    if (selected.state.primaryClause.schedule?.[field] !== undefined)
+                      schedule[field] = selected.state.primaryClause.schedule[field];
+                return replacement;
+              });
+            }
           }
         }
       }
       // ADD continues every predecessor administration even when its new dose
       // has no unique antecedent. REPLACE may partition only a matched target.
       const continuesPredecessor = target.regimenAdjustment === "add" ||
-        Boolean(replacedEvent) || Boolean(replacedAlternativeDonor) ||
+        Boolean(replacedEvent) || Boolean(replacedAlternativeDonor) || Boolean(replacedProjectedEvents) ||
         Boolean(replacedClockValue && previous.some(state =>
           state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)));
       if (continuesPredecessor) {
         for (const donorIndex of prior.members) {
           const donor = outputStates[donorIndex];
+          const removedEvent = replacedEvent ?? replacedProjectedEvents?.find(selected => selected.state === donor)?.event;
           const alternatives = donor.primaryClause.schedule?.eventAlternatives;
           const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
           const continuedOptions = donor === replacedAlternativeDonor && alternatives && replacedAlternativeEvents
@@ -1174,10 +1223,10 @@ export function expandRegimenAdjustmentPhases(
                 }
               }
             }
-            if (schedule && replacedEvent && target.regimenAdjustment === "replace-target") {
+            if (schedule && removedEvent && target.regimenAdjustment === "replace-target") {
               const oldEvents = schedule.when ?? [];
-              if (oldEvents.indexOf(replacedEvent) >= 0) {
-                const remaining = oldEvents.filter(event => event !== replacedEvent);
+              if (oldEvents.indexOf(removedEvent) >= 0) {
+                const remaining = oldEvents.filter(event => event !== removedEvent);
                 if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
                 schedule.when = remaining;
                 if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length && schedule.period === 1 &&
@@ -1232,8 +1281,10 @@ export function expandRegimenAdjustmentPhases(
       }
     }
     for (const index of phase.members) {
-      members.push(outputStates.length);
-      outputStates.push(states[index]); outputSegments.push(segments[index]);
+      for (const member of index === adjustments[0] && projectedReplacements ? projectedReplacements : [states[index]]) {
+        members.push(outputStates.length);
+        outputStates.push(member); outputSegments.push(segments[index]);
+      }
     }
     phases.push({ ...phase, members });
   }

@@ -1314,6 +1314,7 @@ function matchesConditionTarget(
   clause: CanonicalSigClause,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): boolean {
+  if (!target.members?.length && target.offsetUnresolved) return false;
   const dose = target.dose && target.dose.comparator === undefined && clause.dose?.comparator !== undefined
     ? { ...clause.dose, comparator: undefined } : clause.dose;
   const matchingDose = !target.dose || sameDose(dose, target.dose) ||
@@ -1973,16 +1974,15 @@ export function scopeMedicationConditionTargets(
         const administrationCount = siteTargets?.length ?? 1;
         if (member.quantifier === "both" && conjunctiveSiteTargets && !siteTargets &&
             selectedAdministrationTargetIndex(clause) === undefined) conjunctiveSiteTargets = false;
+        let count: number;
         if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
           const anchors = selectedConditionAnchors(clause, member);
-          const count = anchors.times.length + anchors.events.length;
+          count = anchors.times.length + anchors.events.length;
           if (!count) continue;
-          opportunities += count;
-          administrations += administrationCount;
         } else {
           const schedule = clause.schedule;
           const independent = (schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0);
-          let count = Math.max(1, independent);
+          count = Math.max(1, independent);
           if (member.quantifier === 'both' && schedule?.eventAlternatives?.length) {
             // A bare pair names positions in each selected option. Mutually
             // exclusive branches do not add concurrent administration slots.
@@ -1995,20 +1995,20 @@ export function scopeMedicationConditionTargets(
               }
             }
           }
-          const projection = member.quantifier === "both" ? states[index].eventAlternativeProjection : undefined;
-          if (projection) {
-            const groups = projectedOpportunities ??= new Map();
-            let branches = groups.get(projection.source);
-            if (!branches) groups.set(projection.source, branches = new Map());
-            const previous = branches.get(projection.alternativeIndex);
-            branches.set(projection.alternativeIndex, {
-              opportunities: (previous?.opportunities ?? 0) + count,
-              administrations: (previous?.administrations ?? 0) + administrationCount
-            });
-          } else {
-            opportunities += count;
-            administrations += administrationCount;
-          }
+        }
+        const projection = member.quantifier === "both" ? states[index].eventAlternativeProjection : undefined;
+        if (projection) {
+          const groups = projectedOpportunities ??= new Map();
+          let branches = groups.get(projection.source);
+          if (!branches) groups.set(projection.source, branches = new Map());
+          const previous = branches.get(projection.alternativeIndex);
+          branches.set(projection.alternativeIndex, {
+            opportunities: (previous?.opportunities ?? 0) + count,
+            administrations: (previous?.administrations ?? 0) + administrationCount
+          });
+        } else {
+          opportunities += count;
+          administrations += administrationCount;
         }
         selected.push(index);
       }
