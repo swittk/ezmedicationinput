@@ -28,6 +28,7 @@ describe("provider O02 selected anatomical condition", () => {
         expect(left).toBeDefined();
         expect(right).toBeDefined();
         expect(left!.predicate).toBeUndefined();
+        expect(left!.additionalInstructions ?? []).toEqual([]);
         expect(right!.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain", expected: true } });
         expect(left!.choice).toEqual(right!.choice);
         for (const member of branch) {

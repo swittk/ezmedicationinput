@@ -4564,9 +4564,13 @@ function extend(
           source = recipient;
         // Refinement may already retain the whole source extent. Its actual
         // selected warning still belongs to each view of this same Amount.
-        const shared = shareCalendarAdvice(synsem, recipient.synsem, adjunct.synsem, context);
-        if (!shared) return undefined;
-        synsem = shared;
+        // Conditional recipients already retain their selected Action and If
+        // scope. A calendar-only row copy would detach that scoped warning.
+        if (!conditionalTargets) {
+          const shared = shareCalendarAdvice(synsem, recipient.synsem, adjunct.synsem, context);
+          if (!shared) return undefined;
+          synsem = shared;
+        }
       }
       if (!source && synsem === member.synsem) continue;
       const selected = synsem === member.synsem ? member : changedMember(member, synsem);
