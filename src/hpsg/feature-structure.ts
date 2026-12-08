@@ -9,7 +9,9 @@ import {
   unifyFeatureStructures,
   validateFeatureStructure,
   validateFeatureStructureShallow,
-  type HpsgFeatureNode
+  isValidFeatureStructureShallow,
+  type HpsgFeatureNode,
+  type HpsgFeatureValue
 } from "./type-system";
 
 // Typed feature graphs are immutable once constructed. The domain parser has a
@@ -22,6 +24,43 @@ const SIGN_CACHE = new Map<string, HpsgFeatureNode>();
 const ACTION_CACHE = new WeakMap<AdviceFrame, HpsgFeatureNode>();
 const ACTION_SYNSEM_CACHE = new WeakMap<HpsgSynsem, HpsgFeatureNode>();
 const ACTION_SIGN_CACHE = new WeakMap<HpsgSynsem, Map<HpsgType, HpsgFeatureNode>>();
+
+const LAZY_SYNSEM_SOURCE = Symbol("lazySynsemSource");
+const LAZY_SYNSEM_FEATURES = Symbol("lazySynsemFeatures");
+
+interface LazySynsemFeatureNode extends HpsgFeatureNode {
+  [LAZY_SYNSEM_SOURCE]: HpsgSynsem | undefined;
+  [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
+}
+
+class LazySynsemNode implements LazySynsemFeatureNode {
+  readonly kind = "node" as const;
+  readonly type = "synsem" as const;
+  [LAZY_SYNSEM_SOURCE]: HpsgSynsem | undefined;
+  [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
+
+  constructor(synsem: HpsgSynsem) {
+    this[LAZY_SYNSEM_SOURCE] = synsem;
+    this[LAZY_SYNSEM_FEATURES] = undefined;
+  }
+
+  // Declared for TypeScript; implemented as an enumerable prototype getter below.
+  declare features: Record<string, HpsgFeatureValue>;
+}
+
+Object.defineProperty(LazySynsemNode.prototype, "features", {
+  enumerable: true,
+  configurable: true,
+  get(this: LazySynsemFeatureNode): Record<string, HpsgFeatureValue> {
+    let features = this[LAZY_SYNSEM_FEATURES];
+    if (!features) {
+      features = selectedSynsemFeatures(this[LAZY_SYNSEM_SOURCE]!);
+      this[LAZY_SYNSEM_FEATURES] = features;
+      this[LAZY_SYNSEM_SOURCE] = undefined;
+    }
+    return features;
+  }
+});
 
 function selectedActionArgumentFeature(argument: AdviceArgument): HpsgFeatureNode {
   const values: Record<string, ReturnType<typeof featureAtom>> = {
@@ -738,20 +777,11 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
       synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
-    // Type and shallow appropriateness remain available immediately. Actual
-    // feature unification or inspection expands this same immutable AVM once;
-    // rejected chart candidates need not allocate a duplicate semantic graph.
-    const selected = featureNode("synsem");
-    Object.defineProperty(selected, "features", {
-      enumerable: true, configurable: true,
-      get() {
-        const features = selectedSynsemFeatures(synsem);
-        Object.defineProperty(selected, "features", {
-          value: features, enumerable: true, configurable: false, writable: false
-        });
-        return features;
-      }
-    });
+    // Type and shallow appropriateness remain available immediately via a
+    // fast-properties class prototype getter without per-node defineProperty
+    // dictionary-mode transitions, while retaining ACTION_SYNSEM_CACHE identity
+    // so formal HPSG graph reentrancy (canonicalFeatureStructure refs) is exact.
+    const selected = new LazySynsemNode(synsem);
     ACTION_SYNSEM_CACHE.set(synsem, selected);
     return selected;
   }
@@ -835,10 +865,16 @@ export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFe
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
     const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
-    const issues = validateFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM);
-    if (issues.length) throw new Error(issues.map(issue => issue.path + ": " + issue.message).join("; "));
-    const byType = ACTION_SIGN_CACHE.get(synsem) ?? new Map<HpsgType, HpsgFeatureNode>();
-    byType.set(type, sign); ACTION_SIGN_CACHE.set(synsem, byType);
+    if (!isValidFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM)) {
+      const issues = validateFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM);
+      if (issues.length) throw new Error(issues.map(issue => issue.path + ": " + issue.message).join("; "));
+    }
+    let byType = ACTION_SIGN_CACHE.get(synsem);
+    if (!byType) {
+      byType = new Map<HpsgType, HpsgFeatureNode>();
+      ACTION_SIGN_CACHE.set(synsem, byType);
+    }
+    byType.set(type, sign);
     return sign;
   }
   const cacheKey = `${type}|${synsemShapeKey(synsem)}`;
@@ -851,6 +887,55 @@ export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFe
   }
   SIGN_CACHE.set(cacheKey, sign);
   return sign;
+}
+
+interface CompiledPhraseTypeMeta {
+  readonly headed: boolean;
+  readonly validUnheaded: boolean;
+  readonly validHeaded: boolean;
+  readonly synsemType: string | undefined;
+  readonly leftDtrType: string | undefined;
+  readonly rightDtrType: string | undefined;
+  readonly headDtrType: string | undefined;
+  readonly nonHeadDtrType: string | undefined;
+}
+const PHRASE_META_CACHE = new Map<string, CompiledPhraseTypeMeta>();
+let phraseMetaRevision = -1;
+
+function phraseTypeMeta(motherType: HpsgType): CompiledPhraseTypeMeta {
+  const rev = HPSG_TYPE_SYSTEM.revision;
+  if (phraseMetaRevision !== rev) {
+    PHRASE_META_CACHE.clear();
+    phraseMetaRevision = rev;
+  }
+  let meta = PHRASE_META_CACHE.get(motherType);
+  if (meta) return meta;
+  if (!HPSG_TYPE_SYSTEM.hasType(motherType)) {
+    meta = { headed: false, validUnheaded: false, validHeaded: false, synsemType: undefined,
+      leftDtrType: undefined, rightDtrType: undefined, headDtrType: undefined, nonHeadDtrType: undefined };
+    PHRASE_META_CACHE.set(motherType, meta);
+    return meta;
+  }
+  const headed = HPSG_TYPE_SYSTEM.isSubtype(motherType, "headed-phrase");
+  const appropriate = HPSG_TYPE_SYSTEM.appropriateFeatures(motherType);
+  const required = HPSG_TYPE_SYSTEM.requiredFeatures(motherType);
+  const synsemType = appropriate.SYNSEM?.valueType;
+  const leftDtrType = appropriate.LEFT_DTR?.valueType;
+  const rightDtrType = appropriate.RIGHT_DTR?.valueType;
+  const headDtrType = appropriate.HEAD_DTR?.valueType;
+  const nonHeadDtrType = appropriate.NON_HEAD_DTR?.valueType;
+  let validUnheaded = Boolean(synsemType && leftDtrType && rightDtrType);
+  let validHeaded = validUnheaded && Boolean(headDtrType && nonHeadDtrType);
+  for (let i = 0; i < required.length; i++) {
+    const req = required[i];
+    if (req !== "SYNSEM" && req !== "LEFT_DTR" && req !== "RIGHT_DTR") {
+      validUnheaded = false;
+      if (req !== "HEAD_DTR" && req !== "NON_HEAD_DTR") validHeaded = false;
+    }
+  }
+  meta = { headed, validUnheaded, validHeaded, synsemType, leftDtrType, rightDtrType, headDtrType, nonHeadDtrType };
+  PHRASE_META_CACHE.set(motherType, meta);
+  return meta;
 }
 
 export function combineSignFeatureStructures(
@@ -868,6 +953,23 @@ export function combineSignFeatureStructures(
   if (!leftSynsem || !rightSynsem) {
     return undefined;
   }
+  const meta = phraseTypeMeta(motherType);
+  const withHead = Boolean(meta.headed && headSide);
+  if (!(withHead ? meta.validHeaded : meta.validUnheaded)) {
+    return undefined;
+  }
+  if (!HPSG_TYPE_SYSTEM.isSubtype(left.type, meta.leftDtrType!) ||
+      !HPSG_TYPE_SYSTEM.isSubtype(right.type, meta.rightDtrType!)) {
+    return undefined;
+  }
+  if (withHead) {
+    const headDtr = headSide === "left" ? left : right;
+    const nonHeadDtr = headSide === "left" ? right : left;
+    if (!HPSG_TYPE_SYSTEM.isSubtype(headDtr.type, meta.headDtrType!) ||
+        !HPSG_TYPE_SYSTEM.isSubtype(nonHeadDtr.type, meta.nonHeadDtrType!)) {
+      return undefined;
+    }
+  }
   let motherSynsem: HpsgFeatureNode;
   if (synsemOverride) {
     motherSynsem = synsemFeatureStructure(synsemOverride);
@@ -876,18 +978,21 @@ export function combineSignFeatureStructures(
     if (!unified.value || unified.value.kind !== "node") return undefined;
     motherSynsem = unified.value;
   }
-  const motherFeatures: Record<string, HpsgFeatureNode> = {
-    SYNSEM: motherSynsem,
-    LEFT_DTR: left,
-    RIGHT_DTR: right
-  };
-  if (HPSG_TYPE_SYSTEM.isSubtype(motherType, "headed-phrase") && headSide) {
-    motherFeatures.HEAD_DTR = headSide === "left" ? left : right;
-    motherFeatures.NON_HEAD_DTR = headSide === "left" ? right : left;
-  }
-  const mother = featureNode(motherType, motherFeatures);
-  if (validateFeatureStructureShallow(mother, HPSG_TYPE_SYSTEM).length) {
+  if (motherSynsem.type !== meta.synsemType && !HPSG_TYPE_SYSTEM.isSubtype(motherSynsem.type, meta.synsemType!)) {
     return undefined;
   }
-  return mother;
+  const motherFeatures: Record<string, HpsgFeatureNode> = withHead
+    ? {
+      SYNSEM: motherSynsem,
+      LEFT_DTR: left,
+      RIGHT_DTR: right,
+      HEAD_DTR: headSide === "left" ? left : right,
+      NON_HEAD_DTR: headSide === "left" ? right : left
+    }
+    : {
+      SYNSEM: motherSynsem,
+      LEFT_DTR: left,
+      RIGHT_DTR: right
+    };
+  return { kind: "node", type: motherType, features: motherFeatures };
 }

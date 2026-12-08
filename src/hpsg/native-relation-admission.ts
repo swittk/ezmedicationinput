@@ -1,7 +1,46 @@
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import type { AdviceFrame } from "../types";
+import type {
+  AdviceArgument,
+  AdviceFrame,
+  CanonicalAdditionalInstructionExpr,
+  CanonicalDoseRange,
+  CanonicalEvidence,
+  CanonicalSourceSpan,
+  FhirCoding,
+  TextRange
+} from "../types";
+import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { HpsgInstructionRelation, HpsgInstructionRelationEndpoint, HpsgInstructionRelationMarker, HpsgSynsem } from "./signature";
+import type {
+  HpsgAdministrationTargetFeature,
+  HpsgAdministrationTechnique,
+  HpsgClinicalAdjunctFeature,
+  HpsgClockDaughter,
+  HpsgCoordinationMarkerFeature,
+  HpsgDoseFeature,
+  HpsgDurationComplement,
+  HpsgInstructionAmount,
+  HpsgInstructionCoordination,
+  HpsgInstructionDirective,
+  HpsgInstructionRelation,
+  HpsgInstructionRelationEndpoint,
+  HpsgInstructionRelationMarker,
+  HpsgInstructionWithholdingDaughter,
+  HpsgMethodFeature,
+  HpsgRouteFeature,
+  HpsgScheduleConstraintDaughter,
+  HpsgScheduleFeature,
+  HpsgSiteCoordinationFeature,
+  HpsgSiteFeature,
+  HpsgSynsem,
+  HpsgTemporalValence
+} from "./signature";
+import type {
+  HpsgUtterance,
+  HpsgUtteranceAdjunct,
+  HpsgUtteranceLink,
+  HpsgUtteranceMember
+} from "./utterance-model";
 
 type ProjectedField = "instructionRelations" | "instructionRelationMarkers";
 const CONTENT_FIELDS = [
@@ -46,9 +85,822 @@ type CompleteAdviceFrameFields = AssertNoMissingFields<
     "relation" | "sourceRelationCoding" | "args" | "span" | "sourceText" | "sequenceIndex" |
     "origin" | "confidence" | "coding" | "sourceId" | "sourceExtensions">
 >;
-const CONTENT_FIELD_HASHES = CONTENT_FIELDS.map(field => hashStructuredValue(field));
-const HEAD_HASH = hashStructuredValue("head"), VALENCE_HASH = hashStructuredValue("valence");
-const CONT_HASH = hashStructuredValue("cont"), NONLOCAL_HASH = hashStructuredValue("nonlocal");
+type CompleteRangeFields = AssertNoMissingFields<Exclude<keyof TextRange, "start" | "end">>;
+type CompleteDirectiveFields = AssertNoMissingFields<
+  Exclude<keyof HpsgInstructionDirective,
+    "frame" | "head" | "explicit" | "dependent" | "activityForm" | "implicitComplement" |
+    "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" |
+    "unresolvedCoordinationTail" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
+>;
+type CompleteCoordinationFields = AssertNoMissingFields<
+  Exclude<keyof HpsgInstructionCoordination, "left" | "right" | "coordination" | "sourceRange" | "implicit">
+>;
+type CompleteTemporalFields = AssertNoMissingFields<
+  Exclude<keyof HpsgTemporalValence,
+    "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "countCadences" |
+    "eventAnchors" | "dayOnset" | "durations" | "doseRanges" | "recurrenceRanges" |
+    "continuingOnset" | "singleDayOnset" | "independentPhaseOrigin">
+>;
+type CompleteEventSelectionFields = AssertNoMissingFields<
+  Exclude<keyof HpsgEventSelection,
+    "kind" | "start" | "end" | "source" | "daughters" | "alternativeDaughters" | "coordination" |
+    "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
+    "administration" | "inheritedAdministration">
+>;
+type CompleteUtteranceFields = AssertNoMissingFields<
+  Exclude<keyof HpsgUtterance, "mealPattern" | "kind" | "members" | "links" | "adjuncts" | "pending">
+>;
+type CompleteUtteranceMemberFields = AssertNoMissingFields<
+  Exclude<keyof HpsgUtteranceMember,
+    "synsem" | "sourceRange" | "phase" | "authored" | "administrationGroup" | "allowance" |
+    "daughters" | "daughterLinks" | "choice">
+>;
+type CompleteUtteranceLinkFields = AssertNoMissingFields<
+  Exclude<keyof HpsgUtteranceLink,
+    "from" | "to" | "kind" | "sourceRange" | "implicit" | "phaseBoundary" | "cadenceDonor" |
+    "recipientDomain" | "condition">
+>;
+type CompleteUtteranceAdjunctFields = AssertNoMissingFields<
+  Exclude<keyof HpsgUtteranceAdjunct,
+    "synsem" | "sourceRange" | "from" | "to" | "alternativeGroup" | "boundaryPending">
+>;
+type CompleteFhirCodingFields = AssertNoMissingFields<
+  Exclude<keyof FhirCoding,
+    "id" | "system" | "_system" | "version" | "_version" | "code" | "_code" | "display" |
+    "userSelected" | "_userSelected" | "extension" | "_display" | "i18n">
+>;
+type CompleteAdvicePredicateFields = AssertNoMissingFields<
+  Exclude<keyof AdviceFrame["predicate"],
+    "lemma" | "semanticClass" | "display" | "i18n" | "realizer" | "realizerConfig" | "codings" | "semanticComponents">
+>;
+type CompleteAdviceArgumentFields = AssertNoMissingFields<
+  Exclude<keyof AdviceArgument,
+    "role" | "text" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" |
+    "sourceRelationCoding" | "normalized" | "conceptId" | "coding" | "codings" | "administrationSiteReference" |
+    "administrationTargetCount" | "components" | "i18n" | "sourceId" | "sourceExtensions" | "quantity" | "span">
+>;
+type CompleteAdviceArgQuantityFields = AssertNoMissingFields<
+  Exclude<keyof NonNullable<AdviceArgument["quantity"]>,
+    "value" | "range" | "unit" | "comparator" | "comparatorElement" | "comparatorExtensions" | "fieldMetadata">
+>;
+type CompleteDoseRangeFields = AssertNoMissingFields<Exclude<keyof CanonicalDoseRange, "low" | "high">>;
+type CompleteSourceSpanFields = AssertNoMissingFields<
+  Exclude<keyof CanonicalSourceSpan, "start" | "end" | "text" | "sourceId" | "sourceExtensions" | "coordination" | "tokenIndices">
+>;
+type CompleteCanonicalEvidenceFields = AssertNoMissingFields<
+  Exclude<keyof CanonicalEvidence, "rule" | "lexicalCategory" | "clinicalKind" | "spans" | "scheduleFields" | "score" | "note">
+>;
+type CompleteInstructionExprFields = AssertNoMissingFields<
+  Exclude<keyof CanonicalAdditionalInstructionExpr,
+    "attachment" | "unresolvedMaximum" | "text" | "i18n" | "coding" | "frames" | "evidence">
+>;
+type CompleteDurationComplementFields = AssertNoMissingFields<
+  Exclude<keyof HpsgDurationComplement,
+    "kind" | "selectedScope" | "sourceRange" | "introducer" | "relation" | "pairedRange" | "treatmentOrigin" | "followsCourse">
+>;
+type CompleteClockDaughterFields = AssertNoMissingFields<
+  Exclude<keyof HpsgClockDaughter, "sourceRange" | "values" | "arguments" | "relation" | "owner" | "selectedScope">
+>;
+type CompleteScheduleConstraintDaughterFields = AssertNoMissingFields<
+  Exclude<keyof HpsgScheduleConstraintDaughter, "sourceRange" | "argument" | "value" | "owner" | "selectedScope">
+>;
+type HpsgEventAnchor = NonNullable<HpsgTemporalValence["eventAnchors"]>[number];
+type CompleteEventAnchorFields = AssertNoMissingFields<
+  Exclude<keyof HpsgEventAnchor,
+    "event" | "sourceRange" | "owner" | "selectedScope" | "phraseRange" | "onset" | "bare" |
+    "relation" | "nominalEvent" | "nominalEllipsis" | "administration">
+>;
+type CompleteMethodFeatureFields = AssertNoMissingFields<
+  Exclude<keyof HpsgMethodFeature,
+    "defaultRoute" | "usesSiteRoute" | "verb" | "productFormKey" | "lexicalHeadLength" |
+    "sourceRange" | "sourceRanges" | "doseReference" | "durationValence" | "supportVerb" |
+    "applicationVerb" | "procedureHead" | "headClass" | "text" | "textElement" | "coding">
+>;
+type CompleteRouteFeatureFields = AssertNoMissingFields<
+  Exclude<keyof HpsgRouteFeature, "code" | "sourceRange" | "sourceRanges" | "productFormKey" | "attachmentClass" | "text">
+>;
+type CompleteDoseFeatureFields = AssertNoMissingFields<
+  Exclude<keyof HpsgDoseFeature,
+    "allocation" | "defaulted" | "defaultedUnit" | "actionBinding" | "attachmentClass" |
+    "value" | "range" | "unit" | "comparator" | "clinicalQuantity" | "divisionCount" | "divisionInstruction">
+>;
+type CompleteDoseActionBindingFields = AssertNoMissingFields<
+  Exclude<keyof NonNullable<HpsgDoseFeature["actionBinding"]>,
+    "frame" | "argument" | "nominal" | "preparation" | "administration">
+>;
+type CompleteScheduleFeatureFields = AssertNoMissingFields<
+  Exclude<keyof HpsgScheduleFeature,
+    "eventAlternatives" | "cycleDayConstraint" | "repeatCycle" | "repeatCount" | "clockWindow" |
+    "weekdayOrdinal" | "timingReference" | "treatmentStartOffsetDays" | "phaseStartReference" |
+    "attachmentClass" | "sourceRanges" | "timingCode" | "count" | "countMax" | "duration" |
+    "durationMax" | "durationUnit" | "durationMaxUnit" | "durationComparator" |
+    "administrationDuration" | "administrationDurationMax" | "administrationDurationComparator" |
+    "administrationDurationRange" | "administrationDurationUnit" | "administrationOffsetMinutes" |
+    "relativeAdministrationInterval" | "boundsStart" | "openEndedStart" | "boundsEnd" |
+    "frequency" | "frequencyWithinDay" | "frequencyMax" | "period" | "periodMax" | "periodUnit" |
+    "offset" | "offsetMin" | "offsetMax" | "when" | "dayOfWeek" | "dayOfMonth" | "timeOfDay" |
+    "calendarEvents" | "activityTiming" | "eventWindow" | "occurrenceCap" |
+    "maxDosePerPeriod" | "maxDosePerAdministration">
+>;
+type CompleteSiteTargetFields = AssertNoMissingFields<
+  Exclude<keyof HpsgAdministrationTargetFeature,
+    "routeHint" | "treatmentLocus" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |
+    "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range">
+>;
+type CompleteSiteCoordinationFields = AssertNoMissingFields<
+  Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets">
+>;
+type CompleteSiteFeatureFields = AssertNoMissingFields<
+  Exclude<keyof HpsgSiteFeature,
+    keyof HpsgAdministrationTargetFeature | "nominalRange" | "lateralComplement" | "lateralComplementRequired" |
+    "locativeGovernor" | "locationOnly" | "actionOwner" | "administrationOwner" | "preparationHeads" | "coordination">
+>;
+type CompleteClinicalAdjunctFields = AssertNoMissingFields<
+  Exclude<keyof HpsgClinicalAdjunctFeature,
+    "courseStart" | "courseEnd" | "treatmentPause" | "condition" | "withholding" |
+    "calendarDayCondition" | "conditionTarget" | "excludedDates" | "excludedWeekdays" |
+    "programBoundary" | "unresolved" | "localRanges" | "evidence">
+>;
+type CompleteInstructionAmountFields = AssertNoMissingFields<
+  Exclude<keyof HpsgInstructionAmount, "dose" | "method">
+>;
+type CompleteInstructionWithholdingFields = AssertNoMissingFields<
+  Exclude<keyof HpsgInstructionWithholdingDaughter,
+    "frame" | "target" | "calendarAdviceOnly" | "adviceOnly" | "requiresNegation" | "targetSource" | "targetComplete">
+>;
+type CompleteAdminTechniqueFields = AssertNoMissingFields<
+  Exclude<keyof HpsgAdministrationTechnique, "kind" | "head" | "complement" | "continuation">
+>;
+type CompleteCoordMarkerFields = AssertNoMissingFields<
+  Exclude<keyof HpsgCoordinationMarkerFeature, "coordination" | "sourceRange" | "implicit">
+>;
+type CompleteEventNominalFields = AssertNoMissingFields<
+  Exclude<keyof HpsgEventNominal,
+    "start" | "end" | "kind" | "event" | "lead" | "argument" | "temporalActivity" | "specificity" |
+    "adjuncts" | "locations" | "action" | "actionSynsem" | "siteValence">
+>;
+type CompleteEventComplementFields = AssertNoMissingFields<
+  Exclude<keyof HpsgEventComplement,
+    "start" | "end" | "relation" | "quantity" | "recurring" | "cadence" | "unresolved" |
+    "nominalRelation" | "argumentRelation" | "bare" | "nominal" | "immediateSource" | "timing" | "connector">
+>;
+type CompleteEventSelectionTimingFields = AssertNoMissingFields<
+  Exclude<keyof NonNullable<HpsgEventSelection["timing"]>, "schedule" | "arguments" | "instruction" | "anchors">
+>;
+
+function hashNumStr(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return hash >>> 0;
+}
+function hashNumber(n: number): number {
+  // This cache shares the existing generic canonical hash domain.
+  return hashStructuredValue(n);
+}
+
+function hashKey(text: string): number {
+  let hash = 0x85ebca6b;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return hash >>> 0;
+}
+function hashStr(text: string): number {
+  let hash = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return hash >>> 0;
+}
+function hashInt(n: number): number {
+  return hashStructuredValue(n);
+}
+function hashBool(b: boolean): number {
+  return b ? 0x2468ace1 : 0x2468ace0;
+}
+const K_START = hashKey("start"), K_END = hashKey("end");
+function hashRange(range: TextRange): number {
+  const h = (0x6a09e667 +
+    Math.imul(K_START ^ hashInt(range.start), 0x01000193) +
+    Math.imul(K_END ^ hashInt(range.end), 0x01000193)) >>> 0;
+  return Math.imul(h ^ 2, 0x01000193) >>> 0;
+}
+function hashRangeList(list: readonly TextRange[]): number {
+  let hash = 0x517cc1b7;
+  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashRange(list[i]), 0x01000193);
+  return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+}
+
+const CONTENT_FIELD_HASHES = CONTENT_FIELDS.map(field => hashKey(field));
+const HEAD_HASH = hashKey("head"), VALENCE_HASH = hashKey("valence");
+const CONT_HASH = hashKey("cont"), NONLOCAL_HASH = hashKey("nonlocal");
+
+const K_METHOD = hashKey("method"), K_ROUTE = hashKey("route"), K_DOSE = hashKey("dose"), K_SCHEDULE = hashKey("schedule");
+const K_SCOPE_REQUIREMENTS = hashKey("scopeRequirements");
+const K_SITE = hashKey("site"), K_PRN = hashKey("prn"), K_TEMPORAL = hashKey("temporal");
+const K_NOMINAL_ARG = hashKey("nominalArgument"), K_OPAQUE_INST = hashKey("opaqueInstruction"), K_MAX_BOUND = hashKey("maximumBound");
+const K_INST_ACTIONS = hashKey("instructionActions"), K_INST_DIRECTIVES = hashKey("instructionDirectives");
+const K_INST_COORDS = hashKey("instructionCoordinations"), K_INST_AMOUNTS = hashKey("instructionAmounts");
+const K_INST_REFS = hashKey("instructionReferences"), K_INST_COND = hashKey("instructionCondition");
+const K_INST_COND_ANT = hashKey("instructionConditionAntecedents"), K_INST_WITHHOLD = hashKey("instructionWithholding");
+const K_INST_SUPPORTS = hashKey("instructionSupports"), K_INST_MANNERS = hashKey("instructionManners");
+const K_REL_INTERVAL = hashKey("relativeInterval"), K_SITE_ELLIPSIS = hashKey("instructionSiteEllipsis");
+const K_INSTRUCTIONS = hashKey("instructions"), K_PATIENT_INST = hashKey("patientInstruction");
+const K_CONSTRAINTS = hashKey("constraints"), K_CLOCKS = hashKey("clocks");
+const K_WEEKLY_FREQ = hashKey("weeklySelectorFrequency"), K_INDEP_FREQ = hashKey("independentFrequency");
+const K_COUNT_CAD = hashKey("countCadences"), K_EVENT_ANCHORS = hashKey("eventAnchors");
+const K_DAY_ONSET = hashKey("dayOnset"), K_DURATIONS = hashKey("durations"), K_DOSE_RANGES = hashKey("doseRanges");
+const K_REC_RANGES = hashKey("recurrenceRanges"), K_CONT_ONSET = hashKey("continuingOnset");
+const K_SINGLE_ONSET = hashKey("singleDayOnset"), K_INDEP_PHASE = hashKey("independentPhaseOrigin");
+const K_KIND = hashKey("kind"), K_FROM = hashKey("from"), K_TO = hashKey("to"), K_SOURCE_RANGE = hashKey("sourceRange");
+const K_IMPLICIT = hashKey("implicit"), K_ACTION = hashKey("action"), K_ADMINISTRATION = hashKey("administration");
+const K_INST_RELATIONS = hashKey("instructionRelations"), K_INST_MARKERS = hashKey("instructionRelationMarkers");
+const K_MEAL_PATTERN = hashKey("mealPattern"), K_MEMBERS = hashKey("members"), K_LINKS = hashKey("links");
+const K_ADJUNCTS = hashKey("adjuncts"), K_PENDING = hashKey("pending");
+const K_SYNSEM = hashKey("synsem"), K_PHASE = hashKey("phase"), K_AUTHORED = hashKey("authored");
+const K_ADMIN_GROUP = hashKey("administrationGroup"), K_ALLOWANCE = hashKey("allowance");
+const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLinks"), K_CHOICE = hashKey("choice");
+const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
+const K_RECIPIENT_DOMAIN = hashKey("recipientDomain"), K_CONDITION = hashKey("condition");
+const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("boundaryPending");
+const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
+const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityForm"), K_IMPLICIT_COMP = hashKey("implicitComplement");
+const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
+const K_DIR_OBJ_COORDS = hashKey("directObjectCoordinations"), K_UNRES_TAIL = hashKey("unresolvedCoordinationTail");
+const K_ACCOMP_AMOUNTS = hashKey("accompanimentAmounts"), K_COMP_REL = hashKey("complementRelation"), K_COMP_SOURCE = hashKey("complementSource"), K_REQ_POL = hashKey("requiredPolarity");
+const K_LEFT = hashKey("left"), K_RIGHT = hashKey("right"), K_COORDINATION = hashKey("coordination");
+const K_AUTHORED_OCC = hashKey("authoredOccurrenceId"), K_FORCE = hashKey("force"), K_POLARITY = hashKey("polarity");
+const K_POL_SOURCE = hashKey("polaritySource"), K_MODALITY = hashKey("modality"), K_PREDICATE = hashKey("predicate");
+const K_RELATION = hashKey("relation"), K_SRC_REL_CODING = hashKey("sourceRelationCoding"), K_ARGS = hashKey("args");
+const K_SPAN = hashKey("span"), K_SOURCE_TEXT = hashKey("sourceText"), K_SEQ_INDEX = hashKey("sequenceIndex");
+const K_ORIGIN = hashKey("origin"), K_CONFIDENCE = hashKey("confidence"), K_CODING = hashKey("coding");
+const K_SOURCE_ID = hashKey("sourceId"), K_SOURCE_EXT = hashKey("sourceExtensions");
+const K_SOURCE = hashKey("source"), K_ALT_DAUGHTERS = hashKey("alternativeDaughters"), K_ARGUMENTS = hashKey("arguments");
+const K_TIMING = hashKey("timing"), K_INSTRUCTION = hashKey("instruction"), K_OWNER = hashKey("owner");
+const K_REPRESENTATION = hashKey("representation"), K_INHERITED_ADMIN = hashKey("inheritedAdministration");
+const K_ID = hashKey("id"), K_SYSTEM = hashKey("system"), K__SYSTEM = hashKey("_system");
+const K_VERSION = hashKey("version"), K__VERSION = hashKey("_version"), K_CODE = hashKey("code"), K__CODE = hashKey("_code");
+const K_DISPLAY = hashKey("display"), K_USER_SELECTED = hashKey("userSelected"), K__USER_SELECTED = hashKey("_userSelected");
+const K_EXTENSION = hashKey("extension"), K__DISPLAY = hashKey("_display"), K_I18N = hashKey("i18n");
+const K_LEMMA = hashKey("lemma"), K_SEMANTIC_CLASS = hashKey("semanticClass");
+const K_REALIZER = hashKey("realizer"), K_REALIZER_CFG = hashKey("realizerConfig"), K_CODINGS = hashKey("codings");
+const K_SEM_COMPS = hashKey("semanticComponents");
+const K_ROLE = hashKey("role"), K_TEXT = hashKey("text"), K_AUTHORED_PHRASE = hashKey("authoredPhrase");
+const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
+const K_NORMALIZED = hashKey("normalized"), K_CONCEPT_ID = hashKey("conceptId");
+const K_ADMIN_SITE_REF = hashKey("administrationSiteReference"), K_ADMIN_TARGET_COUNT = hashKey("administrationTargetCount");
+const K_COMPONENTS = hashKey("components"), K_QUANTITY = hashKey("quantity");
+const K_VALUE = hashKey("value"), K_RANGE = hashKey("range"), K_UNIT = hashKey("unit"), K_COMPARATOR = hashKey("comparator");
+const K_COMP_EL = hashKey("comparatorElement"), K_COMP_EXT = hashKey("comparatorExtensions"), K_FIELD_META = hashKey("fieldMetadata");
+const K_LOW = hashKey("low"), K_HIGH = hashKey("high");
+const K_RULE = hashKey("rule"), K_LEX_CAT = hashKey("lexicalCategory"), K_CLIN_KIND = hashKey("clinicalKind");
+const K_SPANS = hashKey("spans"), K_SCHED_FIELDS = hashKey("scheduleFields"), K_SCORE = hashKey("score"), K_NOTE = hashKey("note");
+const K_ATTACHMENT = hashKey("attachment"), K_UNRES_MAX = hashKey("unresolvedMaximum"), K_FRAMES = hashKey("frames"), K_EVIDENCE = hashKey("evidence");
+const K_SELECTED_SCOPE = hashKey("selectedScope"), K_INTRODUCER = hashKey("introducer"), K_PAIRED_RANGE = hashKey("pairedRange");
+const K_TREATMENT_ORIGIN = hashKey("treatmentOrigin"), K_FOLLOWS_COURSE = hashKey("followsCourse");
+const K_VALUES = hashKey("values"), K_ARGUMENT = hashKey("argument");
+const K_EVENT = hashKey("event"), K_PHRASE_RANGE = hashKey("phraseRange"), K_ONSET = hashKey("onset"), K_BARE = hashKey("bare");
+const K_NOMINAL_EVENT = hashKey("nominalEvent"), K_NOMINAL_ELLIPSIS = hashKey("nominalEllipsis");
+const K_REFINES = hashKey("refines");
+const K_DEFAULT_ROUTE = hashKey("defaultRoute"), K_USES_SITE_ROUTE = hashKey("usesSiteRoute"), K_VERB = hashKey("verb");
+const K_PROD_FORM_KEY = hashKey("productFormKey"), K_LEX_HEAD_LEN = hashKey("lexicalHeadLength");
+const K_SOURCE_RANGES = hashKey("sourceRanges"), K_DOSE_REF = hashKey("doseReference"), K_DUR_VALENCE = hashKey("durationValence");
+const K_SUPPORT_VERB = hashKey("supportVerb"), K_APP_VERB = hashKey("applicationVerb"), K_PROC_HEAD = hashKey("procedureHead");
+const K_HEAD_CLASS = hashKey("headClass"), K_TEXT_EL = hashKey("textElement"), K_ATTACH_CLASS = hashKey("attachmentClass");
+const K_ALLOCATION = hashKey("allocation"), K_DEFAULTED = hashKey("defaulted"), K_DEFAULTED_UNIT = hashKey("defaultedUnit");
+const K_ACTION_BINDING = hashKey("actionBinding"), K_CLIN_QTY = hashKey("clinicalQuantity");
+const K_DIV_COUNT = hashKey("divisionCount"), K_DIV_INST = hashKey("divisionInstruction");
+const K_NOMINAL = hashKey("nominal"), K_PREPARATION = hashKey("preparation");
+const K_EVENT_ALTS = hashKey("eventAlternatives"), K_CYCLE_DAY = hashKey("cycleDayConstraint");
+const K_REPEAT_CYCLE = hashKey("repeatCycle"), K_REPEAT_COUNT = hashKey("repeatCount"), K_CLOCK_WINDOW = hashKey("clockWindow");
+const K_WEEKDAY_ORD = hashKey("weekdayOrdinal"), K_TIMING_REF = hashKey("timingReference");
+const K_TREAT_OFFSET = hashKey("treatmentStartOffsetDays"), K_PHASE_START_REF = hashKey("phaseStartReference");
+const K_TIMING_CODE = hashKey("timingCode"), K_COUNT = hashKey("count"), K_COUNT_MAX = hashKey("countMax");
+const K_DURATION = hashKey("duration"), K_DURATION_MAX = hashKey("durationMax"), K_DURATION_UNIT = hashKey("durationUnit");
+const K_DURATION_MAX_UNIT = hashKey("durationMaxUnit"), K_DURATION_COMP = hashKey("durationComparator");
+const K_ADMIN_DUR = hashKey("administrationDuration"), K_ADMIN_DUR_MAX = hashKey("administrationDurationMax");
+const K_ADMIN_DUR_COMP = hashKey("administrationDurationComparator"), K_ADMIN_DUR_RANGE = hashKey("administrationDurationRange");
+const K_ADMIN_DUR_UNIT = hashKey("administrationDurationUnit"), K_ADMIN_OFFSET_MIN = hashKey("administrationOffsetMinutes");
+const K_REL_ADMIN_INT = hashKey("relativeAdministrationInterval"), K_BOUNDS_START = hashKey("boundsStart");
+const K_OPEN_ENDED_START = hashKey("openEndedStart"), K_BOUNDS_END = hashKey("boundsEnd");
+const K_FREQUENCY = hashKey("frequency"), K_FREQ_WITHIN_DAY = hashKey("frequencyWithinDay"), K_FREQUENCY_MAX = hashKey("frequencyMax");
+const K_PERIOD = hashKey("period"), K_PERIOD_MAX = hashKey("periodMax"), K_PERIOD_UNIT = hashKey("periodUnit");
+const K_OFFSET = hashKey("offset"), K_OFFSET_MIN = hashKey("offsetMin"), K_OFFSET_MAX = hashKey("offsetMax");
+const K_WHEN = hashKey("when"), K_DAY_OF_WEEK = hashKey("dayOfWeek"), K_DAY_OF_MONTH = hashKey("dayOfMonth");
+const K_TIME_OF_DAY = hashKey("timeOfDay"), K_CAL_EVENTS = hashKey("calendarEvents"), K_ACT_TIMING = hashKey("activityTiming");
+const K_EVENT_WINDOW = hashKey("eventWindow"), K_OCC_CAP = hashKey("occurrenceCap");
+const K_MAX_DOSE_PER_PERIOD = hashKey("maxDosePerPeriod"), K_MAX_DOSE_PER_ADMIN = hashKey("maxDosePerAdministration");
+const K_ROUTE_HINT = hashKey("routeHint"), K_TREAT_LOCUS = hashKey("treatmentLocus");
+const K_SPATIAL_REL = hashKey("spatialRelation"), K_RESTRICTIONS = hashKey("restrictions"), K_LOOKUP_REQ = hashKey("lookupRequest");
+const K_NOMINAL_RANGE = hashKey("nominalRange"), K_LAT_COMP = hashKey("lateralComplement"), K_LAT_COMP_REQ = hashKey("lateralComplementRequired");
+const K_LOC_GOV = hashKey("locativeGovernor"), K_LOC_ONLY = hashKey("locationOnly");
+const K_ACTION_OWNER = hashKey("actionOwner"), K_ADMIN_OWNER = hashKey("administrationOwner"), K_PREP_HEADS = hashKey("preparationHeads");
+const K_TARGETS = hashKey("targets");
+const K_COURSE_START = hashKey("courseStart"), K_COURSE_END = hashKey("courseEnd"), K_TREAT_PAUSE = hashKey("treatmentPause");
+const K_WITHHOLDING = hashKey("withholding"), K_CAL_DAY_COND = hashKey("calendarDayCondition"), K_COND_TARGET = hashKey("conditionTarget");
+const K_EXCL_DATES = hashKey("excludedDates"), K_EXCL_WEEKDAYS = hashKey("excludedWeekdays");
+const K_PROG_BOUNDARY = hashKey("programBoundary"), K_UNRESOLVED = hashKey("unresolved"), K_LOCAL_RANGES = hashKey("localRanges");
+const K_RANGES = hashKey("ranges"), K_ANTECEDENT = hashKey("antecedent");
+const K_TARGET = hashKey("target"), K_CAL_ADVICE_ONLY = hashKey("calendarAdviceOnly"), K_ADVICE_ONLY = hashKey("adviceOnly");
+const K_REQ_NEG = hashKey("requiresNegation"), K_TARGET_SOURCE = hashKey("targetSource"), K_TARGET_COMPLETE = hashKey("targetComplete");
+const K_COMPLEMENT = hashKey("complement"), K_CONTINUATION = hashKey("continuation");
+const K_LEAD = hashKey("lead"), K_TEMP_ACT = hashKey("temporalActivity"), K_SPECIFICITY = hashKey("specificity");
+const K_LOCATIONS = hashKey("locations"), K_ACTION_SYNSEM = hashKey("actionSynsem"), K_SITE_VALENCE = hashKey("siteValence");
+const K_RECURRING = hashKey("recurring"), K_CADENCE = hashKey("cadence");
+const K_NOMINAL_REL = hashKey("nominalRelation"), K_ARG_REL = hashKey("argumentRelation");
+const K_IMMEDIATE_SRC = hashKey("immediateSource"), K_CONNECTOR = hashKey("connector"), K_ANCHORS = hashKey("anchors");
+const K_END_INCL = hashKey("endInclusive"), K_TOKEN_INDICES = hashKey("tokenIndices");
+
+function equalStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function equalNumberList(a: readonly number[] | undefined, b: readonly number[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function equalStringRecord(a: Readonly<Record<string, string>> | undefined, b: Readonly<Record<string, string>> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let ca = 0;
+  for (const k in a) {
+    const v = a[k];
+    if (v === undefined) continue;
+    if (b[k] !== v) return false;
+    ca++;
+  }
+  let cb = 0;
+  for (const k in b) {
+    if (b[k] !== undefined && ++cb > ca) return false;
+  }
+  return ca === cb;
+}
+
+function hashStringList(list: readonly string[]): number {
+  let hash = 0x517cc1b7;
+  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashStr(list[i]), 0x01000193);
+  return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+}
+
+function hashNumberList(list: readonly number[]): number {
+  let hash = 0x517cc1b7;
+  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashNumber(list[i]), 0x01000193);
+  return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+}
+
+function hashStringRecord(rec: Readonly<Record<string, string>>): number {
+  let hash = 0x6a09e667, count = 0;
+  for (const k in rec) {
+    const v = rec[k];
+    if (v === undefined) continue;
+    hash = (hash + Math.imul(hashKey(k) ^ hashStr(v), 0x01000193)) >>> 0;
+    count++;
+  }
+  return Math.imul(hash ^ count, 0x01000193) >>> 0;
+}
+
+function equalDoseRange(a: CanonicalDoseRange | undefined, b: CanonicalDoseRange | undefined): boolean {
+  if (a === b) return true;
+  return Boolean(a && b && a.low === b.low && a.high === b.high);
+}
+
+function hashDoseRange(r: CanonicalDoseRange): number {
+  let hash = 0x6a09e667, count = 0;
+  if (r.low !== undefined) { hash = (hash + Math.imul(K_LOW ^ hashNumber(r.low), 0x01000193)) >>> 0; count++; }
+  if (r.high !== undefined) { hash = (hash + Math.imul(K_HIGH ^ hashNumber(r.high), 0x01000193)) >>> 0; count++; }
+  return Math.imul(hash ^ count, 0x01000193) >>> 0;
+}
+
+function equalSourceSpan(a: CanonicalSourceSpan, b: CanonicalSourceSpan): boolean {
+  if (a === b) return true;
+  if (a.start !== b.start || a.end !== b.end || a.text !== b.text ||
+      a.sourceId !== b.sourceId || a.coordination !== b.coordination) return false;
+  if (!equalNumberList(a.tokenIndices, b.tokenIndices)) return false;
+  return a.sourceExtensions === b.sourceExtensions || equalStructuredValues(a.sourceExtensions, b.sourceExtensions);
+}
+
+function hashSourceSpan(s: CanonicalSourceSpan, cache: WeakMap<object, number>): number {
+  let hash = (0x6a09e667 + Math.imul(K_START ^ hashInt(s.start), 0x01000193) + Math.imul(K_END ^ hashInt(s.end), 0x01000193)) >>> 0;
+  let count = 2;
+  if (s.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(s.text), 0x01000193)) >>> 0; count++; }
+  if (s.sourceId !== undefined) { hash = (hash + Math.imul(K_SOURCE_ID ^ hashStr(s.sourceId), 0x01000193)) >>> 0; count++; }
+  if (s.sourceExtensions !== undefined) { hash = (hash + Math.imul(K_SOURCE_EXT ^ hashStructuredValue(s.sourceExtensions, cache), 0x01000193)) >>> 0; count++; }
+  if (s.coordination !== undefined) { hash = (hash + Math.imul(K_COORDINATION ^ hashStr(s.coordination), 0x01000193)) >>> 0; count++; }
+  if (s.tokenIndices !== undefined) { hash = (hash + Math.imul(K_TOKEN_INDICES ^ hashNumberList(s.tokenIndices), 0x01000193)) >>> 0; count++; }
+  return Math.imul(hash ^ count, 0x01000193) >>> 0;
+}
+
+function equalFhirCoding(a: FhirCoding | undefined, b: FhirCoding | undefined): boolean {
+  // Caller-supplied terminology retains opaque Coding fields as plain data.
+  return a === b || equalStructuredValues(a, b);
+}
+
+function equalFhirCodingList(a: readonly FhirCoding[] | undefined, b: readonly FhirCoding[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalFhirCoding(a[i], b[i])) return false;
+  return true;
+}
+
+function equalAdvicePredicate(a: AdviceFrame["predicate"], b: AdviceFrame["predicate"]): boolean {
+  if (a === b) return true;
+  if (a.lemma !== b.lemma || a.semanticClass !== b.semanticClass || a.display !== b.display ||
+      a.realizer !== b.realizer) return false;
+  if (!equalStringRecord(a.i18n, b.i18n)) return false;
+  if (!equalFhirCodingList(a.codings, b.codings)) return false;
+  return (a.realizerConfig === b.realizerConfig || equalStructuredValues(a.realizerConfig, b.realizerConfig)) &&
+    (a.semanticComponents === b.semanticComponents || equalStructuredValues(a.semanticComponents, b.semanticComponents));
+}
+
+function equalAdviceArgQuantity(a: AdviceArgument["quantity"], b: AdviceArgument["quantity"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.value !== b.value || a.unit !== b.unit || a.comparator !== b.comparator) return false;
+  if (!equalDoseRange(a.range, b.range)) return false;
+  return (a.comparatorElement === b.comparatorElement || equalStructuredValues(a.comparatorElement, b.comparatorElement)) &&
+    (a.comparatorExtensions === b.comparatorExtensions || equalStructuredValues(a.comparatorExtensions, b.comparatorExtensions)) &&
+    (a.fieldMetadata === b.fieldMetadata || equalStructuredValues(a.fieldMetadata, b.fieldMetadata));
+}
+
+function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.role !== b.role || a.text !== b.text || a.relation !== b.relation ||
+      a.conceptId !== b.conceptId || a.normalized !== b.normalized ||
+      a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
+      a.administrationTargetCount !== b.administrationTargetCount || a.sourceId !== b.sourceId) return false;
+  if (!equalRange(a.span, b.span)) return false;
+  if (!equalStringList(a.relationAlternatives, b.relationAlternatives)) return false;
+  if (!equalAdviceArgQuantity(a.quantity, b.quantity)) return false;
+  if (!equalFhirCoding(a.coding, b.coding) || !equalFhirCodingList(a.codings, b.codings) ||
+      !equalFhirCoding(a.sourceRelationCoding, b.sourceRelationCoding)) return false;
+  if (!equalStringRecord(a.i18n, b.i18n) || !equalStringRecord(a.medicationReferenceI18n, b.medicationReferenceI18n)) return false;
+  return (a.components === b.components || equalStructuredValues(a.components, b.components)) &&
+    (a.sourceExtensions === b.sourceExtensions || equalStructuredValues(a.sourceExtensions, b.sourceExtensions));
+}
+
+function equalAdviceArgumentList(a: readonly AdviceArgument[] | undefined, b: readonly AdviceArgument[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalAdviceArgument(a[i], b[i])) return false;
+  return true;
+}
+
+function equalCanonicalEvidence(a: CanonicalEvidence, b: CanonicalEvidence): boolean {
+  if (a === b) return true;
+  if (a.rule !== b.rule || a.lexicalCategory !== b.lexicalCategory || a.clinicalKind !== b.clinicalKind ||
+      a.score !== b.score || a.note !== b.note || a.spans.length !== b.spans.length) return false;
+  if (a.spans !== b.spans) {
+    for (let i = 0; i < a.spans.length; i++) if (!equalSourceSpan(a.spans[i], b.spans[i])) return false;
+  }
+  return equalStringList(a.scheduleFields, b.scheduleFields);
+}
+
+function equalCanonicalEvidenceList(a: readonly CanonicalEvidence[] | undefined, b: readonly CanonicalEvidence[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalCanonicalEvidence(a[i], b[i])) return false;
+  return true;
+}
+
+function equalInstructionExpr(a: CanonicalAdditionalInstructionExpr | undefined, b: CanonicalAdditionalInstructionExpr | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.text !== b.text || a.attachment !== b.attachment) return false;
+  if (a.unresolvedMaximum !== b.unresolvedMaximum) {
+    if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
+        a.unresolvedMaximum.count !== b.unresolvedMaximum.count ||
+        a.unresolvedMaximum.scope !== b.unresolvedMaximum.scope) return false;
+  }
+  if (!equalAdviceFrameList(a.frames, b.frames)) return false;
+  if (!equalFhirCoding(a.coding, b.coding)) return false;
+  if (!equalStringRecord(a.i18n, b.i18n)) return false;
+  return equalCanonicalEvidenceList(a.evidence, b.evidence);
+}
+
+function equalInstructionList(a: readonly CanonicalAdditionalInstructionExpr[] | undefined, b: readonly CanonicalAdditionalInstructionExpr[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalInstructionExpr(a[i], b[i])) return false;
+  return true;
+}
+
+function equalMethodFeature(a: HpsgMethodFeature | undefined, b: HpsgMethodFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.verb !== b.verb || a.defaultRoute !== b.defaultRoute || a.usesSiteRoute !== b.usesSiteRoute ||
+      a.productFormKey !== b.productFormKey || a.lexicalHeadLength !== b.lexicalHeadLength ||
+      a.supportVerb !== b.supportVerb || a.applicationVerb !== b.applicationVerb ||
+      a.procedureHead !== b.procedureHead || a.headClass !== b.headClass || a.text !== b.text) return false;
+  if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(a.sourceRanges, b.sourceRanges)) return false;
+  if (a.doseReference !== b.doseReference) {
+    if (!a.doseReference || !b.doseReference || a.doseReference.unit !== b.doseReference.unit ||
+        !equalAdviceFrame(a.doseReference.frame, b.doseReference.frame) ||
+        !equalAdviceArgument(a.doseReference.argument, b.doseReference.argument)) return false;
+  }
+  if (!equalFhirCoding(a.coding, b.coding)) return false;
+  return (a.durationValence === b.durationValence || equalStructuredValues(a.durationValence, b.durationValence)) &&
+    (a.textElement === b.textElement || equalStructuredValues(a.textElement, b.textElement));
+}
+
+function equalRouteFeature(a: HpsgRouteFeature | undefined, b: HpsgRouteFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.code === b.code && a.productFormKey === b.productFormKey &&
+    a.attachmentClass === b.attachmentClass && a.text === b.text &&
+    equalRange(a.sourceRange, b.sourceRange) && equalRangeList(a.sourceRanges, b.sourceRanges);
+}
+
+function equalDoseFeature(a: HpsgDoseFeature | undefined, b: HpsgDoseFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.value !== b.value || a.unit !== b.unit || a.comparator !== b.comparator ||
+      a.attachmentClass !== b.attachmentClass || a.allocation !== b.allocation ||
+      a.defaulted !== b.defaulted || a.defaultedUnit !== b.defaultedUnit ||
+      a.divisionCount !== b.divisionCount) return false;
+  if (!equalDoseRange(a.range, b.range)) return false;
+  if (a.actionBinding !== b.actionBinding) {
+    if (!a.actionBinding || !b.actionBinding ||
+        a.actionBinding.preparation !== b.actionBinding.preparation ||
+        !equalAdviceFrame(a.actionBinding.frame, b.actionBinding.frame) ||
+        !equalAdviceArgument(a.actionBinding.argument, b.actionBinding.argument) ||
+        !equalAdviceArgument(a.actionBinding.nominal, b.actionBinding.nominal) ||
+        !equalAdviceFrame(a.actionBinding.administration, b.actionBinding.administration)) return false;
+  }
+  if (!equalInstructionExpr(a.divisionInstruction, b.divisionInstruction)) return false;
+  return a.clinicalQuantity === b.clinicalQuantity || equalStructuredValues(a.clinicalQuantity, b.clinicalQuantity);
+}
+
+function equalScheduleFeature(a: HpsgScheduleFeature | undefined, b: HpsgScheduleFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.frequency !== b.frequency || a.frequencyMax !== b.frequencyMax || a.frequencyWithinDay !== b.frequencyWithinDay ||
+      a.period !== b.period || a.periodMax !== b.periodMax || a.periodUnit !== b.periodUnit ||
+      a.duration !== b.duration || a.durationMax !== b.durationMax || a.durationUnit !== b.durationUnit ||
+      a.durationMaxUnit !== b.durationMaxUnit || a.durationComparator !== b.durationComparator ||
+      a.count !== b.count || a.countMax !== b.countMax || a.timingCode !== b.timingCode ||
+      a.attachmentClass !== b.attachmentClass || a.offset !== b.offset || a.offsetMin !== b.offsetMin ||
+      a.offsetMax !== b.offsetMax || a.boundsStart !== b.boundsStart || a.boundsEnd !== b.boundsEnd ||
+      a.openEndedStart !== b.openEndedStart || a.repeatCount !== b.repeatCount ||
+      a.weekdayOrdinal !== b.weekdayOrdinal || a.timingReference !== b.timingReference ||
+      a.treatmentStartOffsetDays !== b.treatmentStartOffsetDays || a.phaseStartReference !== b.phaseStartReference ||
+      a.administrationDuration !== b.administrationDuration || a.administrationDurationMax !== b.administrationDurationMax ||
+      a.administrationDurationComparator !== b.administrationDurationComparator ||
+      a.administrationDurationUnit !== b.administrationDurationUnit ||
+      a.administrationOffsetMinutes !== b.administrationOffsetMinutes) return false;
+  if (!equalRangeList(a.sourceRanges, b.sourceRanges)) return false;
+  if (!equalStringList(a.when, b.when) || !equalStringList(a.dayOfWeek, b.dayOfWeek) ||
+      !equalNumberList(a.dayOfMonth, b.dayOfMonth) || !equalStringList(a.timeOfDay, b.timeOfDay)) return false;
+  if (a.clockWindow !== b.clockWindow) {
+    if (!a.clockWindow || !b.clockWindow || a.clockWindow.start !== b.clockWindow.start ||
+        a.clockWindow.end !== b.clockWindow.end || a.clockWindow.endInclusive !== b.clockWindow.endInclusive) return false;
+  }
+  if (a.relativeAdministrationInterval !== b.relativeAdministrationInterval) {
+    if (!a.relativeAdministrationInterval || !b.relativeAdministrationInterval ||
+        a.relativeAdministrationInterval.value !== b.relativeAdministrationInterval.value ||
+        a.relativeAdministrationInterval.unit !== b.relativeAdministrationInterval.unit) return false;
+  }
+  if (a.eventWindow !== b.eventWindow) {
+    if (!a.eventWindow || !b.eventWindow || a.eventWindow.start !== b.eventWindow.start ||
+        a.eventWindow.end !== b.eventWindow.end) return false;
+  }
+  return (a.eventAlternatives === b.eventAlternatives || equalStructuredValues(a.eventAlternatives, b.eventAlternatives)) &&
+    (a.cycleDayConstraint === b.cycleDayConstraint || equalStructuredValues(a.cycleDayConstraint, b.cycleDayConstraint)) &&
+    (a.repeatCycle === b.repeatCycle || equalStructuredValues(a.repeatCycle, b.repeatCycle)) &&
+    (a.administrationDurationRange === b.administrationDurationRange || equalStructuredValues(a.administrationDurationRange, b.administrationDurationRange)) &&
+    (a.calendarEvents === b.calendarEvents || equalStructuredValues(a.calendarEvents, b.calendarEvents)) &&
+    (a.activityTiming === b.activityTiming || equalStructuredValues(a.activityTiming, b.activityTiming)) &&
+    (a.occurrenceCap === b.occurrenceCap || equalStructuredValues(a.occurrenceCap, b.occurrenceCap)) &&
+    (a.maxDosePerPeriod === b.maxDosePerPeriod || equalStructuredValues(a.maxDosePerPeriod, b.maxDosePerPeriod)) &&
+    (a.maxDosePerAdministration === b.maxDosePerAdministration || equalStructuredValues(a.maxDosePerAdministration, b.maxDosePerAdministration));
+}
+
+function equalSiteTarget(a: HpsgAdministrationTargetFeature, b: HpsgAdministrationTargetFeature): boolean {
+  if (a === b) return true;
+  if (a.text !== b.text || a.routeHint !== b.routeHint || a.treatmentLocus !== b.treatmentLocus ||
+      a.attachmentClass !== b.attachmentClass || a.source !== b.source ||
+      a.administrationTargetCount !== b.administrationTargetCount) return false;
+  if (!equalRange(a.range, b.range)) return false;
+  if (!equalFhirCoding(a.coding, b.coding)) return false;
+  if (!equalStringRecord(a.i18n, b.i18n)) return false;
+  return (a.spatialRelation === b.spatialRelation || equalStructuredValues(a.spatialRelation, b.spatialRelation)) &&
+    (a.restrictions === b.restrictions || equalStructuredValues(a.restrictions, b.restrictions)) &&
+    (a.lookupRequest === b.lookupRequest || equalStructuredValues(a.lookupRequest, b.lookupRequest));
+}
+
+function equalSiteFeature(a: HpsgSiteFeature | undefined, b: HpsgSiteFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (!equalSiteTarget(a, b)) return false;
+  if (a.lateralComplement !== b.lateralComplement || a.lateralComplementRequired !== b.lateralComplementRequired ||
+      a.locativeGovernor !== b.locativeGovernor || a.locationOnly !== b.locationOnly) return false;
+  if (!equalRange(a.nominalRange, b.nominalRange)) return false;
+  if (!equalAdviceFrame(a.actionOwner, b.actionOwner) || !equalAdviceFrame(a.administrationOwner, b.administrationOwner)) return false;
+  if (!equalAdviceFrameList(a.preparationHeads, b.preparationHeads)) return false;
+  if (a.coordination !== b.coordination) {
+    if (!a.coordination || !b.coordination || a.coordination.coordination !== b.coordination.coordination ||
+        a.coordination.sourceText !== b.coordination.sourceText || !equalRange(a.coordination.range, b.coordination.range) ||
+        a.coordination.targets.length !== b.coordination.targets.length) return false;
+    for (let i = 0; i < a.coordination.targets.length; i++) {
+      if (!equalSiteTarget(a.coordination.targets[i], b.coordination.targets[i])) return false;
+    }
+  }
+  return true;
+}
+
+function equalDurationComplement(a: HpsgDurationComplement, b: HpsgDurationComplement): boolean {
+  return a === b || (a.kind === b.kind && a.selectedScope === b.selectedScope &&
+    a.introducer === b.introducer && a.relation === b.relation &&
+    a.pairedRange === b.pairedRange && a.treatmentOrigin === b.treatmentOrigin &&
+    a.followsCourse === b.followsCourse &&
+    a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end);
+}
+
+function equalDurationList(a: readonly HpsgDurationComplement[] | undefined, b: readonly HpsgDurationComplement[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalDurationComplement(a[i], b[i])) return false;
+  return true;
+}
+
+function equalClockDaughter(a: HpsgClockDaughter, b: HpsgClockDaughter): boolean {
+  if (a === b) return true;
+  return a.relation === b.relation && a.selectedScope === b.selectedScope &&
+    a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
+    equalStringList(a.values, b.values) && equalAdviceFrame(a.owner, b.owner) &&
+    equalAdviceArgumentList(a.arguments, b.arguments);
+}
+
+function equalClockList(a: readonly HpsgClockDaughter[] | undefined, b: readonly HpsgClockDaughter[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalClockDaughter(a[i], b[i])) return false;
+  return true;
+}
+
+function equalScheduleConstraint(a: HpsgScheduleConstraintDaughter, b: HpsgScheduleConstraintDaughter): boolean {
+  if (a === b) return true;
+  return a.selectedScope === b.selectedScope &&
+    a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
+    equalAdviceFrame(a.owner, b.owner) && equalAdviceArgument(a.argument, b.argument) &&
+    equalScheduleFeature(a.value, b.value);
+}
+
+function equalScheduleConstraintList(a: readonly HpsgScheduleConstraintDaughter[] | undefined, b: readonly HpsgScheduleConstraintDaughter[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalScheduleConstraint(a[i], b[i])) return false;
+  return true;
+}
+
+function equalEventAnchor(a: HpsgEventAnchor, b: HpsgEventAnchor): boolean {
+  if (a === b) return true;
+  if (a.event !== b.event || a.selectedScope !== b.selectedScope || a.onset !== b.onset ||
+      a.bare !== b.bare || a.relation !== b.relation || a.nominalEvent !== b.nominalEvent ||
+      a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
+  if (!equalRange(a.phraseRange, b.phraseRange)) return false;
+  if (a.administration !== b.administration) {
+    if (!a.administration || !b.administration ||
+        !equalRange(a.administration.head, b.administration.head) ||
+        !equalRange(a.administration.refines, b.administration.refines)) return false;
+  }
+  if (!equalAdviceFrame(a.owner, b.owner)) return false;
+  return a.nominalEllipsis === b.nominalEllipsis || equalStructuredValues(a.nominalEllipsis, b.nominalEllipsis);
+}
+
+function equalEventAnchorList(a: readonly HpsgEventAnchor[] | undefined, b: readonly HpsgEventAnchor[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalEventAnchor(a[i], b[i])) return false;
+  return true;
+}
+
+function equalEventNominal(a: HpsgEventNominal, b: HpsgEventNominal): boolean {
+  if (a === b) return true;
+  if (a.start !== b.start || a.end !== b.end || a.kind !== b.kind || a.lead !== b.lead ||
+      a.specificity !== b.specificity || a.siteValence !== b.siteValence) return false;
+  if (a.temporalActivity !== b.temporalActivity) {
+    if (!a.temporalActivity || !b.temporalActivity ||
+        a.temporalActivity.text !== b.temporalActivity.text ||
+        !equalStringRecord(a.temporalActivity.i18n, b.temporalActivity.i18n) ||
+        !equalFhirCoding(a.temporalActivity.coding, b.temporalActivity.coding)) return false;
+  }
+  if (!equalAdviceArgument(a.argument, b.argument)) return false;
+  if (!equalAdviceFrame(a.action, b.action)) return false;
+  if (a.actionSynsem !== b.actionSynsem && (!a.actionSynsem || !b.actionSynsem || !equalSynsemMeaning(a.actionSynsem, b.actionSynsem))) return false;
+  if (!equalEventComplementList(a.adjuncts, b.adjuncts)) return false;
+  if (a.locations !== b.locations) {
+    if (!a.locations || !b.locations || a.locations.length !== b.locations.length) return false;
+    for (let i = 0; i < a.locations.length; i++) {
+      if (!equalRange(a.locations[i].source, b.locations[i].source) ||
+          !equalSiteFeature(a.locations[i].site, b.locations[i].site)) return false;
+    }
+  }
+  return a.event === b.event || equalStructuredValues(a.event, b.event);
+}
+
+function equalEventComplement(a: HpsgEventComplement, b: HpsgEventComplement): boolean {
+  if (a === b) return true;
+  if (a.start !== b.start || a.end !== b.end || a.relation !== b.relation ||
+      a.recurring !== b.recurring || a.unresolved !== b.unresolved ||
+      a.nominalRelation !== b.nominalRelation || a.argumentRelation !== b.argumentRelation ||
+      a.bare !== b.bare || a.timing !== b.timing || a.connector !== b.connector) return false;
+  if (!equalRange(a.immediateSource, b.immediateSource)) return false;
+  if (!equalEventNominal(a.nominal, b.nominal)) return false;
+  return (a.quantity === b.quantity || equalStructuredValues(a.quantity, b.quantity)) &&
+    (a.cadence === b.cadence || equalStructuredValues(a.cadence, b.cadence));
+}
+
+function equalEventComplementList(a: readonly HpsgEventComplement[] | undefined, b: readonly HpsgEventComplement[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalEventComplement(a[i], b[i])) return false;
+  return true;
+}
+
+function equalInstructionAmountList(a: readonly HpsgInstructionAmount[] | undefined, b: readonly HpsgInstructionAmount[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (!equalDoseFeature(a[i].dose, b[i].dose) || !equalMethodFeature(a[i].method, b[i].method)) return false;
+  }
+  return true;
+}
+
+function equalWithholdingList(a: readonly HpsgInstructionWithholdingDaughter[] | undefined, b: readonly HpsgInstructionWithholdingDaughter[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x.calendarAdviceOnly !== y.calendarAdviceOnly ||
+        x.adviceOnly !== y.adviceOnly || x.requiresNegation !== y.requiresNegation ||
+        x.targetComplete !== y.targetComplete || !equalRangeList(x.targetSource, y.targetSource) ||
+        !equalAdviceFrame(x.frame, y.frame) ||
+        (x.target !== y.target && !equalStructuredValues(x.target, y.target))) return false;
+  }
+  return true;
+}
+
+function equalAdminTechnique(a: HpsgAdministrationTechnique | undefined, b: HpsgAdministrationTechnique | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.kind === b.kind && equalAdviceFrame(a.head, b.head) &&
+    equalAdviceFrame(a.complement, b.complement) && equalAdviceFrame(a.continuation, b.continuation);
+}
+
+function equalCoordMarker(a: HpsgCoordinationMarkerFeature | undefined, b: HpsgCoordinationMarkerFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.coordination === b.coordination && a.implicit === b.implicit && equalRange(a.sourceRange, b.sourceRange);
+}
+
+function equalClinicalAdjunct(a: HpsgClinicalAdjunctFeature | undefined, b: HpsgClinicalAdjunctFeature | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.unresolved !== b.unresolved) return false;
+  if (!equalRangeList(a.localRanges, b.localRanges)) return false;
+  if (!equalStringList(a.excludedDates, b.excludedDates) || !equalStringList(a.excludedWeekdays, b.excludedWeekdays)) return false;
+  if (a.conditionTarget !== b.conditionTarget && !equalStructuredValues(a.conditionTarget, b.conditionTarget)) return false;
+  if (a.programBoundary !== b.programBoundary &&
+      (!a.programBoundary || !b.programBoundary || !equalRelationMarker(a.programBoundary, b.programBoundary))) return false;
+  if (a.treatmentPause !== b.treatmentPause) {
+    if (!a.treatmentPause || !b.treatmentPause || a.treatmentPause.durationDays !== b.treatmentPause.durationDays ||
+        !equalRange(a.treatmentPause.range, b.treatmentPause.range)) return false;
+  }
+  if (a.evidence !== b.evidence) {
+    if (a.evidence.length !== b.evidence.length) return false;
+    for (let i = 0; i < a.evidence.length; i++) {
+      const x = a.evidence[i], y = b.evidence[i];
+      if (x !== y && (x.rule !== y.rule || x.kind !== y.kind || !equalRangeList(x.ranges, y.ranges))) return false;
+    }
+  }
+  if (a.withholding !== b.withholding) {
+    if (!a.withholding || !b.withholding ||
+        !equalAdviceFrameList(a.withholding.frames, b.withholding.frames) ||
+        (a.withholding.antecedent !== b.withholding.antecedent &&
+          !equalStructuredValues(a.withholding.antecedent, b.withholding.antecedent))) return false;
+  }
+  return (a.courseStart === b.courseStart || equalStructuredValues(a.courseStart, b.courseStart)) &&
+    (a.courseEnd === b.courseEnd || equalStructuredValues(a.courseEnd, b.courseEnd)) &&
+    (a.condition === b.condition || equalStructuredValues(a.condition, b.condition)) &&
+    (a.calendarDayCondition === b.calendarDayCondition || equalStructuredValues(a.calendarDayCondition, b.calendarDayCondition));
+}
+
+function equalRange(a: TextRange | undefined, b: TextRange | undefined): boolean {
+  if (a === b) return true;
+  return Boolean(a && b && a.start === b.start && a.end === b.end);
+}
+
+function equalRangeList(a: readonly TextRange[] | undefined, b: readonly TextRange[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i].start !== b[i].start || a[i].end !== b[i].end) return false;
+  return true;
+}
 
 function equalAdviceFrame(a: AdviceFrame | undefined, b: AdviceFrame | undefined): boolean {
   if (a === b) return true;
@@ -60,14 +912,14 @@ function equalAdviceFrame(a: AdviceFrame | undefined, b: AdviceFrame | undefined
       a.authoredOccurrenceId !== b.authoredOccurrenceId ||
       a.sequenceIndex !== b.sequenceIndex || a.origin !== b.origin ||
       a.confidence !== b.confidence || a.sourceId !== b.sourceId) return false;
-  if (a.predicate !== b.predicate && !equalStructuredValues(a.predicate, b.predicate)) return false;
+  if (a.predicate !== b.predicate && !equalAdvicePredicate(a.predicate, b.predicate)) return false;
   if (a.args !== b.args) {
     for (let i = 0; i < a.args.length; i++) {
-      if (a.args[i] !== b.args[i] && !equalStructuredValues(a.args[i], b.args[i])) return false;
+      if (!equalAdviceArgument(a.args[i], b.args[i])) return false;
     }
   }
-  return (a.sourceRelationCoding === b.sourceRelationCoding || equalStructuredValues(a.sourceRelationCoding, b.sourceRelationCoding)) &&
-    (a.coding === b.coding || equalStructuredValues(a.coding, b.coding)) &&
+  return equalFhirCoding(a.sourceRelationCoding, b.sourceRelationCoding) &&
+    equalFhirCoding(a.coding, b.coding) &&
     (a.sourceExtensions === b.sourceExtensions || equalStructuredValues(a.sourceExtensions, b.sourceExtensions));
 }
 
@@ -78,6 +930,164 @@ function equalAdviceFrameList(a: readonly AdviceFrame[] | undefined, b: readonly
     if (!equalAdviceFrame(a[i], b[i])) return false;
   }
   return true;
+}
+
+function equalDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
+  if (a === b) return true;
+  if (a.head.start !== b.head.start || a.head.end !== b.head.end ||
+      a.explicit !== b.explicit || a.dependent !== b.dependent ||
+      a.activityForm !== b.activityForm || a.implicitComplement !== b.implicitComplement ||
+      a.directObjectRole !== b.directObjectRole || a.directObjectCategory !== b.directObjectCategory ||
+      a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
+  if (!equalRange(a.complementSource, b.complementSource)) return false;
+  if (!equalAdviceFrame(a.frame, b.frame)) return false;
+  if (a.directObjectCoordinations !== b.directObjectCoordinations &&
+      !equalStructuredValues(a.directObjectCoordinations, b.directObjectCoordinations)) return false;
+  if (a.unresolvedCoordinationTail !== b.unresolvedCoordinationTail &&
+      !equalStructuredValues(a.unresolvedCoordinationTail, b.unresolvedCoordinationTail)) return false;
+  return a.accompanimentAmounts === b.accompanimentAmounts ||
+    equalStructuredValues(a.accompanimentAmounts, b.accompanimentAmounts);
+}
+
+function equalDirectiveList(a: readonly HpsgInstructionDirective[] | undefined, b: readonly HpsgInstructionDirective[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalDirective(a[i], b[i])) return false;
+  return true;
+}
+
+function equalCoordination(a: HpsgInstructionCoordination, b: HpsgInstructionCoordination): boolean {
+  if (a === b) return true;
+  return a.coordination === b.coordination && a.implicit === b.implicit &&
+    a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
+    equalAdviceFrame(a.left, b.left) && equalAdviceFrame(a.right, b.right);
+}
+
+function equalCoordinationList(a: readonly HpsgInstructionCoordination[] | undefined, b: readonly HpsgInstructionCoordination[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalCoordination(a[i], b[i])) return false;
+  return true;
+}
+
+function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTemporalValence | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.weeklySelectorFrequency !== b.weeklySelectorFrequency ||
+      a.independentFrequency !== b.independentFrequency ||
+      a.continuingOnset !== b.continuingOnset ||
+      a.singleDayOnset !== b.singleDayOnset ||
+      a.independentPhaseOrigin !== b.independentPhaseOrigin) return false;
+  if (!equalRangeList(a.countCadences, b.countCadences) ||
+      !equalRangeList(a.doseRanges, b.doseRanges) ||
+      !equalRangeList(a.recurrenceRanges, b.recurrenceRanges)) return false;
+  if (a.dayOnset !== b.dayOnset &&
+      (!a.dayOnset || !b.dayOnset || a.dayOnset.event !== b.dayOnset.event ||
+        !equalRange(a.dayOnset.sourceRange, b.dayOnset.sourceRange))) return false;
+  if (!equalScheduleConstraintList(a.constraints, b.constraints)) return false;
+  if (!equalClockList(a.clocks, b.clocks)) return false;
+  if (!equalEventAnchorList(a.eventAnchors, b.eventAnchors)) return false;
+  return equalDurationList(a.durations, b.durations);
+}
+
+function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
+      a.source.start !== b.source.start || a.source.end !== b.source.end ||
+      a.coordination !== b.coordination || a.representation !== b.representation ||
+      a.inheritedAdministration !== b.inheritedAdministration) return false;
+  if (a.administration !== b.administration) {
+    if (!a.administration || !b.administration ||
+        !equalRange(a.administration.head, b.administration.head) ||
+        !equalRange(a.administration.refines, b.administration.refines)) return false;
+  }
+  if (!equalAdviceFrame(a.owner, b.owner)) return false;
+  if (!equalEventComplementList(a.daughters, b.daughters)) return false;
+  if (a.alternativeDaughters !== b.alternativeDaughters) {
+    if (!a.alternativeDaughters || !b.alternativeDaughters ||
+        a.alternativeDaughters.length !== b.alternativeDaughters.length) return false;
+    for (let i = 0; i < a.alternativeDaughters.length; i++) {
+      if (!equalEventComplementList(a.alternativeDaughters[i], b.alternativeDaughters[i])) return false;
+    }
+  }
+  if (!equalAdviceArgumentList(a.arguments, b.arguments)) return false;
+  if (a.timing !== b.timing) {
+    if (!a.timing || !b.timing ||
+        !equalScheduleFeature(a.timing.schedule, b.timing.schedule) ||
+        !equalAdviceArgumentList(a.timing.arguments, b.timing.arguments) ||
+        !equalInstructionExpr(a.timing.instruction, b.timing.instruction) ||
+        !equalEventAnchorList(a.timing.anchors, b.timing.anchors)) return false;
+  }
+  if (!equalInstructionExpr(a.instruction, b.instruction)) return false;
+  return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
+}
+
+function equalEventSelectionList(a: readonly HpsgEventSelection[] | undefined, b: readonly HpsgEventSelection[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalEventSelection(a[i], b[i])) return false;
+  return true;
+}
+
+function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean {
+  if (a === b) return true;
+  if (a.from !== b.from || a.to !== b.to || a.kind !== b.kind ||
+      a.implicit !== b.implicit || a.phaseBoundary !== b.phaseBoundary ||
+      a.cadenceDonor !== b.cadenceDonor ||
+      a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
+  if (a.recipientDomain !== b.recipientDomain && !equalStructuredValues(a.recipientDomain, b.recipientDomain)) return false;
+  return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
+}
+
+function equalUtteranceLinkList(a: readonly HpsgUtteranceLink[] | undefined, b: readonly HpsgUtteranceLink[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalUtteranceLink(a[i], b[i])) return false;
+  return true;
+}
+
+function equalUtteranceMember(a: HpsgUtteranceMember, b: HpsgUtteranceMember): boolean {
+  if (a === b) return true;
+  if (a.phase !== b.phase || a.authored !== b.authored ||
+      a.administrationGroup !== b.administrationGroup ||
+      a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
+  if (!equalSynsemMeaning(a.synsem, b.synsem)) return false;
+  if (a.allowance !== b.allowance && !equalStructuredValues(a.allowance, b.allowance)) return false;
+  if (a.choice !== b.choice && !equalStructuredValues(a.choice, b.choice)) return false;
+  if (!equalUtteranceMemberList(a.daughters, b.daughters)) return false;
+  return equalUtteranceLinkList(a.daughterLinks, b.daughterLinks);
+}
+
+function equalUtteranceMemberList(a: readonly HpsgUtteranceMember[] | undefined, b: readonly HpsgUtteranceMember[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalUtteranceMember(a[i], b[i])) return false;
+  return true;
+}
+
+function equalUtteranceAdjunct(a: HpsgUtteranceAdjunct, b: HpsgUtteranceAdjunct): boolean {
+  if (a === b) return true;
+  return a.from === b.from && a.to === b.to &&
+    a.alternativeGroup === b.alternativeGroup && a.boundaryPending === b.boundaryPending &&
+    a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
+    equalSynsemMeaning(a.synsem, b.synsem);
+}
+
+function equalUtteranceAdjunctList(a: readonly HpsgUtteranceAdjunct[] | undefined, b: readonly HpsgUtteranceAdjunct[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!equalUtteranceAdjunct(a[i], b[i])) return false;
+  return true;
+}
+
+function equalUtterance(a: HpsgUtterance | undefined, b: HpsgUtterance | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (!equalUtteranceMemberList(a.members, b.members)) return false;
+  if (!equalUtteranceLinkList(a.links, b.links)) return false;
+  if (!equalUtteranceAdjunctList(a.adjuncts, b.adjuncts)) return false;
+  if (a.mealPattern !== b.mealPattern && !equalStructuredValues(a.mealPattern, b.mealPattern)) return false;
+  return a.pending === b.pending || equalStructuredValues(a.pending, b.pending);
 }
 
 function equalRelationMarker(a: HpsgInstructionRelationMarker, b: HpsgInstructionRelationMarker): boolean {
@@ -102,10 +1112,10 @@ function equalInstructionRelation(a: HpsgInstructionRelation, b: HpsgInstruction
 
 function equalHead(a: HpsgSynsem["head"], b: HpsgSynsem["head"]): boolean {
   if (a === b) return true;
-  return (a.dose === b.dose || equalStructuredValues(a.dose, b.dose)) &&
-    (a.method === b.method || equalStructuredValues(a.method, b.method)) &&
-    (a.route === b.route || equalStructuredValues(a.route, b.route)) &&
-    (a.schedule === b.schedule || equalStructuredValues(a.schedule, b.schedule));
+  return equalDoseFeature(a.dose, b.dose) &&
+    equalMethodFeature(a.method, b.method) &&
+    equalRouteFeature(a.route, b.route) &&
+    equalScheduleFeature(a.schedule, b.schedule);
 }
 
 function equalNonlocal(a: HpsgSynsem["nonlocal"], b: HpsgSynsem["nonlocal"]): boolean {
@@ -119,26 +1129,44 @@ function equalNonlocal(a: HpsgSynsem["nonlocal"], b: HpsgSynsem["nonlocal"]): bo
 function equalValence(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): boolean {
   if (a === b) return true;
   if (!equalAdviceFrameList(a.instructionActions, b.instructionActions)) return false;
-  if (a.site !== b.site && !equalStructuredValues(a.site, b.site)) return false;
+  if (!equalTemporalValence(a.temporal, b.temporal)) return false;
+  if (!equalDirectiveList(a.instructionDirectives, b.instructionDirectives)) return false;
+  if (!equalCoordinationList(a.instructionCoordinations, b.instructionCoordinations)) return false;
+  if (!equalSiteFeature(a.site, b.site)) return false;
   if (a.prn !== b.prn && !equalStructuredValues(a.prn, b.prn)) return false;
-  if (a.temporal !== b.temporal && !equalStructuredValues(a.temporal, b.temporal)) return false;
-  if (a.instructions !== b.instructions && !equalStructuredValues(a.instructions, b.instructions)) return false;
-  if (a.instructionDirectives !== b.instructionDirectives && !equalStructuredValues(a.instructionDirectives, b.instructionDirectives)) return false;
-  if (a.instructionCoordinations !== b.instructionCoordinations && !equalStructuredValues(a.instructionCoordinations, b.instructionCoordinations)) return false;
-  if (a.instructionAmounts !== b.instructionAmounts && !equalStructuredValues(a.instructionAmounts, b.instructionAmounts)) return false;
+  if (!equalInstructionList(a.instructions, b.instructions)) return false;
+  if (!equalInstructionAmountList(a.instructionAmounts, b.instructionAmounts)) return false;
   if (a.instructionReferences !== b.instructionReferences && !equalStructuredValues(a.instructionReferences, b.instructionReferences)) return false;
   if (a.instructionCondition !== b.instructionCondition && !equalStructuredValues(a.instructionCondition, b.instructionCondition)) return false;
   if (a.instructionConditionAntecedents !== b.instructionConditionAntecedents && !equalStructuredValues(a.instructionConditionAntecedents, b.instructionConditionAntecedents)) return false;
-  if (a.instructionWithholding !== b.instructionWithholding && !equalStructuredValues(a.instructionWithholding, b.instructionWithholding)) return false;
+  if (!equalWithholdingList(a.instructionWithholding, b.instructionWithholding)) return false;
   if (a.instructionSupports !== b.instructionSupports && !equalStructuredValues(a.instructionSupports, b.instructionSupports)) return false;
   if (a.instructionManners !== b.instructionManners && !equalStructuredValues(a.instructionManners, b.instructionManners)) return false;
   if (a.relativeInterval !== b.relativeInterval && !equalStructuredValues(a.relativeInterval, b.relativeInterval)) return false;
   if (a.instructionSiteEllipsis !== b.instructionSiteEllipsis && !equalStructuredValues(a.instructionSiteEllipsis, b.instructionSiteEllipsis)) return false;
-  if (a.nominalArgument !== b.nominalArgument && !equalStructuredValues(a.nominalArgument, b.nominalArgument)) return false;
+  if (!equalAdviceArgument(a.nominalArgument, b.nominalArgument)) return false;
   if (a.opaqueInstruction !== b.opaqueInstruction && !equalStructuredValues(a.opaqueInstruction, b.opaqueInstruction)) return false;
   if (a.maximumBound !== b.maximumBound && !equalStructuredValues(a.maximumBound, b.maximumBound)) return false;
   if (a.patientInstruction !== b.patientInstruction && !equalStructuredValues(a.patientInstruction, b.patientInstruction)) return false;
   return true;
+}
+
+function equalContentNonProjected(ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"]): boolean {
+  if (ec === cc) return true;
+  if (ec.clauseKind !== cc.clauseKind || ec.regimenAdjustment !== cc.regimenAdjustment ||
+      ec.scopeClosed !== cc.scopeClosed) return false;
+  if (!equalUtterance(ec.utterance, cc.utterance)) return false;
+  if (!equalEventSelectionList(ec.eventSelections, cc.eventSelections)) return false;
+  if (ec.eventSyntax !== cc.eventSyntax && !equalStructuredValues(ec.eventSyntax, cc.eventSyntax)) return false;
+  if (ec.condition !== cc.condition && !equalStructuredValues(ec.condition, cc.condition)) return false;
+  if (!equalClinicalAdjunct(ec.clinicalAdjunct, cc.clinicalAdjunct)) return false;
+  if (ec.guard !== cc.guard && !equalStructuredValues(ec.guard, cc.guard)) return false;
+  if (ec.scopedAdministrations !== cc.scopedAdministrations && !equalStructuredValues(ec.scopedAdministrations, cc.scopedAdministrations)) return false;
+  if (!equalCoordMarker(ec.coordinationMarker, cc.coordinationMarker)) return false;
+  if (!equalAdminTechnique(ec.administrationTechnique, cc.administrationTechnique)) return false;
+  if (ec.siteRelativeMarker !== cc.siteRelativeMarker && !equalStructuredValues(ec.siteRelativeMarker, cc.siteRelativeMarker)) return false;
+  if (ec.sitePredicate !== cc.sitePredicate && !equalStructuredValues(ec.sitePredicate, cc.sitePredicate)) return false;
+  return ec.siteRestriction === cc.siteRestriction || equalStructuredValues(ec.siteRestriction, cc.siteRestriction);
 }
 
 /** Direct typed comparison for non-projected synsems matching equalStructuredValues exactly. */
@@ -159,12 +1187,7 @@ export function equalSynsemMeaning(existing: HpsgSynsem, candidate: HpsgSynsem):
     if (!er || !cr || er.length !== cr.length) return false;
     for (let i = 0; i < er.length; i++) if (!equalInstructionRelation(er[i], cr[i])) return false;
   }
-  for (let i = 0; i < CONTENT_FIELDS.length; i++) {
-    const field = CONTENT_FIELDS[i];
-    const ev = ec[field], cv = cc[field];
-    if (ev !== cv && !equalStructuredValues(ev, cv)) return false;
-  }
-  return true;
+  return equalContentNonProjected(ec, cc);
 }
 
 /** The view is the candidate's actual two fields, including undefined empties.
@@ -173,13 +1196,24 @@ export function equalSynsemMeaning(existing: HpsgSynsem, candidate: HpsgSynsem):
 export function equalNativeRelationMeaning(
   existing: HpsgSynsem, candidate: HpsgSynsem, view: HpsgInstructionRelationView
 ): boolean {
-  if (!equalHead(existing.head, candidate.head) ||
-      !equalValence(existing.valence, candidate.valence) ||
-      !equalNonlocal(existing.nonlocal, candidate.nonlocal)) return false;
-  if (existing.cont !== candidate.cont) for (const field of CONTENT_FIELDS) {
-    if (!equalStructuredValues(existing.cont[field], candidate.cont[field])) return false;
+  // The admission bucket hash omits markers and relations; verify them first so
+  // relation-differing candidates reject before traversing head/valence trees.
+  const markers = existing.cont.instructionRelationMarkers;
+  const expectedMarkers = view.markerCount;
+  if (expectedMarkers === 0) {
+    if (markers !== undefined) return false;
+  } else {
+    if (!markers || markers.length !== expectedMarkers) return false;
+    let count = 0;
+    for (let slot = 0; slot < view.markerSlots; slot++) {
+      const marker = view.markerAtSlot(slot);
+      if (marker === undefined) continue;
+      if (!equalRelationMarker(markers[count], marker)) return false;
+      count++;
+    }
   }
   const relations = existing.cont.instructionRelations;
+  if (relations && relations.length > view.relationSlots) return false;
   let count = 0;
   for (let slot = 0; slot < view.relationSlots; slot++) {
     const relation = view.relationAtSlot(slot);
@@ -188,15 +1222,10 @@ export function equalNativeRelationMeaning(
     count++;
   }
   if (count ? count !== relations!.length : relations !== undefined) return false;
-  const markers = existing.cont.instructionRelationMarkers;
-  count = 0;
-  for (let slot = 0; slot < view.markerSlots; slot++) {
-    const marker = view.markerAtSlot(slot);
-    if (marker === undefined) continue;
-    if (!markers || count >= markers.length || !equalRelationMarker(markers[count], marker)) return false;
-    count++;
-  }
-  return count ? count === markers!.length : markers === undefined;
+  if (!equalNonlocal(existing.nonlocal, candidate.nonlocal) ||
+      !equalHead(existing.head, candidate.head) ||
+      !equalValence(existing.valence, candidate.valence)) return false;
+  return equalContentNonProjected(existing.cont, candidate.cont);
 }
 
 /** One parse's uniform candidate buckets omit only the two deferred fields.
@@ -207,17 +1236,18 @@ export class NativeRelationAdmissionHash {
   private readonly values = new WeakMap<object, number>();
   private readonly synsems = new WeakMap<object, number>();
   private readonly contents = new WeakMap<object, number>();
+  private lastContentCount = 0;
 
   hash(synsem: HpsgSynsem): number {
     const cached = this.synsems.get(synsem);
     if (cached !== undefined) return cached;
     let hash = (0x6a09e667 +
-      Math.imul(HEAD_HASH ^ hashStructuredValue(synsem.head, this.values), 0x01000193) +
-      Math.imul(VALENCE_HASH ^ hashStructuredValue(synsem.valence, this.values), 0x01000193) +
+      Math.imul(HEAD_HASH ^ this.hashHead(synsem.head), 0x01000193) +
+      Math.imul(VALENCE_HASH ^ this.hashValence(synsem.valence), 0x01000193) +
       Math.imul(CONT_HASH ^ this.content(synsem.cont), 0x01000193)) >>> 0;
     let count = 3;
     if (synsem.nonlocal !== undefined) {
-      hash = (hash + Math.imul(NONLOCAL_HASH ^ hashStructuredValue(synsem.nonlocal, this.values), 0x01000193)) >>> 0;
+      hash = (hash + Math.imul(NONLOCAL_HASH ^ this.hashNonlocal(synsem.nonlocal), 0x01000193)) >>> 0;
       count++;
     }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
@@ -225,18 +1255,1014 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private content(value: HpsgSynsem["cont"]): number {
-    const cached = this.contents.get(value);
+  private hashFullContent(value: HpsgSynsem["cont"]): number {
+    const cached = this.values.get(value);
     if (cached !== undefined) return cached;
-    let hash = 0x6a09e667, count = 0;
-    for (let index = 0; index < CONTENT_FIELDS.length; index++) {
-      const part = value[CONTENT_FIELDS[index]];
-      if (part === undefined) continue;
-      hash = (hash + Math.imul(CONTENT_FIELD_HASHES[index] ^
-        hashStructuredValue(part, this.values), 0x01000193)) >>> 0;
+    let hash = this.contentCore(value);
+    let count = this.lastContentCount;
+    if (value.instructionRelations !== undefined) {
+      hash = (hash + Math.imul(K_INST_RELATIONS ^ this.hashRelationList(value.instructionRelations), 0x01000193)) >>> 0;
+      count++;
+    }
+    if (value.instructionRelationMarkers !== undefined) {
+      hash = (hash + Math.imul(K_INST_MARKERS ^ this.hashMarkerList(value.instructionRelationMarkers), 0x01000193)) >>> 0;
       count++;
     }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(value, result);
+    return result;
+  }
+
+  private hashFullSynsem(synsem: HpsgSynsem): number {
+    const cached = this.values.get(synsem);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(HEAD_HASH ^ this.hashHead(synsem.head), 0x01000193) +
+      Math.imul(VALENCE_HASH ^ this.hashValence(synsem.valence), 0x01000193) +
+      Math.imul(CONT_HASH ^ this.hashFullContent(synsem.cont), 0x01000193)) >>> 0;
+    let count = 3;
+    if (synsem.nonlocal !== undefined) {
+      hash = (hash + Math.imul(NONLOCAL_HASH ^ this.hashNonlocal(synsem.nonlocal), 0x01000193)) >>> 0;
+      count++;
+    }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(synsem, result);
+    return result;
+  }
+
+  private hashHead(head: HpsgSynsem["head"]): number {
+    let hash = 0x6a09e667, count = 0;
+    if (head.method !== undefined) { hash = (hash + Math.imul(K_METHOD ^ this.hashMethodFeature(head.method), 0x01000193)) >>> 0; count++; }
+    if (head.route !== undefined) { hash = (hash + Math.imul(K_ROUTE ^ this.hashRouteFeature(head.route), 0x01000193)) >>> 0; count++; }
+    if (head.dose !== undefined) { hash = (hash + Math.imul(K_DOSE ^ this.hashDoseFeature(head.dose), 0x01000193)) >>> 0; count++; }
+    if (head.schedule !== undefined) { hash = (hash + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(head.schedule), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashFhirCoding(c: FhirCoding): number {
+    // The shared value cache has one canonical hash for every supported field.
+    return hashStructuredValue(c, this.values);
+  }
+
+  private hashFhirCodingList(list: readonly FhirCoding[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashFhirCoding(list[i]), 0x01000193);
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashAdvicePredicate(p: AdviceFrame["predicate"]): number {
+    const cached = this.values.get(p);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 + Math.imul(K_LEMMA ^ hashStr(p.lemma), 0x01000193)) >>> 0;
+    let count = 1;
+    if (p.semanticClass !== undefined) { hash = (hash + Math.imul(K_SEMANTIC_CLASS ^ hashStr(p.semanticClass), 0x01000193)) >>> 0; count++; }
+    if (p.display !== undefined) { hash = (hash + Math.imul(K_DISPLAY ^ hashStr(p.display), 0x01000193)) >>> 0; count++; }
+    if (p.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(p.i18n), 0x01000193)) >>> 0; count++; }
+    if (p.realizer !== undefined) { hash = (hash + Math.imul(K_REALIZER ^ hashStr(p.realizer), 0x01000193)) >>> 0; count++; }
+    if (p.realizerConfig !== undefined) { hash = (hash + Math.imul(K_REALIZER_CFG ^ hashStructuredValue(p.realizerConfig, this.values), 0x01000193)) >>> 0; count++; }
+    if (p.codings !== undefined) { hash = (hash + Math.imul(K_CODINGS ^ this.hashFhirCodingList(p.codings), 0x01000193)) >>> 0; count++; }
+    if (p.semanticComponents !== undefined) { hash = (hash + Math.imul(K_SEM_COMPS ^ hashStructuredValue(p.semanticComponents, this.values), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(p, result);
+    return result;
+  }
+
+  private hashAdviceArgQuantity(q: NonNullable<AdviceArgument["quantity"]>): number {
+    let hash = 0x6a09e667, count = 0;
+    if (q.value !== undefined) { hash = (hash + Math.imul(K_VALUE ^ hashNumber(q.value), 0x01000193)) >>> 0; count++; }
+    if (q.range !== undefined) { hash = (hash + Math.imul(K_RANGE ^ hashDoseRange(q.range), 0x01000193)) >>> 0; count++; }
+    if (q.unit !== undefined) { hash = (hash + Math.imul(K_UNIT ^ hashStr(q.unit), 0x01000193)) >>> 0; count++; }
+    if (q.comparator !== undefined) { hash = (hash + Math.imul(K_COMPARATOR ^ hashStr(q.comparator), 0x01000193)) >>> 0; count++; }
+    if (q.comparatorElement !== undefined) { hash = (hash + Math.imul(K_COMP_EL ^ hashStructuredValue(q.comparatorElement, this.values), 0x01000193)) >>> 0; count++; }
+    if (q.comparatorExtensions !== undefined) { hash = (hash + Math.imul(K_COMP_EXT ^ hashStructuredValue(q.comparatorExtensions, this.values), 0x01000193)) >>> 0; count++; }
+    if (q.fieldMetadata !== undefined) { hash = (hash + Math.imul(K_FIELD_META ^ hashStructuredValue(q.fieldMetadata, this.values), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashAdviceArgument(a: AdviceArgument): number {
+    const cached = this.values.get(a);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(K_ROLE ^ hashStr(a.role), 0x01000193) +
+      Math.imul(K_TEXT ^ hashStr(a.text), 0x01000193)) >>> 0;
+    let count = 2;
+    if (a.authoredPhrase !== undefined) { hash = (hash + Math.imul(K_AUTHORED_PHRASE ^ hashBool(a.authoredPhrase), 0x01000193)) >>> 0; count++; }
+    if (a.medicationReferenceI18n !== undefined) { hash = (hash + Math.imul(K_MED_REF_I18N ^ hashStringRecord(a.medicationReferenceI18n), 0x01000193)) >>> 0; count++; }
+    if (a.relation !== undefined) { hash = (hash + Math.imul(K_RELATION ^ hashStr(a.relation), 0x01000193)) >>> 0; count++; }
+    if (a.relationAlternatives !== undefined) { hash = (hash + Math.imul(K_REL_ALTS ^ hashStringList(a.relationAlternatives), 0x01000193)) >>> 0; count++; }
+    if (a.sourceRelationCoding !== undefined) { hash = (hash + Math.imul(K_SRC_REL_CODING ^ this.hashFhirCoding(a.sourceRelationCoding), 0x01000193)) >>> 0; count++; }
+    if (a.normalized !== undefined) { hash = (hash + Math.imul(K_NORMALIZED ^ hashStr(a.normalized), 0x01000193)) >>> 0; count++; }
+    if (a.conceptId !== undefined) { hash = (hash + Math.imul(K_CONCEPT_ID ^ hashStr(a.conceptId), 0x01000193)) >>> 0; count++; }
+    if (a.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(a.coding), 0x01000193)) >>> 0; count++; }
+    if (a.codings !== undefined) { hash = (hash + Math.imul(K_CODINGS ^ this.hashFhirCodingList(a.codings), 0x01000193)) >>> 0; count++; }
+    if (a.administrationSiteReference !== undefined) { hash = (hash + Math.imul(K_ADMIN_SITE_REF ^ hashBool(a.administrationSiteReference), 0x01000193)) >>> 0; count++; }
+    if (a.administrationTargetCount !== undefined) { hash = (hash + Math.imul(K_ADMIN_TARGET_COUNT ^ hashNumber(a.administrationTargetCount), 0x01000193)) >>> 0; count++; }
+    if (a.components !== undefined) { hash = (hash + Math.imul(K_COMPONENTS ^ hashStructuredValue(a.components, this.values), 0x01000193)) >>> 0; count++; }
+    if (a.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(a.i18n), 0x01000193)) >>> 0; count++; }
+    if (a.sourceId !== undefined) { hash = (hash + Math.imul(K_SOURCE_ID ^ hashStr(a.sourceId), 0x01000193)) >>> 0; count++; }
+    if (a.sourceExtensions !== undefined) { hash = (hash + Math.imul(K_SOURCE_EXT ^ hashStructuredValue(a.sourceExtensions, this.values), 0x01000193)) >>> 0; count++; }
+    if (a.quantity !== undefined) { hash = (hash + Math.imul(K_QUANTITY ^ this.hashAdviceArgQuantity(a.quantity), 0x01000193)) >>> 0; count++; }
+    if (a.span !== undefined) { hash = (hash + Math.imul(K_SPAN ^ hashRange(a.span), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(a, result);
+    return result;
+  }
+
+  private hashAdviceArgumentList(list: readonly AdviceArgument[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashAdviceArgument(list[i]), 0x01000193);
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashCanonicalEvidenceList(list: readonly CanonicalEvidence[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      let sh = 0x517cc1b7;
+      for (let j = 0; j < e.spans.length; j++) sh = Math.imul(sh ^ hashSourceSpan(e.spans[j], this.values), 0x01000193);
+      sh = Math.imul(sh ^ e.spans.length, 0x01000193) >>> 0;
+      let eh = (0x6a09e667 + Math.imul(K_RULE ^ hashStr(e.rule), 0x01000193) + Math.imul(K_SPANS ^ sh, 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (e.lexicalCategory !== undefined) { eh = (eh + Math.imul(K_LEX_CAT ^ hashStr(e.lexicalCategory), 0x01000193)) >>> 0; cnt++; }
+      if (e.clinicalKind !== undefined) { eh = (eh + Math.imul(K_CLIN_KIND ^ hashStr(e.clinicalKind), 0x01000193)) >>> 0; cnt++; }
+      if (e.scheduleFields !== undefined) { eh = (eh + Math.imul(K_SCHED_FIELDS ^ hashStringList(e.scheduleFields), 0x01000193)) >>> 0; cnt++; }
+      if (e.score !== undefined) { eh = (eh + Math.imul(K_SCORE ^ hashNumber(e.score), 0x01000193)) >>> 0; cnt++; }
+      if (e.note !== undefined) { eh = (eh + Math.imul(K_NOTE ^ hashStr(e.note), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(eh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashInstructionExpr(inst: CanonicalAdditionalInstructionExpr): number {
+    const cached = this.values.get(inst);
+    if (cached !== undefined) return cached;
+    let hash = 0x6a09e667, count = 0;
+    if (inst.attachment !== undefined) { hash = (hash + Math.imul(K_ATTACHMENT ^ hashStr(inst.attachment), 0x01000193)) >>> 0; count++; }
+    if (inst.unresolvedMaximum !== undefined) {
+      const um = inst.unresolvedMaximum;
+      const uh = Math.imul(((0x6a09e667 + Math.imul(K_COUNT ^ hashNumber(um.count), 0x01000193) +
+        Math.imul(hashKey("scope") ^ hashStr(um.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_UNRES_MAX ^ uh, 0x01000193)) >>> 0; count++;
+    }
+    if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
+    if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }
+    if (inst.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(inst.coding), 0x01000193)) >>> 0; count++; }
+    if (inst.frames !== undefined) { hash = (hash + Math.imul(K_FRAMES ^ this.hashAdviceFrameList(inst.frames), 0x01000193)) >>> 0; count++; }
+    if (inst.evidence !== undefined) { hash = (hash + Math.imul(K_EVIDENCE ^ this.hashCanonicalEvidenceList(inst.evidence), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(inst, result);
+    return result;
+  }
+
+  private hashInstructionList(list: readonly CanonicalAdditionalInstructionExpr[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashInstructionExpr(list[i]), 0x01000193);
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashMethodFeature(m: HpsgMethodFeature): number {
+    const cached = this.values.get(m);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 + Math.imul(K_VERB ^ hashStr(m.verb), 0x01000193)) >>> 0;
+    let count = 1;
+    if (m.defaultRoute !== undefined) { hash = (hash + Math.imul(K_DEFAULT_ROUTE ^ hashStr(m.defaultRoute), 0x01000193)) >>> 0; count++; }
+    if (m.usesSiteRoute !== undefined) { hash = (hash + Math.imul(K_USES_SITE_ROUTE ^ hashBool(m.usesSiteRoute), 0x01000193)) >>> 0; count++; }
+    if (m.productFormKey !== undefined) { hash = (hash + Math.imul(K_PROD_FORM_KEY ^ hashStr(m.productFormKey), 0x01000193)) >>> 0; count++; }
+    if (m.lexicalHeadLength !== undefined) { hash = (hash + Math.imul(K_LEX_HEAD_LEN ^ hashNumber(m.lexicalHeadLength), 0x01000193)) >>> 0; count++; }
+    if (m.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0; count++; }
+    if (m.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(m.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (m.doseReference !== undefined) {
+      const dr = m.doseReference;
+      let dh = (0x6a09e667 + Math.imul(K_FRAME ^ this.hashAdviceFrame(dr.frame), 0x01000193) +
+        Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(dr.argument), 0x01000193)) >>> 0;
+      let dc = 2;
+      if (dr.unit !== undefined) { dh = (dh + Math.imul(K_UNIT ^ hashStr(dr.unit), 0x01000193)) >>> 0; dc++; }
+      hash = (hash + Math.imul(K_DOSE_REF ^ (Math.imul(dh ^ dc, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (m.durationValence !== undefined) { hash = (hash + Math.imul(K_DUR_VALENCE ^ hashStructuredValue(m.durationValence, this.values), 0x01000193)) >>> 0; count++; }
+    if (m.supportVerb !== undefined) { hash = (hash + Math.imul(K_SUPPORT_VERB ^ hashBool(m.supportVerb), 0x01000193)) >>> 0; count++; }
+    if (m.applicationVerb !== undefined) { hash = (hash + Math.imul(K_APP_VERB ^ hashBool(m.applicationVerb), 0x01000193)) >>> 0; count++; }
+    if (m.procedureHead !== undefined) { hash = (hash + Math.imul(K_PROC_HEAD ^ hashBool(m.procedureHead), 0x01000193)) >>> 0; count++; }
+    if (m.headClass !== undefined) { hash = (hash + Math.imul(K_HEAD_CLASS ^ hashStr(m.headClass), 0x01000193)) >>> 0; count++; }
+    if (m.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(m.text), 0x01000193)) >>> 0; count++; }
+    if (m.textElement !== undefined) { hash = (hash + Math.imul(K_TEXT_EL ^ hashStructuredValue(m.textElement, this.values), 0x01000193)) >>> 0; count++; }
+    if (m.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(m.coding), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(m, result);
+    return result;
+  }
+
+  private hashRouteFeature(r: HpsgRouteFeature): number {
+    let hash = (0x6a09e667 + Math.imul(K_CODE ^ hashStr(r.code), 0x01000193)) >>> 0;
+    let count = 1;
+    if (r.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(r.sourceRange), 0x01000193)) >>> 0; count++; }
+    if (r.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(r.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (r.productFormKey !== undefined) { hash = (hash + Math.imul(K_PROD_FORM_KEY ^ hashStr(r.productFormKey), 0x01000193)) >>> 0; count++; }
+    if (r.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(r.attachmentClass), 0x01000193)) >>> 0; count++; }
+    if (r.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(r.text), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashDoseFeature(d: HpsgDoseFeature): number {
+    const cached = this.values.get(d);
+    if (cached !== undefined) return cached;
+    let hash = 0x6a09e667, count = 0;
+    if (d.allocation !== undefined) { hash = (hash + Math.imul(K_ALLOCATION ^ hashStr(d.allocation), 0x01000193)) >>> 0; count++; }
+    if (d.defaulted !== undefined) { hash = (hash + Math.imul(K_DEFAULTED ^ hashBool(d.defaulted), 0x01000193)) >>> 0; count++; }
+    if (d.defaultedUnit !== undefined) { hash = (hash + Math.imul(K_DEFAULTED_UNIT ^ hashStr(d.defaultedUnit), 0x01000193)) >>> 0; count++; }
+    if (d.actionBinding !== undefined) {
+      const ab = d.actionBinding;
+      let ah = (0x6a09e667 + Math.imul(K_FRAME ^ this.hashAdviceFrame(ab.frame), 0x01000193) +
+        Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(ab.argument), 0x01000193)) >>> 0;
+      let ac = 2;
+      if (ab.nominal !== undefined) { ah = (ah + Math.imul(K_NOMINAL ^ this.hashAdviceArgument(ab.nominal), 0x01000193)) >>> 0; ac++; }
+      if (ab.preparation !== undefined) { ah = (ah + Math.imul(K_PREPARATION ^ hashStr(ab.preparation), 0x01000193)) >>> 0; ac++; }
+      if (ab.administration !== undefined) { ah = (ah + Math.imul(K_ADMINISTRATION ^ this.hashAdviceFrame(ab.administration), 0x01000193)) >>> 0; ac++; }
+      hash = (hash + Math.imul(K_ACTION_BINDING ^ (Math.imul(ah ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (d.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(d.attachmentClass), 0x01000193)) >>> 0; count++; }
+    if (d.value !== undefined) { hash = (hash + Math.imul(K_VALUE ^ hashNumber(d.value), 0x01000193)) >>> 0; count++; }
+    if (d.range !== undefined) { hash = (hash + Math.imul(K_RANGE ^ hashDoseRange(d.range), 0x01000193)) >>> 0; count++; }
+    if (d.unit !== undefined) { hash = (hash + Math.imul(K_UNIT ^ hashStr(d.unit), 0x01000193)) >>> 0; count++; }
+    if (d.comparator !== undefined) { hash = (hash + Math.imul(K_COMPARATOR ^ hashStr(d.comparator), 0x01000193)) >>> 0; count++; }
+    if (d.clinicalQuantity !== undefined) { hash = (hash + Math.imul(K_CLIN_QTY ^ hashStructuredValue(d.clinicalQuantity, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.divisionCount !== undefined) { hash = (hash + Math.imul(K_DIV_COUNT ^ hashNumber(d.divisionCount), 0x01000193)) >>> 0; count++; }
+    if (d.divisionInstruction !== undefined) { hash = (hash + Math.imul(K_DIV_INST ^ this.hashInstructionExpr(d.divisionInstruction), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(d, result);
+    return result;
+  }
+
+  private hashScheduleFeature(s: HpsgScheduleFeature): number {
+    const cached = this.values.get(s);
+    if (cached !== undefined) return cached;
+    let hash = 0x6a09e667, count = 0;
+    if (s.eventAlternatives !== undefined) { hash = (hash + Math.imul(K_EVENT_ALTS ^ hashStructuredValue(s.eventAlternatives, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.cycleDayConstraint !== undefined) { hash = (hash + Math.imul(K_CYCLE_DAY ^ hashStructuredValue(s.cycleDayConstraint, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.repeatCycle !== undefined) { hash = (hash + Math.imul(K_REPEAT_CYCLE ^ hashStructuredValue(s.repeatCycle, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.repeatCount !== undefined) { hash = (hash + Math.imul(K_REPEAT_COUNT ^ hashNumber(s.repeatCount), 0x01000193)) >>> 0; count++; }
+    if (s.clockWindow !== undefined) {
+      const cw = s.clockWindow;
+      const cwh = Math.imul(((0x6a09e667 + Math.imul(K_START ^ hashStr(cw.start), 0x01000193) +
+        Math.imul(K_END ^ hashStr(cw.end), 0x01000193) + Math.imul(K_END_INCL ^ hashBool(cw.endInclusive), 0x01000193)) >>> 0) ^ 3, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_CLOCK_WINDOW ^ cwh, 0x01000193)) >>> 0; count++;
+    }
+    if (s.weekdayOrdinal !== undefined) { hash = (hash + Math.imul(K_WEEKDAY_ORD ^ hashInt(s.weekdayOrdinal), 0x01000193)) >>> 0; count++; }
+    if (s.timingReference !== undefined) { hash = (hash + Math.imul(K_TIMING_REF ^ hashStr(s.timingReference), 0x01000193)) >>> 0; count++; }
+    if (s.treatmentStartOffsetDays !== undefined) { hash = (hash + Math.imul(K_TREAT_OFFSET ^ hashNumber(s.treatmentStartOffsetDays), 0x01000193)) >>> 0; count++; }
+    if (s.phaseStartReference !== undefined) { hash = (hash + Math.imul(K_PHASE_START_REF ^ hashStr(s.phaseStartReference), 0x01000193)) >>> 0; count++; }
+    if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
+    if (s.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(s.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (s.timingCode !== undefined) { hash = (hash + Math.imul(K_TIMING_CODE ^ hashStr(s.timingCode), 0x01000193)) >>> 0; count++; }
+    if (s.count !== undefined) { hash = (hash + Math.imul(K_COUNT ^ hashNumber(s.count), 0x01000193)) >>> 0; count++; }
+    if (s.countMax !== undefined) { hash = (hash + Math.imul(K_COUNT_MAX ^ hashNumber(s.countMax), 0x01000193)) >>> 0; count++; }
+    if (s.duration !== undefined) { hash = (hash + Math.imul(K_DURATION ^ hashNumber(s.duration), 0x01000193)) >>> 0; count++; }
+    if (s.durationMax !== undefined) { hash = (hash + Math.imul(K_DURATION_MAX ^ hashNumber(s.durationMax), 0x01000193)) >>> 0; count++; }
+    if (s.durationUnit !== undefined) { hash = (hash + Math.imul(K_DURATION_UNIT ^ hashStr(s.durationUnit), 0x01000193)) >>> 0; count++; }
+    if (s.durationMaxUnit !== undefined) { hash = (hash + Math.imul(K_DURATION_MAX_UNIT ^ hashStr(s.durationMaxUnit), 0x01000193)) >>> 0; count++; }
+    if (s.durationComparator !== undefined) { hash = (hash + Math.imul(K_DURATION_COMP ^ hashStr(s.durationComparator), 0x01000193)) >>> 0; count++; }
+    if (s.administrationDuration !== undefined) { hash = (hash + Math.imul(K_ADMIN_DUR ^ hashNumber(s.administrationDuration), 0x01000193)) >>> 0; count++; }
+    if (s.administrationDurationMax !== undefined) { hash = (hash + Math.imul(K_ADMIN_DUR_MAX ^ hashNumber(s.administrationDurationMax), 0x01000193)) >>> 0; count++; }
+    if (s.administrationDurationComparator !== undefined) { hash = (hash + Math.imul(K_ADMIN_DUR_COMP ^ hashStr(s.administrationDurationComparator), 0x01000193)) >>> 0; count++; }
+    if (s.administrationDurationRange !== undefined) { hash = (hash + Math.imul(K_ADMIN_DUR_RANGE ^ hashStructuredValue(s.administrationDurationRange, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.administrationDurationUnit !== undefined) { hash = (hash + Math.imul(K_ADMIN_DUR_UNIT ^ hashStr(s.administrationDurationUnit), 0x01000193)) >>> 0; count++; }
+    if (s.administrationOffsetMinutes !== undefined) { hash = (hash + Math.imul(K_ADMIN_OFFSET_MIN ^ hashNumber(s.administrationOffsetMinutes), 0x01000193)) >>> 0; count++; }
+    if (s.relativeAdministrationInterval !== undefined) {
+      const ri = s.relativeAdministrationInterval;
+      const rih = Math.imul(((0x6a09e667 + Math.imul(K_VALUE ^ hashNumber(ri.value), 0x01000193) +
+        Math.imul(K_UNIT ^ hashStr(ri.unit), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_REL_ADMIN_INT ^ rih, 0x01000193)) >>> 0; count++;
+    }
+    if (s.boundsStart !== undefined) { hash = (hash + Math.imul(K_BOUNDS_START ^ hashStr(s.boundsStart), 0x01000193)) >>> 0; count++; }
+    if (s.openEndedStart !== undefined) { hash = (hash + Math.imul(K_OPEN_ENDED_START ^ hashBool(s.openEndedStart), 0x01000193)) >>> 0; count++; }
+    if (s.boundsEnd !== undefined) { hash = (hash + Math.imul(K_BOUNDS_END ^ hashStr(s.boundsEnd), 0x01000193)) >>> 0; count++; }
+    if (s.frequency !== undefined) { hash = (hash + Math.imul(K_FREQUENCY ^ hashNumber(s.frequency), 0x01000193)) >>> 0; count++; }
+    if (s.frequencyWithinDay !== undefined) { hash = (hash + Math.imul(K_FREQ_WITHIN_DAY ^ hashBool(s.frequencyWithinDay), 0x01000193)) >>> 0; count++; }
+    if (s.frequencyMax !== undefined) { hash = (hash + Math.imul(K_FREQUENCY_MAX ^ hashNumber(s.frequencyMax), 0x01000193)) >>> 0; count++; }
+    if (s.period !== undefined) { hash = (hash + Math.imul(K_PERIOD ^ hashNumber(s.period), 0x01000193)) >>> 0; count++; }
+    if (s.periodMax !== undefined) { hash = (hash + Math.imul(K_PERIOD_MAX ^ hashNumber(s.periodMax), 0x01000193)) >>> 0; count++; }
+    if (s.periodUnit !== undefined) { hash = (hash + Math.imul(K_PERIOD_UNIT ^ hashStr(s.periodUnit), 0x01000193)) >>> 0; count++; }
+    if (s.offset !== undefined) { hash = (hash + Math.imul(K_OFFSET ^ hashNumber(s.offset), 0x01000193)) >>> 0; count++; }
+    if (s.offsetMin !== undefined) { hash = (hash + Math.imul(K_OFFSET_MIN ^ hashNumber(s.offsetMin), 0x01000193)) >>> 0; count++; }
+    if (s.offsetMax !== undefined) { hash = (hash + Math.imul(K_OFFSET_MAX ^ hashNumber(s.offsetMax), 0x01000193)) >>> 0; count++; }
+    if (s.when !== undefined) { hash = (hash + Math.imul(K_WHEN ^ hashStringList(s.when), 0x01000193)) >>> 0; count++; }
+    if (s.dayOfWeek !== undefined) { hash = (hash + Math.imul(K_DAY_OF_WEEK ^ hashStringList(s.dayOfWeek), 0x01000193)) >>> 0; count++; }
+    if (s.dayOfMonth !== undefined) { hash = (hash + Math.imul(K_DAY_OF_MONTH ^ hashNumberList(s.dayOfMonth), 0x01000193)) >>> 0; count++; }
+    if (s.timeOfDay !== undefined) { hash = (hash + Math.imul(K_TIME_OF_DAY ^ hashStringList(s.timeOfDay), 0x01000193)) >>> 0; count++; }
+    if (s.calendarEvents !== undefined) { hash = (hash + Math.imul(K_CAL_EVENTS ^ hashStructuredValue(s.calendarEvents, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.activityTiming !== undefined) { hash = (hash + Math.imul(K_ACT_TIMING ^ hashStructuredValue(s.activityTiming, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.eventWindow !== undefined) {
+      const ew = s.eventWindow;
+      const ewh = Math.imul(((0x6a09e667 + Math.imul(K_START ^ hashStr(ew.start), 0x01000193) +
+        Math.imul(K_END ^ hashStr(ew.end), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_EVENT_WINDOW ^ ewh, 0x01000193)) >>> 0; count++;
+    }
+    if (s.occurrenceCap !== undefined) { hash = (hash + Math.imul(K_OCC_CAP ^ hashStructuredValue(s.occurrenceCap, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.maxDosePerPeriod !== undefined) { hash = (hash + Math.imul(K_MAX_DOSE_PER_PERIOD ^ hashStructuredValue(s.maxDosePerPeriod, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.maxDosePerAdministration !== undefined) { hash = (hash + Math.imul(K_MAX_DOSE_PER_ADMIN ^ hashStructuredValue(s.maxDosePerAdministration, this.values), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(s, result);
+    return result;
+  }
+
+  private hashSiteTargetFields(s: HpsgAdministrationTargetFeature): [number, number] {
+    let hash = 0x6a09e667, count = 0;
+    if (s.routeHint !== undefined) { hash = (hash + Math.imul(K_ROUTE_HINT ^ hashStr(s.routeHint), 0x01000193)) >>> 0; count++; }
+    if (s.treatmentLocus !== undefined) { hash = (hash + Math.imul(K_TREAT_LOCUS ^ hashBool(s.treatmentLocus), 0x01000193)) >>> 0; count++; }
+    if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
+    if (s.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(s.text), 0x01000193)) >>> 0; count++; }
+    if (s.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(s.i18n), 0x01000193)) >>> 0; count++; }
+    if (s.source !== undefined) { hash = (hash + Math.imul(K_SOURCE ^ hashStr(s.source), 0x01000193)) >>> 0; count++; }
+    if (s.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(s.coding), 0x01000193)) >>> 0; count++; }
+    if (s.spatialRelation !== undefined) { hash = (hash + Math.imul(K_SPATIAL_REL ^ hashStructuredValue(s.spatialRelation, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.restrictions !== undefined) { hash = (hash + Math.imul(K_RESTRICTIONS ^ hashStructuredValue(s.restrictions, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.lookupRequest !== undefined) { hash = (hash + Math.imul(K_LOOKUP_REQ ^ hashStructuredValue(s.lookupRequest, this.values), 0x01000193)) >>> 0; count++; }
+    if (s.administrationTargetCount !== undefined) { hash = (hash + Math.imul(K_ADMIN_TARGET_COUNT ^ hashNumber(s.administrationTargetCount), 0x01000193)) >>> 0; count++; }
+    if (s.range !== undefined) { hash = (hash + Math.imul(K_RANGE ^ hashRange(s.range), 0x01000193)) >>> 0; count++; }
+    return [hash, count];
+  }
+
+  private hashSiteFeature(s: HpsgSiteFeature): number {
+    const cached = this.values.get(s);
+    if (cached !== undefined) return cached;
+    let [hash, count] = this.hashSiteTargetFields(s);
+    if (s.nominalRange !== undefined) { hash = (hash + Math.imul(K_NOMINAL_RANGE ^ hashRange(s.nominalRange), 0x01000193)) >>> 0; count++; }
+    if (s.lateralComplement !== undefined) { hash = (hash + Math.imul(K_LAT_COMP ^ hashStr(s.lateralComplement), 0x01000193)) >>> 0; count++; }
+    if (s.lateralComplementRequired !== undefined) { hash = (hash + Math.imul(K_LAT_COMP_REQ ^ hashBool(s.lateralComplementRequired), 0x01000193)) >>> 0; count++; }
+    if (s.locativeGovernor !== undefined) { hash = (hash + Math.imul(K_LOC_GOV ^ hashStr(s.locativeGovernor), 0x01000193)) >>> 0; count++; }
+    if (s.locationOnly !== undefined) { hash = (hash + Math.imul(K_LOC_ONLY ^ hashBool(s.locationOnly), 0x01000193)) >>> 0; count++; }
+    if (s.actionOwner !== undefined) { hash = (hash + Math.imul(K_ACTION_OWNER ^ this.hashAdviceFrame(s.actionOwner), 0x01000193)) >>> 0; count++; }
+    if (s.administrationOwner !== undefined) { hash = (hash + Math.imul(K_ADMIN_OWNER ^ this.hashAdviceFrame(s.administrationOwner), 0x01000193)) >>> 0; count++; }
+    if (s.preparationHeads !== undefined) { hash = (hash + Math.imul(K_PREP_HEADS ^ this.hashAdviceFrameList(s.preparationHeads), 0x01000193)) >>> 0; count++; }
+    if (s.coordination !== undefined) {
+      const c = s.coordination;
+      let th = 0x517cc1b7;
+      for (let i = 0; i < c.targets.length; i++) {
+        const [tHash, tCount] = this.hashSiteTargetFields(c.targets[i]);
+        th = Math.imul(th ^ (Math.imul(tHash ^ tCount, 0x01000193) >>> 0), 0x01000193);
+      }
+      th = Math.imul(th ^ c.targets.length, 0x01000193) >>> 0;
+      const ch = Math.imul(((0x6a09e667 +
+        Math.imul(K_COORDINATION ^ hashStr(c.coordination), 0x01000193) +
+        Math.imul(K_SOURCE_TEXT ^ hashStr(c.sourceText), 0x01000193) +
+        Math.imul(K_RANGE ^ hashRange(c.range), 0x01000193) +
+        Math.imul(K_TARGETS ^ th, 0x01000193)) >>> 0) ^ 4, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_COORDINATION ^ ch, 0x01000193)) >>> 0; count++;
+    }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(s, result);
+    return result;
+  }
+
+  private hashDurationList(list: readonly HpsgDurationComplement[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      let dh = (0x6a09e667 + Math.imul(K_KIND ^ hashStr(d.kind), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(d.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (d.selectedScope !== undefined) { dh = (dh + Math.imul(K_SELECTED_SCOPE ^ hashStr(d.selectedScope), 0x01000193)) >>> 0; cnt++; }
+      if (d.introducer !== undefined) { dh = (dh + Math.imul(K_INTRODUCER ^ hashStr(d.introducer), 0x01000193)) >>> 0; cnt++; }
+      if (d.relation !== undefined) { dh = (dh + Math.imul(K_RELATION ^ hashStr(d.relation), 0x01000193)) >>> 0; cnt++; }
+      if (d.pairedRange !== undefined) { dh = (dh + Math.imul(K_PAIRED_RANGE ^ hashBool(d.pairedRange), 0x01000193)) >>> 0; cnt++; }
+      if (d.treatmentOrigin !== undefined) { dh = (dh + Math.imul(K_TREATMENT_ORIGIN ^ hashBool(d.treatmentOrigin), 0x01000193)) >>> 0; cnt++; }
+      if (d.followsCourse !== undefined) { dh = (dh + Math.imul(K_FOLLOWS_COURSE ^ hashBool(d.followsCourse), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(dh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+  }
+
+  private hashClockList(list: readonly HpsgClockDaughter[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      let ch = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(c.sourceRange), 0x01000193) +
+        Math.imul(K_VALUES ^ hashStringList(c.values), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (c.arguments !== undefined) { ch = (ch + Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(c.arguments), 0x01000193)) >>> 0; cnt++; }
+      if (c.relation !== undefined) { ch = (ch + Math.imul(K_RELATION ^ hashStr(c.relation), 0x01000193)) >>> 0; cnt++; }
+      if (c.owner !== undefined) { ch = (ch + Math.imul(K_OWNER ^ this.hashAdviceFrame(c.owner), 0x01000193)) >>> 0; cnt++; }
+      if (c.selectedScope !== undefined) { ch = (ch + Math.imul(K_SELECTED_SCOPE ^ hashStr(c.selectedScope), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(ch ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashScheduleConstraintList(list: readonly HpsgScheduleConstraintDaughter[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      let ch = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(c.sourceRange), 0x01000193) +
+        Math.imul(K_VALUE ^ this.hashScheduleFeature(c.value), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (c.argument !== undefined) { ch = (ch + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(c.argument), 0x01000193)) >>> 0; cnt++; }
+      if (c.owner !== undefined) { ch = (ch + Math.imul(K_OWNER ^ this.hashAdviceFrame(c.owner), 0x01000193)) >>> 0; cnt++; }
+      if (c.selectedScope !== undefined) { ch = (ch + Math.imul(K_SELECTED_SCOPE ^ hashStr(c.selectedScope), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(ch ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashEventAnchorList(list: readonly HpsgEventAnchor[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      let ah = (0x6a09e667 + Math.imul(K_EVENT ^ hashStr(a.event), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(a.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (a.owner !== undefined) { ah = (ah + Math.imul(K_OWNER ^ this.hashAdviceFrame(a.owner), 0x01000193)) >>> 0; cnt++; }
+      if (a.selectedScope !== undefined) { ah = (ah + Math.imul(K_SELECTED_SCOPE ^ hashStr(a.selectedScope), 0x01000193)) >>> 0; cnt++; }
+      if (a.phraseRange !== undefined) { ah = (ah + Math.imul(K_PHRASE_RANGE ^ hashRange(a.phraseRange), 0x01000193)) >>> 0; cnt++; }
+      if (a.onset !== undefined) { ah = (ah + Math.imul(K_ONSET ^ hashBool(a.onset), 0x01000193)) >>> 0; cnt++; }
+      if (a.bare !== undefined) { ah = (ah + Math.imul(K_BARE ^ hashBool(a.bare), 0x01000193)) >>> 0; cnt++; }
+      if (a.relation !== undefined) { ah = (ah + Math.imul(K_RELATION ^ hashStr(a.relation), 0x01000193)) >>> 0; cnt++; }
+      if (a.nominalEvent !== undefined) { ah = (ah + Math.imul(K_NOMINAL_EVENT ^ hashStr(a.nominalEvent), 0x01000193)) >>> 0; cnt++; }
+      if (a.nominalEllipsis !== undefined) { ah = (ah + Math.imul(K_NOMINAL_ELLIPSIS ^ hashStructuredValue(a.nominalEllipsis, this.values), 0x01000193)) >>> 0; cnt++; }
+      if (a.administration !== undefined) {
+        let adm = (0x6a09e667 + Math.imul(K_HEAD ^ hashRange(a.administration.head), 0x01000193)) >>> 0;
+        let ac = 1;
+        if (a.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(a.administration.refines), 0x01000193)) >>> 0; ac++; }
+        ah = (ah + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashEventNominal(n: HpsgEventNominal): number {
+    const cached = this.values.get(n);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(K_START ^ hashInt(n.start), 0x01000193) +
+      Math.imul(K_END ^ hashInt(n.end), 0x01000193) +
+      Math.imul(K_KIND ^ hashStr(n.kind), 0x01000193) +
+      Math.imul(K_LEAD ^ hashStr(n.lead), 0x01000193) +
+      Math.imul(K_SPECIFICITY ^ hashNumber(n.specificity), 0x01000193)) >>> 0;
+    let count = 5;
+    if (n.event !== undefined) { hash = (hash + Math.imul(K_EVENT ^ hashStructuredValue(n.event, this.values), 0x01000193)) >>> 0; count++; }
+    if (n.argument !== undefined) { hash = (hash + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(n.argument), 0x01000193)) >>> 0; count++; }
+    if (n.temporalActivity !== undefined) {
+      const ta = n.temporalActivity;
+      let th = (0x6a09e667 + Math.imul(K_TEXT ^ hashStr(ta.text), 0x01000193)) >>> 0;
+      let tc = 1;
+      if (ta.i18n !== undefined) { th = (th + Math.imul(K_I18N ^ hashStringRecord(ta.i18n), 0x01000193)) >>> 0; tc++; }
+      if (ta.coding !== undefined) { th = (th + Math.imul(K_CODING ^ this.hashFhirCoding(ta.coding), 0x01000193)) >>> 0; tc++; }
+      hash = (hash + Math.imul(K_TEMP_ACT ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (n.adjuncts !== undefined) { hash = (hash + Math.imul(K_ADJUNCTS ^ this.hashEventComplementList(n.adjuncts), 0x01000193)) >>> 0; count++; }
+    if (n.locations !== undefined) {
+      let lh = 0x517cc1b7;
+      for (let i = 0; i < n.locations.length; i++) {
+        const loc = n.locations[i];
+        const eh = Math.imul(((0x6a09e667 + Math.imul(K_SITE ^ this.hashSiteFeature(loc.site), 0x01000193) +
+          Math.imul(K_SOURCE ^ hashRange(loc.source), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+        lh = Math.imul(lh ^ eh, 0x01000193);
+      }
+      hash = (hash + Math.imul(K_LOCATIONS ^ (Math.imul(lh ^ n.locations.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (n.action !== undefined) { hash = (hash + Math.imul(K_ACTION ^ this.hashAdviceFrame(n.action), 0x01000193)) >>> 0; count++; }
+    if (n.actionSynsem !== undefined) { hash = (hash + Math.imul(K_ACTION_SYNSEM ^ this.hashFullSynsem(n.actionSynsem), 0x01000193)) >>> 0; count++; }
+    if (n.siteValence !== undefined) { hash = (hash + Math.imul(K_SITE_VALENCE ^ hashStr(n.siteValence), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(n, result);
+    return result;
+  }
+
+  private hashEventComplementList(list: readonly HpsgEventComplement[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      let ch = this.values.get(c);
+      if (ch === undefined) {
+        let h = (0x6a09e667 +
+          Math.imul(K_START ^ hashInt(c.start), 0x01000193) +
+          Math.imul(K_END ^ hashInt(c.end), 0x01000193) +
+          Math.imul(K_NOMINAL ^ this.hashEventNominal(c.nominal), 0x01000193) +
+          Math.imul(K_CONNECTOR ^ hashStr(c.connector), 0x01000193)) >>> 0;
+        let cnt = 4;
+        if (c.relation !== undefined) { h = (h + Math.imul(K_RELATION ^ hashStr(c.relation), 0x01000193)) >>> 0; cnt++; }
+        if (c.quantity !== undefined) { h = (h + Math.imul(K_QUANTITY ^ hashStructuredValue(c.quantity, this.values), 0x01000193)) >>> 0; cnt++; }
+        if (c.recurring !== undefined) { h = (h + Math.imul(K_RECURRING ^ hashBool(c.recurring), 0x01000193)) >>> 0; cnt++; }
+        if (c.cadence !== undefined) { h = (h + Math.imul(K_CADENCE ^ hashStructuredValue(c.cadence, this.values), 0x01000193)) >>> 0; cnt++; }
+        if (c.unresolved !== undefined) { h = (h + Math.imul(K_UNRESOLVED ^ hashBool(c.unresolved), 0x01000193)) >>> 0; cnt++; }
+        if (c.nominalRelation !== undefined) { h = (h + Math.imul(K_NOMINAL_REL ^ hashStr(c.nominalRelation), 0x01000193)) >>> 0; cnt++; }
+        if (c.argumentRelation !== undefined) { h = (h + Math.imul(K_ARG_REL ^ hashStr(c.argumentRelation), 0x01000193)) >>> 0; cnt++; }
+        if (c.bare !== undefined) { h = (h + Math.imul(K_BARE ^ hashBool(c.bare), 0x01000193)) >>> 0; cnt++; }
+        if (c.immediateSource !== undefined) { h = (h + Math.imul(K_IMMEDIATE_SRC ^ hashRange(c.immediateSource), 0x01000193)) >>> 0; cnt++; }
+        if (c.timing !== undefined) { h = (h + Math.imul(K_TIMING ^ hashStr(c.timing), 0x01000193)) >>> 0; cnt++; }
+        ch = Math.imul(h ^ cnt, 0x01000193) >>> 0;
+        this.values.set(c, ch);
+      }
+      hash = Math.imul(hash ^ ch, 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashInstructionAmountList(list: readonly HpsgInstructionAmount[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      let ah = (0x6a09e667 + Math.imul(K_DOSE ^ this.hashDoseFeature(a.dose), 0x01000193)) >>> 0;
+      let cnt = 1;
+      if (a.method !== undefined) { ah = (ah + Math.imul(K_METHOD ^ this.hashMethodFeature(a.method), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashWithholdingList(list: readonly HpsgInstructionWithholdingDaughter[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      let wh = (0x6a09e667 + Math.imul(K_FRAME ^ this.hashAdviceFrame(w.frame), 0x01000193) +
+        Math.imul(K_TARGET ^ hashStructuredValue(w.target, this.values), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (w.calendarAdviceOnly !== undefined) { wh = (wh + Math.imul(K_CAL_ADVICE_ONLY ^ hashBool(w.calendarAdviceOnly), 0x01000193)) >>> 0; cnt++; }
+      if (w.adviceOnly !== undefined) { wh = (wh + Math.imul(K_ADVICE_ONLY ^ hashBool(w.adviceOnly), 0x01000193)) >>> 0; cnt++; }
+      if (w.requiresNegation !== undefined) { wh = (wh + Math.imul(K_REQ_NEG ^ hashBool(w.requiresNegation), 0x01000193)) >>> 0; cnt++; }
+      if (w.targetSource !== undefined) { wh = (wh + Math.imul(K_TARGET_SOURCE ^ hashRangeList(w.targetSource), 0x01000193)) >>> 0; cnt++; }
+      if (w.targetComplete !== undefined) { wh = (wh + Math.imul(K_TARGET_COMPLETE ^ hashBool(w.targetComplete), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(wh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashClinicalAdjunct(c: HpsgClinicalAdjunctFeature): number {
+    const cached = this.values.get(c);
+    if (cached !== undefined) return cached;
+    let eh = 0x517cc1b7;
+    for (let i = 0; i < c.evidence.length; i++) {
+      const e = c.evidence[i];
+      const item = Math.imul(((0x6a09e667 +
+        Math.imul(K_RULE ^ hashStr(e.rule), 0x01000193) +
+        Math.imul(K_KIND ^ hashStr(e.kind), 0x01000193) +
+        Math.imul(K_RANGES ^ hashRangeList(e.ranges), 0x01000193)) >>> 0) ^ 3, 0x01000193) >>> 0;
+      eh = Math.imul(eh ^ item, 0x01000193);
+    }
+    eh = Math.imul(eh ^ c.evidence.length, 0x01000193) >>> 0;
+    let hash = (0x6a09e667 +
+      Math.imul(K_LOCAL_RANGES ^ hashRangeList(c.localRanges), 0x01000193) +
+      Math.imul(K_EVIDENCE ^ eh, 0x01000193)) >>> 0;
+    let count = 2;
+    if (c.courseStart !== undefined) { hash = (hash + Math.imul(K_COURSE_START ^ hashStructuredValue(c.courseStart, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.courseEnd !== undefined) { hash = (hash + Math.imul(K_COURSE_END ^ hashStructuredValue(c.courseEnd, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.treatmentPause !== undefined) {
+      const tp = c.treatmentPause;
+      const tph = Math.imul(((0x6a09e667 + Math.imul(hashKey("durationDays") ^ hashNumber(tp.durationDays), 0x01000193) +
+        Math.imul(K_RANGE ^ hashRange(tp.range), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_TREAT_PAUSE ^ tph, 0x01000193)) >>> 0; count++;
+    }
+    if (c.condition !== undefined) { hash = (hash + Math.imul(K_CONDITION ^ hashStructuredValue(c.condition, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.withholding !== undefined) {
+      const w = c.withholding;
+      const wh = Math.imul(((0x6a09e667 + Math.imul(K_ANTECEDENT ^ hashStructuredValue(w.antecedent, this.values), 0x01000193) +
+        Math.imul(K_FRAMES ^ this.hashAdviceFrameList(w.frames), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_WITHHOLDING ^ wh, 0x01000193)) >>> 0; count++;
+    }
+    if (c.calendarDayCondition !== undefined) { hash = (hash + Math.imul(K_CAL_DAY_COND ^ hashStructuredValue(c.calendarDayCondition, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.conditionTarget !== undefined) { hash = (hash + Math.imul(K_COND_TARGET ^ hashStructuredValue(c.conditionTarget, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.excludedDates !== undefined) { hash = (hash + Math.imul(K_EXCL_DATES ^ hashStringList(c.excludedDates), 0x01000193)) >>> 0; count++; }
+    if (c.excludedWeekdays !== undefined) { hash = (hash + Math.imul(K_EXCL_WEEKDAYS ^ hashStringList(c.excludedWeekdays), 0x01000193)) >>> 0; count++; }
+    if (c.programBoundary !== undefined) {
+      const m = c.programBoundary;
+      let mh = (0x6a09e667 + Math.imul(K_KIND ^ hashStr(m.kind), 0x01000193) + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0;
+      let mc = 2;
+      if (m.implicit !== undefined) { mh = (mh + Math.imul(K_IMPLICIT ^ hashBool(m.implicit), 0x01000193)) >>> 0; mc++; }
+      hash = (hash + Math.imul(K_PROG_BOUNDARY ^ (Math.imul(mh ^ mc, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (c.unresolved !== undefined) { hash = (hash + Math.imul(K_UNRESOLVED ^ hashBool(c.unresolved), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(c, result);
+    return result;
+  }
+
+  private hashAdminTechnique(t: HpsgAdministrationTechnique): number {
+    let hash = (0x6a09e667 +
+      Math.imul(K_KIND ^ hashStr(t.kind), 0x01000193) +
+      Math.imul(K_HEAD ^ this.hashAdviceFrame(t.head), 0x01000193) +
+      Math.imul(K_COMPLEMENT ^ this.hashAdviceFrame(t.complement), 0x01000193)) >>> 0;
+    let count = 3;
+    if (t.continuation !== undefined) { hash = (hash + Math.imul(K_CONTINUATION ^ this.hashAdviceFrame(t.continuation), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashCoordMarker(m: HpsgCoordinationMarkerFeature): number {
+    let hash = (0x6a09e667 + Math.imul(K_COORDINATION ^ hashStr(m.coordination), 0x01000193)) >>> 0;
+    let count = 1;
+    if (m.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0; count++; }
+    if (m.implicit !== undefined) { hash = (hash + Math.imul(K_IMPLICIT ^ hashBool(m.implicit), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashNonlocal(nonlocal: NonNullable<HpsgSynsem["nonlocal"]>): number {
+    if (nonlocal.scopeRequirements === undefined) return Math.imul(0x6a09e667, 0x01000193) >>> 0;
+    const hash = (0x6a09e667 + Math.imul(K_SCOPE_REQUIREMENTS ^ hashStructuredValue(nonlocal.scopeRequirements, this.values), 0x01000193)) >>> 0;
+    return Math.imul(hash ^ 1, 0x01000193) >>> 0;
+  }
+
+  private hashAdviceFrame(frame: AdviceFrame): number {
+    const cached = this.values.get(frame);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(K_FORCE ^ hashStr(frame.force), 0x01000193) +
+      Math.imul(K_PREDICATE ^ this.hashAdvicePredicate(frame.predicate), 0x01000193) +
+      Math.imul(K_ARGS ^ this.hashAdviceArgumentList(frame.args), 0x01000193) +
+      Math.imul(K_SPAN ^ hashRange(frame.span), 0x01000193) +
+      Math.imul(K_SOURCE_TEXT ^ hashStr(frame.sourceText), 0x01000193)) >>> 0;
+    let count = 5;
+    if (frame.polarity !== undefined) { hash = (hash + Math.imul(K_POLARITY ^ hashStr(frame.polarity), 0x01000193)) >>> 0; count++; }
+    if (frame.authoredOccurrenceId !== undefined) { hash = (hash + Math.imul(K_AUTHORED_OCC ^ hashStr(frame.authoredOccurrenceId), 0x01000193)) >>> 0; count++; }
+    if (frame.polaritySource !== undefined) { hash = (hash + Math.imul(K_POL_SOURCE ^ hashStr(frame.polaritySource), 0x01000193)) >>> 0; count++; }
+    if (frame.modality !== undefined) { hash = (hash + Math.imul(K_MODALITY ^ hashStr(frame.modality), 0x01000193)) >>> 0; count++; }
+    if (frame.relation !== undefined) { hash = (hash + Math.imul(K_RELATION ^ hashStr(frame.relation), 0x01000193)) >>> 0; count++; }
+    if (frame.sourceRelationCoding !== undefined) { hash = (hash + Math.imul(K_SRC_REL_CODING ^ this.hashFhirCoding(frame.sourceRelationCoding), 0x01000193)) >>> 0; count++; }
+    if (frame.sequenceIndex !== undefined) { hash = (hash + Math.imul(K_SEQ_INDEX ^ hashInt(frame.sequenceIndex), 0x01000193)) >>> 0; count++; }
+    if (frame.origin !== undefined) { hash = (hash + Math.imul(K_ORIGIN ^ hashStr(frame.origin), 0x01000193)) >>> 0; count++; }
+    if (frame.confidence !== undefined) { hash = (hash + Math.imul(K_CONFIDENCE ^ hashNumber(frame.confidence), 0x01000193)) >>> 0; count++; }
+    if (frame.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(frame.coding), 0x01000193)) >>> 0; count++; }
+    if (frame.sourceId !== undefined) { hash = (hash + Math.imul(K_SOURCE_ID ^ hashStr(frame.sourceId), 0x01000193)) >>> 0; count++; }
+    if (frame.sourceExtensions !== undefined) { hash = (hash + Math.imul(K_SOURCE_EXT ^ hashStructuredValue(frame.sourceExtensions, this.values), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(frame, result);
+    return result;
+  }
+
+  private hashAdviceFrameList(list: readonly AdviceFrame[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashAdviceFrame(list[i]), 0x01000193);
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashDirective(d: HpsgInstructionDirective): number {
+    const cached = this.values.get(d);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(K_FRAME ^ this.hashAdviceFrame(d.frame), 0x01000193) +
+      Math.imul(K_HEAD ^ hashRange(d.head), 0x01000193)) >>> 0;
+    let count = 2;
+    if (d.explicit !== undefined) { hash = (hash + Math.imul(K_EXPLICIT ^ hashBool(d.explicit), 0x01000193)) >>> 0; count++; }
+    if (d.dependent !== undefined) { hash = (hash + Math.imul(K_DEPENDENT ^ hashBool(d.dependent), 0x01000193)) >>> 0; count++; }
+    if (d.activityForm !== undefined) { hash = (hash + Math.imul(K_ACTIVITY_FORM ^ hashStr(d.activityForm), 0x01000193)) >>> 0; count++; }
+    if (d.implicitComplement !== undefined) { hash = (hash + Math.imul(K_IMPLICIT_COMP ^ hashBool(d.implicitComplement), 0x01000193)) >>> 0; count++; }
+    if (d.directObjectRole !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_ROLE ^ hashStr(d.directObjectRole), 0x01000193)) >>> 0; count++; }
+    if (d.directObjectCategory !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_CAT ^ hashStr(d.directObjectCategory), 0x01000193)) >>> 0; count++; }
+    if (d.directObjectCoordinations !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_COORDS ^ hashStructuredValue(d.directObjectCoordinations, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.unresolvedCoordinationTail !== undefined) { hash = (hash + Math.imul(K_UNRES_TAIL ^ hashStructuredValue(d.unresolvedCoordinationTail, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.accompanimentAmounts !== undefined) { hash = (hash + Math.imul(K_ACCOMP_AMOUNTS ^ hashStructuredValue(d.accompanimentAmounts, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.complementRelation !== undefined) { hash = (hash + Math.imul(K_COMP_REL ^ hashStr(d.complementRelation), 0x01000193)) >>> 0; count++; }
+    if (d.complementSource !== undefined) { hash = (hash + Math.imul(K_COMP_SOURCE ^ hashRange(d.complementSource), 0x01000193)) >>> 0; count++; }
+    if (d.requiredPolarity !== undefined) { hash = (hash + Math.imul(K_REQ_POL ^ hashStr(d.requiredPolarity), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(d, result);
+    return result;
+  }
+
+  private hashDirectiveList(list: readonly HpsgInstructionDirective[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashDirective(list[i]), 0x01000193);
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashCoordinationList(list: readonly HpsgInstructionCoordination[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      let ch = (0x6a09e667 +
+        Math.imul(K_LEFT ^ this.hashAdviceFrame(c.left), 0x01000193) +
+        Math.imul(K_RIGHT ^ this.hashAdviceFrame(c.right), 0x01000193) +
+        Math.imul(K_COORDINATION ^ hashStr(c.coordination), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(c.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 4;
+      if (c.implicit !== undefined) { ch = (ch + Math.imul(K_IMPLICIT ^ hashBool(c.implicit), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(ch ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashTemporalValence(t: HpsgTemporalValence): number {
+    const cached = this.values.get(t);
+    if (cached !== undefined) return cached;
+    let hash = 0x6a09e667, count = 0;
+    if (t.constraints !== undefined) { hash = (hash + Math.imul(K_CONSTRAINTS ^ this.hashScheduleConstraintList(t.constraints), 0x01000193)) >>> 0; count++; }
+    if (t.clocks !== undefined) { hash = (hash + Math.imul(K_CLOCKS ^ this.hashClockList(t.clocks), 0x01000193)) >>> 0; count++; }
+    if (t.weeklySelectorFrequency !== undefined) { hash = (hash + Math.imul(K_WEEKLY_FREQ ^ hashBool(t.weeklySelectorFrequency), 0x01000193)) >>> 0; count++; }
+    if (t.independentFrequency !== undefined) { hash = (hash + Math.imul(K_INDEP_FREQ ^ hashBool(t.independentFrequency), 0x01000193)) >>> 0; count++; }
+    if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
+    if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
+    if (t.dayOnset !== undefined) {
+      let dh = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(t.dayOnset.sourceRange), 0x01000193)) >>> 0;
+      let dc = 1;
+      if (t.dayOnset.event !== undefined) { dh = (dh + Math.imul(K_EVENT ^ hashStr(t.dayOnset.event), 0x01000193)) >>> 0; dc++; }
+      hash = (hash + Math.imul(K_DAY_ONSET ^ (Math.imul(dh ^ dc, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
+    }
+    if (t.durations !== undefined) { hash = (hash + Math.imul(K_DURATIONS ^ this.hashDurationList(t.durations), 0x01000193)) >>> 0; count++; }
+    if (t.doseRanges !== undefined) { hash = (hash + Math.imul(K_DOSE_RANGES ^ hashRangeList(t.doseRanges), 0x01000193)) >>> 0; count++; }
+    if (t.recurrenceRanges !== undefined) { hash = (hash + Math.imul(K_REC_RANGES ^ hashRangeList(t.recurrenceRanges), 0x01000193)) >>> 0; count++; }
+    if (t.continuingOnset !== undefined) { hash = (hash + Math.imul(K_CONT_ONSET ^ hashBool(t.continuingOnset), 0x01000193)) >>> 0; count++; }
+    if (t.singleDayOnset !== undefined) { hash = (hash + Math.imul(K_SINGLE_ONSET ^ hashBool(t.singleDayOnset), 0x01000193)) >>> 0; count++; }
+    if (t.independentPhaseOrigin !== undefined) { hash = (hash + Math.imul(K_INDEP_PHASE ^ hashBool(t.independentPhaseOrigin), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(t, result);
+    return result;
+  }
+
+  private hashValence(v: HpsgSynsem["valence"]): number {
+    const cached = this.values.get(v);
+    if (cached !== undefined) return cached;
+    let hash = 0x6a09e667, count = 0;
+    if (v.site !== undefined) { hash = (hash + Math.imul(K_SITE ^ this.hashSiteFeature(v.site), 0x01000193)) >>> 0; count++; }
+    if (v.prn !== undefined) { hash = (hash + Math.imul(K_PRN ^ hashStructuredValue(v.prn, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.temporal !== undefined) { hash = (hash + Math.imul(K_TEMPORAL ^ this.hashTemporalValence(v.temporal), 0x01000193)) >>> 0; count++; }
+    if (v.nominalArgument !== undefined) { hash = (hash + Math.imul(K_NOMINAL_ARG ^ this.hashAdviceArgument(v.nominalArgument), 0x01000193)) >>> 0; count++; }
+    if (v.opaqueInstruction !== undefined) { hash = (hash + Math.imul(K_OPAQUE_INST ^ hashStructuredValue(v.opaqueInstruction, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.maximumBound !== undefined) { hash = (hash + Math.imul(K_MAX_BOUND ^ hashStructuredValue(v.maximumBound, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionActions !== undefined) { hash = (hash + Math.imul(K_INST_ACTIONS ^ this.hashAdviceFrameList(v.instructionActions), 0x01000193)) >>> 0; count++; }
+    if (v.instructionDirectives !== undefined) { hash = (hash + Math.imul(K_INST_DIRECTIVES ^ this.hashDirectiveList(v.instructionDirectives), 0x01000193)) >>> 0; count++; }
+    if (v.instructionCoordinations !== undefined) { hash = (hash + Math.imul(K_INST_COORDS ^ this.hashCoordinationList(v.instructionCoordinations), 0x01000193)) >>> 0; count++; }
+    if (v.instructionAmounts !== undefined) { hash = (hash + Math.imul(K_INST_AMOUNTS ^ this.hashInstructionAmountList(v.instructionAmounts), 0x01000193)) >>> 0; count++; }
+    if (v.instructionReferences !== undefined) { hash = (hash + Math.imul(K_INST_REFS ^ hashStructuredValue(v.instructionReferences, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionCondition !== undefined) { hash = (hash + Math.imul(K_INST_COND ^ hashStructuredValue(v.instructionCondition, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionConditionAntecedents !== undefined) { hash = (hash + Math.imul(K_INST_COND_ANT ^ hashStructuredValue(v.instructionConditionAntecedents, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionWithholding !== undefined) { hash = (hash + Math.imul(K_INST_WITHHOLD ^ this.hashWithholdingList(v.instructionWithholding), 0x01000193)) >>> 0; count++; }
+    if (v.instructionSupports !== undefined) { hash = (hash + Math.imul(K_INST_SUPPORTS ^ hashStructuredValue(v.instructionSupports, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionManners !== undefined) { hash = (hash + Math.imul(K_INST_MANNERS ^ hashStructuredValue(v.instructionManners, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.relativeInterval !== undefined) { hash = (hash + Math.imul(K_REL_INTERVAL ^ hashStructuredValue(v.relativeInterval, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionSiteEllipsis !== undefined) { hash = (hash + Math.imul(K_SITE_ELLIPSIS ^ hashStructuredValue(v.instructionSiteEllipsis, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructions !== undefined) { hash = (hash + Math.imul(K_INSTRUCTIONS ^ this.hashInstructionList(v.instructions), 0x01000193)) >>> 0; count++; }
+    if (v.patientInstruction !== undefined) { hash = (hash + Math.imul(K_PATIENT_INST ^ hashStructuredValue(v.patientInstruction, this.values), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    if (count > 0) this.values.set(v, result);
+    return result;
+  }
+
+  private hashMarkerList(list: readonly HpsgInstructionRelationMarker[]): number {
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      let mh = (0x6a09e667 + Math.imul(K_KIND ^ hashStr(m.kind), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 2;
+      if (m.implicit !== undefined) { mh = (mh + Math.imul(K_IMPLICIT ^ hashBool(m.implicit), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(mh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+  }
+
+  private hashEndpoint(e: HpsgInstructionRelationEndpoint): number {
+    let hash = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(e.sourceRange), 0x01000193)) >>> 0;
+    let count = 1;
+    if (e.action !== undefined) { hash = (hash + Math.imul(K_ACTION ^ this.hashAdviceFrame(e.action), 0x01000193)) >>> 0; count++; }
+    if (e.administration !== undefined) { hash = (hash + Math.imul(K_ADMINISTRATION ^ hashBool(e.administration), 0x01000193)) >>> 0; count++; }
+    return Math.imul(hash ^ count, 0x01000193) >>> 0;
+  }
+
+  private hashRelationList(list: readonly HpsgInstructionRelation[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      let rh = (0x6a09e667 +
+        Math.imul(K_KIND ^ hashStr(r.kind), 0x01000193) +
+        Math.imul(K_FROM ^ this.hashEndpoint(r.from), 0x01000193) +
+        Math.imul(K_TO ^ this.hashEndpoint(r.to), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(r.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 4;
+      if (r.implicit !== undefined) { rh = (rh + Math.imul(K_IMPLICIT ^ hashBool(r.implicit), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(rh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashEventSelectionList(list: readonly HpsgEventSelection[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.values.get(list);
+    if (cached !== undefined) return cached;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      let eh = this.values.get(e);
+      if (eh === undefined) {
+        let h = (0x6a09e667 +
+          Math.imul(K_KIND ^ hashStr(e.kind), 0x01000193) +
+          Math.imul(K_START ^ hashInt(e.start), 0x01000193) +
+          Math.imul(K_END ^ hashInt(e.end), 0x01000193) +
+          Math.imul(K_SOURCE ^ hashRange(e.source), 0x01000193) +
+          Math.imul(K_DAUGHTERS ^ this.hashEventComplementList(e.daughters), 0x01000193)) >>> 0;
+        let cnt = 5;
+        if (e.alternativeDaughters !== undefined) {
+          let ah = 0x517cc1b7;
+          for (let j = 0; j < e.alternativeDaughters.length; j++) ah = Math.imul(ah ^ this.hashEventComplementList(e.alternativeDaughters[j]), 0x01000193);
+          h = (h + Math.imul(K_ALT_DAUGHTERS ^ (Math.imul(ah ^ e.alternativeDaughters.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+        }
+        if (e.coordination !== undefined) { h = (h + Math.imul(K_COORDINATION ^ hashStr(e.coordination), 0x01000193)) >>> 0; cnt++; }
+        if (e.arguments !== undefined) { h = (h + Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(e.arguments), 0x01000193)) >>> 0; cnt++; }
+        if (e.timing !== undefined) {
+          const tm = e.timing;
+          let th = (0x6a09e667 + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(tm.schedule), 0x01000193) +
+            Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(tm.arguments), 0x01000193) +
+            Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(tm.instruction), 0x01000193)) >>> 0;
+          let tc = 3;
+          if (tm.anchors !== undefined) { th = (th + Math.imul(K_ANCHORS ^ this.hashEventAnchorList(tm.anchors), 0x01000193)) >>> 0; tc++; }
+          h = (h + Math.imul(K_TIMING ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+        }
+        if (e.instruction !== undefined) { h = (h + Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(e.instruction), 0x01000193)) >>> 0; cnt++; }
+        if (e.owner !== undefined) { h = (h + Math.imul(K_OWNER ^ this.hashAdviceFrame(e.owner), 0x01000193)) >>> 0; cnt++; }
+        if (e.condition !== undefined) { h = (h + Math.imul(K_CONDITION ^ hashStructuredValue(e.condition, this.values), 0x01000193)) >>> 0; cnt++; }
+        if (e.representation !== undefined) { h = (h + Math.imul(K_REPRESENTATION ^ hashStr(e.representation), 0x01000193)) >>> 0; cnt++; }
+        if (e.administration !== undefined) {
+          let adm = (0x6a09e667 + Math.imul(K_HEAD ^ hashRange(e.administration.head), 0x01000193)) >>> 0;
+          let ac = 1;
+          if (e.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(e.administration.refines), 0x01000193)) >>> 0; ac++; }
+          h = (h + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+        }
+        if (e.inheritedAdministration !== undefined) { h = (h + Math.imul(K_INHERITED_ADMIN ^ hashBool(e.inheritedAdministration), 0x01000193)) >>> 0; cnt++; }
+        eh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
+        this.values.set(e, eh);
+      }
+      hash = Math.imul(hash ^ eh, 0x01000193);
+    }
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    this.values.set(list, result);
+    return result;
+  }
+
+  private hashUtteranceLinkList(list: readonly HpsgUtteranceLink[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
+      let lh = (0x6a09e667 +
+        Math.imul(K_FROM ^ hashInt(l.from), 0x01000193) +
+        Math.imul(K_TO ^ hashInt(l.to), 0x01000193) +
+        Math.imul(K_KIND ^ hashStr(l.kind), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(l.sourceRange), 0x01000193)) >>> 0;
+      let cnt = 4;
+      if (l.implicit !== undefined) { lh = (lh + Math.imul(K_IMPLICIT ^ hashBool(l.implicit), 0x01000193)) >>> 0; cnt++; }
+      if (l.phaseBoundary !== undefined) { lh = (lh + Math.imul(K_PHASE_BOUNDARY ^ hashBool(l.phaseBoundary), 0x01000193)) >>> 0; cnt++; }
+      if (l.cadenceDonor !== undefined) { lh = (lh + Math.imul(K_CADENCE_DONOR ^ hashInt(l.cadenceDonor), 0x01000193)) >>> 0; cnt++; }
+      if (l.recipientDomain !== undefined) { lh = (lh + Math.imul(K_RECIPIENT_DOMAIN ^ hashStructuredValue(l.recipientDomain, this.values), 0x01000193)) >>> 0; cnt++; }
+      if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(lh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+  }
+
+  private hashUtteranceMemberList(list: readonly HpsgUtteranceMember[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      let mh = this.values.get(m);
+      if (mh === undefined) {
+        let h = (0x6a09e667 +
+          Math.imul(K_SYNSEM ^ this.hashFullSynsem(m.synsem), 0x01000193) +
+          Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193) +
+          Math.imul(K_PHASE ^ hashInt(m.phase), 0x01000193)) >>> 0;
+        let cnt = 3;
+        if (m.authored !== undefined) { h = (h + Math.imul(K_AUTHORED ^ hashBool(m.authored), 0x01000193)) >>> 0; cnt++; }
+        if (m.administrationGroup !== undefined) { h = (h + Math.imul(K_ADMIN_GROUP ^ hashStr(m.administrationGroup), 0x01000193)) >>> 0; cnt++; }
+        if (m.allowance !== undefined) { h = (h + Math.imul(K_ALLOWANCE ^ hashStructuredValue(m.allowance, this.values), 0x01000193)) >>> 0; cnt++; }
+        if (m.daughters !== undefined) { h = (h + Math.imul(K_DAUGHTERS ^ this.hashUtteranceMemberList(m.daughters), 0x01000193)) >>> 0; cnt++; }
+        if (m.daughterLinks !== undefined) { h = (h + Math.imul(K_DAUGHTER_LINKS ^ this.hashUtteranceLinkList(m.daughterLinks), 0x01000193)) >>> 0; cnt++; }
+        if (m.choice !== undefined) { h = (h + Math.imul(K_CHOICE ^ hashStructuredValue(m.choice, this.values), 0x01000193)) >>> 0; cnt++; }
+        mh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
+        this.values.set(m, mh);
+      }
+      hash = Math.imul(hash ^ mh, 0x01000193);
+    }
+    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+  }
+
+  private hashUtteranceAdjunctList(list: readonly HpsgUtteranceAdjunct[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    let hash = 0x517cc1b7;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      let ah = (0x6a09e667 +
+        Math.imul(K_SYNSEM ^ this.hashFullSynsem(a.synsem), 0x01000193) +
+        Math.imul(K_SOURCE_RANGE ^ hashRange(a.sourceRange), 0x01000193) +
+        Math.imul(K_FROM ^ hashInt(a.from), 0x01000193) +
+        Math.imul(K_TO ^ hashInt(a.to), 0x01000193)) >>> 0;
+      let cnt = 4;
+      if (a.alternativeGroup !== undefined) { ah = (ah + Math.imul(K_ALT_GROUP ^ hashStr(a.alternativeGroup), 0x01000193)) >>> 0; cnt++; }
+      if (a.boundaryPending !== undefined) { ah = (ah + Math.imul(K_BOUNDARY_PENDING ^ hashBool(a.boundaryPending), 0x01000193)) >>> 0; cnt++; }
+      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+    }
+    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+  }
+
+  private hashUtterance(u: HpsgUtterance): number {
+    const cached = this.values.get(u);
+    if (cached !== undefined) return cached;
+    let hash = (0x6a09e667 +
+      Math.imul(K_MEMBERS ^ this.hashUtteranceMemberList(u.members), 0x01000193) +
+      Math.imul(K_LINKS ^ this.hashUtteranceLinkList(u.links), 0x01000193)) >>> 0;
+    let count = 2;
+    if (u.mealPattern !== undefined) { hash = (hash + Math.imul(K_MEAL_PATTERN ^ hashStructuredValue(u.mealPattern, this.values), 0x01000193)) >>> 0; count++; }
+    if (u.kind !== undefined) { hash = (hash + Math.imul(K_KIND ^ hashStr(u.kind), 0x01000193)) >>> 0; count++; }
+    if (u.adjuncts !== undefined) { hash = (hash + Math.imul(K_ADJUNCTS ^ this.hashUtteranceAdjunctList(u.adjuncts), 0x01000193)) >>> 0; count++; }
+    if (u.pending !== undefined) { hash = (hash + Math.imul(K_PENDING ^ hashStructuredValue(u.pending, this.values), 0x01000193)) >>> 0; count++; }
+    const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
+    this.values.set(u, result);
+    return result;
+  }
+
+  private contentCore(value: HpsgSynsem["cont"]): number {
+    let hash = 0x6a09e667, count = 0;
+    if (value.utterance !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[0] ^ this.hashUtterance(value.utterance), 0x01000193)) >>> 0; count++; }
+    if (value.eventSyntax !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[1] ^ hashStructuredValue(value.eventSyntax, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.eventSelections !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[2] ^ this.hashEventSelectionList(value.eventSelections), 0x01000193)) >>> 0; count++; }
+    if (value.regimenAdjustment !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[3] ^ hashStr(value.regimenAdjustment), 0x01000193)) >>> 0; count++; }
+    if (value.clauseKind !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[4] ^ hashStr(value.clauseKind), 0x01000193)) >>> 0; count++; }
+    if (value.condition !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[5] ^ hashStructuredValue(value.condition, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.clinicalAdjunct !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[6] ^ this.hashClinicalAdjunct(value.clinicalAdjunct), 0x01000193)) >>> 0; count++; }
+    if (value.guard !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[7] ^ hashStructuredValue(value.guard, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.scopedAdministrations !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[8] ^ hashStructuredValue(value.scopedAdministrations, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.scopeClosed !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[9] ^ hashBool(value.scopeClosed), 0x01000193)) >>> 0; count++; }
+    if (value.coordinationMarker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[10] ^ this.hashCoordMarker(value.coordinationMarker), 0x01000193)) >>> 0; count++; }
+    if (value.administrationTechnique !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[11] ^ this.hashAdminTechnique(value.administrationTechnique), 0x01000193)) >>> 0; count++; }
+    if (value.siteRelativeMarker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[12] ^ hashStructuredValue(value.siteRelativeMarker, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.sitePredicate !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[13] ^ hashStructuredValue(value.sitePredicate, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.siteRestriction !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[14] ^ hashStructuredValue(value.siteRestriction, this.values), 0x01000193)) >>> 0; count++; }
+    this.lastContentCount = count;
+    return hash;
+  }
+
+  private content(value: HpsgSynsem["cont"]): number {
+    const cached = this.contents.get(value);
+    if (cached !== undefined) return cached;
+    const hash = this.contentCore(value);
+    const result = Math.imul(hash ^ this.lastContentCount, 0x01000193) >>> 0;
     this.contents.set(value, result);
     return result;
   }
