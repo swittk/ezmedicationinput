@@ -3,9 +3,10 @@ import { licensesAdministrationDuration } from "../instruction-action-terminolog
 import { elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { synsemFeatureStructure } from "./feature-structure";
+import { selectedActionOwnsMethod } from "./action-binding";
 import type {
   HpsgAdministrationDurationValence, HpsgDurationComplement, HpsgScheduleFeature,
-  HpsgSign, HpsgTemporalValence
+  HpsgSign, HpsgSynsem, HpsgTemporalValence
 } from "./signature";
 
 interface DurationHeadSelection {
@@ -94,6 +95,29 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
 function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
   return positions?.some(position => position === EventTiming.Meal ||
     position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
+}
+
+export const RELATIVE_ADMINISTRATION_POINT_RULE = "hpsg.cx.relative-administration-point";
+
+/** Complete clause constructions close one actual measured administration at its
+ * selected relative interval. Partial daughters remain open to later cadence.
+ */
+export function closeRelativeAdministrationPoint(synsem: HpsgSynsem): HpsgSynsem {
+  const { dose, schedule, method } = synsem.head;
+  const temporal = synsem.valence.temporal;
+  if (!dose || dose.attachmentClass === "procedure" || !schedule?.relativeAdministrationInterval ||
+      schedule.count !== undefined || schedule.countMax !== undefined ||
+      hasRecurringAdministrationSchedule(schedule) || schedule.timingCode ||
+      schedule.duration !== undefined || schedule.durationMax !== undefined || schedule.durationUnit !== undefined ||
+      schedule.boundsEnd || schedule.openEndedStart || temporal?.continuingOnset ||
+      schedule.timingReference === "previous" || synsem.valence.prn) return synsem;
+  const interval = temporal && singleComplement(temporal, "relative-interval");
+  const binding = dose.actionBinding, owner = binding?.administration ?? binding?.frame;
+  if (!interval || !owner || !method || !selectedActionOwnsMethod(owner, method) ||
+      synsem.valence.relativeInterval &&
+        !(owner.span.start <= interval.sourceRange.start && interval.sourceRange.end <= owner.span.end))
+    return synsem;
+  return { ...synsem, head: { ...synsem.head, schedule: { ...schedule, count: 1 } } };
 }
 
 /** A selected administration quantity supplies its occurrence duration and

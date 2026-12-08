@@ -591,7 +591,9 @@ const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule()
   id: "hpsg.phrase.unify-adjacent",
   daughterKeys: [{ left: generalConstructionDaughter, right: generalConstructionDaughter }],
   combine: (context, left, right, acceptMother) =>
-    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
+      left.span.start === 0 && right.span.end === context.limit &&
+      left.consumedTokenIndices.length + right.consumedTokenIndices.length === context.limit)
 }, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];

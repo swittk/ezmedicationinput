@@ -19,7 +19,7 @@ import { selectEventDaughters, selectedMethodScope } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { selectClauseDurationValence } from "./duration-valence";
+import { closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -524,6 +524,7 @@ function makeMother(
     value = closeIncompatibleEventTargets(value);
     value = closeAmbiguousClockTargets(value);
     value = closeIncompatibleQuantifiedTargets(value);
+    value = closeRelativePointDaughters(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
@@ -2521,6 +2522,21 @@ function closeRecipientDomainTimes(value: HpsgUtterance, context: HpsgClauseCont
 
 /** Actual adjacent daughters close a reference valence or coordinate one Amount
  * with multiple Time daughters before the whole utterance can be selected. */
+function closeRelativePointDaughters(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (let index = 0; index < value.members.length; index++) {
+    const prior = value.members[index], synsem = closeRelativeAdministrationPoint(prior.synsem);
+    if (synsem === prior.synsem) continue;
+    const source = memberSigns.get(prior)!;
+    if (!members) members = value.members.slice();
+    members[index] = changedMember(prior, synsem, { ...source,
+      evidence: [...source.evidence, { rule: RELATIVE_ADMINISTRATION_POINT_RULE,
+        tokenIndices: source.consumedTokenIndices, scheduleFields: ["count"] }] });
+  }
+  return members ? { ...value, members } : value;
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -4008,7 +4024,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
           (envelope ? envelope.total + "," + envelope.first + "," + envelope.last + "," + envelope.missingSchedule : "unknown"),
         pending, pendingIdentity: owner, members, envelope });
     if (a && b && selectedClauseAdjunct(a, b)) return undefined;
-    if (!a && bc?.terminal && end === context.limit)
+    if (bc?.terminal && end === context.limit && (!a || ac?.administration))
       return make(left.pending, left.pendingIdentity);
     const connective = ac?.connective;
     if (connective?.implicit && !b && right.pending?.condition)
@@ -4045,16 +4061,18 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: sign => Boolean(sign.synsem.cont.utterance) },
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
+    { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" }
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
     const adjunct = markedClauseAdjunct(left, right, acceptMother);
     if (adjunct) return adjunct;
-    if (left.synsem.cont.utterance && right.type === "connector-sign" && right.span.end === context.limit &&
+    if ((left.synsem.cont.utterance || administration(left)) &&
+        right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
-      const value = left.synsem.cont.utterance, members = closeTerminalSource(value.members, right);
+      const value = utterance(left), members = closeTerminalSource(value.members, right);
       const selected = members && composeUtteranceDaughters({ ...value, members }, context, true);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }

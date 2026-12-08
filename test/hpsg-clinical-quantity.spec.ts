@@ -9899,3 +9899,63 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
     }
   });
 });
+
+describe("owned standalone relative administration points", () => {
+  it.each([
+    "Take 2 tablets immediately, then after 1 hour take 1 tablet",
+    "Take 2 tablets immediately, then take 1 tablet after 1 hour"
+  ])("retains the selected sequence source for its one-dose closure: %s", source => {
+    const parsed = parsePublicSig(source, { context: { dosageForm: "tablet" } });
+    const schedule = parsed.meta.canonical.clauses[1].schedule!;
+    expect(schedule.count).toBe(1);
+    expect(schedule.evidence?.filter(entry => entry.scheduleFields?.includes("count")))
+      .toMatchObject([{ spans: [{ start: 26, end: 32, text: ", then" }] }]);
+  });
+
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 4 };
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    "Take 1 tablet in 1 hour", "In 1 hour take 1 tablet",
+    "Take 1 tablet after 1 hour", "After 1 hour take 1 tablet",
+    "Take 1 tablet in 1 hour.", "In 1 hour take 1 tablet."
+  ])("retains one owned delayed occurrence across fresh native and wire views: %s", source => {
+    const parsed = parsePublicSig(source), course = parsed.meta.canonical.course!;
+    expect(parsed.meta.canonical.clauses[0].schedule)
+      .toMatchObject({ administrationOffsetMinutes: 60, count: 1 });
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationDuration).toBeUndefined();
+    for (const dosage of [parsed, course, parsed.fhir, fresh(parsed.fhir), parsed.fhirNext, fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T01:00:00+00:00"]);
+      expect(nextDueDoses(dosage, { ...query, from: "2027-01-02T00:00:00Z" })).toEqual([]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: "scheduled" });
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each([
+    "Take 1 tablet in 1 hour every 8 hours",
+    "Take 1 tablet in 1 hour as needed",
+    "Take 1 tablet in 1 hour for 3 days"
+  ])("keeps authored continuing or unresolved course semantics without a one-dose cap: %s", source => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule?.count).toBeUndefined();
+    for (const course of [parsed.meta.canonical.course!, importCanonicalCourse(fresh(parsed.fhir)),
+      importCanonicalCourse(fresh(parsed.fhirNext))]) {
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.count).toBeUndefined();
+    }
+  });
+  it.each([
+    "Use 1 spray in nose and blow nose gently after 5 minutes",
+    "Remove patch after 12 hours and replace with new patch"
+  ])("keeps another procedure's interval from manufacturing an administration: %s", source => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses.every(clause => clause.schedule?.count === undefined)).toBe(true);
+    for (const dosage of [parsed, parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toThrow();
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});

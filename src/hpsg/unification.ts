@@ -10,7 +10,7 @@ import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueI
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { bindAdministrationDuration } from "./duration-valence";
+import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
@@ -3295,7 +3295,8 @@ export function combineSigns(
   right: HpsgSign,
   context: HpsgUnificationContext,
   rule: string,
-  acceptMother?: HpsgMotherAcceptance
+  acceptMother?: HpsgMotherAcceptance,
+  completeSource = false
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
   if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
@@ -3543,6 +3544,9 @@ export function combineSigns(
   }
   if (synsem.valence.instructionConditionAntecedents?.length &&
       !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;
+  const completed = completeSource ? closeRelativeAdministrationPoint(synsem) : synsem;
+  const relativePoint = completed !== synsem;
+  synsem = completed;
   const scopedGuardEvidence = selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
     conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []);
@@ -3557,14 +3561,15 @@ export function combineSigns(
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
       typeof consumed === "number" ? consumed : consumed!.size, score,
       left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
-        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0), relationView)) return undefined;
+        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0) +
+        (relativePoint ? 1 : 0), relationView)) return undefined;
   if (relationView) synsem = relationView.materialize(synsem);
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
     selectedConstruction.motherType,
     selectedConstruction.construction.headSide,
-    Boolean(opaque) || Boolean(directives?.sourceOwned) ||
+    relativePoint || Boolean(opaque) || Boolean(directives?.sourceOwned) ||
     left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
     selectedConstruction.construction.operation === "scope" ||
       selectedConstruction.construction.operation === "form-site-relative" ||
@@ -3594,6 +3599,7 @@ export function combineSigns(
   if (scopedGuardEvidence)
     evidence.push({ rule: "hpsg.cx.guard.administration-scope", tokenIndices });
   if (preparation) evidence.push({ rule: "hpsg.cx.preparation-use", tokenIndices });
+  if (relativePoint) evidence.push({ rule: RELATIVE_ADMINISTRATION_POINT_RULE, tokenIndices, scheduleFields: ["count"] });
   if (refinement.qualifiedDaypartTokens) {
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
       tokenIndices: refinement.qualifiedDaypartTokens });
