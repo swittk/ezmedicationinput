@@ -1493,7 +1493,7 @@ export interface EventRelativeTimeExpression {
  * A locative/accompaniment prefix stays with its event; an event's For-duration
  * or a non-time accompaniment cannot supply a displacement operator. */
 export function eventRelativeTimeAt(
-  context: QuantityLexicalContext, start: number
+  context: QuantityLexicalContext, start: number, allowTrailingQualifier = false
 ): EventRelativeTimeExpression | undefined {
   const { tokens } = context;
   const limit = context.limit ?? tokens.length;
@@ -1512,15 +1512,15 @@ export function eventRelativeTimeAt(
     const relation = resolveEventOffsetRelationSurface(normalizeTokenLower(tokens[index]));
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const duration = clinicalDurationAt(context, index + 1, true);
-      if (duration?.end === limit) return {
-        timing: event.timing, relation, duration, eventEnd, anchorEnd: index, end: limit
+      if (duration && (duration.end === limit || allowTrailingQualifier)) return {
+        timing: event.timing, relation, duration, eventEnd, anchorEnd: index, end: duration.end
       };
     }
     const duration = clinicalDurationAt(context, index, true);
-    const trailing = duration && duration.end + 1 === limit
+    const trailing = duration && (duration.end + 1 === limit || allowTrailingQualifier && duration.end < limit)
       ? RELATIVE_INTERVAL_TRAILING_RELATIONS.get(normalizeTokenLower(tokens[duration.end])) : undefined;
     if (duration && (trailing === AdviceRelation.Before || trailing === AdviceRelation.After)) {
-      return { timing: event.timing, relation: trailing, duration, eventEnd, anchorEnd: index, end: limit };
+      return { timing: event.timing, relation: trailing, duration, eventEnd, anchorEnd: index, end: duration.end + 1 };
     }
   }
   return undefined;

@@ -708,9 +708,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const translatedUnit = getPrimitiveTranslation(
       (endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit,
       resolveSigWordingLocale(options?.locale, options?.i18n));
+    const unitIdentity = getDoseQuantityUnit(endpoint) ||
+      getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined;
     result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
-      unit: translatedUnit?.trim() ? translatedUnit : getDoseQuantityUnit(endpoint) ||
-        getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined};
+      unit: translatedUnit?.trim() ? translatedUnit : unitIdentity};
+    if (translatedUnit?.trim()) result.dose.unitIdentity = unitIdentity;
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){

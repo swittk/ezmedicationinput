@@ -324,7 +324,7 @@ export function medicationInstructionConceptCodings(
 
 /** The selected Coding owns concept identity; a text match cannot replace an independent code. */
 export function instructionConceptDefinitionForWording(
-  text: string | undefined, coding: FhirCoding | undefined
+  text: string | undefined, coding: Pick<FhirCoding, "code" | "system"> | undefined
 ): MedicationInstructionConceptDefinition | undefined {
   const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
   const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : authored;

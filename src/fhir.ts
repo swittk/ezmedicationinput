@@ -2575,6 +2575,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         range: extracted.range,
         unit: translatedUnit?.trim() ? translatedUnit : extracted.unit
       };
+      if (translatedUnit?.trim()) clause.dose.unitIdentity = getDoseQuantityUnit(endpoint) || extracted.unit;
       clause.warnings = appendWarning(clause.warnings, extracted.warning);
     }
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {

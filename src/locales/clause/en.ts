@@ -14,7 +14,7 @@ import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
-import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
+import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
@@ -1423,9 +1423,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const hasOnset = clause.prn?.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn?.reason?.triggerPhase === "onset";
-    const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
+    const wordingLocale = resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n);
+    const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
       (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-          item, text, locale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
+          item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
     const asNeededPart = clause.prn?.enabled
       ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
       : undefined;

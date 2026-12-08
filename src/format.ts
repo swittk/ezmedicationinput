@@ -12,7 +12,8 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
-import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
@@ -756,11 +757,28 @@ export function selectedCycleDayOneWording(
 ): { text?: string; sourceText?: string; retainedText?: string } {
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
-  const translated = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale) ??
-    (definition ? localizedValue(definition.i18n, locale) : undefined);
+  const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
+  const translated = suppliedTranslation ?? (definition ? localizedValue(definition.i18n, locale) : undefined);
   const label = translated ?? (definition ? definition.display : event?.display?.trim());
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
+  if (sourceText && definitionText) {
+    const completeSource = sourceText.replace(/[.。]$/u, "").trim();
+    // Supplied Coding wording covers its own complete display; a stock label
+    // covers only its whole registered nominal or day-one definition frame.
+    const displayCovered = event?.display !== undefined &&
+      normalizeConceptSurface(completeSource) === normalizeConceptSurface(event.display.replace(/[.。]$/u, "")) &&
+      (suppliedTranslation !== undefined || !definition);
+    const registeredCovered = definition && (
+      instructionConceptDefinitionForWording(completeSource, event) === definition ||
+      medicationConditionLexicalFeatures(locale).calendar.cycle.dayOneDefinitions?.some(frame =>
+        resolveMedicationInstructionConcept(frame.eventConceptId) === definition &&
+        new RegExp("^(?:" + frame.frame + ")$", "iu").test(completeSource))
+    );
+    if (!displayCovered && !registeredCovered)
+      return { text: definitionText + "; " + sourceText, sourceText,
+        retainedText: translated === undefined ? label + "; " + sourceText : sourceText };
+  }
   return { text: definitionText || sourceText, sourceText,
     retainedText: definitionText ? translated === undefined ? label : undefined : sourceText };
 }
@@ -837,14 +855,17 @@ export function formatNativeCanonicalClause(
       selectedCycleDayOneWording(cycle, wordingLocale, words);
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
+    // Current typed cycle fields own display after a source disagreement.
+    // An instruction removed below cannot already realize the retained qualifier.
+    const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+    const dropDefinition = dayOneText && dayOneSource;
     const alreadyRealized = style === "long" && sourceQualifier &&
-      clause.additionalInstructions?.some(instruction => instruction.text?.trim() === sourceQualifier);
+      clause.additionalInstructions?.some(instruction => {
+        const text = instruction.text?.trim();
+        return text === sourceQualifier &&
+          !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
+      });
     if (namedTiming || dayOneText || !alreadyRealized) {
-      // Current typed cycle fields own display after a source disagreement.
-      // Keep their old wording in source, including a duplicate advice entry,
-      // but do not replay that entry alongside the edited cycle.
-      const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
-      const dropDefinition = dayOneText && dayOneSource;
       const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
         const text = instruction.text?.trim();
         return !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
@@ -856,7 +877,9 @@ export function formatNativeCanonicalClause(
         sharedCountAlreadyDisplayed, administrationTimingNote);
       const qualifier = selectedCycleQualifierWording(cycle, wordingLocale, words,
         clause.sourceProjectionVerified, named || undefined).text;
-      const withCycle = !namedTiming && alreadyRealized ? rendered
+      // A live day-one definition already owns this exact complete qualifier.
+      const definitionOwnsQualifier = dayOneText && dayOneSource && qualifier === dayOneSource;
+      const withCycle = definitionOwnsQualifier || !namedTiming && alreadyRealized ? rendered
         : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
       return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;
     }
