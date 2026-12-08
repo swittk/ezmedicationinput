@@ -549,8 +549,8 @@ function mergeInstructions(
   return result.length ? result : undefined;
 }
 
-/** A reference bond is established by the two selected daughters. It may
- * compose their registered instruction witness, retaining every action origin;
+/** A reference bond or a closed nonfinite complement belongs to the two
+ * selected daughters. Compose its registered instruction witness here;
  * a later graph consumer only annotates that already selected group. */
 function composeMaterialReferenceInstructions(
   left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
@@ -580,8 +580,14 @@ function composeMaterialReferenceInstructions(
     }
     (bindings ??= []).push({ original: frame, selected: bound, opposite });
   }
-  if (!bindings?.length) return undefined;
-  let rows = instructions?.map(row => {
+  const closedComplement = (directive: NonNullable<HpsgSynsem["valence"]["instructionDirectives"]>[number]) =>
+    directive.complementRelation === AdviceRelation.Without && directive.activityForm === "nonfinite" &&
+    directive.frame.polarity === AdvicePolarity.Negate && directive.complementSource?.start === directive.frame.span.start &&
+    directive.complementSource.end === directive.frame.span.end;
+  const leftComplement = left.valence.instructionDirectives?.find(closedComplement);
+  const complement = leftComplement ?? right.valence.instructionDirectives?.find(closedComplement);
+  if (!bindings?.length && !complement) return undefined;
+  let rows = bindings?.length ? instructions?.map(row => {
     let changed = false;
     const frames = row.frames?.map(frame => {
       const binding = bindings.find(value => selectedActionOrigin(value.original) === selectedActionOrigin(frame));
@@ -599,14 +605,19 @@ function composeMaterialReferenceInstructions(
       return result;
     });
     return changed ? { ...row, frames } : row;
-  });
+  }) : instructions;
   // The witness is licensed before provider labels are installed. Neither
   // requested locale nor its translations can change its ownership or polarity.
   for (const definition of matchComposedAdviceCodings(actions)) {
     if (!definition.coding) continue;
     const witness = composedCodedAdviceActions(actions, definition.coding);
-    if (!bindings.some(binding => witness.indexOf(binding.original) >= 0 && witness.some(frame =>
-        binding.opposite.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
+    const referenced = bindings?.some(binding => witness.indexOf(binding.original) >= 0 && witness.some(frame =>
+      binding.opposite.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))));
+    const complemented = complement && witness.some(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(complement.frame)) && witness.some(frame =>
+      (leftComplement ? rightActions : leftActions).some(value =>
+        selectedActionOrigin(value) === selectedActionOrigin(frame)));
+    if (!referenced && !complemented) continue;
     const frames = witness.map(frame => selected[actions.indexOf(frame)]);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
@@ -622,7 +633,7 @@ function composeMaterialReferenceInstructions(
       return result;
     }, []);
   }
-  return { actions: selected, instructions: rows };
+  return bindings?.length || rows !== instructions ? { actions: selected, instructions: rows } : undefined;
 }
 
 function mergeTemporalValence(
