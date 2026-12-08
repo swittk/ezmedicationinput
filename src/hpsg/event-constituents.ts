@@ -1140,13 +1140,18 @@ function combineEventLeftWithClinicalRight(
         const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
         const declared = directive?.activityForm
           ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
-        const concept = lexicalHead && lexicalHead.start === range.start &&
+        // The complete selected Action can also be an exact registered Activity
+        // nominal. Retain that declared concept alongside its actual inner valence.
+        const registered = resolveMedicationInstructionConcept(text, context.options);
+        const registeredActivity = registered?.role === AdviceArgumentRole.Activity ? registered : undefined;
+        const concept = registeredActivity ?? (lexicalHead && lexicalHead.start === range.start &&
           args.every(argument => argument.role === AdviceArgumentRole.Time)
           ? resolveMedicationInstructionConcept(declared ??
-            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined;
-        const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && lexicalHead
+            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined);
+        const conceptRange = registeredActivity ? range : lexicalHead;
+        const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && conceptRange
           ? { ...argumentFromConceptDefinition(concept,
-              context.state.input.slice(lexicalHead.start, lexicalHead.end)), span: lexicalHead }
+              context.state.input.slice(conceptRange.start, conceptRange.end)), span: conceptRange }
           : { role: AdviceArgumentRole.Activity, text, span: range };
         // A registered head retains its identity with complete selected Time
         // daughters. Those arguments remain advice, not a bare Activity schedule.
@@ -1155,7 +1160,7 @@ function combineEventLeftWithClinicalRight(
           right.tokens.every(token => token.sourceEnd <= lexicalHead.end || args.some(argument =>
             argument.span && argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end));
         const temporalActivity = concept?.role === AdviceArgumentRole.Activity &&
-          (lexicalHead?.end === range.end && !args.length || completeLocalTimes)
+          (registeredActivity || lexicalHead?.end === range.end && !args.length || completeLocalTimes)
           ? { text: concept.display, i18n: concept.i18n,
               coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
           : undefined;
