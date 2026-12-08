@@ -1,4 +1,5 @@
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
+import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -4602,15 +4603,26 @@ function closeTerminalSource(
   return result;
 }
 
-interface FeatureEnvelope { total: number; first: number; last: number; missingSchedule: number }
+interface FeatureEnvelope {
+  total: number; first: number; last: number; allHave: number;
+  missingSchedule: number; missingClinicalAdjunct: number;
+  missingAdminRoute: number; general: boolean; unbounded?: boolean;
+}
 interface NativeUtteranceConstraints {
   administration: boolean; independentlyTimedAmount: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
-  adjunct: boolean; terminal: boolean; terminalBody: boolean; features: number;
+  adjunct: boolean; terminal: boolean; terminalBody: boolean;
+  features: number; adjMask: number; adjInstActions: number;
+  hasAdminRoute: boolean;
+  anatomicalCalendar: boolean; canDistribute: boolean;
+  frontedPendingRight: boolean;
 }
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
   envelope?: FeatureEnvelope;
+  ownCore?: number;
+  ownFull?: number;
+  hasExternalRange?: boolean;
   native?: HpsgSign;
   nativeConstraints?: NativeUtteranceConstraints;
   identity?: number;
@@ -4618,12 +4630,30 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   pendingIdentity?: number;
 }
 const FEATURE_BITS = { dose: 1, route: 2, schedule: 4, site: 8, clause: 16 } as const;
+const GENERAL_BITS = {
+  method: 1, route: 2, dose: 4, schedule: 8, repeatCycle: 16, site: 32,
+  prn: 64, patientInstruction: 128, clinicalAdjunct: 256, guard: 512, clause: 1024, siteCoord: 2048
+} as const;
+const GENERAL_MASK_BITS = 0x7ff;
 function nativeFeatureMask(sign: HpsgSign): number {
   const s = sign.synsem;
   return (s.head.dose ? FEATURE_BITS.dose | FEATURE_BITS.clause : 0) |
     (s.head.route || s.valence.site?.routeHint ? FEATURE_BITS.route : 0) |
     (s.head.schedule ? FEATURE_BITS.schedule : 0) | (s.valence.site ? FEATURE_BITS.site : 0) |
     (s.cont.clauseKind ? FEATURE_BITS.clause : 0);
+}
+function nativeGeneralMask(sign: HpsgSign, anatomical: boolean): number {
+  const s = sign.synsem;
+  return (s.head.method ? GENERAL_BITS.method : 0) |
+    (s.head.route || s.valence.site?.routeHint ? GENERAL_BITS.route : 0) |
+    (s.head.dose ? GENERAL_BITS.dose | GENERAL_BITS.clause : 0) |
+    (s.head.schedule ? GENERAL_BITS.schedule | (s.head.schedule.repeatCycle ? GENERAL_BITS.repeatCycle : 0) : 0) |
+    (s.valence.site ? GENERAL_BITS.site | (s.valence.site.coordination ? GENERAL_BITS.siteCoord : 0) : 0) |
+    (s.valence.prn ? GENERAL_BITS.prn : 0) |
+    (s.valence.patientInstruction || anatomical && s.valence.instructionActions?.length ? GENERAL_BITS.patientInstruction : 0) |
+    (s.cont.clinicalAdjunct || s.valence.instructionWithholding?.length ? GENERAL_BITS.clinicalAdjunct : 0) |
+    (s.cont.guard || s.cont.scopedAdministrations?.length || s.valence.instructionCondition?.predicate ? GENERAL_BITS.guard : 0) |
+    (s.cont.clauseKind ? GENERAL_BITS.clause : 0);
 }
 const FEATURE_POPCOUNT = [
   0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4,
@@ -4632,82 +4662,343 @@ const FEATURE_POPCOUNT = [
 function featureCount(mask: number): number {
   return FEATURE_POPCOUNT[mask & 31];
 }
+function generalFeatureCount(mask: number): number {
+  const low = mask & GENERAL_MASK_BITS;
+  const bits = FEATURE_POPCOUNT[low & 31] + FEATURE_POPCOUNT[(low >> 5) & 31] + ((low >> 10) & 1);
+  return bits + (mask & GENERAL_BITS.siteCoord ? 2 : 0);
+}
 function featureMaskBound(active: HpsgActiveConstraint): number {
   const state = active as UtteranceConstraint;
+  if (state.envelope?.unbounded) return Infinity;
   return state.envelope?.total ?? state.members * 5;
 }
-function joinFeatureEnvelope(left: UtteranceConstraint, right: UtteranceConstraint): FeatureEnvelope | undefined {
+function constraintOwnedSourceBound(active: HpsgActiveConstraint): number | undefined {
+  const state = active as UtteranceConstraint;
+  if (state.hasExternalRange || state.ownCore === undefined || state.ownFull === undefined) return undefined;
+  return state.envelope && state.envelope.missingAdminRoute === 0 ? state.ownCore : state.ownFull;
+}
+function constraintIsPending(active: HpsgActiveConstraint): boolean {
+  return Boolean((active as UtteranceConstraint).pending);
+}
+function leafOwnedSourceBounds(
+  sign: HpsgSign, context: HpsgClauseContext
+): { ownCore: number; ownFull: number; external: boolean } {
+  const tokens = context.tokens;
+  const leafStart = tokens[sign.span.start]?.sourceStart ?? 0;
+  const leafEnd = tokens[sign.span.end - 1]?.sourceEnd ?? 0;
+  const synsem = sign.synsem;
+  const excludeProcRoute = sign.type === "utterance-adjunct-phrase" &&
+    synsem.head.route?.attachmentClass === "procedure" &&
+    Boolean(synsem.head.route.sourceRange || synsem.head.route.sourceRanges?.length);
+  const coreRanges: Array<{ start: number; end: number }> = [];
+  let procRouteRanges: Array<{ start: number; end: number }> | undefined;
+  if (!excludeProcRoute) {
+    const owned = ownedClinicalSourceRanges(sign);
+    for (let i = 0; i < owned.length; i++) coreRanges.push(owned[i]);
+  } else {
+    // Collect the same owned clinical ranges, holding the procedure-scoped route
+    // separately because mergeRoute discards it on an administration with a route.
+    const savedRoute = synsem.head.route;
+    const stripped: HpsgSign = Object.assign({}, sign, {
+      synsem: Object.assign({}, synsem, { head: Object.assign({}, synsem.head, { route: undefined }) })
+    });
+    const owned = ownedClinicalSourceRanges(stripped);
+    for (let i = 0; i < owned.length; i++) coreRanges.push(owned[i]);
+    procRouteRanges = savedRoute!.sourceRanges
+      ? savedRoute!.sourceRanges.slice()
+      : savedRoute!.sourceRange ? [savedRoute!.sourceRange] : undefined;
+  }
+  for (let i = 0; i < sign.evidence.length; i++) {
+    const evidence = sign.evidence[i];
+    if (evidence.scheduleFields?.length && evidence.tokenIndices.length) {
+      let first = Infinity, last = -1;
+      for (let j = 0; j < evidence.tokenIndices.length; j++) {
+        const idx = evidence.tokenIndices[j];
+        if (idx < first) first = idx;
+        if (idx > last) last = idx;
+      }
+      if (tokens[first] && tokens[last]) coreRanges.push({
+        start: tokens[first].sourceStart, end: tokens[last].sourceEnd
+      });
+    }
+  }
+  const clinical = synsem.cont.clinicalAdjunct;
+  if (clinical) for (let i = 0; i < clinical.evidence.length; i++) {
+    const r0 = clinical.evidence[i].ranges[0];
+    if (r0) coreRanges.push(r0);
+  }
+  const cond = synsem.valence.instructionCondition;
+  if (cond) {
+    coreRanges.push({ start: cond.sourceStart, end: cond.sourceEnd });
+  }
+  const temporal = synsem.valence.temporal;
+  if (temporal) {
+    if (temporal.doseRanges) for (let i = 0; i < temporal.doseRanges.length; i++) coreRanges.push(temporal.doseRanges[i]);
+    if (temporal.recurrenceRanges) for (let i = 0; i < temporal.recurrenceRanges.length; i++) coreRanges.push(temporal.recurrenceRanges[i]);
+    if (temporal.durations) for (let i = 0; i < temporal.durations.length; i++) coreRanges.push(temporal.durations[i].sourceRange);
+    if (temporal.clocks) for (let i = 0; i < temporal.clocks.length; i++) coreRanges.push(temporal.clocks[i].sourceRange);
+  }
+  let external = false;
+  for (let i = 0; i < coreRanges.length; i++) {
+    const r = coreRanges[i];
+    if (r.start < leafStart || r.end > leafEnd) { external = true; break; }
+  }
+  if (!external && procRouteRanges) for (let i = 0; i < procRouteRanges.length; i++) {
+    const r = procRouteRanges[i];
+    if (r.start < leafStart || r.end > leafEnd) { external = true; break; }
+  }
+  if (external) return { ownCore: 0, ownFull: 0, external: true };
+  const ownCore = sourceLength(coreRanges, tokens);
+  const ownFull = procRouteRanges
+    ? sourceLength(coreRanges.concat(procRouteRanges), tokens)
+    : ownCore;
+  return { ownCore, ownFull, external: false };
+}
+function joinFeatureEnvelope(
+  left: UtteranceConstraint, right: UtteranceConstraint
+): FeatureEnvelope | undefined {
   const a = left.envelope, b = right.envelope;
   if (!a || !b) return undefined;
+  const general = a.general || b.general;
+  let missingAdminRoute = a.missingAdminRoute + b.missingAdminRoute;
+  if (a.unbounded || b.unbounded) {
+    return { total: Infinity, first: 0, last: 0, allHave: 0, missingSchedule: 0, missingClinicalAdjunct: 0, missingAdminRoute, general, unbounded: true };
+  }
+  if (!general) {
+    let first = a.first, last = b.last, total = a.total + b.total;
+    let allHave = a.allHave & b.allHave;
+    let missingSchedule = a.missingSchedule + b.missingSchedule;
+    if (!(b.first & FEATURE_BITS.dose)) {
+      const inherited = b.first | a.last & (FEATURE_BITS.dose | FEATURE_BITS.route | FEATURE_BITS.site | FEATURE_BITS.clause);
+      total += featureCount(inherited) - featureCount(b.first);
+      if (right.members === 1) { last = inherited; allHave = a.allHave & inherited; }
+    }
+    if (missingSchedule < left.members + right.members) {
+      total += missingSchedule; missingSchedule = 0;
+      first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule; allHave |= FEATURE_BITS.schedule;
+    }
+    return { total, first, last, allHave, missingSchedule, missingClinicalAdjunct: 0, missingAdminRoute, general: false };
+  }
   let first = a.first, last = b.last, total = a.total + b.total;
+  let allHave = a.allHave & b.allHave;
   let missingSchedule = a.missingSchedule + b.missingSchedule;
-  if (!(b.first & FEATURE_BITS.dose)) {
-    const inherited = b.first | a.last & (FEATURE_BITS.dose | FEATURE_BITS.route | FEATURE_BITS.site | FEATURE_BITS.clause);
-    total += featureCount(inherited) - featureCount(b.first);
-    if (right.members === 1) last = inherited;
+  const missingClinicalAdjunct = a.missingClinicalAdjunct + b.missingClinicalAdjunct;
+  // inheritHead can copy method, route, site (+siteCoord), dose, clause, and bind schedule.
+  const inheritBits = !(b.first & GENERAL_BITS.dose)
+    ? (GENERAL_BITS.method | GENERAL_BITS.route | GENERAL_BITS.dose | GENERAL_BITS.site | GENERAL_BITS.siteCoord | GENERAL_BITS.clause)
+    : (GENERAL_BITS.method | GENERAL_BITS.route | GENERAL_BITS.site | GENERAL_BITS.siteCoord);
+  const inherited = b.first | (a.last & inheritBits);
+  if (inherited !== b.first) {
+    if (!(b.first & GENERAL_BITS.route) && (inherited & GENERAL_BITS.route) &&
+        (inherited & GENERAL_BITS.dose) && a.missingAdminRoute === 0 && missingAdminRoute > 0) {
+      missingAdminRoute--;
+    }
+    total += generalFeatureCount(inherited) - generalFeatureCount(b.first);
+    if (right.members === 1) { last = inherited; allHave = a.allHave & inherited; }
   }
   if (missingSchedule < left.members + right.members) {
     total += missingSchedule; missingSchedule = 0;
-    first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule;
+    first |= GENERAL_BITS.schedule; last |= GENERAL_BITS.schedule; allHave |= GENERAL_BITS.schedule;
   }
-  return { total, first, last, missingSchedule };
+  return { total, first, last, allHave, missingSchedule, missingClinicalAdjunct, missingAdminRoute, general: true };
 }
-function extendedFeatureEnvelope(phrase: UtteranceConstraint, mask: number,
-  side: "left" | "right"): FeatureEnvelope | undefined {
+function extendedFeatureEnvelope(
+  phrase: UtteranceConstraint, adjunct: NativeUtteranceConstraints,
+  side: "left" | "right"
+): FeatureEnvelope | undefined {
   const prior = phrase.envelope;
   if (!prior) return undefined;
-  const edge = side === "left" ? prior.last : prior.first;
-  const selected = edge | mask;
-  let total = prior.total + featureCount(selected) - featureCount(edge);
-  let missingSchedule = prior.missingSchedule - (!(edge & FEATURE_BITS.schedule) && (selected & FEATURE_BITS.schedule) ? 1 : 0);
+  const edgeBit = side === "left" ? prior.last : prior.first;
+  let missingAdminRoute = prior.missingAdminRoute;
+  if (prior.unbounded) {
+    return prior;
+  }
+  if (!prior.general) {
+    const mask = adjunct.features;
+    const selected = edgeBit | mask;
+    let total = prior.total + featureCount(selected) - featureCount(edgeBit);
+    let missingSchedule = prior.missingSchedule - (!(edgeBit & FEATURE_BITS.schedule) && (selected & FEATURE_BITS.schedule) ? 1 : 0);
+    let first = side === "right" || phrase.members === 1 ? selected : prior.first;
+    let last = side === "left" || phrase.members === 1 ? selected : prior.last;
+    let allHave = phrase.members === 1 ? selected : prior.allHave;
+    if (mask & FEATURE_BITS.schedule) {
+      total += missingSchedule; missingSchedule = 0;
+      first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule; allHave |= FEATURE_BITS.schedule;
+    }
+    if (adjunct.hasAdminRoute && !(edgeBit & FEATURE_BITS.route) && (selected & FEATURE_BITS.dose) && missingAdminRoute > 0) {
+      missingAdminRoute--;
+    }
+    return { total, first, last, allHave, missingSchedule, missingClinicalAdjunct: 0, missingAdminRoute, general: false };
+  }
+  const mask = adjunct.adjMask;
+  const selected = edgeBit | mask;
+  let total = prior.total + (generalFeatureCount(selected) - generalFeatureCount(edgeBit)) + adjunct.adjInstActions;
+  let missingSchedule = prior.missingSchedule - (!(edgeBit & GENERAL_BITS.schedule) && (selected & GENERAL_BITS.schedule) ? 1 : 0);
+  let missingClinicalAdjunct = prior.missingClinicalAdjunct -
+    (!(edgeBit & GENERAL_BITS.clinicalAdjunct) && (selected & GENERAL_BITS.clinicalAdjunct) ? 1 : 0);
+  if (adjunct.hasAdminRoute && !(edgeBit & GENERAL_BITS.route) && (selected & GENERAL_BITS.dose) && missingAdminRoute > 0) {
+    missingAdminRoute--;
+  }
   let first = side === "right" || phrase.members === 1 ? selected : prior.first;
   let last = side === "left" || phrase.members === 1 ? selected : prior.last;
-  if (mask & FEATURE_BITS.schedule) {
-    total += missingSchedule; missingSchedule = 0;
-    first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule;
+  let allHave = phrase.members === 1 ? selected : prior.allHave;
+  const otherMembers = phrase.members - 1;
+  if (otherMembers > 0) {
+    if (adjunct.anatomicalCalendar) {
+      // Non-edge recipients use inheritCalendarAdjunct, which only adds clinicalAdjunct.
+      if (missingClinicalAdjunct > 0) {
+        total += missingClinicalAdjunct;
+        missingClinicalAdjunct = 0;
+        first |= GENERAL_BITS.clinicalAdjunct;
+        last |= GENERAL_BITS.clinicalAdjunct;
+        allHave |= GENERAL_BITS.clinicalAdjunct;
+      }
+    } else if (adjunct.canDistribute) {
+      if (mask & GENERAL_BITS.schedule && missingSchedule > 0) {
+        total += missingSchedule;
+        missingSchedule = 0;
+        first |= GENERAL_BITS.schedule;
+        last |= GENERAL_BITS.schedule;
+        allHave |= GENERAL_BITS.schedule;
+      }
+      if (mask & GENERAL_BITS.clinicalAdjunct && missingClinicalAdjunct > 0) {
+        total += missingClinicalAdjunct;
+        missingClinicalAdjunct = 0;
+        first |= GENERAL_BITS.clinicalAdjunct;
+        last |= GENERAL_BITS.clinicalAdjunct;
+        allHave |= GENERAL_BITS.clinicalAdjunct;
+      }
+      const nonTrackedMask = mask & ~(GENERAL_BITS.schedule | GENERAL_BITS.clinicalAdjunct | prior.allHave);
+      const otherAdd = generalFeatureCount(nonTrackedMask) + adjunct.adjInstActions;
+      if (otherAdd > 0) {
+        total += otherMembers * otherAdd;
+        first |= nonTrackedMask;
+        last |= nonTrackedMask;
+        allHave |= nonTrackedMask;
+      }
+    }
   }
-  return { total, first, last, missingSchedule };
+  return { total, first, last, allHave, missingSchedule, missingClinicalAdjunct, missingAdminRoute, general: true };
 }
 /** Active readset: daughter category/closure, connector owner and boundary,
  * pending valence, boundary feature possibilities and aggregate rank bounds. Member interiors, phase and
  * scope transformations remain correlated construction edges, validated by the
  * original rule when the root consumer requests them. */
-/** A bound applies only to the elementary headless feature family. Every
- * member can gain Dose, Route, Schedule, Site and ClauseKind, at most once each.
- * This enables an optimistic rank bound; it does not reject any analysis.
- * Other fields keep the ordinary exact domain traversal. Calendar/Action/source
- * producers are excluded because they can introduce additional rank features
- * or newly owned source. Ordered point and relative-day proofs are not shared
- * by CADENCE, COURSE or TIME, so those proofs cannot enlarge clinical ownership. */
-function elementaryMemberRankBound(_context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
+function isElementaryLexicalFamily(signs: readonly HpsgSign[]): boolean {
   for (const sign of signs) {
-    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return undefined;
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
     const { head, valence, cont, nonlocal } = sign.synsem;
-    for (const key in head) if ((head as Record<string, unknown>)[key] !== undefined &&
-        key !== "dose" && key !== "route" && key !== "schedule") return undefined;
-    for (const key in valence) if ((valence as Record<string, unknown>)[key] !== undefined &&
-        key !== "site" && key !== "temporal") return undefined;
-    for (const key in cont) if ((cont as Record<string, unknown>)[key] !== undefined &&
-        key !== "clauseKind" && key !== "coordinationMarker" && key !== "instructionRelationMarkers" && key !== "eventSyntax") return undefined;
+    for (const key of Object.keys(head) as Array<keyof typeof head>) {
+      if (head[key] !== undefined && key !== "dose" && key !== "route" && key !== "schedule") return false;
+    }
+    for (const key of Object.keys(valence) as Array<keyof typeof valence>) {
+      if (valence[key] !== undefined && key !== "site" && key !== "temporal") return false;
+    }
+    for (const key of Object.keys(cont) as Array<keyof typeof cont>) {
+      if (cont[key] !== undefined && key !== "clauseKind" && key !== "coordinationMarker" &&
+          key !== "instructionRelationMarkers" && key !== "eventSyntax") return false;
+    }
     if (nonlocal?.scopeRequirements?.length || head.dose?.actionBinding || head.dose?.allocation ||
         valence.site?.coordination || valence.site?.lateralComplement || valence.site?.actionOwner || valence.site?.administrationOwner)
-      return undefined;
+      return false;
     const schedule = head.schedule;
     if (schedule?.repeatCycle || schedule?.calendarEvents?.length || schedule?.dayOfWeek?.length ||
         schedule?.dayOfMonth?.length || schedule?.boundsStart || schedule?.boundsEnd || schedule?.activityTiming?.length ||
         schedule?.eventAlternatives?.length || schedule?.cycleDayConstraint ||
-        schedule?.timingReference === "previous-weekday-complement") return undefined;
+        schedule?.timingReference === "previous-weekday-complement") return false;
   }
-  return 5;
+  return true;
+}
+function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
+  let hasConnector = false;
+  for (let i = 0; i < signs.length; i++) {
+    if (signs[i].type === "connector-sign") { hasConnector = true; break; }
+  }
+  // Single-clause inputs without connectors cannot trigger multi-clause
+  // utterance packing; avoid staging/order-recording overhead on ordinary EN/TH.
+  if (!hasConnector) return undefined;
+  if (isElementaryLexicalFamily(signs)) return 5;
+  // General clinical mode is sound whenever no non-utterance phrase rule can
+  // consume an utterance-phrase sign (meal-pattern lexical utterances or
+  // event-constituent before/after/without/activity-connector heads).
+  let hasEventConnector = false, hasActivityDirective = false;
+  for (let i = 0; i < signs.length; i++) {
+    const s = signs[i].synsem;
+    if (s.cont.utterance) return undefined;
+    const ev = s.cont.eventSyntax;
+    if (ev?.kind === "head") {
+      for (let j = 0; j < ev.heads.length; j++) {
+        const rel = ev.heads[j].relation;
+        if (rel === "before" || rel === "after" || rel === "without") return undefined;
+      }
+    } else if (ev?.kind === "connector") {
+      hasEventConnector = true;
+    }
+    const dirs = s.valence.instructionDirectives;
+    if (dirs) {
+      for (let j = 0; j < dirs.length; j++) {
+        const af = dirs[j].activityForm;
+        if (af === "nonfinite" || af === "dual-use") { hasActivityDirective = true; break; }
+      }
+    }
+    if (hasEventConnector && hasActivityDirective) return undefined;
+  }
+  return 12;
+}
+function hasSplittingTrigger(sign: HpsgSign): boolean {
+  if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return true;
+  const { head, valence, cont } = sign.synsem;
+  if (valence.site?.coordination || (valence.site?.administrationTargetCount ?? 1) > 1) return true;
+  const sched = head.schedule;
+  if (sched && ((sched.timeOfDay?.length ?? 0) > 1 || (sched.when?.length ?? 0) > 1 ||
+      Boolean(sched.eventAlternatives?.length) || sched.timingReference === "previous-weekday-complement")) return true;
+  if ((valence.temporal?.clocks?.length ?? 0) > 1) return true;
+  if (cont.eventSelections?.length || valence.instructionCondition?.predicate) return true;
+  if (eventCalendarTargets(sign)?.length) return true;
+  return false;
+}
+function canDistributeGeneralAdjunct(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
+  if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
+    return true;
+  if (continuationCourseAdjunct(sign)) return true;
+  return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) ||
+    closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) ||
+    closed(sign) && Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) &&
+      !s.head.dose && !s.head.method;
 }
 
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
-  ranking: { memberFeatures: elementaryMemberRankBound,
+  ranking: { memberFeatures: utteranceMemberRankBound,
     memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,
+    ownedSourceBound: constraintOwnedSourceBound, isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
   seed: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept),
-  classify(_context, sign, identity, rankFeatureLimit): UtteranceConstraint {
+  classify(context, sign, identity, rankFeatureLimit): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign), features = nativeFeatureMask(sign);
+    const general = rankFeatureLimit === 12;
+    const anatomical = general && Boolean(anatomicalCalendarTargets(sign));
+    const adjMask = general ? nativeGeneralMask(sign, anatomical) : features;
+    const adjInstActions = general
+      ? (sign.synsem.valence.instructions?.length ?? 0) + (sign.synsem.valence.instructionActions?.length ?? 0)
+      : 0;
+    const canDistribute = general && canDistributeGeneralAdjunct(sign);
+    const s = sign.synsem;
+    const frontedPendingRight = general && Boolean(
+      scheduleAdjunct(sign) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
+        s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
+      closed(sign) && !s.head.dose && !s.head.method && !s.valence.prn && !s.cont.guard && !s.cont.clinicalAdjunct &&
+        (!s.head.schedule || s.head.schedule.attachmentClass === "procedure") &&
+        s.valence.instructionActions?.length &&
+        s.valence.instructionActions.every(a => a.predicate.semanticClass === "prepare" &&
+          a.polarity !== AdvicePolarity.Negate && !a.modality &&
+          a.force !== AdviceForce.Warning && a.force !== AdviceForce.Caution)
+    );
+    const hasAdminRoute = general && Boolean(
+      (s.head.route && s.head.route.attachmentClass !== "procedure") ||
+      (!s.head.route && s.valence.site?.routeHint && s.valence.site.attachmentClass !== "procedure")
+    );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration, independentlyTimedAmount: independentlyTimedAmount(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
@@ -4718,21 +5009,65 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
-        sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)), features
+        sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
+      features, adjMask, adjInstActions, hasAdminRoute, anatomicalCalendar: anatomical, canDistribute, frontedPendingRight
     };
-    const mask = rankFeatureLimit === undefined ? undefined : features;
-    return { key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1,
-      envelope: mask === undefined ? undefined : { total: featureCount(mask), first: mask, last: mask,
-        missingSchedule: mask & FEATURE_BITS.schedule ? 0 : 1 } };
+    const own = general ? leafOwnedSourceBounds(sign, context) : undefined;
+    const missingAdminRoute = hasAdminRoute && s.head.dose && s.head.dose.attachmentClass !== "procedure" ? 0 : 1;
+    let envelope: FeatureEnvelope | undefined;
+    if (rankFeatureLimit === 5) {
+      envelope = {
+        total: featureCount(features), first: features, last: features, allHave: features,
+        missingSchedule: features & FEATURE_BITS.schedule ? 0 : 1,
+        missingClinicalAdjunct: 0, missingAdminRoute: 0, general: false
+      };
+    } else if (general) {
+      const unbounded = hasSplittingTrigger(sign);
+      envelope = unbounded
+        ? { total: Infinity, first: 0, last: 0, allHave: 0, missingSchedule: 0, missingClinicalAdjunct: 0, missingAdminRoute, general: true, unbounded: true }
+        : {
+          total: generalFeatureCount(adjMask) + adjInstActions,
+          first: adjMask, last: adjMask, allHave: adjMask,
+          missingSchedule: adjMask & GENERAL_BITS.schedule ? 0 : 1,
+          missingClinicalAdjunct: adjMask & GENERAL_BITS.clinicalAdjunct ? 0 : 1,
+          missingAdminRoute, general: true
+        };
+    }
+    return {
+      key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1, envelope,
+      ownCore: own?.ownCore, ownFull: own?.ownFull, hasExternalRange: own?.external
+    };
   },
   compose(context, leftInput, rightInput, _start, _split, end): UtteranceConstraint | undefined {
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
+    const isGeneral = Boolean(left.envelope?.general || right.envelope?.general);
+    const hasExternalRange = isGeneral ? Boolean(left.hasExternalRange || right.hasExternalRange) : undefined;
+    const ownCore = isGeneral && !hasExternalRange && left.ownCore !== undefined && right.ownCore !== undefined
+      ? left.ownCore + right.ownCore : undefined;
+    const ownFull = isGeneral && !hasExternalRange && left.ownFull !== undefined && right.ownFull !== undefined
+      ? left.ownFull + right.ownFull : undefined;
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
-      members = left.members, envelope = left.envelope): UtteranceConstraint =>
-      ({ key: (pending ? "p" + owner : "c") + ":" + members +
-          (envelope ? ":" + envelope.total + "," + ((envelope.first << 5) | envelope.last) + "," + envelope.missingSchedule : ""),
-        pending, pendingIdentity: owner, members, envelope });
+      members = left.members, envelope = left.envelope): UtteranceConstraint => {
+      if (!isGeneral) {
+        return {
+          key: (pending ? "p" + owner : "c") + ":" + members +
+            (envelope ? ":" + envelope.total + "," + ((envelope.first << 5) | envelope.last) + "," + envelope.missingSchedule : ""),
+          pending, pendingIdentity: owner, members, envelope
+        };
+      }
+      const ownKey = !hasExternalRange && ownCore !== undefined
+        ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
+      const envKey = envelope
+        ? envelope.unbounded ? ":U" + envelope.missingAdminRoute
+          : ":" + envelope.total + "," + ((envelope.first << 12) | envelope.last) + "," +
+            envelope.allHave + "," + envelope.missingSchedule + "," + envelope.missingClinicalAdjunct + "," + envelope.missingAdminRoute
+        : "";
+      return {
+        key: (pending ? "p" + owner : "c") + ":" + members + ownKey + envKey,
+        pending, pendingIdentity: owner, members, envelope, ownCore, ownFull, hasExternalRange
+      };
+    };
     if (a && b && selectedClauseAdjunct(a, b)) return undefined;
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity);
@@ -4754,10 +5089,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const adjunct = !a && b ? b : a && !b ? a : b?.type === "utterance-adjunct-phrase" && leftAdministration ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
-    if (a && !b && right.pending) return undefined;
-    return make(!a ? left.pending : undefined, !a ? left.pendingIdentity : undefined,
+    if (a && !b && right.pending && !adjunctConstraints.frontedPendingRight) return undefined;
+    const nextPending = !a ? left.pending : undefined;
+    const nextOwner = !a ? left.pendingIdentity : undefined;
+    return make(nextPending, nextOwner,
       !a ? left.members : !b ? right.members : left.members,
-      extendedFeatureEnvelope(!a ? left : !b ? right : left, adjunctConstraints.features, !a || b ? "left" : "right"));
+      extendedFeatureEnvelope(!a ? left : !b ? right : left, adjunctConstraints, !a || b ? "left" : "right"));
   }
 };
 

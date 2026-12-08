@@ -50,7 +50,7 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: number }> {
+export function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const collect = (synsem: HpsgSynsem) => {
     const scheduleRanges = synsem.head.schedule?.sourceRanges;
@@ -116,7 +116,7 @@ function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: 
   return ranges;
 }
 
-function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: readonly Token[]): number {
+export function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: readonly Token[]): number {
   if (!ranges.length) return 0;
   // Compare owned lexical source, excluding spaces between daughter tokens.
   // A compound alias cannot gain meaning merely by spanning their whitespace.
@@ -380,6 +380,30 @@ function isBetterDerivation(
   const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
   const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
   return candidateSpecific && !existingSpecific;
+}
+
+function compareDerivation(
+  type: HpsgType, synsem: HpsgSynsem, consumedTokenCount: number,
+  score: number, evidenceCount: number, existing: HpsgSign
+): number {
+  const candidateOpenDose = hasOpenActionDose(synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
+  if (candidateOpenDose !== existingOpenDose) return candidateOpenDose ? -1 : 1;
+  const candidateScopes = synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  if (candidateScopes !== existingScopes) return candidateScopes < existingScopes ? 1 : -1;
+  if (consumedTokenCount !== existing.consumedTokenIndices.length) {
+    return consumedTokenCount > existing.consumedTokenIndices.length ? 1 : -1;
+  }
+  if (score !== existing.score) {
+    return score > existing.score ? 1 : -1;
+  }
+  if (evidenceCount !== existing.evidence.length) {
+    return evidenceCount < existing.evidence.length ? 1 : -1;
+  }
+  const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
+  const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
+  if (candidateSpecific !== existingSpecific) return candidateSpecific ? 1 : -1;
+  return 0;
 }
 
 interface ChartEntry {
@@ -808,29 +832,36 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, isBetterDerivation, orders);
+  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders);
   let sourceUpper: number | undefined;
   const complete = (sign: HpsgSign) => sign.span.start === 0 && sign.span.end === limit &&
     sign.consumedTokenIndices.length === limit && !openSelection(sign) &&
     !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
   forest.selectComplete(visit, upper => {
     if (!best || !complete(best) || !best.synsem.cont.utterance ||
-        best.synsem.cont.eventSelections?.length || best.synsem.head.method || best.synsem.head.dose) return false;
-    if (sourceUpper === undefined) {
-      const sourceEnvelope: Array<{ start: number; end: number }> = [];
-      for (const sign of signs) {
-        sourceEnvelope.push(...ownedClinicalSourceRanges(sign));
-        // The elementary family can share existing lexical Schedule evidence.
-        for (const evidence of sign.evidence) if (evidence.scheduleFields?.length) {
-          let first = Infinity, last = -1;
-          for (const index of evidence.tokenIndices) { first = Math.min(first, index); last = Math.max(last, index); }
-          if (context.tokens[first] && context.tokens[last]) sourceEnvelope.push({
-            start: context.tokens[first].sourceStart, end: context.tokens[last].sourceEnd });
+        best.synsem.cont.eventSelections?.length) return false;
+    const bestOwned = ownedSource(best);
+    if (upper.ownedSource !== undefined) {
+      if (bestOwned > upper.ownedSource) return true;
+      if (bestOwned < upper.ownedSource) return false;
+    } else {
+      if (sourceUpper === undefined) {
+        const sourceEnvelope: Array<{ start: number; end: number }> = [];
+        for (const sign of signs) {
+          sourceEnvelope.push(...ownedClinicalSourceRanges(sign));
+          // The elementary family can share existing lexical Schedule evidence.
+          for (const evidence of sign.evidence) if (evidence.scheduleFields?.length) {
+            let first = Infinity, last = -1;
+            for (const index of evidence.tokenIndices) { first = Math.min(first, index); last = Math.max(last, index); }
+            if (context.tokens[first] && context.tokens[last]) sourceEnvelope.push({
+              start: context.tokens[first].sourceStart, end: context.tokens[last].sourceEnd });
+          }
         }
+        sourceUpper = sourceLength(sourceEnvelope, context.tokens);
       }
-      sourceUpper = sourceLength(sourceEnvelope, context.tokens);
+      if (bestOwned !== sourceUpper) return false;
     }
-    if (ownedSource(best) !== sourceUpper) return false;
+    if (best.synsem.head.method || best.synsem.head.dose) return false;
     const features = countSynsemFeatures(best);
     if (features > upper.maximumFeatures) return false;
     if (features !== upper.features) return features > upper.features;

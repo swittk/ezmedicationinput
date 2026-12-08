@@ -888,6 +888,10 @@ export interface HpsgRestrictedProduction<TContext> {
     memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;
     memberCount(active: HpsgActiveConstraint): number;
     featureBound?(active: HpsgActiveConstraint): number;
+    /** Optional per-node sound upper bound on ownedClinicalSourceLength. */
+    ownedSourceBound?(active: HpsgActiveConstraint): number | undefined;
+    /** Whether this active constraint represents a pending/open utterance that cannot win complete selection. */
+    isPending?(active: HpsgActiveConstraint): boolean;
     scoreIncrement: number;
     evidenceIncrement: number;
   };
