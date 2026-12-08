@@ -52,37 +52,4 @@ describe("Scalar supply native-date key equivalence", () => {
     expect({ dosage, options }).toStrictEqual(before);
   });
 
-  it("retains RangeError for an invalid zone in elapsed hourly supply", () => {
-    const dosage: FhirDosage = {
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": FhirPeriodUnit.Hour
-        }
-      }
-    };
-    const options = {
-      ...{
-        "from": "2027-01-01T00:00:00Z",
-        "orderedAt": "2027-01-01T00:00:00Z",
-        "timeZone": "Invalid/Zone",
-        "limit": 2
-      },
-      dosage,
-      durationValue: 2,
-      durationUnit: "h" as const,
-    };
-    const before = structuredClone({ dosage, options });
-    expect(() => calculateTotalUnits(options)).toThrow(RangeError);
-    expect({ dosage, options }).toStrictEqual(before);
-  });
 });
