@@ -1952,11 +1952,16 @@ function authoredMaximumConstraint(
   context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
   unresolvedMaximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum"]
 ): HpsgSign {
-  const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
+  const sourceRange = { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+  const text = context.state.input.slice(sourceRange.start, sourceRange.end);
   return lexicalSign({
     type: "instruction-sign", rule: rateConstraint ? "hpsg.lex.instruction.rateConstraint" : "hpsg.lex.instruction.maximumPerDaypart",
     tokens, synsem: {
-      head: {}, valence: { instructions: [{ text, ...(unresolvedMaximum ? { unresolvedMaximum } : {}) }] }, cont: { clauseKind: "administration" }
+      // The authored constraint modifies its administration even when no
+      // executable numeric limit is licensed.
+      head: { schedule: { attachmentClass: "administration", sourceRanges: [sourceRange] } },
+      valence: { instructions: [{ text, attachment: "administration", ...(unresolvedMaximum ? { unresolvedMaximum } : {}) }] },
+      cont: { clauseKind: "administration" }
     }, score: 35 + tokens.length
   });
 }
