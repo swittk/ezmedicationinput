@@ -1180,15 +1180,19 @@ function shareAlternativeTime(
   if (!head || !source.head.method || !selectedActionOwnsMethod(head, source.head.method)) return target;
   const previous = source.valence.temporal?.clocks?.reduce((values, clock) =>
     values.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
-  if (events) for (const event of source.cont.eventSelections ?? [])
+  for (const event of source.cont.eventSelections ?? [])
     previous.push(...(event.timing?.arguments ?? []));
   const actual = clocks?.reduce((values, clock) => values.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
   for (const event of events ?? []) actual.push(...event.timing!.arguments);
   const args = head.args.filter(argument => !previous.some(value => value.role === argument.role &&
     value.span && argument.span && value.span.start === argument.span.start && value.span.end === argument.span.end));
   args.push(...actual);
+  const relation = head.relation && source.cont.eventSelections?.some(event =>
+    event.timing?.arguments.some(argument => argument.relation === head.relation &&
+      head.args.indexOf(argument) >= 0 && args.indexOf(argument) < 0)) &&
+    !args.some(argument => argument.relation === head.relation) ? undefined : head.relation;
   const span = { start: head.span.start, end: actual.reduce((end, argument) => Math.max(end, argument.span?.end ?? end), head.span.end) };
-  const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
+  const frame = preserveSelectedActionOrigin(head, { ...head, args, relation, span,
     sourceText: context.deps.sourceText?.(span.start, span.end) ?? head.sourceText });
   let synsem: HpsgSynsem = { ...target.synsem, valence: { ...target.synsem.valence,
     instructionActions: [frame],
