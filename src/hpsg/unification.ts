@@ -2746,6 +2746,23 @@ function unifyClinicalAdjunctsAndCoordination(
     if (coordinationMarker.implicit) closedTemporalDelimiter = coordinationMarker.sourceRange;
     coordinationMarker = undefined;
   }
+  const cadenceJoin = coordinationMarker?.sourceRange;
+  const leftCadenceRanges = leftTemporal?.recurrenceRanges;
+  const rightCadenceRanges = rightTemporal?.recurrenceRanges;
+  // A compatible counted cadence refines its selected period-only complement.
+  // Their own implicit delimiter closes here; an independent right head or
+  // Amount still requires the ordinary utterance construction.
+  if (cadenceJoin && coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      leftSchedule && rightSchedule && schedulePeriodMatches(leftSchedule, rightSchedule) &&
+      (leftSchedule.frequency === undefined) !== (rightSchedule.frequency === undefined) &&
+      !right.head.method && !right.head.dose && !right.valence.instructionActions?.length &&
+      leftTemporal?.independentFrequency && rightTemporal?.independentFrequency &&
+      leftCadenceRanges?.length && rightCadenceRanges?.length &&
+      leftCadenceRanges.every(range => range.end <= cadenceJoin.start) &&
+      rightCadenceRanges.every(range => cadenceJoin.end <= range.start)) {
+    closedTemporalDelimiter = cadenceJoin;
+    coordinationMarker = undefined;
+  }
   const elapsedJoin = coordinationMarker?.sourceRange;
   const beforeDuration = left.valence.temporal?.durations;
   const afterDuration = right.valence.temporal?.durations;
