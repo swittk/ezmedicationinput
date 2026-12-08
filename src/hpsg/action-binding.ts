@@ -914,9 +914,15 @@ export function selectCoordinatedAdministrationComplements(
       source.every(token => owners.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
   };
   const coordinatedSiteNominal = (argument: AdviceArgument): boolean => Boolean(siteCoordination &&
-    argument.span && argument.relation && argument.relation === first.valence.site?.locativeGovernor &&
-    argument.span.start <= ownSite!.start && coordinatedAmount!.end <= argument.span.end &&
-    covered(argument.span, [ownSite!, link, coordinatedAmount!]));
+    argument.span && argument.span.start <= ownSite!.start && coordinatedAmount!.end <= argument.span.end &&
+    (argument.relation
+      ? argument.relation === first.valence.site?.locativeGovernor &&
+        covered(argument.span, [ownSite!, link, coordinatedAmount!])
+      // A direct nominal can contain both complete Site/Amount daughters.
+      // Their actual conjunction discharges only that exhausted nominal span.
+      : ownAmount && rightSite && argument.span.start <= ownAmount.start && rightSite.end <= argument.span.end &&
+        ownAmount.end <= link.start && link.end <= rightSite.start &&
+        covered(argument.span, [ownSite!, ownAmount, link, rightSite, coordinatedAmount!])));
   const discharged = owner.args.filter(argument => {
     const span = argument.span;
     const disjunctiveTime = argument.role === AdviceArgumentRole.Time &&
