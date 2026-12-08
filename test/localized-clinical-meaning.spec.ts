@@ -3366,7 +3366,7 @@ describe("selected procedural ownership before fallback", () => {
       actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
       th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy", conditionCode: "404640003",
       sharedEnglish: "take 1 tablet orally once daily. if dizzy, do not crush and do not chew.",
-      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และ ห้ามเคี้ยว." },
+      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และห้ามเคี้ยว." },
     { source: "Take 1 tablet daily. If irritated, wash hands and cover wound.",
       actions: ["wash", "cover"], en: ["wash hands", "cover the wound"],
       th: ["ล้างมือ", "ปิดคลุมแผล"], condition: "irritated", conditionCode: "257553007",
@@ -3376,7 +3376,7 @@ describe("selected procedural ownership before fallback", () => {
       actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
       th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy", conditionCode: "404640003",
       sharedEnglish: "take 1 tablet orally once daily. if dizzy, do not crush and do not chew.",
-      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และ ห้ามเคี้ยว." }
+      sharedThai: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะห้ามบด และห้ามเคี้ยว." }
   ])("retains each selected conditional daughter once: $source", fixture => {
     const parsed = parseSig(fixture.source), clause = parsed.meta.canonical.clauses[0];
     expect(clause.prn).toBeUndefined();
