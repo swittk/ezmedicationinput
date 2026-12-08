@@ -8508,14 +8508,7 @@ function countScheduleEvents(
     // exact remaining count when recording each dose, not only per-day.
     if (!candidate || count >= countLimit) return false;
     if (candidate < from || candidate >= to) return false;
-    let key: string | number;
-    if (useInstantKey) {
-      // Generated dates retain the formatter's validation and civil-domain proof.
-      const parts = getTimeParts(candidate, timeZone);
-      const civilUtc = Date.UTC(parts.year, parts.month - 1, parts.day,
-        parts.hour, parts.minute, parts.second);
-      key = Number.isFinite(civilUtc) ? candidate.getTime() : formatZonedIso(candidate, timeZone);
-    } else key = formatZonedIso(candidate, timeZone);
+    const key = useInstantKey ? candidate.getTime() : formatZonedIso(candidate, timeZone);
     if (seen.has(key)) return false;
     seen.add(key);
     count += 1;
