@@ -4804,7 +4804,7 @@ function joinFeatureEnvelope(
 }
 function extendedFeatureEnvelope(
   phrase: UtteranceConstraint, adjunct: NativeUtteranceConstraints,
-  side: "left" | "right"
+  side: "left" | "right", adjunctUnbounded: boolean
 ): FeatureEnvelope | undefined {
   const prior = phrase.envelope;
   if (!prior) return undefined;
@@ -4813,6 +4813,9 @@ function extendedFeatureEnvelope(
   if (prior.unbounded) {
     return prior;
   }
+  // An adjunct can introduce later member splitting, including clock-target refinement.
+  // Retain its declared bound even before that refinement is demanded.
+  if (adjunctUnbounded) return { ...prior, total: Infinity, unbounded: true };
   if (!prior.general) {
     const mask = adjunct.features;
     const selected = edgeBit | mask;
@@ -5094,7 +5097,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const nextOwner = !a ? left.pendingIdentity : undefined;
     return make(nextPending, nextOwner,
       !a ? left.members : !b ? right.members : left.members,
-      extendedFeatureEnvelope(!a ? left : !b ? right : left, adjunctConstraints, !a || b ? "left" : "right"));
+      extendedFeatureEnvelope(!a ? left : !b ? right : left, adjunctConstraints, !a || b ? "left" : "right",
+        Boolean((adjunct === a ? left : right).envelope?.unbounded)));
   }
 };
 
