@@ -4,7 +4,7 @@ import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { composeInstructionRelations, mergeInstructionRelationContent } from "./instruction-relations";
+import { composeInstructionRelations, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -3209,14 +3209,11 @@ interface SelectedDirectiveClosure {
   readonly closed: boolean;
 }
 const NO_SELECTED_DIRECTIVE_HEADS: SelectedDirectiveClosure = { heads: [], closed: true };
-const SELECTED_DIRECTIVE_CLOSURES = new WeakMap<HpsgSign, SelectedDirectiveClosure>();
 
 /** Actual head membership and authored complement closure are intrinsic to an immutable daughter. */
 export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
   const directives = sign.synsem.valence.instructionDirectives;
   if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
-  const cached = SELECTED_DIRECTIVE_CLOSURES.get(sign);
-  if (cached) return cached;
   const first = sign.tokens[0]?.sourceStart, last = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   let selected: SelectedDirectiveHead[] | undefined;
   let closed = true;
@@ -3242,7 +3239,6 @@ export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosu
   }
   const heads = selected ?? directives;
   const result = heads.length ? { heads, closed } : NO_SELECTED_DIRECTIVE_HEADS;
-  SELECTED_DIRECTIVE_CLOSURES.set(sign, result);
   return result;
 }
 
@@ -3254,6 +3250,46 @@ export function pendingConditionalTarget(synsem: HpsgSynsem): HpsgClinicalAdjunc
     value?.condition && value.conditionTarget && value.withholding?.frames.length ? value : undefined;
 }
 
+
+function consumedTokenUnion(
+  left: readonly number[], right: readonly number[], selected: readonly number[] | undefined
+): Set<number> {
+  const consumed = new Set(left);
+  for (const index of right) consumed.add(index);
+  if (selected) for (const index of selected) consumed.add(index);
+  return consumed;
+}
+
+/** Count the actual selected evidence before admission without constructing
+ * its retained membership set. Unordered source evidence keeps its original
+ * left/right/selected Set order, including tokens outside daughter spans. */
+function nativeConsumedTokenCount(
+  left: readonly number[], right: readonly number[], selected: readonly number[] | undefined
+): number | Set<number> {
+  let leftIndex = 0, rightIndex = 0, selectedIndex = 0, count = 0;
+  let previous: number | undefined;
+  const selectedLength = selected?.length ?? 0;
+  while (leftIndex < left.length || rightIndex < right.length || selectedIndex < selectedLength) {
+    const leftValue = leftIndex < left.length ? left[leftIndex] : Infinity;
+    const rightValue = rightIndex < right.length ? right[rightIndex] : Infinity;
+    const selectedValue = selectedIndex < selectedLength ? selected![selectedIndex] : Infinity;
+    const index = Math.min(leftValue, rightValue, selectedValue);
+    if (previous !== undefined && index < previous) return consumedTokenUnion(left, right, selected);
+    if (index !== previous) count++;
+    previous = index;
+    if (leftValue === index) leftIndex++;
+    if (rightValue === index) rightIndex++;
+    if (selectedValue === index) selectedIndex++;
+  }
+  return count;
+}
+
+/** Whole-clause and open maximum daughters have their own construction owner. */
+export function generalConstructionDaughter(sign: HpsgSign): boolean {
+  return !sign.synsem.cont.utterance && sign.type !== "utterance-adjunct-phrase" &&
+    !sign.synsem.valence.maximumBound;
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -3262,15 +3298,16 @@ export function combineSigns(
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
-  if (left.synsem.cont.utterance || right.synsem.cont.utterance) return undefined;
-  if (left.type === "utterance-adjunct-phrase" || right.type === "utterance-adjunct-phrase") return undefined;
+  if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
   if (pendingConditionalTarget(left.synsem) && right.synsem.head.dose &&
       right.synsem.head.dose.attachmentClass !== "procedure" ||
       pendingConditionalTarget(right.synsem) && left.synsem.head.dose &&
       left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
-  for (const [marker, daughter] of [[left, right], [right, left]] as const) {
+  for (let side = 0; side < 2; side++) {
+    const marker = side === 0 ? left : right;
+    const daughter = side === 0 ? right : left;
     if (marker.type !== "connector-sign" ||
         !marker.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then && link.implicit)) continue;
     const synsem = daughter.synsem;
@@ -3280,8 +3317,6 @@ export function combineSigns(
         synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate ||
           action.predicate.semanticClass === "withhold-administration")) return undefined;
   }
-  // An open maximum can only be closed by its quantity-duration construction.
-  if (left.synsem.valence.maximumBound || right.synsem.valence.maximumBound) return undefined;
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
   // Independent actual heads join only after each daughter owns its authored
@@ -3306,7 +3341,9 @@ export function combineSigns(
       }
     }
   }
-  for (const [prnSign, targetSign] of [[left, right], [right, left]] as const) {
+  for (let side = 0; side < 2; side++) {
+    const prnSign = side === 0 ? left : right;
+    const targetSign = side === 0 ? right : left;
     const prn = prnSign.synsem.valence.prn;
     if (!prn?.conditional || !prn.sourceRange) continue;
     const source = prn.sourceRange;
@@ -3430,12 +3467,18 @@ export function combineSigns(
     selectedRight.cont.instructionRelationMarkers === right.synsem.cont.instructionRelationMarkers
     ? synsem.cont : undefined;
   synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
-  synsem = composeInstructionRelations(
-    actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...left, synsem: selectedLeft } : left,
-    actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...right, synsem: selectedRight } : right, synsem, inheritedRelations);
+  const relationLeft = actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...left, synsem: selectedLeft } : left;
+  const relationRight = actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned ? { ...right, synsem: selectedRight } : right;
+  const preparedRelations = prepareInstructionRelationView(relationLeft, relationRight, synsem, inheritedRelations);
+  if (preparedRelations === null) return undefined;
+  const relationView = acceptMother?.nativeInstructionRelations &&
+    selectedConstruction.construction.operation === "unify" &&
+    !synsem.valence.instructionConditionAntecedents?.length ? preparedRelations : undefined;
+  synsem = relationView ? synsem : preparedRelations ? preparedRelations.materialize(synsem)
+    : composeInstructionRelations(relationLeft, relationRight, synsem, inheritedRelations);
   if (!synsem) return undefined;
-  synsem = composeAdministrationTechnique(left, right, synsem);
-  if (!selectedInstructionDirectivesCompatible(synsem)) return undefined;
+  synsem = composeAdministrationTechnique(left, right, synsem, relationView);
+  if (!selectedInstructionDirectivesCompatible(synsem, relationView)) return undefined;
   // A measured follow-up refers to the preceding selected administration.
   // Without a sentence boundary, its THEN closes the earlier postfix guard;
   // it cannot turn that administration into an independent unguarded dose.
@@ -3506,18 +3549,16 @@ export function combineSigns(
   const unresolvedSource = opaque?.sourceOwned ?? directives?.sourceOwned;
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  // Consumed evidence may extend beyond a daughter's span. Preserve its
-  // exact union rank before packing, and reuse that union after materialization.
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
-  // A selected local count argument retains its unresolved measure as authored
-  // instruction source; it contributes no executable schedule quantity.
-  for (const index of actionAdjunct?.consumedTokenIndices ?? []) consumed.add(index);
+  // A selected local count argument contributes its actual source coverage
+  // to rank even when that evidence lies outside either daughter's span.
+  const consumed = acceptMother ? nativeConsumedTokenCount(left.consumedTokenIndices,
+    right.consumedTokenIndices, actionAdjunct?.consumedTokenIndices) : undefined;
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
-      consumed.size, score,
+      typeof consumed === "number" ? consumed : consumed!.size, score,
       left.evidence.length + right.evidence.length + 1 + (scopedGuardEvidence ? 1 : 0) +
-        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0))) return undefined;
+        (preparation ? 1 : 0) + (refinement.qualifiedDaypartTokens ? 1 : 0) + (unresolvedSource ? 1 : 0), relationView)) return undefined;
+  if (relationView) synsem = relationView.materialize(synsem);
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
@@ -3547,7 +3588,8 @@ export function combineSigns(
   if (!fs) {
     return undefined;
   }
-  const tokenIndices = Array.from(consumed);
+  const tokenIndices = Array.from(typeof consumed === "object" ? consumed :
+    consumedTokenUnion(left.consumedTokenIndices, right.consumedTokenIndices, actionAdjunct?.consumedTokenIndices));
   const evidence = left.evidence.concat(right.evidence);
   if (scopedGuardEvidence)
     evidence.push({ rule: "hpsg.cx.guard.administration-scope", tokenIndices });

@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
@@ -135,6 +136,218 @@ export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSyn
     instructionRelations: relations.length ? relations : undefined,
     instructionRelationMarkers: markers.length ? markers : undefined
   };
+}
+
+
+type NativeRelationEndpoint = AdviceFrame | TextRange;
+
+function nativeEndpointRange(value: NativeRelationEndpoint): TextRange {
+  return "span" in value ? selectedActionOrigin(value).span : value;
+}
+
+function endpointNamesNative(endpoint: HpsgInstructionRelationEndpoint, value: NativeRelationEndpoint): boolean {
+  return "span" in value
+    ? !!endpoint.action && selectedActionOrigin(endpoint.action) === selectedActionOrigin(value)
+    : !endpoint.action && endpoint.sourceRange.start === value.start && endpoint.sourceRange.end === value.end;
+}
+
+function nativeEndpointsEqual(left: NativeRelationEndpoint, right: NativeRelationEndpoint): boolean {
+  return "span" in left && "span" in right
+    ? selectedActionOrigin(left) === selectedActionOrigin(right)
+    : !("span" in left) && !("span" in right) && left.start === right.start && left.end === right.end;
+}
+
+function materializeNativeEndpoint(value: NativeRelationEndpoint): HpsgInstructionRelationEndpoint {
+  return "span" in value ? { action: value, sourceRange: selectedActionOrigin(value).span }
+    : { sourceRange: value, administration: true };
+}
+
+function actionCoversRange(sign: HpsgSign, range: TextRange): boolean {
+  const actions = sign.synsem.valence.instructionActions;
+  if (actions) for (const action of actions) if (contains(selectedActionOrigin(action).span, range)) return true;
+  return false;
+}
+
+/** Select the existing endpoint fact in the original Action/Method/Amount
+ * order. The discarded list of endpoint records is never constructed. */
+function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolean): NativeRelationEndpoint | undefined {
+  let selected: NativeRelationEndpoint | undefined;
+  let selectedBoundary = before ? -Infinity : Infinity;
+  const actions = sign.synsem.valence.instructionActions;
+  if (actions) for (const action of actions) {
+    const range = selectedActionOrigin(action).span;
+    const value = before ? range.end : range.start;
+    if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
+      selected = action; selectedBoundary = value;
+    }
+  }
+  const { method, dose } = sign.synsem.head;
+  const methodRange = method?.headClass !== "procedure" && method?.sourceRange &&
+    !actionCoversRange(sign, method.sourceRange) ? method.sourceRange : undefined;
+  if (methodRange) {
+    const value = before ? methodRange.end : methodRange.start;
+    if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
+      selected = methodRange; selectedBoundary = value;
+    }
+  }
+  const ranges = dose && dose.attachmentClass !== "procedure" ? sign.synsem.valence.temporal?.doseRanges : undefined;
+  if (ranges) amount: for (let index = 0; index < ranges.length; index++) {
+    const range = ranges[index];
+    if (actionCoversRange(sign, range) || methodRange && contains(methodRange, range)) continue;
+    // A previously covered range has a covering predecessor of its own.
+    // Transitivity therefore preserves the original endpoint-list condition.
+    for (let prior = 0; prior < index; prior++) if (contains(ranges[prior], range)) continue amount;
+    const value = before ? range.end : range.start;
+    if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
+      selected = range; selectedBoundary = value;
+    }
+  }
+  return selected;
+}
+
+/** One native edge change plus inherited components. Slots borrow actual
+ * records; filtering and insertion need no speculative parent arrays. */
+class NativeInstructionRelationView implements HpsgInstructionRelationView {
+  readonly relationSlots: number;
+  readonly markerSlots: number;
+  private readonly insertion: number;
+
+  constructor(
+    private readonly inheritedRelations: readonly HpsgInstructionRelation[] | undefined,
+    private readonly inheritedMarkers: readonly HpsgInstructionRelationMarker[] | undefined,
+    private readonly removedMarker: number,
+    private readonly edge: HpsgInstructionRelation | undefined,
+    private readonly replaced: number
+  ) {
+    const inheritedLength = inheritedRelations?.length ?? 0;
+    const remaining = inheritedLength - (replaced >= 0 ? 1 : 0);
+    let insertion = replaced >= 0 ? replaced : inheritedLength;
+    if (edge) {
+      while (insertion > 0 && compareRelation(this.inheritedAt(insertion - 1), edge) > 0) insertion--;
+      while (insertion < remaining && compareRelation(edge, this.inheritedAt(insertion)) > 0) insertion++;
+    }
+    this.insertion = insertion;
+    this.relationSlots = remaining + (edge ? 1 : 0);
+    this.markerSlots = inheritedMarkers?.length ?? 0;
+  }
+
+  private inheritedAt(index: number): HpsgInstructionRelation {
+    return this.inheritedRelations![this.replaced >= 0 && index >= this.replaced ? index + 1 : index];
+  }
+
+  relationAtSlot(index: number): HpsgInstructionRelation | undefined {
+    const relation = this.edge && index === this.insertion ? this.edge
+      : this.inheritedAt(this.edge && index > this.insertion ? index - 1 : index);
+    // This view is constructed only when every scoped domain is absent.
+    return relation.implicit && (relation.from.action?.force === AdviceForce.Warning ||
+      relation.from.action?.force === AdviceForce.Caution || relation.to.action?.force === AdviceForce.Warning ||
+      relation.to.action?.force === AdviceForce.Caution) ? undefined : relation;
+  }
+
+  markerAtSlot(index: number): HpsgInstructionRelationMarker | undefined {
+    return index === this.removedMarker ? undefined : this.inheritedMarkers![index];
+  }
+
+  materialize(synsem: HpsgSynsem): HpsgSynsem {
+    const relations: HpsgInstructionRelation[] = [];
+    for (let index = 0; index < this.relationSlots; index++) {
+      const relation = this.relationAtSlot(index);
+      if (relation) relations.push(relation);
+    }
+    const markers: HpsgInstructionRelationMarker[] = [];
+    for (let index = 0; index < this.markerSlots; index++) {
+      const marker = this.markerAtSlot(index);
+      if (marker) markers.push(marker);
+    }
+    return { ...synsem, cont: { ...synsem.cont,
+      instructionRelations: relations.length ? relations : undefined,
+      instructionRelationMarkers: markers.length ? markers : undefined
+    } };
+  }
+}
+
+/** Solve the native single-boundary relation domain without materializing its
+ * parent lists. Undefined leaves other shapes with the original operator;
+ * null is the original measured-administration constraint refusal. */
+export function prepareInstructionRelationView(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  inherited: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> | undefined
+): HpsgInstructionRelationView | null | undefined {
+  if (!inherited || left.span.end !== right.span.start || synsem.valence.prn ||
+      synsem.cont.scopedAdministrations?.length || left.synsem.cont.scopedAdministrations?.length ||
+      right.synsem.cont.scopedAdministrations?.length) return undefined;
+  const relations = inherited.instructionRelations, markers = inherited.instructionRelationMarkers;
+  if (!relations?.length && !markers?.length) return undefined;
+  const actions = synsem.valence.instructionActions;
+  // Existing endpoints remain the same actual current Action records. A
+  // genuine rebinding continues through the existing complete operator.
+  if (relations && actions) for (const relation of relations) {
+    for (let side = 0; side < 2; side++) {
+      const endpoint = side ? relation.to : relation.from;
+      if (!endpoint.action) continue;
+      const origin = selectedActionOrigin(endpoint.action);
+      for (const action of actions) if (action === endpoint.action || selectedActionOrigin(action) === origin) {
+        if (action !== endpoint.action) return undefined;
+        break;
+      }
+    }
+  }
+  let removedMarker = -1, replaced = -1;
+  let edge: HpsgInstructionRelation | undefined;
+  if (markers) for (let index = 0; index < markers.length; index++) {
+    const marker = markers[index];
+    const from = nativeBoundaryEndpoint(left, marker.sourceRange.start, true);
+    const to = nativeBoundaryEndpoint(right, marker.sourceRange.end, false);
+    if (!from || !to || nativeEndpointsEqual(from, to)) continue;
+    if (removedMarker >= 0) return undefined;
+    removedMarker = index;
+    let duplicate = -1;
+    if (relations) for (let prior = 0; prior < relations.length; prior++) {
+      const relation = relations[prior];
+      if (relation.kind === marker.kind && endpointNamesNative(relation.from, from) && endpointNamesNative(relation.to, to)) {
+        duplicate = prior; break;
+      }
+    }
+    const fromEndpoint = materializeNativeEndpoint(from), toEndpoint = materializeNativeEndpoint(to);
+    if (!marker.implicit && marker.kind === AdviceRelation.Then &&
+        ownsAdministrationAmount(left, fromEndpoint) && ownsAdministrationAmount(right, toEndpoint)) return null;
+    if (duplicate < 0 || relations![duplicate].implicit && !marker.implicit) {
+      edge = { kind: marker.kind, from: fromEndpoint, to: toEndpoint,
+        sourceRange: marker.sourceRange, ...(marker.implicit ? { implicit: true } : {}) };
+      replaced = duplicate;
+    }
+  }
+  // A nested Event may already own this temporal edge. Only its original
+  // no-change append is inherited; a new or stronger edge needs its full owner.
+  const events = synsem.cont.eventSelections;
+  if (events) for (const event of events) {
+    if (!event.owner) continue;
+    for (const daughter of event.daughters) {
+      const action = daughter.nominal.action;
+      if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
+      let owner: AdviceFrame | undefined;
+      if (actions) for (const current of actions) if (selectedActionOrigin(current) === selectedActionOrigin(event.owner)) {
+        owner = current; break;
+      }
+      if (!owner) continue;
+      let present = false;
+      if (relations) for (let index = 0; index < relations.length; index++) {
+        if (index === replaced) continue;
+        const relation = relations[index];
+        if (relation.kind === daughter.relation && endpointNamesNative(relation.from, owner) && endpointNamesNative(relation.to, action)) {
+          if (relation.implicit) return undefined;
+          present = true; break;
+        }
+      }
+      if (!present && edge && edge.kind === daughter.relation &&
+          endpointNamesNative(edge.from, owner) && endpointNamesNative(edge.to, action)) {
+        if (edge.implicit) return undefined;
+        present = true;
+      }
+      if (!present) return undefined;
+    }
+  }
+  return new NativeInstructionRelationView(relations, markers, removedMarker, edge, replaced);
 }
 
 /** The binary construction closes a connective only with an event from each daughter. */

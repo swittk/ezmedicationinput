@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation } from "../types";
 import type { AdviceArgument, AdviceFrame } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -152,14 +153,19 @@ function closeTechnique(
   return compatible(value, synsem) ? value : undefined;
 }
 
-export function composeAdministrationTechnique(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem): HpsgSynsem {
+export function composeAdministrationTechnique(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
+): HpsgSynsem {
   const leftPath = left.synsem.cont.administrationTechnique, rightPath = right.synsem.cont.administrationTechnique;
   const previous = leftPath ?? rightPath;
-  if (!previous && !synsem.cont.instructionRelations?.length && !synsem.valence.instructionCoordinations?.length) return synsem;
+  const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+  if (!previous && !relationSlots && !synsem.valence.instructionCoordinations?.length) return synsem;
   let value = previous && compatible(previous, synsem) ? previous : undefined;
   const crossed = (first: AdviceFrame, last: AdviceFrame) =>
     owns(left, first) && owns(right, last) || owns(right, first) && owns(left, last);
-  for (const relation of synsem.cont.instructionRelations ?? []) {
+  for (let index = 0; index < relationSlots; index++) {
+    const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
+    if (!relation) continue;
     if (!relation.from.action || !relation.to.action ||
         relation.kind !== AdviceRelation.Then && relation.kind !== AdviceRelation.Before && relation.kind !== AdviceRelation.After) continue;
     const first = relation.kind === AdviceRelation.After ? relation.to.action : relation.from.action;

@@ -1,4 +1,6 @@
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
+import { generalEventOperandClosed } from "./constructions";
+import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -49,9 +51,14 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
   const s = sign.synsem;
   // A withholding head cannot expose an independent clause while its actual
   // target or Time remains outside that constituent.
-  const closure = selectedDirectiveClosure(sign);
-  if (!closure.closed && closure.heads.some(head =>
-      head.frame.predicate.semanticClass === "withhold-administration")) return false;
+  const directives = s.valence.instructionDirectives;
+  if (directives) for (const directive of directives) {
+    if (directive.frame.predicate.semanticClass !== "withhold-administration") continue;
+    const closure = selectedDirectiveClosure(sign);
+    if (!closure.closed) for (const head of closure.heads)
+      if (head.frame.predicate.semanticClass === "withhold-administration") return false;
+    break;
+  }
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
       !(link.implicit && pendingConditionalTarget(s) &&
@@ -63,7 +70,14 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
     !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
+function administrationDaughter(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return Boolean(cont.utterance ||
+    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
+    head.method && (head.schedule || valence.site || head.method.doseReference));
+}
 function administration(sign: HpsgSign): boolean {
+  if (!administrationDaughter(sign)) return false;
   if (sign.synsem.cont.utterance) return !sign.synsem.cont.utterance.pending;
   const { head, valence } = sign.synsem;
   if (head.method && valence.instructionActions?.some(frame =>
@@ -232,9 +246,9 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
   return selectedConnective(sign, { kind: relation[0].implicit ? "independent" : "sequence",
     sourceRange: relation[0].sourceRange, ...(relation[0].implicit ? { implicit: true } : {}) });
 }
-function markedClauseAdjunct(
-  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
-): HpsgSign | undefined {
+function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
+  type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
+} | undefined {
   const negative = negativeAdjunct(right);
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
@@ -256,8 +270,21 @@ function markedClauseAdjunct(
   const type = calendar || course ? "head-marker-phrase" : "utterance-adjunct-phrase";
   const markers = anatomical && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
-  const synsem = boundary ? { ...right.synsem, cont: { ...right.synsem.cont,
-    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct!, programBoundary: boundary } } } : right.synsem;
+  return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
+        : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
+        : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
+        : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
+        : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
+        : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
+}
+function markedClauseAdjunct(
+  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
+  const selected = selectedClauseAdjunct(left, right);
+  if (!selected) return undefined;
+  const { type, programBoundary } = selected;
+  const synsem = programBoundary ? { ...right.synsem, cont: { ...right.synsem.cont,
+    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct!, programBoundary } } } : right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
@@ -270,12 +297,7 @@ function markedClauseAdjunct(
     consumedTokenIndices: [...consumed], construction: { kind: "head-marker", operation: "scope",
       headSide: "right", leftType: left.type, rightType: right.type },
     evidence: [...left.evidence, ...right.evidence, {
-      rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
-        : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
-        : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
-        : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
-        : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
-        : course ? "hpsg.cx.utterance.continuation-course-adjunct" : "hpsg.cx.utterance.trailing-shared-limit",
+      rule: selected.rule,
       tokenIndices: tokens.map(token => token.index)
     }], score };
 }
@@ -464,6 +486,7 @@ function closeWeekdayComplementReferences(value: HpsgUtterance, context: HpsgCla
   return changed ? { ...value, members: changed } : value;
 }
 
+const UTTERANCE_SCORE_INCREMENT = 1, UTTERANCE_EVIDENCE_INCREMENT = 1;
 function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance
@@ -488,10 +511,10 @@ function makeMother(
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
   const type = value.pending ? "utterance-coordination-tail" : "utterance-phrase";
-  const score = left.score + right.score + 1;
+  const score = left.score + right.score + UTTERANCE_SCORE_INCREMENT;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
-  const evidenceCount = left.evidence.length + right.evidence.length + 1;
+  const evidenceCount = left.evidence.length + right.evidence.length + UTTERANCE_EVIDENCE_INCREMENT;
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem, consumed.size, score, evidenceCount))
     return undefined;
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, undefined, synsem);
@@ -1142,13 +1165,17 @@ function independentlyTimed(sign: HpsgSign): boolean {
 function doseSource(sign: HpsgSign): TextRange | undefined {
   return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
 }
+/** Intrinsic one-daughter requirement of the unmarked administration join. */
+function independentlyTimedAmount(sign: HpsgSign): boolean {
+  return Boolean(sign.synsem.head.dose && doseSource(sign) && independentlyTimed(sign));
+}
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
-  return Boolean(first.synsem.head.dose && second.synsem.head.dose && from && to && from.end <= to.start &&
-    independentlyTimed(first) && independentlyTimed(second));
+  return Boolean(from && to && from.end <= to.start &&
+    independentlyTimedAmount(first) && independentlyTimedAmount(second));
 }
 /** A binary mother retains the actual selected operands and their unified value. */
 function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule: string): HpsgSign | undefined {
@@ -3690,9 +3717,175 @@ function closeTerminalSource(
   return result;
 }
 
+interface FeatureEnvelope { total: number; first: number; last: number; missingSchedule: number }
+interface NativeUtteranceConstraints {
+  administration: boolean; independentlyTimedAmount: boolean;
+  connective?: HpsgUtterance["pending"]; acceptsMarker: number;
+  adjunct: boolean; terminal: boolean; features: number;
+}
+interface UtteranceConstraint extends HpsgActiveConstraint {
+  members: number;
+  envelope?: FeatureEnvelope;
+  native?: HpsgSign;
+  nativeConstraints?: NativeUtteranceConstraints;
+  identity?: number;
+  pending?: HpsgUtterance["pending"];
+  pendingIdentity?: number;
+}
+const FEATURE_BITS = { dose: 1, route: 2, schedule: 4, site: 8, clause: 16 } as const;
+function nativeFeatureMask(sign: HpsgSign): number {
+  const s = sign.synsem;
+  return (s.head.dose ? FEATURE_BITS.dose | FEATURE_BITS.clause : 0) |
+    (s.head.route || s.valence.site?.routeHint ? FEATURE_BITS.route : 0) |
+    (s.head.schedule ? FEATURE_BITS.schedule : 0) | (s.valence.site ? FEATURE_BITS.site : 0) |
+    (s.cont.clauseKind ? FEATURE_BITS.clause : 0);
+}
+function featureCount(mask: number): number {
+  let count = 0;
+  while (mask) { count++; mask &= mask - 1; }
+  return count;
+}
+function featureMaskBound(active: HpsgActiveConstraint): number {
+  const state = active as UtteranceConstraint;
+  return state.envelope?.total ?? state.members * 5;
+}
+function joinFeatureEnvelope(left: UtteranceConstraint, right: UtteranceConstraint): FeatureEnvelope | undefined {
+  const a = left.envelope, b = right.envelope;
+  if (!a || !b) return undefined;
+  let first = a.first, last = b.last, total = a.total + b.total;
+  let missingSchedule = a.missingSchedule + b.missingSchedule;
+  if (!(b.first & FEATURE_BITS.dose)) {
+    const inherited = b.first | a.last & (FEATURE_BITS.dose | FEATURE_BITS.route | FEATURE_BITS.site | FEATURE_BITS.clause);
+    total += featureCount(inherited) - featureCount(b.first);
+    if (right.members === 1) last = inherited;
+  }
+  if (missingSchedule < left.members + right.members) {
+    total += missingSchedule; missingSchedule = 0;
+    first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule;
+  }
+  return { total, first, last, missingSchedule };
+}
+function extendedFeatureEnvelope(phrase: UtteranceConstraint, mask: number,
+  side: "left" | "right"): FeatureEnvelope | undefined {
+  const prior = phrase.envelope;
+  if (!prior) return undefined;
+  const edge = side === "left" ? prior.last : prior.first;
+  const selected = edge | mask;
+  let total = prior.total + featureCount(selected) - featureCount(edge);
+  let missingSchedule = prior.missingSchedule - (!(edge & FEATURE_BITS.schedule) && (selected & FEATURE_BITS.schedule) ? 1 : 0);
+  let first = side === "right" || phrase.members === 1 ? selected : prior.first;
+  let last = side === "left" || phrase.members === 1 ? selected : prior.last;
+  if (mask & FEATURE_BITS.schedule) {
+    total += missingSchedule; missingSchedule = 0;
+    first |= FEATURE_BITS.schedule; last |= FEATURE_BITS.schedule;
+  }
+  return { total, first, last, missingSchedule };
+}
+/** Active readset: daughter category/closure, connector owner and boundary,
+ * pending valence, boundary feature possibilities and aggregate rank bounds. Member interiors, phase and
+ * scope transformations remain correlated construction edges, validated by the
+ * original rule when the root consumer requests them. */
+/** A bound applies only to the elementary headless feature family. Every
+ * member can gain Dose, Route, Schedule, Site and ClauseKind, at most once each.
+ * This enables an optimistic rank bound; it does not reject any analysis.
+ * Other fields keep the ordinary exact domain traversal. Calendar/Action/source
+ * producers are excluded because they can introduce additional rank features
+ * or newly owned source. Ordered point and relative-day proofs are not shared
+ * by CADENCE, COURSE or TIME, so those proofs cannot enlarge clinical ownership. */
+function elementaryMemberRankBound(_context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
+  for (const sign of signs) {
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return undefined;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    for (const key in head) if ((head as Record<string, unknown>)[key] !== undefined &&
+        key !== "dose" && key !== "route" && key !== "schedule") return undefined;
+    for (const key in valence) if ((valence as Record<string, unknown>)[key] !== undefined &&
+        key !== "site" && key !== "temporal") return undefined;
+    for (const key in cont) if ((cont as Record<string, unknown>)[key] !== undefined &&
+        key !== "clauseKind" && key !== "coordinationMarker" && key !== "instructionRelationMarkers" && key !== "eventSyntax") return undefined;
+    if (nonlocal?.scopeRequirements?.length || head.dose?.actionBinding || head.dose?.allocation ||
+        valence.site?.coordination || valence.site?.lateralComplement || valence.site?.actionOwner || valence.site?.administrationOwner)
+      return undefined;
+    const schedule = head.schedule;
+    if (schedule?.repeatCycle || schedule?.calendarEvents?.length || schedule?.dayOfWeek?.length ||
+        schedule?.dayOfMonth?.length || schedule?.boundsStart || schedule?.boundsEnd || schedule?.activityTiming?.length ||
+        schedule?.eventAlternatives?.length || schedule?.cycleDayConstraint ||
+        schedule?.timingReference === "previous-weekday-complement") return undefined;
+  }
+  return 5;
+}
+
+const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
+  ranking: { memberFeatures: elementaryMemberRankBound,
+    memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,
+    scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
+  seed: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept),
+  classify(_context, sign, identity, rankFeatureLimit): UtteranceConstraint {
+    const connective = marker(sign), isAdministration = administration(sign), features = nativeFeatureMask(sign);
+    const nativeConstraints: NativeUtteranceConstraints = {
+      administration: isAdministration, independentlyTimedAmount: independentlyTimedAmount(sign), connective,
+      acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
+        (lateralSiteFragment(sign) ? 1 : 0) |
+        (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
+        (cadenceFragment(sign) || recipientFragment(sign) ? 4 : 0),
+      adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
+        (sign.type === "utterance-adjunct-phrase" || generalEventOperandClosed(sign)),
+      terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
+        sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)), features
+    };
+    const mask = rankFeatureLimit === undefined ? undefined : features;
+    return { key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1,
+      envelope: mask === undefined ? undefined : { total: featureCount(mask), first: mask, last: mask,
+        missingSchedule: mask & FEATURE_BITS.schedule ? 0 : 1 } };
+  },
+  compose(context, leftInput, rightInput, _start, _split, end): UtteranceConstraint | undefined {
+    const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
+    const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
+    const make = (pending?: HpsgUtterance["pending"], owner?: number,
+      members = left.members, envelope = left.envelope): UtteranceConstraint =>
+      ({ key: (pending ? "pending:" + owner : "closed") + ":" + members + ":" +
+          (envelope ? envelope.total + "," + envelope.first + "," + envelope.last + "," + envelope.missingSchedule : "unknown"),
+        pending, pendingIdentity: owner, members, envelope });
+    if (a && b && selectedClauseAdjunct(a, b)) return undefined;
+    if (!a && bc?.terminal && end === context.limit)
+      return make(left.pending, left.pendingIdentity);
+    const connective = ac?.connective;
+    if (connective?.implicit && !b && right.pending?.condition)
+      return make(right.pending, right.pendingIdentity, right.members, right.envelope);
+    if (connective && (bc ? Boolean(bc.acceptsMarker &
+        (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
+          connective.kind === "sequence" ? 4 : 0))) : !right.pending))
+      return make(connective, left.identity, right.members, right.envelope);
+    const leftAdministration = ac ? ac.administration : !left.pending;
+    const rightAdministration = bc ? bc.administration : !right.pending;
+    if (!b && right.pending && leftAdministration)
+      return make(undefined, undefined, left.members + right.members, joinFeatureEnvelope(left, right));
+    if (leftAdministration && rightAdministration &&
+        (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
+        (a && b ? juxtaposed(a, b) : true))
+      return make(undefined, undefined, left.members + right.members, joinFeatureEnvelope(left, right));
+    const adjunct = !a && b ? b : a && !b ? a : b?.type === "utterance-adjunct-phrase" && leftAdministration ? b : undefined;
+    const adjunctConstraints = adjunct === a ? ac : bc;
+    if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
+    if (a && !b && right.pending) return undefined;
+    return make(!a ? left.pending : undefined, !a ? left.pendingIdentity : undefined,
+      !a ? left.members : !b ? right.members : left.members,
+      extendedFeatureEnvelope(!a ? left : !b ? right : left, adjunctConstraints.features, !a || b ? "left" : "right"));
+  }
+};
+
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
+  // Every branch requires a connector, an existing utterance, or an
+  // administration daughter. Full closure, scope and pairing remain below.
+  daughterKeys: [
+    { left: sign => sign.type === "connector-sign" },
+    { left: sign => Boolean(sign.synsem.cont.utterance) },
+    { right: sign => Boolean(sign.synsem.cont.utterance) },
+    { left: administrationDaughter, right: administrationDaughter },
+    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" }
+  ],
+  restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
     const adjunct = markedClauseAdjunct(left, right, acceptMother);
     if (adjunct) return adjunct;

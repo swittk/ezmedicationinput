@@ -12,7 +12,7 @@ import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns } from "./unification";
+import { combineSigns, generalConstructionDaughter } from "./unification";
 import {
   compactIntervalRule,
   cycleScheduleRule,
@@ -463,6 +463,7 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 const CONDITION_FRAGMENT_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.condition-fragment",
   right: "connector-sign",
+  daughterKeys: [{ left: sign => Boolean(sign.synsem.valence.instructionCondition?.predicate) }],
   combine(context, condition, boundary) {
     const daughter = condition.synsem.valence.instructionCondition;
     const first = condition.tokens[0], last = condition.tokens[condition.tokens.length - 1];
@@ -538,6 +539,8 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
  */
 const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.maximum-bound",
+  daughterKeys: [{ left: sign => Boolean(sign.synsem.valence.maximumBound),
+    right: sign => Boolean(sign.synsem.head.dose?.unit) }],
   combine(context, left, right) {
     const maximum = left.synsem.valence.maximumBound;
     const { head, valence } = right.synsem;
@@ -586,6 +589,7 @@ const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), {
   id: "hpsg.phrase.unify-adjacent",
+  daughterKeys: [{ left: generalConstructionDaughter, right: generalConstructionDaughter }],
   combine: (context, left, right, acceptMother) =>
     combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
 }, MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
