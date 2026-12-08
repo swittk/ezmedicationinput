@@ -7,7 +7,7 @@ import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
-import { eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
+import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -2044,7 +2044,11 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // the actual Event governor. A free relation marker would also attach to
     // the bare nominal as an independent command or bare meal schedule.
     if (lexicalRelation === AdviceRelation.Before || lexicalRelation === AdviceRelation.After) {
-      if (quantityTokenAvailable(context, start + 1) &&
+      // The quick check requires the same lexical relation head constructed by
+      // eventConstituentLexicalRule. Other relation aliases retain the actual
+      // phrase check and ordinary connector fallback.
+      if (mealRelationFromToken(lower) === lexicalRelation &&
+          quantityTokenAvailable(context, start + 1) &&
           !actionMatchAt(context.tokens, start + 1, context.options) &&
           relatedEventTimingExpression(eventExpressionPartsAt(context, start + 1).parts, lexicalRelation)) return [];
       if (eventPhraseRule.match(context, start).some(sign =>
