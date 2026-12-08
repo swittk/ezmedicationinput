@@ -530,7 +530,8 @@ function matchProceduralActionAt(
             argument.span) && intrinsicConditionCandidatesAt(context, frameStart + head.length).some(sign => {
             const condition = sign.synsem.valence.instructionCondition;
             return condition?.clinicalGuard && condition.clinicalCondition &&
-              condition.sourceEnd === frame.span.end && frame.args.every(argument =>
+              sign.tokens[sign.tokens.length - 1]?.sourceEnd === frame.span.end &&
+              frame.args.every(argument =>
                 condition.sourceStart <= argument.span!.start && argument.span!.end <= condition.sourceEnd);
           });
         const members = frameTokens(context, frame);

@@ -2752,6 +2752,53 @@ function fuseMedicationReferenceAdvice(
   return result;
 }
 
+/** An actual support head and its closed condition qualify the preceding
+ * measured administration. Later already scoped instructions and limits remain
+ * the same selected daughters when the support obligation closes. */
+function fuseSupportMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const a = left.synsem, b = right.synsem, dose = a.head.dose;
+  const supports = b.valence.instructionSupports;
+  const support = supports?.length === 1 ? supports[0] : undefined;
+  if (!dose?.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
+      !b.head.method?.supportVerb || b.head.dose || b.valence.site || b.valence.prn ||
+      !support?.condition || support.administration ||
+      b.cont.clinicalAdjunct?.condition !== support.condition.predicate ||
+      left.choice || right.choice || left.allowance || right.allowance ||
+      link.kind !== "independent" && link.kind !== "coordination" ||
+      b.head.schedule && Object.keys(b.head.schedule).some(key =>
+        key !== "cycleDayConstraint" && key !== "sourceRanges" && key !== "attachmentClass"))
+    return undefined;
+  const origin = selectedActionOrigin(support.frame);
+  const actions = b.valence.instructionActions;
+  if (!actions?.some(frame => selectedActionOrigin(frame) === origin) ||
+      !selectedActionOwnsMethod(support.frame, b.head.method) ||
+      actions.some(frame => selectedActionOrigin(frame) !== origin &&
+        !b.cont.scopedAdministrations?.some(scope => scope.condition?.frames.some(selected =>
+          selectedActionOrigin(selected) === selectedActionOrigin(frame))))) return undefined;
+  const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  const connector = connectiveSigns.get(link), connective = connector && marker(connector);
+  if (!connector || !connective?.implicit ||
+      connective.kind !== "independent" && connective.kind !== "coordination" ||
+      first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
+      !closed(first) || !closed(second)) return undefined;
+  const marked = clauseMother(connector, second, second.synsem,
+    "hpsg.cx.utterance.marked-support-condition");
+  const selected = marked && combineSigns(first, marked, context.deps,
+    "hpsg.cx.utterance.support-administration");
+  const administration = selectedActionOrigin(dose.actionBinding.administration ?? dose.actionBinding.frame);
+  if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
+      !selected.synsem.valence.instructionSupports?.some(value =>
+        selectedActionOrigin(value.frame) === origin && value.condition === support.condition &&
+        value.administration === administration)) return undefined;
+  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
+    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+  memberSigns.set(result, selected);
+  return result;
+}
+
 /** A repeated temporal head restricts the preceding measured administration.
  * The same actual marked daughter unifies here as in ordinary adjunction, so a
  * clause boundary cannot create a second Amount-less administration. */
@@ -3088,6 +3135,7 @@ function composeUtteranceDaughters(
         fuseUnmeasuredProcedureMembers(members[members.length - 1], current, link, context) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
+        fuseSupportMembers(members[members.length - 1], current, link, context) ??
         fuseRepeatedEventMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
