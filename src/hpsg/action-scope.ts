@@ -1238,6 +1238,9 @@ export function selectedInstructionCondition(
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  // An alternative marker introduces its following consequent. Its selected
+  // antecedent can precede it; that does not make an earlier dose its target.
+  if (daughter.alternative && daughter.sourceEnd > first.sourceStart) return undefined;
   // An explicit coordinator on the condition daughter still needs its other
   // conjunct. Neither postfix nor preposed scope discharges that operator.
   const conditionMarker = conditionSign.synsem.cont.coordinationMarker;
