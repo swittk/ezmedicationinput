@@ -1041,7 +1041,13 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
           !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
           singleOccurrence && schedule?.timingReference !== "previous" ||
           hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
-      if (temporal.independentFrequency && CADENCE_VALUES.some(key =>
+      // A selected list of daily Clock slots need not repeat a frequency
+      // scalar. An explicitly retained daily rate can select those same slots.
+      const sameClockCadence = source.timeOfDay?.length && !hasScheduleKeys(source, CADENCE) &&
+        CONTINUATION_TIME.every(key => key === "timeOfDay" || source[key] === undefined) &&
+        schedule?.frequency === source.timeOfDay.length && schedule.frequencyMax === undefined &&
+        schedule.period === 1 && schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
+      if (temporal.independentFrequency && !sameClockCadence && CADENCE_VALUES.some(key =>
           !equalStructuredValues(source[key], schedule?.[key]))) continue;
       const selected = shareSchedule(target, donor, CONTINUATION_TIME, context);
       if (selected === target) continue;
