@@ -992,7 +992,7 @@ function combineEventLeftWithClinicalRight(
         (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
         l.kind === "connector") &&
         right.synsem.valence.instructionActions?.length === 1 &&
-        !right.synsem.cont.coordinationMarker && !right.synsem.cont.utterance?.pending &&
+        !right.synsem.cont.utterance?.pending &&
         !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
         !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length &&
         new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
@@ -1011,12 +1011,27 @@ function combineEventLeftWithClinicalRight(
       const targeted = method?.headClass === "administration" && !method.procedureHead &&
         selectedActionOwnsMethod(action, method) && selectedSite?.actionOwner &&
         selectedActionOrigin(selectedSite.actionOwner) === origin;
+      const coordination = right.synsem.cont.coordinationMarker, coordinationRange = coordination?.sourceRange;
+      // A complete list of this Action's actual Clock daughters closes its
+      // internal conjunction before the governing Event takes the nominal.
+      const clockCoordination = coordinationRange && coordination?.coordination === "conjunction" && !coordination.implicit &&
+        (measured || targeted) && clocks?.length && clocks.every(clock =>
+          clock.owner === action && clock.selectedScope === "administration" &&
+          range.start <= clock.sourceRange.start && clock.sourceRange.end <= range.end &&
+          clock.arguments?.length && clock.arguments.every(argument =>
+            argument.role === AdviceArgumentRole.Time && argument.span &&
+            action.args.some(value => value.role === AdviceArgumentRole.Time &&
+              value.span?.start === argument.span!.start && value.span.end === argument.span!.end &&
+              value.normalized === argument.normalized && (value.relation === argument.relation ||
+                argument.relation === undefined && value.relation === AdviceRelation.On)))) &&
+        clocks.some(clock => clock.sourceRange.end <= coordinationRange.start) &&
+        clocks.some(clock => coordinationRange.end <= clock.sourceRange.start);
       // An executable Action can already include separate cadence/clock
       // daughters beyond its lexical frame. Their actual source ranges close
       // that administration; a trailing coordinator or new head cannot do so.
       const selectedEnd = recurrences?.some(source => source.end === range.end) ||
         clocks?.some(clock => clock.sourceRange.end === range.end);
-      const completeEnd = action.span.end === range.end || (measured || targeted) && selectedEnd &&
+      const completeEnd = action.span.end === range.end || action.span.end < range.end && (measured || targeted) && selectedEnd &&
         right.tokens.every(token => token.sourceEnd <= action.span.end ||
           token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
           recurrences?.some(source => source.start <= token.sourceStart && token.sourceEnd <= source.end) ||
@@ -1045,6 +1060,8 @@ function combineEventLeftWithClinicalRight(
       const completeSource = actionHead && right.tokens.every((token, index) =>
         action.span.start <= token.sourceStart && token.sourceEnd <= actionHead.end ||
         token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
+        clockCoordination && coordinationRange && coordinationRange.start <= token.sourceStart &&
+          token.sourceEnd <= coordinationRange.end ||
         selectedSiteTokens.has(token.index) ||
         selectedRanges.some(source => source.start <= token.sourceStart && token.sourceEnd <= source.end) ||
         action.args.some(argument => argument.span?.start === right.tokens[index + 1]?.sourceStart &&
@@ -1065,6 +1082,7 @@ function combineEventLeftWithClinicalRight(
         directive?.activityForm === "dual-use" && !independent;
       const without = l.kind === "head" && l.heads[0].relation === "without";
       if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
+          (!coordination || clockCoordination) &&
           action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
@@ -1103,8 +1121,10 @@ function combineEventLeftWithClinicalRight(
           (left.span?.start ?? action.span.start) - (right.span?.start ?? action.span.start));
         const completed = args === action.args ? action : preserveSelectedActionOrigin(action,
           { ...action, args, span: range, sourceText: text });
-        const actionSynsem = completed === action ? right.synsem : { ...right.synsem,
-          valence: { ...right.synsem.valence, instructionActions: [completed] } };
+        const actionSynsem = completed === action && !clockCoordination ? right.synsem : { ...right.synsem,
+          valence: completed === action ? right.synsem.valence
+            : { ...right.synsem.valence, instructionActions: [completed] },
+          cont: clockCoordination ? { ...right.synsem.cont, coordinationMarker: undefined } : right.synsem.cont };
         const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
         const declared = directive?.activityForm
           ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
