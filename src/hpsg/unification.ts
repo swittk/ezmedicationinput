@@ -2587,6 +2587,8 @@ function unifyPreChecksAndConditions(
 interface UnifiedScheduleState {
   priorClockActions: HpsgSynsem["valence"]["instructionActions"];
   selectedClockActions: HpsgSynsem["valence"]["instructionActions"];
+  priorRefinementActions: HpsgSynsem["valence"]["instructionActions"];
+  selectedRefinementActions: HpsgSynsem["valence"]["instructionActions"];
   instructionActions: HpsgSynsem["valence"]["instructionActions"];
   dose: HpsgSynsem["head"]["dose"];
   schedule: HpsgSynsem["head"]["schedule"];
@@ -2676,6 +2678,7 @@ function unifySelectedScheduleAndRelative(
       rightSchedule = scopeDirectEventSchedule(rightSchedule, eventAnchors);
     }
   }
+  const priorRefinementActions = instructionActions;
   const eventRefinement = dose?.actionBinding && instructionActions?.length && leftSchedule && rightSchedule
     ? refinedAdministrationSchedule(leftSchedule, rightSchedule, leftTemporal, rightTemporal,
         instructionActions, dose, right.cont.eventSelections) ??
@@ -2707,6 +2710,7 @@ function unifySelectedScheduleAndRelative(
     if (eventRefinement.originalTemporal === leftTemporal) leftTemporal = eventRefinement.temporal;
     else rightTemporal = eventRefinement.temporal;
   }
+  const selectedRefinementActions = instructionActions !== priorRefinementActions ? instructionActions : undefined;
   const interval = left.valence.relativeInterval && right.valence.relativeInterval
     ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
@@ -2721,7 +2725,7 @@ function unifySelectedScheduleAndRelative(
   }
   return {
     instructionActions, dose, schedule, leftSchedule, rightSchedule, eventSelections, temporalContext,
-    priorClockActions, selectedClockActions,
+    priorClockActions, selectedClockActions, priorRefinementActions, selectedRefinementActions,
     leftTemporal, rightTemporal, constraints, clocks, eventAnchors,
     relativeInterval: relative?.interval
   };
@@ -3217,6 +3221,12 @@ export function unifySynsem(
   // Publish that same object through the existing Amount/directive carriers.
   for (const frame of scheduled.selectedClockActions ?? []) {
     if (scheduled.priorClockActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
+    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
+  }
+  // A repeated head's selected Event refinement discharges its own Time.
+  // Publish that exact current frame while preserving lexical daughters.
+  for (const frame of scheduled.selectedRefinementActions ?? []) {
+    if (scheduled.priorRefinementActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
     result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
   }
   // A completed local Event also refines its selected Action's arguments.
