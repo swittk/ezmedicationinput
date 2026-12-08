@@ -9,7 +9,7 @@ import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
-import { findAdditionalInstructionDefinitionByCoding } from "./advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
@@ -75,9 +75,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       registeredTranslation(locale, wording.site.definition?.i18n ?? wording.site.coding?.i18n))) ||
       Boolean(!text && !coding?.display?.trim() && definition);
   } else if (kind === "method") {
-    definition = resolveMedicationInstructionActionForMethod({ text, coding }) ??
-      registeredMethodManner({ text, coding });
-    complete = Boolean(definition);
+    const method = resolveMedicationInstructionActionForMethod({ text, coding });
+    const manner = method ? undefined : registeredMethodManner({ text, coding });
+    definition = method ?? manner;
+    complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
     const label = text ?? coding?.display?.trim();
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
