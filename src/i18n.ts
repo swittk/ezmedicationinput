@@ -2033,17 +2033,18 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = localizedValue(reason.i18n, locale);
-  const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason), locale);
+  const fallbackTranslation = sourceIsThai || !reasonTranslation
+    ? localizedValue(getPrnReasonTextFallbackI18n(reason), locale) : undefined;
+  const translated = reasonTranslation ?? fallbackTranslation;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);
   // Imported stock labels can share reason.i18n with authored whole wording.
   // Retain source-language propositions unless the selected whole label is
   // independent of both that stock wording and the Coding fallback tier.
-  const selectedDefinition = sourceIsThai && reasonTranslation && reasonTranslation !== sourceText &&
+  const selectedDefinition = sourceIsThai && reasonTranslation && reasonTranslation !== fallbackTranslation &&
     coding?.code && system !== undefined
     ? findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code) : undefined;
-  const independentTranslation = sourceIsThai && reasonTranslation && reasonTranslation !== sourceText &&
-    reasonTranslation !== localizedValue(coding?.i18n, locale) &&
+  const independentTranslation = sourceIsThai && reasonTranslation && reasonTranslation !== fallbackTranslation &&
     reasonTranslation !== selectedDefinition?.i18n?.th?.trim() &&
     reasonTranslation !== selectedDefinition?.conditionI18n?.th?.trim()
     ? reasonTranslation : undefined;

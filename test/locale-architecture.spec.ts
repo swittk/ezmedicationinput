@@ -2463,3 +2463,28 @@ describe("FULL623589 complete locale and wording owners", () => {
     expect(fixture).toStrictEqual(original);
   });
 });
+
+
+describe("FULL623589 admitted PRN fallback ownership", () => {
+  it("preserves an independent whole map when an unadmitted Coding map has the same label", () => {
+    const fixture: any = {"id":"thai-prn-whole-equals-unadmitted-coding","finding":"B12","r5":[{"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"asNeeded":true,"asNeededFor":[{"text":"ปวดศีรษะตามบันทึกคลินิก","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]},"coding":[{"system":"http://snomed.info/sct","code":"25064002","display":"Headache","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]}}]}]}],"r6":{"step":[{"component":[{"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"asNeeded":true,"asNeededFor":[{"text":"ปวดศีรษะตามบันทึกคลินิก","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]},"coding":[{"system":"http://snomed.info/sct","code":"25064002","display":"Headache","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]}}]}]}]}]},"formatOptions":{"locale":"th-TH"},"expectedSource":"ปวดศีรษะตามบันทึกคลินิก","expectedTranslation":"มีอาการปวดหัวตามบันทึกคลินิก"};
+    const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+    const inputs = [release623425.importCanonicalCourse(fresh(fixture.r5)), fresh(fixture.r5), fresh(fixture.r6)];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      const course = release623425.importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const reason = course.stages[0].administrations[0].syntax!.prn!.reason!;
+      expect(reason.text).toBe(fixture.expectedSource);
+      expect(reason.i18n?.["th-th"]).toBe(fixture.expectedTranslation);
+      expect(reason.coding?.i18n?.["th-th"]).toBe(fixture.expectedTranslation);
+      expect(reason.coding?.code).toBe("25064002");
+      for (const style of ["short", "long"] as const) {
+        const text = release623425.formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+        expect(text).toContain(fixture.expectedTranslation);
+        expect(text).not.toContain(fixture.expectedSource);
+      }
+      expect(course).toStrictEqual(courseBefore);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
