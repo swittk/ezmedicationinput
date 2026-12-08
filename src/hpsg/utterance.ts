@@ -5045,7 +5045,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
       features, adjMask, adjInstActions, hasAdminRoute, anatomicalCalendar: anatomical, canDistribute, frontedPendingRight
     };
-    const own = general ? leafOwnedSourceBounds(sign, context) : undefined;
+    // Elementary and general families share the same selected-range collector.
+    // Unranked families keep their ordinary constructive execution.
+    const own = rankFeatureLimit === 5 || general ? leafOwnedSourceBounds(sign, context) : undefined;
     const missingAdminRoute = hasAdminRoute && s.head.dose && s.head.dose.attachmentClass !== "procedure" ? 0 : 1;
     let envelope: FeatureEnvelope | undefined;
     if (rankFeatureLimit === 5) {
@@ -5075,22 +5077,23 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
     const isGeneral = Boolean(left.envelope?.general || right.envelope?.general);
-    const hasExternalRange = isGeneral ? Boolean(left.hasExternalRange || right.hasExternalRange) : undefined;
-    const ownCore = isGeneral && !hasExternalRange && left.ownCore !== undefined && right.ownCore !== undefined
+    const ranked = Boolean(left.envelope || right.envelope);
+    const hasExternalRange = ranked ? Boolean(left.hasExternalRange || right.hasExternalRange) : undefined;
+    const ownCore = ranked && !hasExternalRange && left.ownCore !== undefined && right.ownCore !== undefined
       ? left.ownCore + right.ownCore : undefined;
-    const ownFull = isGeneral && !hasExternalRange && left.ownFull !== undefined && right.ownFull !== undefined
+    const ownFull = ranked && !hasExternalRange && left.ownFull !== undefined && right.ownFull !== undefined
       ? left.ownFull + right.ownFull : undefined;
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
       members = left.members, envelope = left.envelope): UtteranceConstraint => {
-      if (!isGeneral) {
-        return {
-          key: (pending ? "p" + owner : "c") + ":" + members +
-            (envelope ? ":" + envelope.total + "," + ((envelope.first << 5) | envelope.last) + "," + envelope.missingSchedule : ""),
-          pending, pendingIdentity: owner, members, envelope
-        };
-      }
       const ownKey = !hasExternalRange && ownCore !== undefined
         ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
+      if (!isGeneral) {
+        const key = (pending ? "p" + owner : "c") + ":" + members +
+          (envelope ? ownKey + ":" + envelope.total + "," + ((envelope.first << 5) | envelope.last) + "," + envelope.missingSchedule : "");
+        return envelope
+          ? { key, pending, pendingIdentity: owner, members, envelope, ownCore, ownFull, hasExternalRange }
+          : { key, pending, pendingIdentity: owner, members, envelope };
+      }
       const envKey = envelope
         ? envelope.unbounded ? ":U" + envelope.missingAdminRoute
           : ":" + envelope.total + "," + ((envelope.first << 12) | envelope.last) + "," +
