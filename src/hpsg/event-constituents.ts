@@ -1388,6 +1388,13 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       }
     }
     if (r.kind !== "tail") return undefined;
+    // A closed choice of temporal heads retains its shared nominal scope.
+    // A separately headed Event forms an outer utterance choice; unpacking the
+    // closed head choice here would erase its nested branch ownership.
+    if (r.coordination === "disjunction" && l.kind === "phrase" &&
+        l.selection.kind === "relation-coordination" && l.selection.coordination === "disjunction" &&
+        l.selection.representation === "schedule" && r.daughter.kind === "phrase" &&
+        r.daughter.selection.representation === "schedule") return undefined;
     const first = asComplements(l), following = asComplements(r.daughter);
     if (!first || !following) return undefined;
     // Compact punctuation is licensed by selected daypart/meal daughters only.
