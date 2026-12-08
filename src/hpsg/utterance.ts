@@ -1723,7 +1723,10 @@ function composeAdjunct(
     }
   }
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
-  let unified = adjunct.type === "utterance-adjunct-phrase"
+  // The selected target daughter owns this scope operation with or without
+  // an authored delimiter. Ordinary adjacency must not reuse its open target.
+  const targetScope = adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional);
+  let unified = targetScope
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
       headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
   if (unified && composingProgramBoundary) {
@@ -1731,7 +1734,7 @@ function composeAdjunct(
     unified = composeInstructionRelations(headSide === "left" ? head : selectedAdjunct,
       headSide === "left" ? selectedAdjunct : head, unified, unified.cont);
   }
-  const selected = adjunct.type === "utterance-adjunct-phrase"
+  const selected = targetScope
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");
   if (conditional && selected) {
